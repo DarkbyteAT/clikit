@@ -1,13 +1,194 @@
 // Kit sight: what can be seen from a cell, and how far apart cells are, on a Kit.grid. Pure: no DOM, no THREE.
 //
-// Owns:  Kit.sight   - field of view (fog of war) and line of sight between two cells
+// Owns:  Kit.edges   - thin blockers on the boundary between two cells (a wall, a window, a shut door) as plain rows,
+//                      indexed so that sight and routes can both ask about them
+//        Kit.sight   - field of view (fog of war) and line of sight between two cells
 //        Kit.measure - grid distance rules for rulers, and cheapest routes through terrain for movement previews
 // Does not own: what a cell is. Callers say which cells block sight, which can be walked and what they cost,
-//               so the same functions serve walls, doors, smoke or deep water.
+//               so the same functions serve walls, doors, smoke or deep water. An edge row says the same two
+//               things about a boundary (`blocksSight`, `blocksMove`), and nothing else is read from it.
 //
 // @layer models
 // @needs core
 (() => {
+  // ---- Kit.edges ---------------------------------------------------------------------------------------------------
+
+  /**
+   * @typedef {Object} Edge   a thin blocker on the boundary between two cells: a wall, a window, a curtain, a shut door
+   * @property {number} x                column of a cell the edge is a side of
+   * @property {number} y                row of that cell
+   * @property {'north'|'east'|'south'|'west'} side  which side of that cell; north is towards row 0. The east side of
+   *                                     (3, 2) and the west side of (4, 2) are the same boundary
+   * @property {boolean} [blocksSight]   a line of sight does not cross it
+   * @property {boolean} [blocksMove]    a piece does not step across it
+   */
+  /**
+   * @typedef {Object} EdgeSet   edge rows indexed by the boundary they stand on, from Kit.edges()
+   * @property {Edge[]} rows             one row per boundary named, each stored as the north or the west side of a cell;
+   *                                     every other field a row carried is kept
+   * @property {boolean} stopsAnySight   false when no row blocks sight, so a caller can skip asking
+   * @property {boolean} stopsAnyStep    false when no row blocks movement
+   * @property {function(number, number, string): (Edge|undefined)} at   (x, y, side) -> the row on that side of that cell
+   * @property {function(number, number, number, number): boolean} stopsSight   (fromX, fromY, toX, toY) -> does an edge
+   *                                     stop the straight line between the centres of those two cells?
+   * @property {function(number, number, number, number): boolean} stopsStep    (fromX, fromY, toX, toY) -> does an edge
+   *                                     stop a step between those two neighbouring cells (orthogonal or diagonal)?
+   */
+
+  /**
+   * How each side of a cell is stored: as the north or the west side of that cell, or of the next cell along.
+   * `sightBit` and `stepBit` are the bits that mark, in the stored cell's byte of the index, that the boundary
+   * blocks sight or movement.
+   */
+  const SIDES = {
+    north: { stepX: 0, stepY: 0, stored: 'north', sightBit: 1, stepBit: 4 },
+    west: { stepX: 0, stepY: 0, stored: 'west', sightBit: 2, stepBit: 8 },
+    south: { stepX: 0, stepY: 1, stored: 'north', sightBit: 1, stepBit: 4 },
+    east: { stepX: 1, stepY: 0, stored: 'west', sightBit: 2, stepBit: 8 },
+  };
+  const NORTH_STOPS_SIGHT = SIDES.north.sightBit, WEST_STOPS_SIGHT = SIDES.west.sightBit;
+  const STOPS_STEP_EITHER_SIDE = SIDES.north.stepBit | SIDES.west.stepBit;
+  /**
+   * Largest column or row an edge row may name. The index is one byte for each cell of the rectangle from (0, 0)
+   * that holds every row, so that a question is an array read; this bound keeps it to 16 MB at the very most
+   * (a board 4,096 cells a side, far past what a grid of cell values can hold in memory).
+   */
+  const EDGE_COORDINATE_MAX = 4094;
+
+  /** @param {string} message @returns {never} */
+  function failEdges(message) {
+    throw new Error(`Kit.edges: ${message}`);
+  }
+
+  /**
+   * Check one edge row and name its boundary the stored way.
+   * @param {*} row         as the caller wrote it
+   * @param {number} index  its place in the list, for the error
+   * @returns {Edge} a copy, as the north or the west side of a cell
+   */
+  function storedEdge(row, index) {
+    if (!row || typeof row !== 'object') failEdges(`row ${index} is not an edge row (got ${row === null ? 'null' : typeof row}); fix: pass { x, y, side, blocksSight, blocksMove }`);
+    const isCellNumber = (value) => Number.isInteger(value) && value >= 0 && value <= EDGE_COORDINATE_MAX;
+    if (!isCellNumber(row.x) || !isCellNumber(row.y)) failEdges(`row ${index} is at (${row.x}, ${row.y}); fix: give the column and row of a cell as whole numbers from 0 to ${EDGE_COORDINATE_MAX}`);
+    const side = Object.prototype.hasOwnProperty.call(SIDES, row.side) ? SIDES[row.side] : failEdges(`row ${index} has side "${row.side}"; fix: use "north", "east", "south" or "west"`);
+    return { ...row, x: row.x + side.stepX, y: row.y + side.stepY, side: side.stored };
+  }
+
+  /**
+   * Index edge rows by the boundary they stand on, so sight and routes can ask about them in constant time each.
+   * The rows are plain data: a wall is `{ x, y, side, blocksSight: true, blocksMove: true }`, a window blocks only
+   * movement, a curtain only sight, and a door is a row whose two flags its owner turns off while it stands open.
+   * The same boundary named twice (from either side) keeps the later row. The rim of a board is a boundary like
+   * any other: the north side of a cell in row 0, or the east side of a cell in the last column.
+   *
+   * Two rules decide what an edge stops, and both read the same from either end, so sight stays symmetric:
+   * a line or a step that crosses a boundary is stopped by the edge on it; one that passes exactly through a grid
+   * corner is judged by the (up to four) edges that end on that corner. A line of sight through a corner is
+   * stopped only when edges lie on both sides of the line there (a straight wall's joint, or the corner of a
+   * room), so it passes the free end of a wall; a diagonal step is stopped by any edge touching the corner, so no
+   * piece squeezes past a wall end, as Kit.measure.route never cuts the corner of a solid cell.
+   * @param {Edge[]} rows
+   * @returns {EdgeSet}
+   * @throws when `rows` is not a list, or a row names no cell or no side
+   * @example
+   * const walls = Kit.edges([{ x: 3, y: 2, side: 'east', blocksSight: true, blocksMove: true }]);
+   * Kit.sight.fov(grid, 1, 2, { radius: 8, blocks, edges: walls });
+   * Kit.measure.route(grid, from, to, { passable, edges: walls });
+   * @complexity O(rows + columns x rows of the rectangle from (0, 0) that holds them) time and space to index, one
+   *   byte a cell. `at` and `stopsStep` are O(1); `stopsSight` reads one boundary for each grid line the line
+   *   crosses, O(columns apart + rows apart), and returns at once when no row blocks sight.
+   */
+  function edges(rows) {
+    if (!Array.isArray(rows)) failEdges(`needs a list of edge rows (got ${rows === null ? 'null' : typeof rows}); fix: pass an array, empty for a board with no edges`);
+    const boundaryName = (x, y, side) => `${x},${y},${side}`;
+    const byBoundary = new Map(rows.map((row, index) => storedEdge(row, index)).map((stored) => [boundaryName(stored.x, stored.y, stored.side), stored]));
+    const stored = [...byBoundary.values()];
+    const columns = stored.reduce((most, row) => Math.max(most, row.x + 1), 0), rowCount = stored.reduce((most, row) => Math.max(most, row.y + 1), 0);
+    // One byte per cell: which of its north and west sides block sight, and which block a step.
+    const blockers = new Uint8Array(columns * rowCount);
+    stored.forEach((row) => {
+      blockers[row.y * columns + row.x] |= (row.blocksSight === true ? SIDES[row.side].sightBit : 0) | (row.blocksMove === true ? SIDES[row.side].stepBit : 0);
+    });
+    const stopsAnySight = stored.some((row) => row.blocksSight === true), stopsAnyStep = stored.some((row) => row.blocksMove === true);
+    /** The blocker bits of the north and west sides of a cell; nothing stands beyond the rows given. */
+    const blockersAt = (x, y) => (x >= 0 && y >= 0 && x < columns && y < rowCount ? blockers[y * columns + x] : 0);
+
+    /**
+     * Is a line of sight stopped where it passes exactly through the grid corner at the top left of cell
+     * (cornerX, cornerY)? Four boundaries end there. A line through the corner has two of them on each side of it:
+     * which two depends only on whether the line falls to the right (down the rows as the columns rise) or climbs.
+     * It is stopped when both sides hold a blocker.
+     */
+    const isLineStoppedAtCorner = (cornerX, cornerY, fallsToTheRight) => {
+      const here = blockersAt(cornerX, cornerY);
+      const down = (here & WEST_STOPS_SIGHT) !== 0, right = (here & NORTH_STOPS_SIGHT) !== 0;
+      const up = (blockersAt(cornerX, cornerY - 1) & WEST_STOPS_SIGHT) !== 0, left = (blockersAt(cornerX - 1, cornerY) & NORTH_STOPS_SIGHT) !== 0;
+      return fallsToTheRight ? (up || right) && (down || left) : (up || left) && (down || right);
+    };
+
+    /**
+     * Does the line between two cell centres meet a sight blocker where it crosses the grid lines of one direction?
+     * From start to end the line crosses `spanAcross` grid lines (the lines between columns, say) while it moves
+     * `spanAlong` the other way (down the rows). Centres sit at half cells, so every length is doubled and the
+     * arithmetic stays in whole numbers: nothing is rounded, which is what makes a line stopped identically from
+     * either end. Hot path (once per lit cell per eye): index loop, no allocation, and plain comparisons where a
+     * Math call would read better, because the walk is a few nanoseconds a grid line and a call would double it.
+     * @param {number} fromAcross       the start cell's coordinate across the grid lines (its column, for column lines)
+     * @param {number} fromAlong        its coordinate along them (its row)
+     * @param {number} spanAcross       cells from start to end across the lines; may be negative
+     * @param {number} spanAlong        cells from start to end along the lines; may be negative
+     * @param {boolean} areColumnLines  true when the lines crossed are those between columns
+     * @returns {boolean}
+     */
+    const meetsBlockerAcross = (fromAcross, fromAlong, spanAcross, spanAlong, areColumnLines) => {
+      const direction = spanAcross < 0 ? -1 : 1, denominator = 2 * direction * spanAcross;
+      const toAcross = fromAcross + spanAcross;
+      const firstLine = (fromAcross < toAcross ? fromAcross : toAcross) + 1, lastLine = fromAcross < toAcross ? toAcross : fromAcross;
+      for (let line = firstLine; line <= lastLine; line++) {
+        // Where the line of sight meets this grid line, measured along it: numerator / denominator cells.
+        const numerator = direction * (spanAcross * (2 * fromAlong + 1) + (2 * line - 2 * fromAcross - 1) * spanAlong);
+        const remainder = numerator % denominator;
+        const isOnCorner = remainder === 0;
+        // The cell the meeting point lies in: the quotient rounded down, which for a negative remainder is one below the truncated one.
+        const cell = (numerator - remainder) / denominator - (remainder < 0 ? 1 : 0);
+        if (!isOnCorner && (areColumnLines ? blockersAt(line, cell) & WEST_STOPS_SIGHT : blockersAt(cell, line) & NORTH_STOPS_SIGHT)) return true;
+        // Both directions' grid lines pass through a corner, so it is judged once, with the column lines.
+        if (isOnCorner && areColumnLines && isLineStoppedAtCorner(line, cell, spanAcross * spanAlong > 0)) return true;
+      }
+      return false;
+    };
+
+    return {
+      rows: stored,
+      stopsAnySight,
+      stopsAnyStep,
+      at(x, y, side) {
+        const named = Object.prototype.hasOwnProperty.call(SIDES, side) ? SIDES[side] : null;
+        return named ? byBoundary.get(boundaryName(x + named.stepX, y + named.stepY, named.stored)) : undefined;
+      },
+      stopsSight(fromX, fromY, toX, toY) {
+        if (!stopsAnySight) return false;
+        const spanX = toX - fromX, spanY = toY - fromY;
+        return meetsBlockerAcross(fromX, fromY, spanX, spanY, true) || meetsBlockerAcross(fromY, fromX, spanY, spanX, false);
+      },
+      stopsStep(fromX, fromY, toX, toY) {
+        if (!stopsAnyStep) return false;
+        // The boundary between two neighbours, and the corner between two diagonal ones, belong to the cell further along each axis.
+        const cornerX = fromX > toX ? fromX : toX, cornerY = fromY > toY ? fromY : toY;
+        const isAcrossColumns = fromX !== toX, isAcrossRows = fromY !== toY;
+        // A diagonal step passes through a grid corner: any blocker ending on that corner stops it.
+        if (isAcrossColumns && isAcrossRows) {
+          const touching = (blockersAt(cornerX, cornerY) & STOPS_STEP_EITHER_SIDE) | (blockersAt(cornerX, cornerY - 1) & SIDES.west.stepBit) | (blockersAt(cornerX - 1, cornerY) & SIDES.north.stepBit);
+          return touching !== 0;
+        }
+        if (isAcrossColumns) return (blockersAt(cornerX, fromY) & SIDES.west.stepBit) !== 0;
+        return isAcrossRows && (blockersAt(fromX, cornerY) & SIDES.north.stepBit) !== 0;
+      },
+    };
+  }
+
+  Kit.edges = edges;
+
   // ---- Kit.sight ---------------------------------------------------------------------------------------------------
 
   /**
@@ -72,25 +253,16 @@
   }
 
   /**
-   * Cells visible from one cell. Opaque cells are visible themselves (you see the wall, not past it).
-   * @complexity O(radius^2) time (each cell inside the radius is visited at most once per quadrant, independent of the
-   *   board's size) and O(board cells) space for the mask, or none when `into` is passed. A radius of 8 is about 200
-   *   cell visits, so recomputing for every token on every move is far inside a frame.
-   * @param {Object} grid                     a Kit.grid
-   * @param {number} originX                  column of the eye
-   * @param {number} originY                  row of the eye
-   * @param {Object} options
-   * @param {number} options.radius           how far the eye sees, in cells
-   * @param {CellTest} options.blocks         true for cells that stop sight
-   * @param {Uint8Array} [options.into]       an existing mask to add to, so several eyes share one mask
-   * @returns {Uint8Array} mask of grid.w * grid.h entries, 1 = visible; index = y * grid.w + x
-   * @example
-   * const mask = Kit.sight.fov(grid, 3, 4, { radius: 8, blocks: (cell) => cell === '#' });
-   * if (mask[y * grid.w + x]) drawLit(x, y);
+   * Light the cells an eye on the board sees when only cells block sight: the shadowcast itself.
+   * @param {Object} grid       a Kit.grid
+   * @param {number} originX    column of the eye, on the board
+   * @param {number} originY    row of the eye
+   * @param {number} radius     how far the eye sees, in cells
+   * @param {CellTest} blocks   true for cells that stop sight
+   * @param {Uint8Array} mask   the mask to light
+   * @returns {Uint8Array} `mask`
    */
-  function fov(grid, originX, originY, { radius, blocks, into }) {
-    const mask = into || new Uint8Array(grid.w * grid.h);
-    if (!grid.inside(originX, originY)) return mask;
+  function lightCells(grid, originX, originY, radius, blocks, mask) {
     mask[originY * grid.w + originX] = 1;
     const reachSquared = (radius + HALF_CELL) * (radius + HALF_CELL);
     QUADRANTS.forEach((toOffset) => {
@@ -109,6 +281,82 @@
       scanQuadrant(isOpaque, light, radius);
     });
     return mask;
+  }
+
+  /**
+   * Light the cells an eye on the board sees when edges block sight too. Edges only ever hide, so the shadowcast
+   * over cells gives every candidate, and each is then held to the edges:
+   *   an open cell is seen when no edge stops the straight line from the eye's centre to its own, which is the same
+   *     test from either end, so two open cells still see each other or neither does;
+   *   a solid cell is seen that way too, or when the open cell in front of it (one step nearer the eye along a row
+   *     or a column, with no edge between the two) is seen, so lit ground never ends in darkness where rock stands.
+   * Hot path (every eye, on every move): index loops.
+   * @param {Object} grid       a Kit.grid
+   * @param {number} originX    column of the eye, on the board
+   * @param {number} originY    row of the eye
+   * @param {number} radius     how far the eye sees, in cells
+   * @param {CellTest} blocks   true for cells that stop sight
+   * @param {EdgeSet} edges     from Kit.edges(), with at least one row that blocks sight
+   * @param {Uint8Array} mask   the mask to light
+   * @returns {Uint8Array} `mask`
+   */
+  function lightCellsPastEdges(grid, originX, originY, radius, blocks, edges, mask) {
+    const candidates = lightCells(grid, originX, originY, radius, blocks, new Uint8Array(grid.w * grid.h));
+    // The shadowcast reaches whole rows only, so nothing is lit further than this from the eye along either axis.
+    const reach = Math.floor(radius);
+    const firstX = Math.max(0, originX - reach), lastX = Math.min(grid.w - 1, originX + reach);
+    const firstY = Math.max(0, originY - reach), lastY = Math.min(grid.h - 1, originY + reach);
+    const isSolid = (x, y) => blocks(grid.get(x, y), x, y);
+    const solidCandidates = [];
+    // Open cells first. A hidden one is struck from the candidates, which then say which open cells this eye sees.
+    for (let y = firstY; y <= lastY; y++) {
+      for (let x = firstX; x <= lastX; x++) {
+        const index = y * grid.w + x;
+        if (!candidates[index]) continue;
+        if (isSolid(x, y)) solidCandidates.push(x, y);
+        else if (edges.stopsSight(originX, originY, x, y)) candidates[index] = 0;
+        else mask[index] = 1;
+      }
+    }
+    const isSeenOpenCell = (x, y) => grid.inside(x, y) && candidates[y * grid.w + x] === 1 && !isSolid(x, y);
+    const showsFaceTo = (x, y, frontX, frontY) => isSeenOpenCell(frontX, frontY) && !edges.stopsSight(frontX, frontY, x, y);
+    for (let entry = 0; entry < solidCandidates.length; entry += 2) {
+      const x = solidCandidates[entry], y = solidCandidates[entry + 1];
+      const towardsEyeX = Math.sign(originX - x), towardsEyeY = Math.sign(originY - y);
+      const isCentreSeen = !edges.stopsSight(originX, originY, x, y);
+      const isFaceSeen = (towardsEyeX !== 0 && showsFaceTo(x, y, x + towardsEyeX, y)) || (towardsEyeY !== 0 && showsFaceTo(x, y, x, y + towardsEyeY));
+      if (isCentreSeen || isFaceSeen) mask[y * grid.w + x] = 1;
+    }
+    return mask;
+  }
+
+  /**
+   * Cells visible from one cell. Opaque cells are visible themselves (you see the wall, not past it). Edges, when
+   * given, hide what lies behind them and nothing else: with none (or none that block sight) the result is the
+   * same cells at the same cost.
+   * @complexity Without edges, O(radius^2) time (each cell inside the radius is visited at most once per quadrant,
+   *   independent of the board's size) and O(board cells) space for the mask, or none when `into` is passed. A radius
+   *   of 8 is about 200 cell visits, so recomputing for every token on every move is far inside a frame. With edges
+   *   that block sight, each lit cell also walks its line to the eye: O(radius^3) time worst case, and one scratch
+   *   mask of O(board cells) per call.
+   * @param {Object} grid                     a Kit.grid
+   * @param {number} originX                  column of the eye
+   * @param {number} originY                  row of the eye
+   * @param {Object} options
+   * @param {number} options.radius           how far the eye sees, in cells
+   * @param {CellTest} options.blocks         true for cells that stop sight
+   * @param {Uint8Array} [options.into]       an existing mask to add to, so several eyes share one mask
+   * @param {EdgeSet} [options.edges]         from Kit.edges(): thin walls and shut doors on cell boundaries
+   * @returns {Uint8Array} mask of grid.w * grid.h entries, 1 = visible; index = y * grid.w + x
+   * @example
+   * const mask = Kit.sight.fov(grid, 3, 4, { radius: 8, blocks: (cell) => cell === '#' });
+   * if (mask[y * grid.w + x]) drawLit(x, y);
+   */
+  function fov(grid, originX, originY, { radius, blocks, into, edges }) {
+    const mask = into || new Uint8Array(grid.w * grid.h);
+    if (!grid.inside(originX, originY)) return mask;
+    const hasEdgesInTheWay = !!edges && edges.stopsAnySight;
+    return hasEdgesInTheWay ? lightCellsPastEdges(grid, originX, originY, radius, blocks, edges, mask) : lightCells(grid, originX, originY, radius, blocks, mask);
   }
 
   /**
@@ -134,15 +382,17 @@
 
   /**
    * Is there a clear straight line between two cells? The end cells themselves never block (a token standing in a
-   * doorway can be seen), only the cells strictly between them.
+   * doorway can be seen), only the cells strictly between them, and any edge the line between the two centres crosses.
    * @param {Object} grid  a Kit.grid
    * @param {{x: number, y: number}} from
    * @param {{x: number, y: number}} to
    * @param {CellTest} blocks
+   * @param {EdgeSet} [edges]  from Kit.edges(): thin walls and shut doors on cell boundaries
    * @returns {boolean}
    * @complexity O(cells on the line) time and space.
    */
-  const los = (grid, from, to, blocks) => cellsBetween(from, to).slice(1, -1).every((cell) => !blocks(grid.get(cell.x, cell.y), cell.x, cell.y));
+  const los = (grid, from, to, blocks, edges) =>
+    cellsBetween(from, to).slice(1, -1).every((cell) => !blocks(grid.get(cell.x, cell.y), cell.x, cell.y)) && !(edges && edges.stopsSight(from.x, from.y, to.x, to.y));
 
   Kit.sight = { fov, los, cellsBetween };
 
@@ -232,8 +482,17 @@
    */
   const label = (cells, { unitsPerCell = 5, unitName = 'ft' } = {}) => `${Math.round(cells * unitsPerCell)} ${unitName}`;
 
-  /** A diagonal step is weighted as one and a half orthogonal steps while searching, the long-run average of 5-10-5. */
-  const DIAGONAL_SEARCH_WEIGHT = 1.5;
+  /** Diagonal steps after which every rule's count repeats: 5-10-5 alternates every second diagonal, the others never vary. */
+  const DIAGONAL_RHYTHM_STEPS = 2;
+  /**
+   * What a route search charges for one diagonal step under a rule, in cells: the rule's own count averaged over
+   * its rhythm. That is 1 for 'equal', 2 for 'manhattan', the square root of 2 for 'euclidean', and 1.5 for
+   * 'alternating', whose single steps cost 1 and 2 in turn: the search needs one price per step, and the average
+   * is within half a cell of the 5-10-5 count of any route (measure the route with `along` for the exact count).
+   * @param {DistanceRule} rule
+   * @returns {number} cells
+   */
+  const diagonalStepOf = (rule) => rule.between(0, DIAGONAL_RHYTHM_STEPS) / DIAGONAL_RHYTHM_STEPS;
 
   /**
    * A minimal binary min-heap of { priority, value } for the route search.
@@ -275,19 +534,31 @@
 
   /**
    * Cheapest walk between two cells (Dijkstra over eight directions). A diagonal step is refused when either cell
-   * beside it is impassable, so routes never cut through wall corners.
+   * beside it is impassable, so routes never cut through wall corners; with edges, a step is also refused across
+   * one that blocks movement, and a diagonal step past the end of one. An orthogonal step costs one cell and a
+   * diagonal step what the distance rule counts for it (see `rule`), each multiplied by `costOf` the cell entered.
    * @complexity O(n log n) time and O(n) space, n = cells cheaper to reach than the destination (at most the board,
-   *   or the disc that `maxCost` allows). A path preview on a 40 x 40 board is a few thousand heap operations.
+   *   or the disc that `maxCost` allows). A path preview on a 40 x 40 board is a few thousand heap operations; on a
+   *   larger board pass `maxCost`, which bounds the search whatever the board's size. Edges add one constant-time
+   *   question per step looked at, and nothing when there are none.
    * @param {Object} grid                     a Kit.grid
    * @param {{x: number, y: number}} from
    * @param {{x: number, y: number}} to
    * @param {Object} options
    * @param {CellTest} options.passable       true for cells that can be entered
    * @param {CellTest} [options.costOf]       multiplier for entering a cell (2 for difficult terrain); default 1
-   * @param {number} [options.maxCost]        give up beyond this search cost (keeps previews cheap on big maps)
+   * @param {number} [options.maxCost]        give up beyond this search cost, in cells of the rule in use (keeps previews cheap on big maps)
+   * @param {string} [options.rule='alternating']  a key of Kit.measure.RULES: what a diagonal step costs. 'equal' 1,
+   *                                          'manhattan' 2, 'euclidean' 1.41, and 'alternating' 1.5, the average of 5-10-5
+   * @param {EdgeSet} [options.edges]         from Kit.edges(): thin walls and shut doors on cell boundaries
    * @returns {Array<{x: number, y: number}>|null} cells from `from` to `to` inclusive, or null when there is no way
+   * @throws when `rule` is not a key of Kit.measure.RULES
+   * @example
+   * Kit.measure.route(grid, from, to, { passable: (cell) => cell !== '#', rule: 'equal', edges: Kit.edges(walls), maxCost: 12 });
    */
-  function route(grid, from, to, { passable, costOf = () => 1, maxCost = Infinity }) {
+  function route(grid, from, to, { passable, costOf = () => 1, maxCost = Infinity, rule = 'alternating', edges }) {
+    const diagonalStep = diagonalStepOf(ruleOf(rule));
+    const hasEdgesInTheWay = !!edges && edges.stopsAnyStep;
     const indexOf = (x, y) => y * grid.w + x;
     const canEnter = (x, y) => grid.inside(x, y) && passable(grid.get(x, y), x, y);
     if (!canEnter(to.x, to.y)) return null;
@@ -307,7 +578,8 @@
         const x = cell.x + stepX, y = cell.y + stepY;
         const isDiagonal = stepX !== 0 && stepY !== 0;
         if (!canEnter(x, y) || (isDiagonal && !(canEnter(cell.x + stepX, cell.y) && canEnter(cell.x, cell.y + stepY)))) continue;
-        const cost = cellCost + (isDiagonal ? DIAGONAL_SEARCH_WEIGHT : 1) * costOf(grid.get(x, y), x, y);
+        if (hasEdgesInTheWay && edges.stopsStep(cell.x, cell.y, x, y)) continue;
+        const cost = cellCost + (isDiagonal ? diagonalStep : 1) * costOf(grid.get(x, y), x, y);
         if (cost > maxCost || cost >= (bestCost.has(indexOf(x, y)) ? bestCost.get(indexOf(x, y)) : Infinity)) continue;
         bestCost.set(indexOf(x, y), cost);
         cameFrom.set(indexOf(x, y), indexOf(cell.x, cell.y));

@@ -31,8 +31,10 @@
    */
 
   /**
-   * @typedef {function(*, number, number): boolean} CellTest
-   * Called with (value, x, y); true when the cell passes.
+   * @typedef {function(*, number, number, number=, number=): boolean} CellTest
+   * Called with (value, x, y); true when the cell passes. A search (`flood`, `path`) also passes the cell the step
+   * comes from, as (fromX, fromY), so a test can refuse a step for what lies between two cells: a thin wall from
+   * Kit.edges, a one-way drop.
    */
 
   /**
@@ -77,7 +79,7 @@
     /**
      * Breadth-first search outward from a start cell through passable cells.
      * @param {number} startIndex
-     * @param {CellTest} passable
+     * @param {CellTest} passable asked of each neighbour, with the cell it is reached from
      * @param {boolean} diagonal also step diagonally
      * @param {function(number): boolean} [isGoal] stop as soon as this index is reached
      * @returns {{order: number[], cameFrom: Map<number, number>, goalIndex: number}} cells in the order reached,
@@ -101,7 +103,7 @@
           const neighborY = y + directions[direction][1];
           if (!inside(neighborX, neighborY)) continue;
           const neighborIndex = indexOf(neighborX, neighborY);
-          if (cameFrom.has(neighborIndex) || !passable(values[neighborIndex], neighborX, neighborY)) continue;
+          if (cameFrom.has(neighborIndex) || !passable(values[neighborIndex], neighborX, neighborY, x, y)) continue;
           cameFrom.set(neighborIndex, currentIndex);
           order.push(neighborIndex);
         }
@@ -168,6 +170,7 @@
       },
       /**
        * All cells reachable from (x, y) through passable cells, nearest first. The start is always included.
+       * `passable` is called with (value, x, y, fromX, fromY): the cell offered and the cell it is stepped to from.
        * @complexity O(cells reached) time and space
        */
       flood(x, y, passable, diagonal = false) {
@@ -175,6 +178,7 @@
       },
       /**
        * Shortest path as [{ x, y }, ...] including both ends, or null when `to` cannot be reached.
+       * `passable` is called with (value, x, y, fromX, fromY), as for `flood`.
        * @complexity O(cells reached before the goal) time and space; at worst every passable cell, O(w * h)
        */
       path(from, to, passable, diagonal = false) {

@@ -949,6 +949,135 @@ test('measure.route walks around walls, never cuts corners, weighs terrain and g
   assert.strictEqual(Kit.measure.route(bend, { x: 0, y: 0 }, { x: 2, y: 0 }, { passable, maxCost: 2 }), null, 'maxCost bounds the search');
   assert.strictEqual(Kit.measure.route(bend, { x: 0, y: 0 }, { x: 0, y: 0 }, { passable }).length, 1);
 });
+test('measure.route weighs each step by the distance rule named, and by the long-run 5-10-5 average when none is', () => {
+  const passable = (cell) => cell !== WALL, costOf = (cell) => (cell === '~' ? 2.5 : 1);
+  // Straight through the bog costs 2.5 + 1 = 3.5 under every rule; round it is two diagonal steps, whose cost is the rule's.
+  const bog = gridOf(['.~.', '...']), from = { x: 0, y: 0 }, to = { x: 2, y: 0 };
+  const walked = (options) => Kit.measure.route(bog, from, to, { passable, costOf, ...options }).map((cell) => `${cell.x},${cell.y}`).join(' ');
+  const ROUND = '0,0 1,1 2,0', THROUGH = '0,0 1,0 2,0';
+  assert.strictEqual(walked({ rule: 'equal' }), ROUND, 'two diagonals count 2'); assert.strictEqual(walked({ rule: 'euclidean' }), ROUND, 'two diagonals count 2.83');
+  assert.strictEqual(walked({ rule: 'alternating' }), ROUND, 'two diagonals count 3');
+  assert.strictEqual(walked({ rule: 'manhattan' }), THROUGH, 'when a diagonal counts as two steps, round costs 4 and the bog is cheaper');
+  assert.strictEqual(walked({}), walked({ rule: 'alternating' }), 'no rule named: 5-10-5, as before');
+  // `maxCost` is in the cells of the rule in use: one diagonal step is 1, 1.41, 1.5 or 2 cells.
+  const yard = gridOf(['..', '..']), corner = { x: 1, y: 1 };
+  const reaches = (options) => Kit.measure.route(yard, from, corner, { passable, ...options }) !== null;
+  same([reaches({ rule: 'equal', maxCost: 1 }), reaches({ rule: 'euclidean', maxCost: 1.42 }), reaches({ maxCost: 1.5 }), reaches({ rule: 'manhattan', maxCost: 2 })], [true, true, true, true]);
+  same([reaches({ rule: 'equal', maxCost: 0.9 }), reaches({ rule: 'euclidean', maxCost: 1.41 }), reaches({ maxCost: 1.4 }), reaches({ rule: 'alternating', maxCost: 1.4 }), reaches({ rule: 'manhattan', maxCost: 1.9 })], [false, false, false, false, false]);
+  assert.throws(() => Kit.measure.route(yard, from, corner, { passable, rule: 'hexes' }), /^Error: Kit\.measure: unknown distance rule "hexes"/);
+  // What the search minimised is what `along` then measures.
+  near(Kit.measure.along(Kit.measure.route(bog, from, to, { passable, costOf, rule: 'euclidean' }), 'euclidean'), Math.hypot(2, 2), 'euclid');
+  assert.strictEqual(Kit.measure.along(Kit.measure.route(bog, from, to, { passable, costOf, rule: 'manhattan' }), 'manhattan', (x, y) => costOf(bog.get(x, y))), 3.5);
+});
+/** An edge row: a thin blocker on one side of a cell. A wall unless told otherwise. */
+const edge = (x, y, side, blocks = { blocksSight: true, blocksMove: true }) => ({ x, y, side, ...blocks });
+const WINDOW = { blocksSight: false, blocksMove: true }, OPEN_DOORWAY = { blocksSight: false, blocksMove: false };
+const pairsOf = (cells) => cells.flatMap((first) => cells.map((second) => [first, second]));
+test('edges: a boundary is one edge whichever side names it, a later row replaces an earlier one, and bad rows are refused', () => {
+  const walls = Kit.edges([edge(3, 2, 'east'), edge(1, 1, 'south', WINDOW)]);
+  same(walls.at(4, 2, 'west'), { x: 4, y: 2, side: 'west', blocksSight: true, blocksMove: true }, 'stored as the west side of the cell to its east');
+  assert.strictEqual(walls.at(3, 2, 'east'), walls.at(4, 2, 'west'), 'named from the other side: the same row'); same(walls.at(1, 2, 'north'), { x: 1, y: 2, side: 'north', ...WINDOW });
+  assert.strictEqual(walls.at(0, 0, 'north'), undefined); assert.strictEqual(walls.rows.length, 2);
+  same([walls.stopsStep(3, 2, 4, 2), walls.stopsStep(4, 2, 3, 2), walls.stopsSight(3, 2, 4, 2), walls.stopsSight(4, 2, 3, 2)], [true, true, true, true], 'a wall stops both, both ways');
+  same([walls.stopsStep(1, 1, 1, 2), walls.stopsSight(1, 1, 1, 2)], [true, false], 'a window stops a step and not a look');
+  same([walls.stopsStep(3, 2, 3, 3), walls.stopsSight(3, 2, 3, 3), walls.stopsStep(3, 2, 3, 2)], [false, false, false], 'accept arm: an open boundary, and standing still');
+  // An empty set, and one whose rows block nothing, stop nothing.
+  const none = Kit.edges([]), ajar = Kit.edges([edge(0, 0, 'east', OPEN_DOORWAY)]);
+  same([none.stopsSight(0, 0, 5, 3), none.stopsStep(0, 0, 1, 0), none.rows.length, ajar.stopsSight(0, 0, 1, 0), ajar.stopsStep(0, 0, 1, 0)], [false, false, 0, false, false]);
+  // The same boundary named twice: the later row is the one that stands (a door opened after the wall was listed).
+  const reopened = Kit.edges([edge(0, 0, 'east'), edge(1, 0, 'west', OPEN_DOORWAY)]);
+  same([reopened.stopsStep(0, 0, 1, 0), reopened.rows.length], [false, 1]);
+  // The board's rim is a boundary like any other.
+  assert.strictEqual(Kit.edges([edge(0, 0, 'north'), edge(0, 0, 'west')]).rows.length, 2);
+  assert.throws(() => Kit.edges([edge(0, 0, 'north'), edge(1, 1, 'left')]), /^Error: Kit\.edges: row 1 has side "left"; fix: use "north", "east", "south" or "west"$/);
+  assert.throws(() => Kit.edges([edge(1.5, 0, 'north')]), /^Error: Kit\.edges: row 0 is at \(1\.5, 0\); fix: give the column and row of a cell as whole numbers from 0 to \d+$/);
+  assert.throws(() => Kit.edges([edge(0, -1, 'north')]), /row 0 is at \(0, -1\)/); assert.throws(() => Kit.edges([edge(-1, 0, 'east')]), /row 0 is at \(-1, 0\)/);
+  assert.throws(() => Kit.edges({ x: 0 }), /^Error: Kit\.edges: needs a list of edge rows/); assert.throws(() => Kit.edges([null]), /row 0 is not an edge row/);
+});
+test('edges stop a line of sight that crosses them: a line grazing a wall end passes, one through a joint or out of a room corner does not', () => {
+  // A wall two cells long between columns 1 and 2, down rows 0 and 1; its joint is the grid corner (2, 1), its free end (2, 2).
+  const wall = Kit.edges([edge(1, 0, 'east'), edge(1, 1, 'east')]);
+  assert.strictEqual(wall.stopsSight(0, 0, 3, 0), true, 'straight across');
+  assert.strictEqual(wall.stopsSight(0, 0, 3, 1), true, 'exactly through the joint of its two pieces: a wall has no pinhole');
+  assert.strictEqual(wall.stopsSight(0, 2, 3, 2), false, 'accept arm: past its end');
+  same([wall.stopsSight(1, 1, 2, 2), wall.stopsSight(1, 2, 2, 1)], [false, false], 'either diagonal through its free end grazes it and passes');
+  same([wall.stopsSight(0, 2, 3, 0), wall.stopsSight(0, 3, 3, 0)], [true, false], 'a slanted line across its lower piece is stopped; the long diagonal that only touches its free end is not');
+  // A room corner: walls on the east and south of cell (0, 0) meet at the grid corner (1, 1).
+  const room = Kit.edges([edge(0, 0, 'east'), edge(0, 0, 'south')]);
+  assert.strictEqual(room.stopsSight(0, 0, 1, 1), true, 'nobody sees diagonally out of the corner of a room');
+  assert.strictEqual(room.stopsSight(1, 0, 0, 1), false, 'accept arm: the two cells outside it see each other past the corner');
+  // A straight wall along a row stops every line across it, whatever the slope, and none along it.
+  const fence = Kit.edges(Array.from({ length: 6 }, (unused, x) => edge(x, 2, 'north')));
+  const columns = Array.from({ length: 6 }, (unused, x) => x);
+  assert.ok(pairsOf(columns).every(([above, below]) => fence.stopsSight(above, 0, below, 4) && fence.stopsSight(above, 1, below, 2)), 'no slope finds a way through');
+  assert.ok(pairsOf(columns).every(([first, second]) => !fence.stopsSight(first, 1, second, 1) && !fence.stopsSight(first, 2, second, 3)), 'accept arm: lines that stay on one side');
+  // Whatever a set holds, a line is stopped the same in both directions.
+  const cells = pairsOf([0, 1, 2, 3]).map(([x, y]) => ({ x, y }));
+  [wall, room, fence].forEach((set) => pairsOf(cells).forEach(([from, to]) => assert.strictEqual(set.stopsSight(from.x, from.y, to.x, to.y), set.stopsSight(to.x, to.y, from.x, from.y), `(${from.x},${from.y}) <-> (${to.x},${to.y})`)));
+});
+test('sight.fov and sight.los honour edges: a thin wall hides what is behind it, a rim wall or an empty set changes nothing, a wall is seen with the ground in front of it', () => {
+  const open = gridOf(Array(7).fill('.......')), eye = { radius: 6, blocks: isWall };
+  const plain = Kit.sight.fov(open, 3, 3, eye);
+  same(Kit.sight.fov(open, 3, 3, { ...eye, edges: Kit.edges([]) }), JSON.parse(JSON.stringify(plain)), 'no edges: the same cells');
+  const rim = Kit.edges([edge(0, 0, 'north'), edge(0, 0, 'west'), edge(6, 6, 'east'), edge(6, 6, 'south'), edge(3, 0, 'north')]);
+  same(Kit.sight.fov(open, 3, 3, { ...eye, edges: rim }), JSON.parse(JSON.stringify(plain)), 'walls on the rim hide nothing on the board');
+  same(Kit.sight.fov(open, 3, 3, { ...eye, edges: Kit.edges([edge(4, 3, 'east', WINDOW)]) }), JSON.parse(JSON.stringify(plain)), 'a window hides nothing');
+  // A wall three cells long just east of column 4, down rows 2 to 4, seen from (3, 3).
+  const wall = Kit.edges([edge(4, 2, 'east'), edge(4, 3, 'east'), edge(4, 4, 'east')]);
+  const mask = Kit.sight.fov(open, 3, 3, { ...eye, edges: wall }), isLit = (x, y) => mask[y * 7 + x] === 1;
+  assert.ok(isLit(3, 3) && isLit(4, 3) && isLit(4, 2), 'this side of it is seen'); assert.ok(!isLit(5, 3) && !isLit(6, 3) && !isLit(6, 2) && !isLit(5, 4), 'behind it is not');
+  assert.ok(isLit(5, 0) && isLit(6, 6) && isLit(5, 6), 'past its ends is: (6, 6) lies on the line that grazes its lower end');
+  assert.ok(litCount(mask) < litCount(plain) && mask.every((lit, cell) => lit <= plain[cell]), 'edges only ever hide');
+  const shared = Kit.sight.fov(open, 6, 3, { ...eye, edges: wall, into: Kit.sight.fov(open, 3, 3, { ...eye, edges: wall }) });
+  assert.ok(shared[3 * 7 + 5] === 1 && shared[3 * 7 + 3] === 1, '`into` still unions eyes on both sides of the wall');
+  assert.strictEqual(litCount(Kit.sight.fov(open, 9, 9, { ...eye, edges: wall })), 0, 'an eye off the board sees nothing');
+  same([Kit.sight.los(open, { x: 3, y: 3 }, { x: 6, y: 3 }, isWall), Kit.sight.los(open, { x: 3, y: 3 }, { x: 6, y: 3 }, isWall, wall), Kit.sight.los(open, { x: 6, y: 3 }, { x: 3, y: 3 }, isWall, wall)], [true, false, false], 'los: clear without the wall, stopped by it both ways');
+  assert.strictEqual(Kit.sight.los(open, { x: 3, y: 3 }, { x: 4, y: 1 }, isWall, wall), true, 'accept arm: a line that stays on this side');
+  // Solid cells. Row 0 is rock; one thin wall lies on the north side of (1, 2); the eye is at (0, 2).
+  const cave = gridOf(['#####', '.....', '.....']), ledge = Kit.edges([edge(1, 2, 'north')]);
+  const seen = Kit.sight.fov(cave, 0, 2, { radius: 9, blocks: isWall, edges: ledge }), isSeen = (x, y) => seen[y * 5 + x] === 1;
+  assert.strictEqual(ledge.stopsSight(0, 2, 3, 0), true, 'the line to the middle of the rock at (3, 0) crosses the thin wall');
+  assert.ok(isSeen(3, 1) && isSeen(3, 0), 'but the ground in front of that rock is seen, so the rock is shown: no lit floor ends in darkness');
+  const cell = gridOf(['..#']), shut = Kit.sight.fov(cell, 0, 0, { radius: 9, blocks: isWall, edges: Kit.edges([edge(0, 0, 'east')]) });
+  same(Array.from(shut), [1, 0, 0], 'rock behind a thin wall, with unseen ground in front of it, is not shown');
+  same(Array.from(Kit.sight.fov(cell, 0, 0, { radius: 9, blocks: isWall, edges: Kit.edges([edge(1, 0, 'east')]) })), [1, 1, 0], 'nor is rock with a thin wall across its face');
+});
+test('sight.fov with edges is symmetric between floor cells on a random cave with random thin walls', () => {
+  const rng = Kit.rng(8), size = 12;
+  const cave = Kit.grid(size, size, { fill: () => (rng.chance(0.15) ? WALL : '.') });
+  const scattered = cave.find(() => true).flatMap(({ x, y }) => ['north', 'west'].filter(() => rng.chance(0.12)).map((side) => edge(x, y, side)));
+  const edges = Kit.edges(scattered), floors = cave.find((cell) => cell !== WALL);
+  const masksWith = (options) => new Map(floors.map((cell) => [cell.y * size + cell.x, Kit.sight.fov(cave, cell.x, cell.y, { radius: 7, blocks: isWall, ...options })]));
+  const masks = masksWith({ edges }), plainMasks = masksWith({});
+  const sees = (from, to) => masks.get(from.y * size + from.x)[to.y * size + to.x] === 1;
+  floors.forEach((from) => floors.forEach((to) => assert.strictEqual(sees(from, to), sees(to, from), `(${from.x},${from.y}) <-> (${to.x},${to.y})`)));
+  const seenIn = (found) => [...found.values()].reduce((sum, mask) => sum + litCount(mask), 0);
+  assert.ok(scattered.length > 20 && seenIn(masks) < 0.8 * seenIn(plainMasks), 'and the thin walls really did hide a good part of the cave');
+});
+test('measure.route honours edges: round a thin wall, never squeezing diagonally past a wall end, through a window never and an open door always', () => {
+  const yard = gridOf(['...', '...', '...']), passable = (cell) => cell !== WALL, from = { x: 0, y: 0 }, to = { x: 1, y: 0 };
+  const walked = (edges) => { const route = Kit.measure.route(yard, from, to, { passable, edges }); return route && route.map((cell) => `${cell.x},${cell.y}`).join(' '); };
+  // A wall two cells long between columns 0 and 1, down rows 0 and 1; its free end is the grid corner (1, 2).
+  const wall = [edge(0, 0, 'east'), edge(0, 1, 'east')];
+  assert.strictEqual(walked(Kit.edges(wall)), '0,0 0,1 0,2 1,2 1,1 1,0', 'all the way round its end, with no diagonal step across the corner it ends on');
+  assert.strictEqual(walked(undefined), '0,0 1,0'); assert.strictEqual(walked(Kit.edges([])), '0,0 1,0', 'accept arm: no edges, one step');
+  assert.strictEqual(walked(Kit.edges(wall.map((row) => ({ ...row, ...WINDOW })))), '0,0 0,1 0,2 1,2 1,1 1,0', 'a window stops a piece as a wall does');
+  assert.strictEqual(walked(Kit.edges(wall.map((row) => ({ ...row, blocksSight: true, blocksMove: false })))), '0,0 1,0', 'a curtain does not');
+  assert.strictEqual(walked(Kit.edges([...wall, edge(0, 0, 'east', OPEN_DOORWAY)])), '0,0 1,0', 'an open door in the wall is walked through');
+  assert.strictEqual(walked(Kit.edges([edge(0, 0, 'east'), edge(0, 0, 'south')])), null, 'walled into a corner: no way');
+  assert.strictEqual(walked(Kit.edges([edge(1, 0, 'north'), edge(2, 2, 'east'), edge(0, 0, 'west')])), '0,0 1,0', 'walls on the rim are not in the way');
+  const diagonal = (edges) => Kit.measure.route(yard, { x: 0, y: 0 }, { x: 1, y: 1 }, { passable, edges }).length;
+  same([diagonal(undefined), diagonal(Kit.edges([edge(1, 0, 'south')])), diagonal(Kit.edges([edge(2, 2, 'north')]))], [2, 3, 2], 'a diagonal step is refused when any wall touches the corner it crosses, and only then');
+});
+test('grid.flood and grid.path tell the test which cell a step comes from, so a search can refuse a step across an edge', () => {
+  const row = Kit.grid(3, 1, { fill: '.' }), wall = Kit.edges([edge(0, 0, 'east')]);
+  const stepIsOpen = (value, x, y, fromX, fromY) => !wall.stopsStep(fromX, fromY, x, y);
+  same(row.flood(0, 0, stepIsOpen), [{ x: 0, y: 0 }], 'the wall holds the flood in'); same(row.flood(2, 0, stepIsOpen), [{ x: 2, y: 0 }, { x: 1, y: 0 }]);
+  assert.strictEqual(row.path({ x: 0, y: 0 }, { x: 2, y: 0 }, stepIsOpen), null); same(row.path({ x: 2, y: 0 }, { x: 1, y: 0 }, stepIsOpen), [{ x: 2, y: 0 }, { x: 1, y: 0 }]);
+  const cameFrom = [];
+  row.flood(1, 0, (value, x, y, fromX, fromY) => cameFrom.push([x, y, fromX, fromY]) > 0);
+  same(cameFrom, [[2, 0, 1, 0], [0, 0, 1, 0]], 'each neighbour is offered with the cell it is reached from');
+});
 test('net trust: impossible versions are refused, guarded() drops them, withSender() stamps locally', () => {
   const now = 1_000_000;
   assert.strictEqual(Kit.net.isSaneEntry({ v: 1, ver: [5, 'a'] }, now), true);
