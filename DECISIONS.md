@@ -1957,3 +1957,25 @@ machine at load 20 to 40, so only the ratios mean anything.
   of `kit/shell.js` (`.card`). Those files look up elements only `index.html` has (`#stats`, `#actions`,
   `#modal`, `#floaters`, `#stick`, `#cards`), so an importer cannot draw them without that markup, and the rules
   belong beside it. Revisit if the legacy HUD is given a page of its own to draw into.
+
+## Form controls: native elements in the look of the fields; a disclosure is a button and a region
+
+- **Options.** A many-line field as a `contenteditable` (own caret, own paste handling; loses the keyboard, autofill and
+  line ends the platform already keeps) or a native `<textarea>`. A select as a custom listbox (one look on every
+  device; the phone's picker, the type-to-find and the accessibility tree are rebuilt by hand) or a native
+  `<select>`. A file field as a hidden input behind a button (full control of the look; focus and the accessible
+  name are rebuilt) or the native input with its button styled (`::file-selector-button`). A disclosure as
+  `<details>` (free toggling; the open state is the browser's, so a caller cannot own it as a signal and a group cannot
+  shut its siblings) or a `<button aria-expanded>` and a region.
+- **Chosen.** The native element for each of the first three, and the button with a region for the disclosure.
+  `TextArea` counts its limit itself instead of using `maxlength`, because the native attribute cuts pasted text
+  without saying so, and the notice that says how many characters did not fit is the point of a limit a person can
+  meet. `FileField` reads a file once and refuses in words (kind, size, not text, unreadable), and checks the
+  size twice: the size the file states is a claim, the bytes read are the fact. The decisions behind all three are
+  pure functions in `kit/ui/form-logic.js`, so they run and are tested without a browser. `Banner` and the notice
+  queue share one drawing. `ScrollPane` takes `axis: 'both'`, with each direction fading on its own.
+- **Cost.** A native select's open list is drawn by the system, so its look cannot be themed (its text follows the
+  page's colour scheme). The file field's "No file chosen" text is the browser's and is not translated by the kit.
+  Setting the box of a `TextArea` to the cut text moves the caret to the end when a paste is cut.
+- **Revisit if.** A product needs a themed listbox (a searchable select, options with pictures), or a disclosure group
+  with one open at a time (then a `DisclosureGroup` over one signal, not a change to `Disclosure`).
