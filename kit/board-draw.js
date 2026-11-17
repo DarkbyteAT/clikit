@@ -37,6 +37,7 @@
     '--board-rough-detail': '#5a6a3c', // the moss and grass in it
     '--board-water': '#1f4a5c',
     '--board-wood': '#5b4330', // planks: a door, a crate, a dais
+    '--board-straw': '#b3943f', // a bale of hay
     '--board-grass': '#3b4d2c',
     '--board-grid': '#fff0d0', // the lines between cells, drawn faint
     '--board-edge': '#8a7b68', // the lit top of a wall on a cell boundary
@@ -100,8 +101,12 @@
   const EDGE = { footWidth: 0.22, topWidth: 0.11, doorLength: 0.72, doorWidth: 0.16, doorOutline: 0.06, postLength: 0.14, lowWidth: 0.07, lowAlpha: 0.7, veilDash: [0.12, 0.1] };
   /** A door filling a cell, in cells: its leaf's length and thickness, its dark outline, the iron bands across it, and how far an open leaf stands off the jamb. */
   const DOOR = { length: 0.96, thickness: 0.3, outline: 0.03, band: 0.05, bandAt: [0.22, 0.78], openThickness: 0.14, jambGap: 0.02 };
-  /** Overlays, in cells and opacity. */
-  const OVERLAY = { reachFill: 0.1, reachRim: 0.32, reachDot: 0.06, reachDotAlpha: 0.5, rimWidth: 0.035, pathWidth: 0.1, pathDot: 0.09, targetCorner: 0.26, targetWidth: 0.06, targetInset: 0.06, targetFill: 0.12, templateFill: 0.18, templateRim: 0.7, auraFill: 0.07, auraRim: 0.45, brushFill: 0.28, outlinePixels: 1.5, outlineDash: [0.14, 0.1] };
+  /**
+   * Overlays, in cells and opacity. How strongly a reach is drawn is reachFill (the tint), reachRim (the line
+   * round it) and reachDotAlpha (the dot in each cell), each times the reach's own `strength` (1 unless a page
+   * hands another); its colour is the token --board-accent.
+   */
+  const OVERLAY = { reachFill: 0.16, reachRim: 0.75, reachDot: 0.075, reachDotAlpha: 0.85, rimWidth: 0.035, pathWidth: 0.1, pathDot: 0.09, targetCorner: 0.26, targetWidth: 0.06, targetInset: 0.06, targetFill: 0.12, templateFill: 0.18, templateRim: 0.7, auraFill: 0.07, auraRim: 0.45, brushFill: 0.28, outlinePixels: 1.5, outlineDash: [0.14, 0.1] };
   /** Marks: default width in cells, text height in cells, dash of a private mark in cells, how much of a closed shape is filled. */
   const INK = { width: 0.08, edge: 0.05, edgeAlpha: 0.55, textHeight: 0.42, textEdge: 0.09, dash: [0.18, 0.14], boxFill: 0.07 };
   /** Rulers, pings, what lands on a piece, cursors and labels. Lengths in CSS pixels; the words of an effect are a share of a cell within a least and a most, and their dark edge a share of their size. */
@@ -410,6 +415,7 @@
     outline: 0.035, shadowDrop: 0.07, shadowAlpha: 0.45, line: 0.045, lineAlpha: 0.55, lightAlpha: 0.14, lidShare: 0.7, litArc: 0.78,
     barrel: 0.33, chest: { width: 0.66, height: 0.46 }, table: { width: 0.84, height: 0.6 }, cart: { width: 0.8, height: 0.5, wheel: { width: 0.3, height: 0.09 } },
     well: { rim: 0.4, shaft: 0.25 }, statue: { plinth: 0.7, figure: 0.24 }, torch: 0.13, campfire: { log: 0.11, reach: 0.26, flame: 0.2 },
+    hay: { width: 0.76, height: 0.56, twineAt: [0.3, 0.7] }, trough: { width: 0.88, height: 0.4, wall: 0.07 },
   };
   /** Where the seams between the planks of a table top or a cart bed lie, as shares of its span. */
   const PLANK_SHARES = [0.25, 0.5, 0.75];
@@ -435,7 +441,9 @@
   };
   /**
    * Things that stand on a cell, by prop id (what a terrain look's `prop` names). Each paints one cell at
-   * (x, y), in cells.
+   * (x, y), in cells, on a context set to board space (one unit is one cell); `frame.palette` holds the board's
+   * tokens and the page's colours by key, as colours a canvas takes. A product hands painters of its own to
+   * Kit.ui.Board as `objectPainters`: they are laid over these, and a terrain look names one as its `prop`.
    * @type {Object<string, function(CanvasRenderingContext2D, Object, number, number): void>}
    */
   const PROPS = {
@@ -554,6 +562,28 @@
       strokeLines(context, logs);
       paintFlame(context, frame, x, y, OBJECT.campfire.flame);
     },
+    // A bale: straw bound by two lines of twine, with the lie of the straw ruled along it.
+    hay: (context, frame, x, y) => {
+      const { width, height, twineAt } = OBJECT.hay, left = x + HALF - width * HALF, top = y + HALF - height * HALF;
+      paintBox(context, frame, left, top, width, height, '--board-straw');
+      context.lineWidth = OBJECT.line * HALF;
+      context.strokeStyle = shadeOf(OBJECT.lineAlpha * HALF);
+      strokeLines(context, PLANK_SHARES.map((share) => [left, top + height * share, left + width, top + height * share]));
+      context.lineWidth = OBJECT.line;
+      context.strokeStyle = shadeOf(OBJECT.lineAlpha);
+      strokeLines(context, twineAt.map((share) => [left + width * share, top, left + width * share, top + height]));
+    },
+    // A trough: a long box of planks with water standing in it.
+    trough: (context, frame, x, y) => {
+      const { width, height, wall } = OBJECT.trough, left = x + HALF - width * HALF, top = y + HALF - height * HALF;
+      paintBox(context, frame, left, top, width, height, '--board-wood');
+      context.fillStyle = frame.palette['--board-edge-shade'];
+      context.fillRect(left + wall - OBJECT.outline, top + wall - OBJECT.outline, width - 2 * wall + 2 * OBJECT.outline, height - 2 * wall + 2 * OBJECT.outline);
+      context.fillStyle = frame.palette['--board-water'];
+      context.fillRect(left + wall, top + wall, width - 2 * wall, height - 2 * wall);
+      context.fillStyle = tintOf(OBJECT.lightAlpha);
+      context.fillRect(left + wall, top + wall, width - 2 * wall, OBJECT.line);
+    },
     door: (context, frame, x, y) => paintDoorLeaf(context, frame, x, y, DOOR.thickness, 'middle'),
     'door-open': (context, frame, x, y) => paintDoorLeaf(context, frame, x, y, DOOR.openThickness, 'jamb'),
   };
@@ -637,7 +667,8 @@
     // Raised ground and props go on last, so a shadow falls over whatever floor lies beside it.
     runs.filter((run) => run.look.raised).forEach((run) => paintRaised(context, frame, run.cells));
     runs.forEach((run) => {
-      const prop = PROPS[run.look.prop];
+      const painters = frame.objectPainters || PROPS;
+      const prop = Kit.boardGeometry.isRow(painters, run.look.prop) ? painters[run.look.prop] : null;
       if (!prop) return;
       for (let index = 0; index < run.cells.length; index += 2) prop(context, frame, run.cells[index], run.cells[index + 1]);
     });
@@ -823,9 +854,10 @@
   /** Where a piece may walk: the cells tinted, a dot in each, and a faint rim round them all. */
   const paintReach = (context, frame, reach) => {
     const colour = frame.palette['--board-accent'];
-    paintCells(context, reach.cells, reach.rim, colour, OVERLAY.reachFill, OVERLAY.reachRim);
+    const strong = (alpha) => Kit.math.clamp(alpha * (reach.strength === undefined ? 1 : reach.strength), 0, 1);
+    paintCells(context, reach.cells, reach.rim, colour, strong(OVERLAY.reachFill), strong(OVERLAY.reachRim));
     context.fillStyle = colour;
-    context.globalAlpha = OVERLAY.reachDotAlpha;
+    context.globalAlpha = strong(OVERLAY.reachDotAlpha);
     context.beginPath();
     reach.cells.forEach((cell) => {
       context.moveTo(cell.x + HALF + OVERLAY.reachDot, cell.y + HALF);
@@ -1154,8 +1186,10 @@
   };
 
   /**
-   * One region, in board space: a faint tint, its hatching, and its outline drawn just inside its own edge
-   * (deeper for each later region), over a dark line so it reads on lit stone and on the void alike.
+   * One region, in board space: a faint tint in its look's `fill`, its hatching and its outline in its look's
+   * `stroke`, the outline drawn just inside its own edge (deeper for each later region) over a dark line so it
+   * reads on lit stone and on the void alike. Both colours are read as every colour the board is handed: a key
+   * of the page's palette, a board token by name, or any CSS colour.
    * @param {CanvasRenderingContext2D} context
    * @param {Object} frame
    * @param {Object} row     a RegionRow of Kit.boardPicture.regionRows
@@ -1168,7 +1202,8 @@
     context.fillStyle = fill;
     context.fill();
     context.globalAlpha = 1;
-    const hatch = hatchOf(context, frame, row.look.hatch, fill, pixel / frame.pixelRatio, row.order);
+    // The hatching is the outline's colour, not the tint's: a look that names two colours is told by its lines.
+    const hatch = hatchOf(context, frame, row.look.hatch, stroke, pixel / frame.pixelRatio, row.order);
     if (hatch) {
       context.fillStyle = hatch;
       context.fill();
@@ -1235,7 +1270,7 @@
       context.fillStyle = fill;
       context.fill();
       context.globalAlpha = 1;
-      const hatch = hatchOf(context, frame, row.look.hatch, fill, 1 / frame.pixelRatio);
+      const hatch = hatchOf(context, frame, row.look.hatch, stroke, 1 / frame.pixelRatio);
       if (hatch) {
         context.fillStyle = hatch;
         context.fill();

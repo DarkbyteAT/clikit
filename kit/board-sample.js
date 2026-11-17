@@ -114,15 +114,15 @@
     { id: 'bram', owner: 'bob', side: 'hero', x: 12, y: 10, name: 'Bram', figure: 'shield', colour: '#f6ad55', bar: 0.32, barLabel: '12/38', badges: [{ id: 'poison', icon: '☠', label: 'poisoned', colour: '#3f7d3a' }] },
     { id: 'isolde', owner: 'cy', side: 'hero', x: 9, y: 11, name: 'Isolde', figure: 'staff', colour: '#b794f4', bar: 1, barLabel: '22/22', aura: { radius: 10, colour: '#b794f4' } },
     { id: 'tamsin', owner: 'di', side: 'hero', x: 13, y: 12, name: 'Tamsin', figure: 'bow', colour: '#7ddc8a', bar: 0.7, barLabel: '19/27' },
-    { id: 'warden', owner: 'gm', side: 'foe', x: 11, y: 4, size: 2, name: 'Bone Warden', figure: 'skull', colour: FOE_COLOUR, bar: 0.8, states: ['targeted'] },
-    { id: 'rat-a', owner: 'gm', side: 'foe', x: 13, y: 7, name: 'Gnawer', figure: 'beast', colour: FOE_COLOUR, bar: 1 },
-    { id: 'rat-b', owner: 'gm', side: 'foe', x: 13, y: 7, name: 'Gnawer', figure: 'beast', colour: FOE_COLOUR, bar: 0.3 },
-    { id: 'bat', owner: 'gm', side: 'foe', x: 8, y: 8, name: 'Gloom Bat', figure: 'wing', colour: FOE_COLOUR, bar: 1, elevation: '+15' },
-    { id: 'acolyte', owner: 'gm', side: 'foe', x: 14, y: 9, name: 'Acolyte', figure: 'flame', colour: FOE_COLOUR, states: ['down'] },
+    { id: 'warden', owner: 'gm', side: 'foe', x: 11, y: 4, size: 2, name: 'Bone Warden', figure: 'skull', colour: FOE_COLOUR, bar: 0.8, states: ['foe', 'targeted'] },
+    { id: 'rat-a', owner: 'gm', side: 'foe', x: 13, y: 7, name: 'Gnawer', figure: 'beast', colour: FOE_COLOUR, bar: 1, states: ['foe'] },
+    { id: 'rat-b', owner: 'gm', side: 'foe', x: 13, y: 7, name: 'Gnawer', figure: 'beast', colour: FOE_COLOUR, bar: 0.3, states: ['foe'] },
+    { id: 'bat', owner: 'gm', side: 'foe', x: 8, y: 8, name: 'Gloom Bat', figure: 'wing', colour: FOE_COLOUR, bar: 1, elevation: '+15', states: ['foe'] },
+    { id: 'acolyte', owner: 'gm', side: 'foe', x: 14, y: 9, name: 'Acolyte', figure: 'flame', colour: FOE_COLOUR, states: ['foe', 'down'] },
     // The party saw the wisp in the store room before it drifted off: a player is told where it was, not where it is.
-    { id: 'wisp', owner: 'gm', side: 'foe', x: 19, y: 4, name: 'Cinder Wisp', figure: 'flame', colour: FOE_COLOUR, bar: 1, lastSeen: { x: 5, y: 10 } },
-    { id: 'lurker', owner: 'gm', side: 'foe', x: 3, y: 9, name: 'Lurker', figure: 'eye', colour: FOE_COLOUR, bar: 1, states: ['hidden'] },
-    { id: 'hulk', owner: 'gm', side: 'foe', x: 20, y: 10, size: 2, name: 'Drowned Hulk', figure: 'beast', colour: FOE_COLOUR, bar: 1 },
+    { id: 'wisp', owner: 'gm', side: 'foe', x: 19, y: 4, name: 'Cinder Wisp', figure: 'flame', colour: FOE_COLOUR, bar: 1, lastSeen: { x: 5, y: 10 }, states: ['foe'] },
+    { id: 'lurker', owner: 'gm', side: 'foe', x: 3, y: 9, name: 'Lurker', figure: 'eye', colour: FOE_COLOUR, bar: 1, states: ['foe', 'hidden'] },
+    { id: 'hulk', owner: 'gm', side: 'foe', x: 20, y: 10, size: 2, name: 'Drowned Hulk', figure: 'beast', colour: FOE_COLOUR, bar: 1, states: ['foe'] },
   ];
   /** How bright the chapel is where no light reaches: it is lit by its own fires, and dark between them. */
   const AMBIENT = 0.5;
@@ -277,7 +277,7 @@
     // A creature out of sight that was seen before is sent as it was then: where it stood, in the `remembered`
     // state, and nothing of where it is now. One that is hidden was never seen, so it is not sent at all.
     const isRecalled = (piece) => !inSight.has(piece.id) && !!piece.lastSeen && isOnSeenGround(piece.lastSeen);
-    const recalled = tellable.filter(isRecalled).map((piece) => ({ id: piece.id, owner: piece.owner, side: piece.side, name: piece.name, figure: piece.figure, colour: piece.colour, size: piece.size, x: piece.lastSeen.x, y: piece.lastSeen.y, bar: null, states: ['remembered'] }));
+    const recalled = tellable.filter(isRecalled).map((piece) => ({ id: piece.id, owner: piece.owner, side: piece.side, name: piece.name, figure: piece.figure, colour: piece.colour, size: piece.size, x: piece.lastSeen.x, y: piece.lastSeen.y, bar: null, states: [...(piece.states || []).filter((id) => id === 'foe'), 'remembered'] }));
     return {
       board: seen.board, light: seen.light, pieces: [...seen.pieces, ...recalled],
       // A drawing is sent when it is the viewer's own, or is not private and touches ground the viewer has seen.

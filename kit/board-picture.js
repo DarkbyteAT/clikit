@@ -117,7 +117,8 @@
     crate: { fill: '--board-floor', detail: 'cobbles', prop: 'crate' },
     brazier: { fill: '--board-floor', detail: 'cobbles', prop: 'brazier', glow: { radius: 5, flicker: true } },
     flags: { fill: '--board-floor', detail: 'flags' },
-    // What a map calls a thing, drawn as that thing. A product adds rows; the objects are the painter's (Kit.boardDraw.PROPS).
+    // What a map calls a thing, drawn as that thing. A product adds rows; the objects are the painter's
+    // (Kit.boardDraw.PROPS), and a product hands painters of its own to Kit.ui.Board as `objectPainters`.
     barrel: { fill: '--board-floor', detail: 'cobbles', prop: 'barrel' },
     chest: { fill: '--board-floor', detail: 'cobbles', prop: 'chest' },
     table: { fill: '--board-floor', detail: 'cobbles', prop: 'table' },
@@ -126,6 +127,8 @@
     statue: { fill: '--board-floor', detail: 'cobbles', prop: 'statue' },
     torch: { fill: '--board-floor', detail: 'cobbles', prop: 'torch', glow: { radius: 4, flicker: true } },
     campfire: { fill: '--board-floor', detail: 'cobbles', prop: 'campfire', glow: { radius: 6, flicker: true } },
+    hay: { fill: '--board-floor', detail: 'cobbles', prop: 'hay' },
+    trough: { fill: '--board-floor', detail: 'cobbles', prop: 'trough' },
     water: { fill: '--board-water', detail: 'water' },
     wood: { fill: '--board-wood', detail: 'planks' },
     grass: { fill: '--board-grass', detail: 'grass' },
@@ -139,6 +142,8 @@
     turn: { label: 'their turn', vars: { '--piece-halo': 'var(--board-turn, #ffd77a)', '--piece-halo-beat': 'running' } },
     targeted: { label: 'targeted', vars: { '--piece-halo': 'var(--board-danger, #ff5d73)' } },
     hidden: { label: 'hidden from players', vars: { '--piece-opacity': '0.5', '--piece-ring-style': 'dashed' } },
+    // Told from a friend by shape, not by the colour of its ring alone: four barbs stand out from its disc.
+    foe: { label: 'foe', vars: { '--piece-barbs': 'block' } },
     down: { label: 'down', under: true, mark: '✕', vars: { '--piece-filter': 'grayscale(0.85) brightness(0.72)', '--piece-scale': '0.86', '--piece-lift': '0px' } },
     dead: { label: 'dead', under: true, mark: '†', vars: { '--piece-filter': 'grayscale(1) brightness(0.5)', '--piece-scale': '0.8', '--piece-lift': '0px', '--piece-opacity': '0.75' } },
     // Where a creature was when it was last seen, by someone who does not see it now: faded, its ring broken, and said in words.
@@ -522,7 +527,7 @@
    * @param {Object} [overlays]   { reach, path, targets, templates } as kit/ui/board.js documents them
    * @param {Object} [scale]      Kit.boardGeometry Scale: converts template sizes to cells
    * @param {{board: Object, light: (ArrayLike<number>|null|undefined)}|null} [ground]  the board and its light; none: nothing is cut
-   * @returns {{reach: {cells: Array<Cell & {cost: number}>, rim: Array<Object>}|null, path: {points: Point[], colour: (string|undefined)}|null,
+   * @returns {{reach: {cells: Array<Cell & {cost: number}>, rim: Array<Object>, strength: number}|null, path: {points: Point[], colour: (string|undefined)}|null,
    *   targets: Array<{x: number, y: number, colour: string, label: (string|undefined)}>,
    *   templates: Array<{id: string, shape: string, colour: (string|undefined), origin: Point, direction: number, length: number, width: number, cells: Cell[], rim: Array<Object>}>}}
    * @complexity O(reach cells + path cells + targets + template cells)
@@ -533,7 +538,7 @@
     const shows = (cell) => !ground || !ground.board || isSeen(ground.board, ground.light, cell.x, cell.y);
     const reachCells = shown.reach && Array.isArray(shown.reach.cells) ? shown.reach.cells : null;
     return {
-      reach: reachCells ? { cells: reachCells, rim: rimOf(reachCells) } : null,
+      reach: reachCells ? { cells: reachCells, rim: rimOf(reachCells), strength: typeof shown.reach.strength === 'number' ? shown.reach.strength : 1 } : null,
       path: shown.path && shown.path.cells && shown.path.cells.length ? { points: shown.path.cells.map(Kit.boardGeometry.centreOf), colour: shown.path.colour } : null,
       targets: (shown.targets || []).map((target) => ({ x: target.x, y: target.y, colour: (TARGET_LOOKS[target.kind] || TARGET_LOOKS.target).colour, label: target.label })),
       templates: (shown.templates || []).map((template) => {
@@ -661,7 +666,8 @@
     return everyPlaced.map((placed) => {
       const piece = /** @type {Object} */ (placed.piece), stateIds = knownStates(piece);
       const aura = typeof piece.aura === 'number' ? { radius: piece.aura } : piece.aura;
-      const spoken = [piece.name, ...stateIds.map((id) => states[id].label), ...(piece.badges || []).map((badge) => badge.label), piece.elevation ? 'height ' + piece.elevation : '', piece.note];
+      // The bar's figures (hit points, as a page writes them) are spoken too: a page hands a viewer only what they may know.
+      const spoken = [piece.name, piece.barLabel, ...stateIds.map((id) => states[id].label), ...(piece.badges || []).map((badge) => badge.label), piece.elevation ? 'height ' + piece.elevation : '', piece.note];
       return {
         id: piece.id, piece, x: placed.x, y: placed.y, span: placed.span, namePlace: places ? places.get(piece.id) : placed.name, stateIds,
         words: wordsOf(piece),
@@ -814,8 +820,26 @@
     };
   };
 
+  /**
+   * The kit's tables a product may add rows to, by the prop of Kit.ui.Board that carries the product's rows.
+   * @type {Object<string, Object<string, *>>}
+   */
+  const TABLES = { pieceStates: PIECE_STATES, terrainLooks: TERRAIN_LOOKS, figures: FIGURES, effectLooks: PIECE_EFFECTS, regionLooks: REGION_LOOKS };
+
+  /**
+   * The tables in force for a board: the product's rows laid over the kit's, table by table. A product that
+   * hands only its own rows keeps every row of the kit's; a row of the same name replaces the kit's whole.
+   * This is the one place the merge is made.
+   * @param {Object<string, Object<string, *>|null|undefined>} [given]  the product's rows by prop name (the board's props, as they stand)
+   * @param {Object<string, Object<string, *>>} [kit=TABLES]  the kit's tables by the same names; a caller adds tables of its own layer
+   * @returns {Object<string, Object<string, *>>} one merged table for each name of `kit`
+   * @complexity O(rows)
+   * @example Kit.boardPicture.tablesFor({ pieceStates: { blessed: { label: 'blessed' } } }).pieceStates.turn.label // 'their turn'
+   */
+  const tablesFor = (given = {}, kit = TABLES) => Object.fromEntries(Object.keys(kit).map((name) => [name, { ...kit[name], ...(given[name] || {}) }]));
+
   Kit.boardPicture = {
-    LAYERS, LIGHT, TERRAIN_LOOKS, PIECE_STATES, PIECE_EFFECTS, PIECE_EFFECT, REGION_LOOKS, TARGET_LOOKS, FIGURES, DETAIL_BANDS, PING,
+    LAYERS, LIGHT, TERRAIN_LOOKS, PIECE_STATES, PIECE_EFFECTS, PIECE_EFFECT, REGION_LOOKS, TARGET_LOOKS, FIGURES, DETAIL_BANDS, PING, TABLES, tablesFor,
     lightAt, isSeen, lookOf, lookGlows, detailFor, ground, walls, fog, veil, rimOf, seenRuns, seenOverlays, overlayShapes, rulerShape, pingRings, effectRows, pieceRows, regionRows, regionWords, cellLabel, seenRange, cut,
   };
 })();
