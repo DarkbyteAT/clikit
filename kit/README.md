@@ -6,13 +6,21 @@ The principles and the code standard are in `../AGENTS.md`; this page is the map
 
 ## Layers
 
-```
-games/*.js                    data tables + the code unique to one game
-adapters                      model in, view out; redraw themselves on change
-compositions                  models built from other models
-models        presentation    plain data and maths  |  DOM, WebGL, WebAudio
-primitives                    math, bus, pool, slot ring, clock, store, registry
-```
+Seven layers, lowest first. A file uses its own layer and the ones beneath it, never one above. The first three
+run without a browser. [`layers.json`](layers.json) is the list the check reads, with each layer's vocabulary.
+
+| Layer | Holds |
+|---|---|
+| `primitives` | `core`, `rng` |
+| `models` | the models and the generic subsystems below, the pure geometry (`figure-shapes`, `figure-detail`, `sculpt`, `sculpt-relief`, `drape`, `paint`) and `ui/logic` |
+| `compositions` | the compositions below, `Kit.body`, movement, `figure-layout`, `figure-sculpt`, `stadium`, `net-claude` and the creator's pure pieces (rows, session, slots, camera) |
+| `presentation` | input, drawing and sound, the look, `figure`, the component library, `creator-icons`, `creator-theme` |
+| `adapters` | `views`, `look-panel`, and the creator's controls, stage, panels and performance picker |
+| `screens` | whole screens registered like a game: the galleries and workbenches (`bodies`, `wardrobe`, `portrait`, `proof`, `gaits`, `look`, `figures`, `gallery`) and the character creator |
+| `shell` | `shell`, `dev`, `ui/menu` |
+
+A game (`games/*.js`) is the next layer up: data tables and the code unique to one game. The headings below group
+files by subject; a file's layer is the one its opening comment declares (see *Declaring a file*).
 
 "Pure" below means no DOM, THREE or cannon: the file runs in node and is unit-tested by
 `tools/test-kit.js`. Everything else is exercised by `tools/smoke.js`.
@@ -22,6 +30,7 @@ primitives                    math, bus, pool, slot ring, clock, store, registry
 | File | Owns |
 |---|---|
 | `core.js` | pure. `Kit.math` (clamp, wrap, lerp, damp, easing, random helpers, `randomTools`, `sampleWeighted`, `rateLimiter`), `Kit.fmt` / `fmtTime`, `Kit.bus`, `Kit.pool`, `Kit.slotRing`, `Kit.clock` (game-time timers and tweens), `Kit.store`, `Kit.register` / `checkGame`, `Kit.warn` / `expectType` |
+| `rng.js` | pure. `Kit.rng`: a seedable random source (same seed, same sequence): next / range / int / chance / pick / weighted / shuffle / fork. Dice, loot and anything else that must replay are rolled with it |
 
 ### Models (pure)
 
@@ -46,6 +55,7 @@ primitives                    math, bus, pool, slot ring, clock, store, registry
 | `net-trust.js` | `Kit.net.guarded` (drop malformed and impossible-version messages), `Kit.net.withSender` (stamp senders locally), `Kit.net.checked` (hold your own writes to the table's rule), `Kit.net.remember` (keep a loopback table in storage), `Kit.net.isSaneEntry` |
 | `net-claude.js` | `Kit.net.open` (join a shared table in one call: hosted when the platform is there, single-player otherwise), `Kit.net.claude` (the hosted transport: room + database + user), `Kit.net.claude.capabilities` (what to publish with). One optional transport: a project with its own server writes its own to the same interface |
 | `dice.js` | `Kit.dice` (parse / roll / range / describe / check: notation such as `4d6kh3`, `d20 adv`, `3d6!`; seeded, every die listed) |
+| `odds.js` | `Kit.odds`: how likely a roll is, exactly, for anything `Kit.dice.parse` accepts. A distribution is plain data (`of`, `uniform`) that combines (`add`, `negate`, `highest`, `lowest`, `branch`); `chance` of a total against a target or another roll; `mean`, `summary` rows and `percent` text for a view |
 | `sight.js` | `Kit.sight` (field of view by symmetric shadowcasting, line of sight), `Kit.measure` (distance rules, routes through terrain, area templates, labels) |
 | `scrub.js` | `Kit.scrub`: drive a CSS animation from the game clock |
 
@@ -113,14 +123,14 @@ Kit.pack.toText(catalog.encode(recipe));                              // an 8-ch
 
 | File | Owns |
 |---|---|
-| `loot.js` | `Kit.rng` (seedable), `Kit.stats.power` / `merge`, `Kit.loot` (base x rarity x affixes -> item), `Kit.inventory` (bag + slots feeding `Kit.stats`) |
+| `loot.js` | `Kit.stats.power` / `merge`, `Kit.loot` (base x rarity x affixes -> item), `Kit.inventory` (bag + slots feeding `Kit.stats`) |
 | `meta.js` | `Kit.profile` (progression across runs: lifetime stats, unlocks, achievements, account level), `Kit.synergy` (set bonuses) |
 | `craft.js` | skill-tree layout, slot reels, pity rolls, comparison lines, `Kit.loot.augment` |
 | `loadout.js` | `Kit.loadout`: slots filled from a collection under a point budget |
 | `crowd.js` | flow fields, grid sliding, buckets and pooled views for many walkers on a `Kit.grid` |
 | `route.js` | `Kit.route` (a stroke becomes a clean route between anchors), `Kit.follow` (travel along it) |
 | `puzzle.js` | `Kit.beam` (light over a grid), `Kit.search` (fewest-moves solver, generate-and-verify), `Kit.levels` |
-| `place.js` | `Kit.placement`: drag-from-tray-to-grid as a pure state machine (plus one THREE helper) |
+| `place.js` | `Kit.placement`: drag-from-tray-to-grid as a pure state machine |
 | `touch.js` | finger-skill models: trace, stroke, lasso, zone, sweep, walker |
 | `tabletop.js` | `Kit.tabletop` (a shared tabletop as plain data over `Kit.net` keys: key scheme, value cleaning, who-may-change-what rules, `seat`, boards and fog, turn order, ink packing, scenes and travel, harm) |
 
@@ -129,6 +139,7 @@ Kit.pack.toText(catalog.encode(recipe));                              // an 8-ch
 | File | Owns |
 |---|---|
 | `input.js` | `Kit.input(ctx)`: tap / swipe / drag, the virtual stick, pointer-to-world picking |
+| `place-pointer.js` | `Kit.placement.pointerOnPlane`: where the pointer ray meets any plane (upright boards, tilted tables), for `Kit.placement` on a board that is not the floor |
 | `fx.js` | `Kit.fx(ctx)`: particles, rings, frames, pops, shake, flash, floaters, hitstop, slow motion |
 | `sfx.js` | `Kit.sfx`: WebAudio synth, preset table, mute, haptic buzz |
 | `make.js` | `Kit.make(ctx)`: linear-colour materials, shapes, instancing, batches, canvas textures, stage (sky, fog, lights), glow, frame, dots |
@@ -148,7 +159,8 @@ Kit.pack.toText(catalog.encode(recipe));                              // an 8-ch
 | `sculpt.js` | pure. `Kit.sculpt`: solids -> a distance `Field` (`sample`), a field -> a mesh (`surface`, with `cover` / `under` so hidden surface is not meshed), `simplify` (edge collapse within an error, skin kept), `weights` |
 | `figure-sculpt.js` | pure. `Kit.figure.sculptLayers` / `sculptTask` (a bake -> its layers and the one `surface` a figure draws), `sculptCache` (bounded by count and bytes) |
 | `drape.js` | pure. `Kit.drape`: cloth that hangs on a body, as geometry: swung clear of what is under it, shelled, settled, and skinned to the bones beneath |
-| `paint.js` | pure but for `geometry`. `Kit.paint`: flat scenery painted in palette tones as data (quads, floors, walls, discs, pixel lettering), one mesh |
+| `paint.js` | pure. `Kit.paint`: flat scenery painted in palette tones as data (quads, floors, walls, discs, pixel lettering); `STRIDE`, the numbers per vertex of a book's arrays |
+| `paint-mesh.js` | `Kit.paint.geometry`: a painted book as one THREE geometry for the look's stamp path |
 | `stadium.js` | pure. `Kit.stadium`: a sports ground from data (an end, a playing surface, a crowd), painted through `Kit.paint` |
 | `figure-detail.js` | pure. `Kit.figure.detailFor` (height drawn -> level of detail, with hysteresis), `pixelsTall`, `DETAIL_BANDS` |
 | `figure.js` | `Kit.figure.build` (a bake drawn through `Kit.look`, posed in one pass, updated incrementally), `geometryCache`, `crowd` (instanced, one bake) |
@@ -215,26 +227,132 @@ pieces first (unit-tested by `tools/test-creator.js`), then components (`tools/t
 | `dev.js` | `Kit.debug`, development checks and the developer overlay |
 | `shell.js` | loaded last: renderer, frame loop, the `ctx` each game gets, launch / restart / exit, quality governor, menu |
 
+## Importing part of the kit
+
+A project takes a selection: the kit files it names, plus everything those files need, and nothing else. The
+selection's order comes from what each file declares (see *Declaring a file*), so nobody keeps a list by hand.
+`tools/dev/modules.js` does the work and is what `require('clikit')` returns.
+
+```js
+// Without a browser: a Kit of its own, holding exactly the selection. Nothing is added to the global object.
+const { load } = require('clikit');
+const Kit = load(['dice', 'sight', 'space', 'net-trust']);
+Kit.dice.roll('4d6kh3', Kit.rng(7)).total;
+```
+
+```html
+<!-- In a page: one generated ES module. `Kit` is its default export and is not put on `window`. -->
+<script type="module">
+  import Kit from './kit.js';   // node tools/dev.js bundle dice sight space net-trust --out web/kit.js
+</script>
+```
+
+| Job | Command |
+|---|---|
+| See what a selection loads, in order | `node tools/dev.js order dice` (prints core, rng, dice) |
+| Write a selection as one script | `node tools/dev.js bundle <name...> --out <file>` (`make bundle`) |
+| Check the graph | `node tools/dev.js modules` (`make modules`) |
+| Test all of the above, in Node and in a page | `bun tools/test-modules.js` |
+
+Two selections loaded side by side are separate kits and do not see each other. Every file under `kit/` declares
+itself, so any of them can be selected, alone or as something another file needs.
+
+## Declaring a file
+
+A file says where it sits and what it uses in its opening comment. Names are paths under `kit/` without `.js`.
+
+| Tag | Says |
+|---|---|
+| `@layer models` | the layer the file belongs to. The layers, lowest first, and which of them run without a browser are in [`layers.json`](layers.json) |
+| `@needs core rng` | the kit files it uses directly. They are loaded before it |
+| `@optional theme` | files it uses only when the page happens to have loaded them, and works without. They are never loaded on its behalf and may sit in any layer |
+
+A reach is optional only when the file works without it: its guard runs where the name is used
+(`Kit.theme ? ... : null` inside a function). A guard that ends the file as it loads (`if (!Kit.ui) return;` at
+its top) is a need, because without that file this one defines nothing. When a selection holds both a file and
+one of its optional files, the optional file is loaded first, unless it rests on the file that uses it.
+
+### A name many files add to
+
+`Kit.body`, `Kit.ui`, `Kit.figure`, `Kit.creator`, `Kit.look`, `Kit.net` and others are each built by several files:
+one creates the name (`Kit.ui = ...`) or every one creates it when absent
+(`Kit.body = Object.assign(Kit.body || {}, { ... })`), and the rest add members
+(`Object.assign(Kit.ui, { Meter })`, `Kit.look.view = ...`). No one file owns such a name, so the check resolves a
+use by what it names:
+
+| The code uses | It rests on |
+|---|---|
+| a member: `Kit.ui.Meter`, `const { Meter } = Kit.ui` | the file that adds that member (`ui/meter`), whichever file created the name |
+| the name itself: a guard (`!Kit.ui`), a call (`Kit.ui(ctx)`), adding to it (`Object.assign(Kit.ui, ...)`, `Kit.ui.h = ...`) | any declared need that defines a part of it. That need either creates the name or itself rests on a file that does, so the name exists by the time this file loads |
+| a member no file adds by name (`Kit.curve.of`: `kit/model.js` assigns `Kit.curve` a value built elsewhere in the file) | the name itself, as in the row above |
+
+When no declared need defines any part of the name, the check reports `undeclared-use` and lists every file that
+does, naming the one that creates it. A file's own definition satisfies its own use of the name, with one
+exception: a file that takes hold of a name and then replaces it (`kit/dev.js` wraps `Kit.ui`) rests on the file
+that made what it wraps. For `unused-need`, a use of the name itself counts toward the declared file that creates
+the name; a file that only adds members is used when the code reads one of those members.
+
+The check (`node tools/dev.js modules`) reads the code as well as the declaration and fails on:
+
+| Rule | Meaning |
+|---|---|
+| `unknown-layer` | the layer is not in `layers.json` |
+| `unknown-need` | a need names no file, or a file that has not declared itself |
+| `reaches-upward` | a need lives in a higher layer than the file |
+| `undeclared-use` | the code refers to a `Kit` name that no declared file defines (see *A name many files add to*) |
+| `unused-need` | a need, or an optional file, that defines nothing the code refers to |
+| `needs-browser` | a file in a layer that runs without a browser reads a browser-only global (`document`, `navigator`, `requestAnimationFrame`, `THREE`, `CANNON`). A parameter of that name, or a property of something else (`entry.document`), is not the global |
+| `indirect-use` | the code reaches the kit by a spelling the check cannot follow to a name |
+| `circle` | files need each other in a circle |
+
+A file may need a file in its own layer or a lower one. When the check says a file reaches upward, move what it
+uses down a layer or have the caller pass it in; `Kit.sight` takes the board as an argument, so it needs no board file.
+
+The check learns what a file uses from how the code spells it, so only spellings it can follow are allowed:
+
+| Spelling | The check |
+|---|---|
+| `Kit.name`, `Kit.name.member`, also inside a template literal's `${ ... }` | counts the use |
+| `const { member } = Kit.name` (plain names, renames and simple defaults) | counts each member taken |
+| `const { name } = Kit`, `const { name: local } = Kit` | counts a use of `Kit.name` itself, held under the local name. When several files define parts of the name, reading a member through the local name (`local.member`) is refused (`indirect-use`) |
+| `Kit.name = ...`, `Object.assign(Kit, { name })`, `Object.defineProperty(Kit, 'name', ...)` | counts the definition of the name |
+| `Kit.name = { member }`, `Kit.name = Object.assign(Kit.name \|\| {}, { member })`, `Object.assign(Kit.name, { member })`, `Kit.name.member = ...`, `Object.defineProperty(Kit.name, 'member', ...)` | counts the definition of each member (the top-level keys of the object literal); the last three also count a use of `Kit.name`, which has to exist |
+| `Object.assign(Kit.name, extras)` (members copied from anything but an object literal) | refuses (`indirect-use`): write the members out |
+| `!Kit.name`, `Kit.name && ...`, `if (Kit.name)`, `typeof Kit.name`, `Kit.name(...)` | counts a use of `Kit.name` itself |
+| `Kit[...]`, `Kit?.name`, `'Kit'` as a string, `Kit` stored under another name or passed along, a pattern with `...rest` or nesting | refuses (`indirect-use`): write `Kit.name` |
+| `window[...]` (also `globalThis`, `self`), `eval`, `Function(...)` | refuses (`indirect-use`): write the name, or the code, out |
+| a whole `Kit.name` stored or passed along (`const ui = Kit.ui`) when several files define parts of it | refuses (`indirect-use`): write `Kit.name.member`, or `const { member } = Kit.name` |
+
 ## Script load order
 
-A file may only use what is loaded before it. The order in `index.html` is:
+A file may only use what is loaded before it, so `index.html` loads every kit file after the files it `@needs`
+(see *Declaring a file*). `node tools/dev.js tags` (`make tags`) fails when a tag breaks that, and when the list
+below differs from the page. `node tools/dev.js tags --fix` moves the kit tags into order and writes the list
+from the page. The third-party libraries (CDN tags) load before all of it:
 
 ```
-preact  hooks  htm  signals-core  signals   (CDN; the component library's runtime)
-core  model  meta  flow  lanes  scrub  span  blend  space  hash  music  place  puzzle  route  timer
-loot  crowd  craft  net  net-trust  net-claude  dice  sight  tabletop
-input  fx  sfx  make  theme  ui  ui/logic  ui/core  ui/scroll  ui/button  ui/layout  ui/meter  ui/tabs  ui/collection  ui/field
-ui/dialog  ui/notice  ui/popover  views  post  ballistics  loadout  physics  bodies  touch  pixel  dev
-lineage  flags  columns  seeded  pack  palette  surface  region  rig  reach  dynamics
-body-plan  body-parts  body-surface  body-recipe  body-edit  body-store  body-face  body-hair  body-samples  body-wardrobe  body-debug  body-gallery
-look-settings  look-toon  look-ink  look-view  look-panel  look-show  figure-shapes  figure-layout  figure  figure-show  body-sheet
-creator-rows  creator-session  creator-slots  creator-camera  creator-icons  creator-perform  creator-controls  creator-stage  creator-panels  creator-theme  creator
-games/*.js  ui/gallery
-shell
-ui/menu
+core  rng  model  meta  flow  lanes  scrub  span  blend  space  hash  music  place  place-pointer  puzzle
+route  timer  loot  crowd  craft  net  net-trust  net-claude  dice  odds  sight  tabletop  input  fx  sfx
+make  theme  ui  ui/logic  ui/core  ui/scroll  ui/button  ui/layout  ui/meter  ui/tabs  ui/collection
+ui/field  ui/dialog  ui/notice  ui/popover  views  post  ballistics  loadout  physics  bodies  touch  pixel
+dev  lineage  flags  columns  seeded  pack  palette  surface  region  rig  reach  dynamics  body-plan
+body-parts  body-surface  body-recipe  body-edit  body-store  body-face  body-hair  body-samples
+body-wardrobe  body-debug  body-gallery  look-settings  look-toon  look-ink  figure-shapes  figure-detail
+look-view  look-panel  look-show  figure-layout  sculpt  drape  sculpt-relief  figure-sculpt  figure
+figure-show  motion  gait  swim  act  act-moves  act-sport  act-life  gait-gallery  body-sheet  body-portrait
+body-proof  creator-rows  creator-session  creator-slots  creator-camera  creator-icons  creator-perform
+creator-controls  creator-stage  creator-panels  creator-theme  creator  flight  slingshot  netting  seat
+pixel-grid  paint  paint-mesh  stadium
+games/*.js
+ui/gallery
+games/*.js
+shell  ui/menu
 ```
 
-(`index.html` is the source of truth; if the two disagree, fix this page.)
+Names are paths under `kit/` without `.js`; `games/*.js` stands for the game tags at that place. Where a kit
+file sits among the games is not something a file declares: `shell` builds the menu, as it loads, from the games
+and screens registered before it. So `--fix` reorders kit tags only among the kit tags they stand with, never
+past a game, and a tag that belongs on the other side of a game is moved by hand and then checked by `tags`.
 
 ## What a game gets
 
@@ -248,18 +366,21 @@ frame and bypasses the post chain; `Kit.look.view` needs that to put exact palet
 
 1. Decide the layer. A new file knows nothing about the layers above it.
 2. Create `kit/<name>.js` as an IIFE that adds to `Kit`. Open it with a header that says what it
-   owns and what it does not. Tunables are named constants at the top.
+   owns and what it does not, then `@layer` and `@needs` (see *Declaring a file*). Tunables are named
+   constants at the top.
 3. Every shared function gets JSDoc: purpose, `@param` / `@returns` with types and units,
    `@example` where the call shape is not obvious, `@complexity` when the cost grows with
    entities, cells, rows or messages, and a `@typedef` for each row or option shape.
 4. Validate at the entry: throw an `Error` that names the function, the cause and the fix.
-5. Add one `<script src="kit/<name>.js">` to `index.html`, after everything the file uses.
+5. Run `node tools/dev.js tags --fix`. It adds the file's `<script src="kit/<name>.js">` tag to `index.html`,
+   moves kit tags until each loads after everything it `@needs`, and rewrites the list in *Script load order*.
+   A tag that belongs after a game is moved there by hand; `node tools/dev.js tags` checks the result either way.
 6. Pure module: load it in `tools/test-kit.js`
    (`vm.runInContext(fs.readFileSync(...), sandbox, { filename })`) and add `test('name', () => { ... })`
    cases for the edges (empty input, zero length, limits), not only the happy path. Objects from
    the sandbox are from another realm: compare with `JSON.stringify` or field by field.
-7. Run `make test` (or `node tools/test-kit.js`), then `node tools/smoke.js menu` and the smoke
-   of any game the change could touch.
+7. Run `make test` (or `node tools/test-kit.js`) and `node tools/dev.js modules`, then
+   `node tools/smoke.js menu` and the smoke of any game the change could touch.
 8. Add a line to this page, and to `../DECISIONS.md` if you chose between real alternatives.
 
 ## Changing an existing module

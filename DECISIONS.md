@@ -1434,3 +1434,102 @@ machine at load 20 to 40, so only the ratios mean anything.
   own). Ink depth steps and dither still read `uTexelWorld` alone: under perspective they stay unscaled, and
   the game sets its dither from its grid.
 - **Revisit if** a far level with hair that holds arrives (then drop `least` here), or the crowd layer above.
+
+## Importing part of the kit: files declare their layer and needs; the order and one-file bundles are generated
+
+- **Options.** Rewrite every file as an ES module with `import` / `export` (the standard form; but every tool
+  loads files into a `vm` sandbox, the demo page has no build step, and over a hundred files change before a
+  single one can be imported). A hand-kept manifest of files and their needs (a second home for a fact the file
+  itself owns; the two drift). Derive needs only by scanning code for `Kit.x` (no declaration to keep; but a scan
+  is a heuristic and cannot be the source of a load order). Keep the classic scripts and have each declare
+  `@layer` and `@needs` in its opening comment.
+- **Chosen.** The declaration. `tools/dev/modules.js` generates the load order of any selection from it and
+  writes the selection as one script with a private `window`, run in Node (`load`) or imported by a page
+  (`bundle`); the scan is the check on the declaration (`checkKit`, rules listed in `kit/README.md`).
+  O(files + needs) per selection.
+- **Evidence.** `bun tools/test-modules.js`, Node part: dice, sight and shared state load alone and work, no new
+  global, two loads are separate kits; each rule is broken in a copy of `kit/` and reported. The page part of
+  the same file (the selection as one ES module in a headless page, results equal to Node's) has not passed:
+  the browser Bun's Playwright asks for is not installed on the machine it was written on.
+- **Revisit if.** A file needs the real `window` and privacy at once (a browser-layer selection), or the tools
+  stop loading files into a sandbox, which removes the first objection to ES modules.
+
+## `Kit.rng` in its own primitives file
+
+- **Options.** Leave it in `kit/loot.js` (no change; but `Kit.dice` needs it, so dice alone brought the loot,
+  inventory and stat-modifier code and, through them, `kit/model.js`). Have dice take a generator and default to
+  none (breaks `Kit.dice.roll(notation)`). Move it to `kit/rng.js` in the primitives layer.
+- **Chosen.** `kit/rng.js`. `Kit.rng` keeps its name, signature and sequence; a selection of `dice` is core, rng, dice.
+
+## `Kit.odds`: exact distributions as plain values, with the roller's explosion cap as part of the answer
+
+- **Options.** Estimate by rolling many times (no maths to get wrong; but "79.75%" becomes "about 80%", the answer
+  flickers with the seed, and a rare total reads as impossible). Cut an exploding die off at a chosen depth and
+  state the error (simple; but it is a second description of the roller that disagrees with it in the tail).
+  Count what the roller itself does: a group is some dice on the top face and some on lower faces, and the chance
+  of each make-up has a closed form that includes the stop after `Kit.dice.LIMITS.EXPLOSIONS` extra dice. For the
+  interface: a function per question (`hitChance(bonus, target, advantage)`; every new rule is a new function), or
+  a distribution as a plain value with a few operations over it.
+- **Chosen.** The count of what the roller does, so the bound on exploding dice leaves no error against
+  `Kit.dice.roll` (float rounding only), and a distribution as frozen `{ min, max, chances }` that `add`, `negate`,
+  `highest`, `lowest`, `branch` and `chance` take and return; every call also accepts notation, a plan or a whole
+  number. A keep rule is split by the lowest kept face, O(sides^2 x keep^2); a stage over `Kit.odds.LIMITS.WORK`
+  steps is refused by name instead of left to run, which is the one way a plan the parser accepts goes unanswered
+  (a large keep rule on large dice, such as `100d1000kh50`).
+- **Evidence.** `node tools/test-odds.js`: hand-worked values; equality to nine significant figures with an
+  enumeration of every face sequence of the real roller for 36 small plans, exploding and kept ones included;
+  200,000 seeded rolls of each notation form within five standard errors. Nineteen single-line changes to
+  `kit/odds.js`, made in a copy, each turn a test red.
+- **Revisit if.** A game needs the large keep rules that are refused (a transform-based sum would lift the limit
+  at the cost of exactness in the tails), or the joint odds of a total and one die's face (a critical hit that
+  also depends on the total), which `branch` covers only when the face is rolled as its own source.
+
+## Kit layers: seven, the six plus `screens`; a file sits where the highest thing in it sits
+
+- **Options.** Keep the six (no change; but the galleries, workbenches and the character creator are whole
+  screens, neither adapters nor the shell, and filing them by subject put files that draw under pure headings).
+  A layer per subject, eleven (bodies, movement, components, creator and the rest each their own; but that
+  mirrors the README headings, puts families that do not rest on each other in an order, and adds no rule that a
+  file's `@needs` does not already hold). Seven: the six plus `screens`, between `adapters` and `shell`.
+- **Chosen.** Seven (`kit/layers.json`). `Kit.body`, movement and the pure halves of the figure and the creator
+  are compositions; `dev` and `ui/menu` sit in `shell`. A file that holds a component or a screen sits in that
+  layer even when part of it is pure (`creator-perform`, `body-proof`). `@optional` is for a guard that runs
+  where the name is called; a guard that runs once as the file loads is a need, because a selection's order
+  comes from needs alone. Two helpers that need THREE left their pure files (`place-pointer.js`,
+  `paint-mesh.js`) rather than those files being called browser files.
+- **Evidence.** Needs were read member by member from the code (467 pairs, none upward, no circle). Each of the
+  78 files in the three lowest layers loads alone in Node; each of the 125 loads alone in a headless page with
+  every name it uses and defines present; the whole kit in an order generated from the declarations defines the
+  same `Kit` and registers the same screens and games as `index.html`'s order. `node tools/dev.js modules`
+  reports 190 findings on these declarations: it credits a member of a name several files add to (`Kit.body`,
+  `Kit.ui`, `Kit.figure`, `Kit.creator`) to the first of those files by file name, refuses three aliases of
+  such a name and `dev.js`'s wrapper, and reads a callback parameter named `document` in `net-claude.js` as the
+  page's.
+- **Revisit if.** A file in `compositions` needs to be kept from using another family (bodies from loot, say):
+  that is the rule a layer of its own would add.
+
+## A name many files add to: a member resolves to the file that adds it, the name itself to any declared need that defines part of it
+
+- **Options.** Credit the whole name to one file, the first by file name (what the check did: 190 findings on 125
+  true declarations, and the wrapper in `dev.js` owned every `!Kit.ui` guard). Name an owner file per shared name
+  that every user declares (but `Kit.body`, `Kit.creator` and `Kit.figure` have no creator: each file makes the
+  name when it is absent, so an owner would be a need the code does not have). Resolve by member and require the
+  creating file for every bare use (a guard beside a member use would then force a second need that loading does
+  not require). Resolve by member, and let any declared need that defines part of the name satisfy a bare use.
+- **Chosen.** The last (`resolveUses` in `tools/dev/modules.js`; *A name many files add to* in `kit/README.md`).
+  A file that defines part of a name either creates it or is itself checked to rest on one that does, so the name
+  exists when the user loads. When no declared need defines any part, `undeclared-use` lists every file that
+  does. A file's own definition satisfies its own bare use, except where it took hold of the name first (a
+  wrapper rests on what it wraps). For `unused-need` a bare use counts toward the declared creator, so a file
+  that only adds members is used when one of its members is read. Definitions are read from tokens, so
+  `Kit.x = Object.assign(Kit.x || {}, { ... })` and literals over many lines give their top-level keys. A selection
+  places a selected `@optional` file first (`loadOrder`); a page is repaired by needs alone (`needsOrder`), because
+  placing `shell` ahead of `dev`, which uses it optionally, puts it ahead of the games it lists.
+- **Evidence.** `node tools/dev.js modules`: 190 findings to 0 with one declaration changed (`ui/gallery` no
+  longer needs `ui` once it stopped holding `Kit.ui` whole). 771 of 795 member uses resolve to the file that adds
+  the member; the other 24 are members of names one file defines. Each of 16 mutations of a copy of the real kit
+  (a need dropped from a user of `Kit.body.x`, `Kit.ui.x`, `Kit.figure.x`, a sibling declared instead, the wrapper's
+  need dropped, an alias restored) goes red; `tools/test-modules.js` proves each rule on a fixture kit with an
+  accept arm. 78 of 78 pure files load alone in Node and 125 of 125 in a headless page.
+- **Revisit if.** Two files add the same member (the check accepts either), or a shared name held under a local
+  name is passed along instead of called (the check sees a member read through the local name, not a hand-off).

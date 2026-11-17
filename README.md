@@ -25,7 +25,10 @@ themselves in sync. You take the layers you need and leave the rest.
 The kit is plain JavaScript with no runtime dependencies and no build step. Every file adds to one global,
 `Kit`, and may use only what was loaded before it.
 
-- **In a page:** load `kit/core.js`, then the modules you want, in the order given in `kit/README.md`.
+- **Part of it, as a library:** name the files you want and get them with everything they need and nothing
+  else, as a `Kit` of your own in Node or as one generated ES module for a page. See "Importing part of the
+  kit" in `kit/README.md`.
+- **All of it, in a page:** load `kit/core.js`, then the modules you want, in the order given in `kit/README.md`.
 - **Without a browser:** modules marked pure in `kit/README.md` need no DOM. Evaluate them in order with
   `Kit` in scope, as `tools/test-kit.js` does, and call them from a server, a test or a simulation.
 

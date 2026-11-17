@@ -6,6 +6,7 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 ## Modules
 
 - [core.js](#corejs) (29) - Kit core: the foundation every other kit file and every game builds on.
+- [rng.js](#rngjs) (1) - Kit rng: a seedable random source.
 - [model.js](#modeljs) (9) - Kit model: progression as small, pure, composable pieces.
 - [meta.js](#metajs) (2) - Kit meta: progression that outlives a single run, and synergies between the things a player collects.
 - [flow.js](#flowjs) (4) - Kit flow: how things change over time.
@@ -17,16 +18,18 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [hash.js](#hashjs) (1) - Kit hash: a uniform spatial hash for "what is near this point?" among many moving things.
 - [music.js](#musicjs) (6) - Kit music: pitch maths for the synth.
 - [place.js](#placejs) (0) - Kit place: drag pieces from a tray onto a grid, move them, tap them, drag them off again.
+- [place-pointer.js](#place-pointerjs) (0) - Kit place-pointer: the pointer as a point on a board that is not the floor, for games that drag pieces with Kit.placement on an upright or t
 - [puzzle.js](#puzzlejs) (6) - Kit puzzle: the rule-free parts of a turn-based board puzzle.
 - [route.js](#routejs) (9) - Kit route: drawn routes and the things that travel along them.
 - [timer.js](#timerjs) (6) - Kit timer: countdowns as plain data.
-- [loot.js](#lootjs) (5) - Kit loot: randomness with structure.
+- [loot.js](#lootjs) (4) - Kit loot: randomness with structure.
 - [crowd.js](#crowdjs) (6) - Kit crowd: many things moving through a Kit.grid world at once.
 - [craft.js](#craftjs) (5) - Kit craft: the pure logic behind build-crafting screens.
 - [net.js](#netjs) (3) - Kit net: multiplayer as a shared key -> value state that every player sees, over any transport.
 - [net-trust.js](#net-trustjs) (0) - Kit net trust: small decorators that make a Kit.net transport safer to listen to.
 - [net-claude.js](#net-claudejs) (0) - Kit net-claude: a Kit.net transport for a page published as a claude.ai Artifact.
 - [dice.js](#dicejs) (6) - Kit dice: dice notation in, a structured roll out.
+- [odds.js](#oddsjs) (12) - Kit odds: how likely each total of a dice roll is, as plain data.
 - [sight.js](#sightjs) (10) - Kit sight: what can be seen from a cell, and how far apart cells are, on a Kit.grid.
 - [tabletop.js](#tabletopjs) (46) - Kit tabletop: the rules of a shared tabletop, as plain data over Kit.net keys.
 - [input.js](#inputjs) (1) - Kit input: one pointer abstraction for touch, mouse and keyboard.
@@ -82,15 +85,15 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [look-settings.js](#look-settingsjs) (21) - Kit look settings: the look as data and small pure functions.
 - [look-toon.js](#look-toonjs) (0) - Kit look toon: the materials of the stylised look.
 - [look-ink.js](#look-inkjs) (0) - Kit look ink: the indexed pipeline.
+- [figure-shapes.js](#figure-shapesjs) (0) - Kit figure shapes: the surface of one bone, as plain arrays.
+- [figure-detail.js](#figure-detailjs) (0) - Kit figure detail: which level of detail a figure needs for how large it is drawn, chosen so that nobody has to pass one.
 - [look-view.js](#look-viewjs) (0) - Kit look view: the thin composition that draws a scene of dressed meshes in a chosen look.
 - [look-panel.js](#look-paneljs) (8) - Kit look panel: the controls of the stylised look as reusable pieces, so every screen that draws through a `Kit.look.view` offers the same p
-- [look-show.js](#look-showjs) (0) - Kit look show: the showcase screen of the stylised look (`Kit.play('look')`): two stand-in figures built from primitives, each with its own 
-- [figure-shapes.js](#figure-shapesjs) (0) - Kit figure shapes: the surface of one bone, as plain arrays.
+- [look-show.js](#look-showjs) (3) - Kit look show: the showcase screen of the stylised look (`Kit.play('look')`): two stand-in figures built from primitives, each with its own 
 - [figure-layout.js](#figure-layoutjs) (0) - Kit figure layout: what a renderer draws for one body bake, decided as plain data.
 - [sculpt.js](#sculptjs) (21) - Kit sculpt: smooth surfaces from simple solids.
 - [drape.js](#drapejs) (13) - Kit drape: cloth that hangs on a body, as plain geometry.
 - [sculpt-relief.js](#sculpt-reliefjs) (0) - Kit sculpt relief: one solid modelled out of another.
-- [figure-detail.js](#figure-detailjs) (0) - Kit figure detail: which level of detail a figure needs for how large it is drawn, chosen so that nobody has to pass one.
 - [figure-sculpt.js](#figure-sculptjs) (0) - Kit figure sculpt: a body bake as a few smooth, skinned surfaces instead of one rigid solid per bone.
 - [figure.js](#figurejs) (0) - Kit figure: a body bake plus a pose, drawn in 3D through Kit.look.
 - [figure-show.js](#figure-showjs) (0) - Kit figure show: the `figures` screen (`Kit.play('figures')`): the sample bodies of kit/body-samples.js (a human, a winged variant, a hound,
@@ -122,6 +125,7 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [seat.js](#seatjs) (5) - Kit seat: fixed camera seats as rules, and the promises a seat makes about its picture.
 - [pixel-grid.js](#pixel-gridjs) (5) - Kit pixel grid: how fine a pixel-look picture should be, as a rule.
 - [paint.js](#paintjs) (6) - Kit paint: flat scenery painted by hand in the tones of a palette, as data.
+- [paint-mesh.js](#paint-meshjs) (0) - Kit paint-mesh: a painted book as something a renderer can draw.
 - [stadium.js](#stadiumjs) (8) - Kit stadium: a sports ground dressed from data.
 - [ui/gallery.js](#uigalleryjs) (0) - Kit ui gallery: every component of kit/ui/ in every state, on one screen, under any skin.
 - [shell.js](#shelljs) (3) - Kit shell: the renderer, the frame loop, the game lifecycle and the menu.
@@ -135,10 +139,13 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 >        number / time formatting, the event bus, the object pool, the game clock (timers and
 >        tweens that run on game time) and the per-game persistent store.
 > Does not own: anything that touches the DOM, THREE or the frame loop (see shell.js), seeded
->        randomness (Kit.rng in loot.js) or progression models (model.js).
+>        randomness (Kit.rng in rng.js) or progression models (model.js).
 >
 > Pure enough to run in node: the only browser global it reads is `localStorage`, and it copes
 > when that is missing or blocked. Unit-tested by tools/test-kit.js.
+>
+> @layer primitives
+> @optional theme
 
 ### `Kit.math.TAU`
 
@@ -243,7 +250,7 @@ Shuffled copy of a list. The input is not changed.
 ### `Kit.math.randomTools(random)`
 
 Builds the list-randomising helpers over any source of random numbers, so the unseeded
-Kit.math versions and the seeded Kit.rng versions (loot.js) share one implementation.
+Kit.math versions and the seeded Kit.rng versions (rng.js) share one implementation.
 
 - `random` *function(): number* - returns a number in [0, 1)
 
@@ -629,6 +636,73 @@ Kit.register({ id: 'orbit', name: 'Orbit', theme: { skin: 'neon' }, create: (ctx
   - `[theme]` *Object* - the game's HUD theme (kit/theme.js); a game without one gets a development warning
   - `[headless]` *Object* - the game's pure rules and data, usable without THREE or the DOM (tests, tools). Add `headless.progression` (`createState`, `actions`, `apply`, `summary`; see tools/sim.js) and `make sim GAME=<id>` plays the game's long arc for simulated hours. Read it with Kit.headlessOf, which also accepts the older names `model` and `lab`
 
+## rng.js
+
+> Kit rng: a seedable random source. The same seed always gives the same sequence, so a roll, a level or a
+> shuffle can be shown, saved and replayed.
+>
+> Owns:  Kit.rng (next / range / int / chance / pick / weighted / shuffle / fork).
+> Does not own: unseeded helpers (Kit.math in core.js), values derived from a seed and a field name rather than
+>        a stream (Kit.seeded in seeded.js), or anything that is rolled with it (dice.js, loot.js).
+>
+> No DOM, no THREE: runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer primitives
+> @needs core
+
+### `Kit.rng(seed = randomSeed())`
+
+Creates a seedable random source (mulberry32): the same seed always gives the same sequence.
+
+- `[seed]` *number* - 32-bit integer; omitted = a random one, readable back from `rng.seed`
+
+**Returns** *Rng*
+
+**Complexity** `next`, `range`, `int`, `chance` and `pick` are O(1); `weighted` is O(rows); `shuffle` is O(n) time and space
+
+```js
+const rng = Kit.rng(42);
+const lootRng = rng.fork();
+rng.int(1, 6); rng.pick(['red', 'green']); rng.weighted(ENEMIES);
+```
+
+#### `Kit.rng().next()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.rng().range(low, high)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.rng().int(low, high)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.rng().chance(probability)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.rng().weighted(rows, weightOf = weightOrOne)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.rng().fork()`
+
+_Undocumented: add a JSDoc block in the source._
+
+### Types
+
+- **Rng**
+  - `seed` *number* - the seed in use (show it, save it, replay it)
+  - `next` *function(): number* - uniform number in [0, 1)
+  - `range` *function(number, number): number* - uniform number in [low, high)
+  - `int` *function(number, number): number* - uniform integer in [low, high], both included
+  - `chance` *function(number): boolean* - true with the given probability (0..1)
+  - `pick` *function(Array): \** - uniform random element
+  - `weighted` *function(Array, function(\*): number=): \** - random row by weight (default `row.weight`, 1 when missing)
+  - `shuffle` *function(Array): Array* - shuffled copy
+  - `fork` *function(): Rng* - an independent stream derived from this one, so (say) loot rolls do not disturb level generation
+
 ## model.js
 
 > Kit model: progression as small, pure, composable pieces.
@@ -646,6 +720,9 @@ Kit.register({ id: 'orbit', name: 'Orbit', theme: { skin: 'neon' }, create: (ctx
 >        (loot.js) or where saves are stored (any `{ get(key, fallback), set(key, value) }`, usually ctx.save).
 >
 > No DOM, no THREE: runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core
 
 ### `Kit.persist`
 
@@ -990,6 +1067,9 @@ _Undocumented: add a JSDoc block in the source._
 >
 > Depth comes from three timescales. Upgrades and goals cover the session; this module covers the long arc
 > (what is different on run ten) and build identity (why two players' runs differ).
+>
+> @layer compositions
+> @needs core model
 
 ### `Kit.profile({ save, achievements = [], levelCurve = { base: 100, growth: 1.5 }, onAchievement, onUnlock, onLevel, key = 'profile' } = {})`
 
@@ -1143,6 +1223,9 @@ Every synergy with how many of each needed tag the build has, for "one more to g
 >        anything visual. A path only returns numbers; the game decides what moves along it.
 >
 > No DOM, no THREE: runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core
 
 ### `Kit.fsm(states, initial, data)`
 
@@ -1291,6 +1374,9 @@ _Undocumented: add a JSDoc block in the source._
 > Does not own: what makes a lane open (the caller decides which obstacles block), timing, or anything visual.
 >
 > No DOM, no THREE: runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core
 
 ### `Kit.lanes.open(cells, isBlocked)`
 
@@ -1353,6 +1439,9 @@ const isFair = Kit.lanes.isPassable(pattern.rows.map((row) => Kit.lanes.open(row
 > Does not own: the keyframes (the stylesheet), the clock (pass ctx.tween or Kit.clock().tween), or removing the element.
 >
 > Touches only `element.style`, so it runs in node with a stand-in element and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core
 
 ### `Kit.scrub(tween, element, seconds)`
 
@@ -1378,6 +1467,9 @@ Kit.scrub(ctx.tween, toastElement, 1.2).then(() => toastElement.remove());
 >   span.wrap    - fold a value into [0, length):          span.wrap(scroll, 48)                    (endless scrolling layers)
 >
 > Owns interval arithmetic only. It knows nothing about axes, meshes or scores: a caller maps its own x or z onto a span.
+>
+> @layer models
+> @needs core
 
 ### `Kit.span.between(min, max)`
 
@@ -1454,6 +1546,9 @@ Folds a value into [0, length), also for negative values (plain % keeps the sign
 >
 > Use it for anything that changes gradually between authored rows: biomes by distance, moods by time of day, difficulty looks by level.
 > Owns the mixing only; what a row means (a sky, a light rig, a palette) stays with the caller.
+>
+> @layer models
+> @needs core model
 
 ### `Kit.blend.hex(from, to, amount)`
 
@@ -1534,6 +1629,9 @@ Smoothstep: eases a 0..1 amount in and out so a change neither starts nor stops 
 >        (input.ground in input.js) or continuous physics (physics.js).
 >
 > No DOM, no THREE: runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core
 
 ### `Kit.history({ max = DEFAULT_HISTORY_LIMIT } = {})`
 
@@ -1596,6 +1694,9 @@ Forgets everything; with an argument, starts again from that state.
 >
 > Use it instead of comparing every pair: with n things spread over an area, all-pairs is O(n^2) per frame while
 > insert-everything-then-query-each is O(n + n * k), k being the few things that share the queried cells.
+>
+> @layer models
+> @needs core
 
 ### `Kit.spatialHash(cellSize)`
 
@@ -1651,6 +1752,9 @@ _Undocumented: add a JSDoc block in the source._
 >
 > Owns: note names, equal-temperament tuning and scale degrees. Does not own: making sound (pass the frequency to
 > Kit.sfx.tone({ freq })), rhythm or sequencing.
+>
+> @layer models
+> @needs core
 
 ### `Kit.music.SCALES`
 
@@ -1710,12 +1814,16 @@ chime.noteName(5);                            // 'C5' (one octave above the root
 >   placement      - the gesture as a pure state machine: points in, one resolved action out
 >                    const drag = Kit.placement({ cellAt, trayKindAt, pieceAt, canPlace });
 >                    drag.begin(point); drag.move(point); const action = drag.end(point);
->   pointerOnPlane - where the pointer ray meets any plane (upright boards, tilted tables); needs THREE at call time
 >
 > Owns: deciding what a press-drag-release means (place / move / remove / tap / cancel) and which cell is hovered.
 > Does not own: the board contents (the game applies the returned action to its own layout, e.g. a Kit.grid plus
-> Kit.history), hit-testing of the tray, or any drawing of ghosts and highlights. `placement` is unit-tested in
-> tools/test-kit.js; `pointerOnPlane` is the only function here that touches THREE.
+> Kit.history), hit-testing of the tray, any drawing of ghosts and highlights, or turning a pointer into a point on
+> the board (Kit.placement.pointerOnPlane in kit/place-pointer.js).
+>
+> No DOM, no THREE: runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer compositions
+> @needs core
 
 ### Types
 
@@ -1733,6 +1841,20 @@ chime.noteName(5);                            // 'C5' (one octave above the root
   - `held` *PlaceHeld*
   - `cell` *PlaceCell\|null* - the target cell for place / move, the piece's own cell for tap, else null.
 
+## place-pointer.js
+
+> Kit place-pointer: the pointer as a point on a board that is not the floor, for games that drag pieces with
+> Kit.placement on an upright or tilted surface.
+>
+> Owns:  Kit.placement.pointerOnPlane (where the pointer ray meets any plane).
+> Does not own: the gesture itself (Kit.placement in place.js: what a press-drag-release means), the pointer's
+>        position (Kit.input in input.js), or horizontal floors (Kit.input.ground()).
+>
+> Needs THREE when called, so it is kept apart from place.js, which runs without a browser.
+>
+> @layer presentation
+> @needs core place
+
 ## puzzle.js
 
 > Kit puzzle: the rule-free parts of a turn-based board puzzle. Pure, no THREE; runs in node (see tools/test-kit.js).
@@ -1746,6 +1868,9 @@ chime.noteName(5);                            // 'C5' (one octave above the root
 > Owns: how light moves between cells and what the stock optics do to it, state-space search, star maths, unlock order.
 > Does not own: what a level contains, which moves a game allows, or how anything is drawn. The one function that touches
 > the DOM is Kit.levels.select, and it only does so through the ctx.ui object passed to it.
+>
+> @layer compositions
+> @needs core model space
 
 ### `Kit.beam.trace(grid, emitters, options = {})`
 
@@ -1873,6 +1998,9 @@ Kit.search.generate({ propose: (attempt) => scramble(rng), solve: (board) => Kit
 > Owns: stroke clean-up, anchor snapping, stop detection, ribbon outlines and follower stepping.
 > Does not own: the polyline maths itself (Kit.line in space.js), rendering, input, or what a stop means to a game.
 > Points are { x, y } exactly like Kit.line (use the ground plane's x / z as x / y).
+>
+> @layer compositions
+> @needs core space
 
 ### `Kit.route.snap(point, anchors, radius)`
 
@@ -2036,6 +2164,9 @@ World position and heading of a follower on a polyline.
 >
 > Owns: the arithmetic of patience, cooldowns and repeating production. Does not own: scheduling callbacks (ctx.after /
 > ctx.every do that) or what happens on expiry - timers live inside a game's own state and the game decides.
+>
+> @layer models
+> @needs core
 
 ### `Kit.timer.start(duration)`
 
@@ -2110,56 +2241,18 @@ const { timer, fired } = Kit.timer.cycle(dock.production, dt);   // fired crates
 
 > Kit loot: randomness with structure.
 >
->   rng         - seedable random source (same seed, same run): next / range / int / chance / pick / weighted / shuffle / fork
 >   stats.power, stats.merge - modifier-spec algebra used to build an item's stats
 >   loot        - item generator: base x rarity x affixes -> plain-data item whose `mods` plug straight into Kit.stats
 >   inventory   - a bag plus equipment slots; equipping pushes the item's mods into Kit.stats
 >
-> Owns:  seeded randomness, item rolling and the bag / equipment model.
-> Does not own: unseeded helpers (Kit.math in core.js), the stat block the mods feed (Kit.stats in
+> Owns:  item rolling and the bag / equipment model.
+> Does not own: seeded randomness (Kit.rng in rng.js), the stat block the mods feed (Kit.stats in
 >        model.js) or any inventory screen (ui.panel in ui.js).
 >
 > No DOM, no THREE: runs in node and is unit-tested by tools/test-kit.js.
-
-### `Kit.rng(seed = randomSeed())`
-
-Creates a seedable random source (mulberry32): the same seed always gives the same sequence.
-
-- `[seed]` *number* - 32-bit integer; omitted = a random one, readable back from `rng.seed`
-
-**Returns** *Rng*
-
-**Complexity** `next`, `range`, `int`, `chance` and `pick` are O(1); `weighted` is O(rows); `shuffle` is O(n) time and space
-
-```js
-const rng = Kit.rng(42);
-const lootRng = rng.fork();
-rng.int(1, 6); rng.pick(['red', 'green']); rng.weighted(ENEMIES);
-```
-
-#### `Kit.rng().next()`
-
-_Undocumented: add a JSDoc block in the source._
-
-#### `Kit.rng().range(low, high)`
-
-_Undocumented: add a JSDoc block in the source._
-
-#### `Kit.rng().int(low, high)`
-
-_Undocumented: add a JSDoc block in the source._
-
-#### `Kit.rng().chance(probability)`
-
-_Undocumented: add a JSDoc block in the source._
-
-#### `Kit.rng().weighted(rows, weightOf = weightOrOne)`
-
-_Undocumented: add a JSDoc block in the source._
-
-#### `Kit.rng().fork()`
-
-_Undocumented: add a JSDoc block in the source._
+>
+> @layer compositions
+> @needs core rng model
 
 ### `Kit.stats.power(spec, strength)`
 
@@ -2270,16 +2363,6 @@ Empties the bag and every slot.
 
 ### Types
 
-- **Rng**
-  - `seed` *number* - the seed in use (show it, save it, replay it)
-  - `next` *function(): number* - uniform number in [0, 1)
-  - `range` *function(number, number): number* - uniform number in [low, high)
-  - `int` *function(number, number): number* - uniform integer in [low, high], both included
-  - `chance` *function(number): boolean* - true with the given probability (0..1)
-  - `pick` *function(Array): \** - uniform random element
-  - `weighted` *function(Array, function(\*): number=): \** - random row by weight (default `row.weight`, 1 when missing)
-  - `shuffle` *function(Array): Array* - shuffled copy
-  - `fork` *function(): Rng* - an independent stream derived from this one, so (say) loot rolls do not disturb level generation
 - **RarityRow** - Listed from most common to best: luck favours rows further down the list.
   - `id` *string*
   - `[name]` *string*
@@ -2332,6 +2415,9 @@ Empties the bag and every slot.
 > Owns: crowd pathing, circle-versus-cell collision, neighbour queries and entity-to-view bookkeeping.
 > Does not own: the grid (kit/space.js), single-walker routes (grid.path, Kit.measure), steering feel (speeds, separation,
 >               knockback: the game's), or what a view is (the acquire / release callbacks decide).
+>
+> @layer compositions
+> @needs core
 
 ### `Kit.crowd.UNREACHABLE`
 
@@ -2462,6 +2548,9 @@ syncSouls(world.souls, (mesh, soul) => mesh.position.set(soul.x, 0.6, soul.z));
 >
 > Owns: the decisions those screens show. Does not own: drawing them (kit/views.js), the models themselves
 >       (kit/model.js, kit/loot.js) or any game's meaning of a power, an item or a fusion.
+>
+> @layer compositions
+> @needs core rng loot
 
 ### `Kit.craft.nodeStatus(upgrades, id)`
 
@@ -2583,6 +2672,9 @@ Kit.craft.compareLines({ damage: 2.5, cooldown: -0.4 }, { lowerIsBetter: ['coold
 > every screen. The sender is stamped by the transport, never read from the message.
 >
 > No DOM: runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core
 
 ### `Kit.net.session(transport, { validate, rate = DEFAULT_SEND_RATE } = {})`
 
@@ -2743,6 +2835,9 @@ same winner whatever order the messages arrive in.
 > sends a huge counter would win its keys forever and drag everyone's counter towards the number range's end. Honest
 > counters never exceed the current time in milliseconds by much (they start at zero and grow by one per write), so a
 > horizon of "now plus a few minutes" rejects the attack without any clock synchronisation.
+>
+> @layer models
+> @needs core net
 
 ### Types
 
@@ -2801,6 +2896,9 @@ same winner whatever order the messages arrive in.
 >   is asked to send at most 20 a second and presence is flushed at most 10 times a second. Fast messages may be dropped
 >   and are never replayed. Everyone in the room receives everything: fog of war and hidden tokens are a courtesy of
 >   honest clients, not secrecy. Up to 60 players' subtrees are followed per table (the 64-listener cap).
+>
+> @layer compositions
+> @needs core net net-trust
 
 ### Types
 
@@ -2835,6 +2933,9 @@ same winner whatever order the messages arrive in.
 >   3d6!       exploding: a die showing its top face adds another die
 >   d20 adv    advantage: roll two, keep the highest  d20 dis    disadvantage: roll two, keep the lowest
 >   d%         a hundred-sided die                    4dF        fudge dice showing -1, 0 or +1
+>
+> @layer models
+> @needs core rng
 
 ### `Kit.dice.parse(notation)`
 
@@ -2943,6 +3044,228 @@ a roll must stay cheap to compute and small enough to show.
   - `dice` *Die[]* - every die of every term, flattened for display
   - `natural` *number\|null* - the kept face of the first d20 group when exactly one of its dice is kept (a check), else null
 
+## odds.js
+
+> Kit odds: how likely each total of a dice roll is, as plain data. Pure: no DOM, no THREE, no randomness.
+>
+> Owns:  the exact distribution of anything Kit.dice.parse accepts, distributions as values that combine (add, negate,
+>        highest, lowest, branch), the chance of a total meeting a comparison, and the numbers a view needs to show
+>        odds to a person (mean, summary rows, a percentage as text).
+> Does not own: rolling (Kit.dice), drawing a chart, or any game system's meaning of a result. A rule such as
+>        "a natural 20 always hits" is written by the caller with `branch`; a check is `chance(Kit.dice.check(5), 'atLeast', 15)`.
+>
+> A Distribution is { min, max, chances }: chances[i] is the probability of the total min + i, and they sum to 1.
+> Every call takes a "source" wherever it takes a distribution: a Distribution, dice notation, a parsed plan, or a whole
+> number (a roll that always gives that number). So pieces not written for each other combine:
+>   Kit.odds.chance(Kit.odds.add('d20 adv', 5, 'd4'), 'atLeast', 15)   an attack roll plus a bonus die against a target
+>   Kit.odds.chance('d20+3', 'above', 'd20+1')                         one roll against another
+>
+> Exactness. The distribution is that of Kit.dice.roll itself, not of an idealised die. Exploding dice have no upper
+> bound in principle; the roller stops after Kit.dice.LIMITS.EXPLOSIONS extra dice per group, and that stop is part of
+> what is computed, so the bound leaves no error against the roller: the highest total of NdS! is (N + EXPLOSIONS) x S.
+> Against an uncapped exploding die the difference is the chance the cap is reached, at most
+> C(N + EXPLOSIONS - 1, EXPLOSIONS) x S^-EXPLOSIONS (about 1.6e-36 for 3d6!). What remains is float rounding, around 1e-15.
+>
+> @layer models
+> @needs core dice
+
+### `Kit.odds.of(source)`
+
+The exact distribution of a roll: every total it can give and the chance of each.
+
+- `source` *Source* - dice notation, a plan from Kit.dice.parse, a whole number, or a distribution (returned as is)
+
+**Returns** *Distribution*
+
+**Complexity** Time, with n dice of s sides in a group: O(n^2 s) for a plain group; O(s^2 k^2 + s k n) keeping k; O(n^3 s) exploding. Terms are then summed pairwise at O(width x width). Space is O(width of the result), at most TERMS x (DICE_PER_TERM + EXPLOSIONS) x SIDES totals. A stage over LIMITS.WORK steps throws.
+
+```js
+Kit.odds.of('2d6')  // { min: 2, max: 12, chances: [1/36, 2/36, ... 1/36] }
+```
+
+### `Kit.odds.uniform(low, high)`
+
+A roll where every whole number from `low` to `high` is equally likely.
+
+- `low` *number* - lowest total, a whole number
+- `high` *number* - highest total, a whole number of at least `low`
+
+**Returns** *Distribution*
+
+**Complexity** O(high - low) time and space.
+
+```js
+Kit.odds.uniform(2, 19)  // a d20 that showed neither a 1 nor a 20
+```
+
+### `Kit.odds.add(...sources)`
+
+The sum of independent rolls. A whole number shifts the roll.
+
+- `sources` *...Source* - one or more
+
+**Returns** *Distribution*
+
+**Complexity** O(width x width) time per pair of rolls, O(width of the result) space.
+
+```js
+Kit.odds.add('d20 adv', 5, 'd4')  // an attack roll, its bonus and a bonus die
+```
+
+### `Kit.odds.negate(source)`
+
+The roll with the sign of every total flipped, so `add(first, negate(second))` is first minus second.
+
+- `source` *Source*
+
+**Returns** *Distribution*
+
+**Complexity** O(width) time and space.
+
+### `Kit.odds.highest(...sources)`
+
+The highest of several independent rolls: advantage, for any rolls at all.
+
+- `sources` *...Source* - one or more
+
+**Returns** *Distribution*
+
+**Complexity** O(sources x width) time, O(width) space.
+
+```js
+Kit.odds.highest('d20', 'd20')  // the same as Kit.odds.of('d20 adv')
+```
+
+### `Kit.odds.lowest(...sources)`
+
+The lowest of several independent rolls: disadvantage, for any rolls at all.
+
+- `sources` *...Source* - one or more
+
+**Returns** *Distribution*
+
+**Complexity** O(sources x width) time, O(width) space.
+
+### `Kit.odds.branch(source, outcomeOf)`
+
+What happens next, for each total: every total is replaced by the roll `outcomeOf` gives for it, weighted by the
+total's chance. This is how a rule the kit does not know is written: a number for a fixed outcome, a roll for a
+further roll.
+
+- `source` *Source*
+- `outcomeOf` *function(number): Source* - total -> what follows it
+
+**Returns** *Distribution*
+
+**Complexity** O(sum of the widths of the outcomes) time, O(width of the result) space, plus the cost of each outcome.
+
+```js
+// Damage that only lands on 11 or more:
+Kit.odds.branch('d20', (face) => (face >= 11 ? '2d6' : 0))
+```
+
+### `Kit.odds.chance(source, comparison, target)`
+
+The chance that a roll meets a comparison against a target. The target may itself be a roll.
+An impossible comparison is exactly 0 and a certain one exactly 1, so a view can tell "never" from "almost never".
+
+- `source` *Source*
+- `comparison` *'atLeast'\|'atMost'\|'exactly'\|'above'\|'below'*
+- `target` *number\|Source* - a number (it need not be whole), or an independent roll to compare with
+
+**Returns** *number* probability, 0..1
+
+**Complexity** O(width) time against a number; O(width x width) against a roll.
+
+```js
+Kit.odds.chance('d20 adv+5', 'atLeast', 15)  // 0.7975
+```
+
+```js
+Kit.odds.chance('d20+3', 'above', 'd20+1')   // one roll beating another
+```
+
+### `Kit.odds.mean(source)`
+
+The average total of a roll.
+
+- `source` *Source*
+
+**Returns** *number*
+
+**Complexity** O(width) time, O(1) space.
+
+```js
+Kit.odds.mean('4d6kh3')  // 12.2446...
+```
+
+### `Kit.odds.summary(source)`
+
+Everything a view needs to print the odds of a roll, without knowing dice: the range, the centre, and one row per
+total with its chance and the chance of that total or more, or or less.
+
+- `source` *Source*
+
+**Returns** *Summary*
+
+**Complexity** O(width) time and space.
+
+```js
+Kit.odds.summary('2d6').rows[5]  // { total: 7, chance: 0.1667, atLeast: 0.5833, atMost: 0.5833 }
+```
+
+### `Kit.odds.percent(probability, decimals = PERCENT_DECIMALS)`
+
+A chance as text for a person. Something possible never reads as "0%" and something uncertain never as "100%":
+a chance that would round to either is shown as below or above the nearest value that can be shown.
+
+- `probability` *number* - 0..1
+- `[decimals=2]` *number* - decimal places kept, 0 to 6; trailing zeros are dropped
+
+**Returns** *string*
+
+```js
+Kit.odds.percent(0.7975)   // "79.75%"
+```
+
+```js
+Kit.odds.percent(6 ** -8)  // "<0.01%"
+```
+
+### `Kit.odds.LIMITS`
+
+Upper bounds on what one call may cost. Notation arrives from other players, so an answer must stay cheap.
+
+### Types
+
+- **Distribution** - every total a roll can give and how likely each is; frozen plain data
+  - `min` *number* - the lowest possible total
+  - `max` *number* - the highest possible total
+  - `chances` *number[]* - chances[i] is the probability (0..1) of the total min + i; they sum to 1
+- **Source** - anything that stands for a roll: a Distribution, dice notation ("4d6kh3"), a plan from Kit.dice.parse, or a whole number (always that number)
+- **SummaryRow**
+  - `total` *number*
+  - `chance` *number* - probability (0..1) of exactly this total
+  - `atLeast` *number* - probability (0..1) of this total or more
+  - `atMost` *number* - probability (0..1) of this total or less
+- **Summary**
+  - `min` *number* - the lowest possible total
+  - `max` *number* - the highest possible total
+  - `mean` *number* - the average total
+  - `median` *number* - the lowest total with at least half the chance at or below it
+  - `mostLikely` *number* - the total with the highest chance (the lowest such total on a tie)
+  - `rows` *SummaryRow[]* - one row per total from min to max
+- **Raw** - a distribution being built: not yet trimmed or frozen
+  - `min` *number*
+  - `chances` *number[]*
+- **Context** - what an error should name
+  - `caller` *string* - the Kit.odds function the caller used
+  - `subject` *string* - what was being worked out ('"4d6kh3"')
+- **Explosion** - one way an exploding group can end up
+  - `tops` *number* - dice showing the top face (each added a die, until the cap)
+  - `others` *number* - dice showing any lower face, each equally likely
+  - `weight` *number* - the chance (0..1) of this many of each
+
 ## sight.js
 
 > Kit sight: what can be seen from a cell, and how far apart cells are, on a Kit.grid. Pure: no DOM, no THREE.
@@ -2951,6 +3274,9 @@ a roll must stay cheap to compute and small enough to show.
 >        Kit.measure - grid distance rules for rulers, and cheapest routes through terrain for movement previews
 > Does not own: what a cell is. Callers say which cells block sight, which can be walked and what they cost,
 >               so the same functions serve walls, doors, smoke or deep water.
+>
+> @layer models
+> @needs core
 
 ### `Kit.sight.fov(grid, originX, originY, { radius, blocks, into })`
 
@@ -3118,6 +3444,9 @@ Kit.measure.area('circle', { x: 5, y: 5 }, 2).length // 21 under 5-10-5
 >     ruler: [x0, y0, x1, y1] | null, area: [shapeId, x, y, radius] | null }       board coordinates in cells
 > A campaign is simply the set of keys: any durable transport store (the hosted database, or a loopback hub kept in
 > browser storage with Kit.net.remember) persists and reloads it whole.
+>
+> @layer compositions
+> @needs core space net net-trust dice sight
 
 ### `Kit.tabletop.TERRAIN`
 
@@ -3620,6 +3949,9 @@ the "down" condition follows them, so nobody has to remember to mark it.
 >
 > Needs the DOM and THREE, so it is exercised by tools/smoke.js rather than unit tests; the
 > gesture maths is kept in the small pure functions at the top.
+>
+> @layer presentation
+> @needs core
 
 ### `Kit.input(ctx)`
 
@@ -3702,6 +4034,9 @@ _Undocumented: add a JSDoc block in the source._
 >        (sfx.js), post-processing such as bloom (post.js) or lasting scene objects (make.js).
 >
 > Needs the DOM and THREE, so it is exercised by tools/smoke.js rather than unit tests.
+>
+> @layer presentation
+> @needs core scrub
 
 ### `Kit.fx(ctx)`
 
@@ -3860,6 +4195,9 @@ Clears floating text when the game is left (the scene's meshes are disposed by t
 >
 > A singleton rather than a per-game factory: `Kit.sfx` is the same object as `ctx.sfx`.
 > Needs WebAudio, so it is exercised by tools/smoke.js rather than unit tests.
+>
+> @layer presentation
+> @needs core
 
 ### `Kit.sfx.tone({ freq = 440, to, dur = 0.1, type = 'triangle', vol = 0.3, delay = 0 } = {})`
 
@@ -3949,6 +4287,9 @@ Haptic tick on devices that support it (most Android phones; a silent no-op else
 > `new THREE.Color(hex)` looks washed out.
 >
 > Needs the DOM and THREE, so it is exercised by tools/smoke.js rather than unit tests.
+>
+> @layer presentation
+> @needs core span
 
 ### `Kit.make(ctx)`
 
@@ -4224,6 +4565,9 @@ stars.scroll(-altitude * 0.25); stars.fade(look.stars);
 >   });
 >
 > Everything is optional: a game with no `theme` gets the default "glass" skin.
+>
+> @layer presentation
+> @needs core
 
 ### `Kit.theme.SKINS`
 
@@ -4291,6 +4635,10 @@ Google Fonts is the only font host the published page's security policy allows.
 >        themselves (model.js) or canvas input (input.js).
 >
 > Needs the DOM, so it is exercised by tools/smoke.js rather than unit tests.
+>
+> @layer presentation
+> @needs core scrub sfx
+> @optional ui/core ui/scroll ui/dialog ui/notice
 
 ### `Kit.ui(ctx)`
 
@@ -4536,6 +4884,9 @@ The element builder is also available without a HUD instance (the shell builds t
 > Does not own: any element or event (the component files beside this one apply these decisions to the DOM).
 >
 > Pure: runs in node and is unit-tested by tools/test-kit.js. It loads before kit/ui.js and needs nothing.
+>
+> @layer models
+> @needs core
 
 ### `Kit.uiLogic.createQueue(limit = 1)`
 
@@ -4665,6 +5016,9 @@ Pure geometry: boxes in, a position out.
 >   heat.value = 0.8;        // the bar moves; nothing else is touched
 >
 > Needs the DOM; exercised by tools/test-ui.js (in a browser) and the component gallery (Kit.play('gallery')).
+>
+> @layer presentation
+> @needs core ui
 
 ## ui/scroll.js
 
@@ -4678,6 +5032,9 @@ Pure geometry: boxes in, a position out.
 > Why native: the browser's scroller is the only one that gets momentum, rubber-banding, accessibility and
 > 120 Hz for free. Nothing here listens to touch events; the one listener is a passive `scroll` that keeps the
 > fade edges honest. tools/touch-scroll.js proves a pane moves under a real finger drag.
+>
+> @layer presentation
+> @needs core ui ui/core
 
 ### Types
 
@@ -4695,6 +5052,9 @@ Pure geometry: boxes in, a position out.
 > Owns:  `Kit.ui.Button`: a native <button> with variants (default, primary, quiet, danger) and the states a
 >        button can be in: pressed (a toggle), disabled, busy.
 > Does not own: what a press does. Menus of buttons are a `Cluster` (layout.js); a row of exclusive choices is `Tabs`.
+>
+> @layer presentation
+> @needs core sfx ui/core
 
 ## ui/layout.js
 
@@ -4704,6 +5064,9 @@ Pure geometry: boxes in, a position out.
 >        query, so it responds to the space it is given, not to the screen), `Kit.ui.Cluster` (a row that wraps),
 >        and `Kit.ui.Empty` (the empty state of a list, search or inventory).
 > Does not own: scrolling (scroll.js) or surfaces (collection.js).
+>
+> @layer presentation
+> @needs core ui ui/core
 
 ## ui/meter.js
 
@@ -4716,6 +5079,9 @@ Pure geometry: boxes in, a position out.
 >
 > Each takes a plain value or a signal. With a signal only the text node or the one style property that shows
 > the value is written when it changes: O(1) per changed value, no re-render.
+>
+> @layer presentation
+> @needs core ui ui/logic ui/core
 
 ## ui/tabs.js
 
@@ -4724,6 +5090,9 @@ Pure geometry: boxes in, a position out.
 > Owns:  `Kit.ui.Tabs`: a tab list (arrow keys, Home and End move between tabs; only the selected tab is in the
 >        Tab order) and the panel of the selected tab.
 > Does not own: what the panels hold. A panel that should scroll wraps its content in a ScrollPane.
+>
+> @layer presentation
+> @needs core sfx ui/logic ui/core
 
 ### Types
 
@@ -4741,6 +5110,9 @@ Pure geometry: boxes in, a position out.
 >        `Kit.ui.List` and `Kit.ui.Grid` (items with single or multiple selection, a listbox to assistive
 >        technology: arrows move, Home and End jump, Enter or Space selects).
 > Does not own: scrolling (wrap a long list in a ScrollPane) or where the items come from.
+>
+> @layer presentation
+> @needs core sfx ui ui/logic ui/core
 
 ### Types
 
@@ -4765,6 +5137,9 @@ Pure geometry: boxes in, a position out.
 >
 > `value` / `checked` may be a signal you own: the control writes to it as the person changes it, and shows it
 > when you change it. Key presses inside a control never reach the game underneath.
+>
+> @layer presentation
+> @needs core sfx ui ui/core
 
 ## ui/dialog.js
 
@@ -4778,6 +5153,9 @@ Pure geometry: boxes in, a position out.
 >        `ui.banner`, `ui.panel` in kit/ui.js, which share the native element but keep their own markup).
 >
 > The body is a ScrollPane, so content taller than the screen scrolls inside the dialog and never behind it.
+>
+> @layer presentation
+> @needs core ui ui/core ui/scroll ui/button
 
 ## ui/notice.js
 
@@ -4788,6 +5166,9 @@ Pure geometry: boxes in, a position out.
 >        dismissed or acted on, the next one following it). Both are live regions, so screen readers speak them.
 > Does not own: the legacy centred callout `ui.toast` (kit/ui.js, an animation themed per game) or modal
 >        results (`ui.banner`). The queue's rules are pure (kit/ui/logic.js) and unit-tested.
+>
+> @layer presentation
+> @needs core ui ui/logic ui/core ui/button
 
 ## ui/popover.js
 
@@ -4797,6 +5178,9 @@ Pure geometry: boxes in, a position out.
 >        Escape closes it; the native popover API, so it sits above everything, dialogs included) and
 >        `Kit.ui.Tooltip` (a short description shown on hover, on keyboard focus and on a touch press).
 > Does not own: menus of commands (use a Sheet with a List on a phone) or modal questions (dialog.js).
+>
+> @layer presentation
+> @needs core ui ui/logic ui/core
 
 ## views.js
 
@@ -4821,6 +5205,9 @@ Pure geometry: boxes in, a position out.
 >   .kv-inventory  .kv-slot  .kv-item (its rarity colour is the CSS variable --c)  .kv-compare .is-better / .is-worse
 >   .kv-roll  .kv-reel  .kv-reel-row (colour --c)  .kv-roll[data-landed]  .kv-roll-result
 >   .kv-list  .kv-entry[data-done]  .kv-entry-bar (its fill is the CSS variable --progress, 0..1)
+>
+> @layer adapters
+> @needs core craft sfx
 
 ### `Kit.views.VIEW_TOKEN_DEFAULTS`
 
@@ -4972,6 +5359,9 @@ body.append(Kit.views.synergies(synergies, { tagLabels: { blight: 'Blight' } }).
 > Where HDR render targets or the three.js post-processing addons are missing, every method is a
 > no-op and `render` draws the scene directly, so callers never need to check.
 > Needs WebGL, so it is exercised by tools/smoke.js rather than unit tests.
+>
+> @layer presentation
+> @needs core
 
 ### `Kit.post(renderer)`
 
@@ -5043,6 +5433,9 @@ _Undocumented: add a JSDoc block in the source._
 >
 > Owns: aim geometry, trajectory prediction and explosion falloff. Does not own: bodies, collisions or rendering
 > (Kit.physics applies blastKick to cannon bodies; the game decides how to draw a trace).
+>
+> @layer models
+> @needs core
 
 ### `Kit.ballistics.direction(yaw, loft)`
 
@@ -5126,6 +5519,9 @@ and fading linearly to nothing at `radius`, plus an optional upward share so deb
 >
 > This is the "decision with a trade-off" model: three shots and five points buy one bomb and two plain balls, or two
 > splitters and nothing else. The same shape fits ability bars, squad pickers and deck slots.
+>
+> @layer compositions
+> @needs core
 
 ### `Kit.loadout({ slots, budget, costOf, initial = [] })`
 
@@ -5210,6 +5606,9 @@ Subscribe to changes.
 > const body = phys.box(mesh, [width, height, depth], { mass: 1 });   // or phys.sphere(mesh, radius, { mass }) / phys.add(mesh, body)
 > phys.onHit(body, (speed, other, event) => speed > 4 && sfx.play('thud'));
 > // in update(dt): phys.step(dt);
+>
+> @layer presentation
+> @needs core ballistics
 
 ### `Kit.physics({ gravity = -20, friction = 0.5, restitution = 0.15 } = {})`
 
@@ -5372,6 +5771,9 @@ phys.contact('ball', 'bumper', { restitution: 0.85 });   // balls spring off pad
 > Owns: body construction beyond a single axis-aligned box, planar and speed constraints, contact filtering and safe removal.
 > Does not own: the world, stepping or mesh sync (kit/physics.js), or what a contact means (the game's onHit handlers).
 > Needs the CANNON global (cannon.js 0.6.2). Unit-tested against real cannon in tools/test-kit.js.
+>
+> @layer presentation
+> @needs core physics
 
 ### Types
 
@@ -5397,6 +5799,9 @@ phys.contact('ball', 'bumper', { restitution: 0.85 });   // balls spring off pad
 >
 > Owns: the rules and numbers of these interactions. Does not own: input events, drawing or sound. Feed a model pointer
 > positions and dt, then draw what it returns. A hold-and-release gauge is a zone plus any Kit.curve ramp of the held time.
+>
+> @layer compositions
+> @needs core space
 
 ### `Kit.touch.trace(options)`
 
@@ -5593,6 +5998,9 @@ _Undocumented: add a JSDoc block in the source._
 > Colour: sprites are unlit and sRGB-correct. While the kit's post pass is on they pre-invert its ACES curve, so palette
 > colours reach the screen as written; paper whites then sit near 2.3 in HDR, so use ctx.post.bloom(0), or a bloom
 > threshold of 2.5 or more, to keep them matte.
+>
+> @layer presentation
+> @needs core
 
 ### `Kit.pixel.use(ctx, defaults = {})`
 
@@ -5766,6 +6174,10 @@ Paper colour of the border around every cut-out, and the darker tone used direct
 > Cost: in a published page nothing here is installed except the two small `Kit.debug` readers and `Kit.dev`;
 > the checks wrap kit factories only when Kit.isDevelopment() is true, and the overlay builds its DOM and starts
 > its timers only while it is open. Loaded after the other kit modules and before the games and the shell.
+>
+> @layer shell
+> @needs core make theme ui
+> @optional shell
 
 ### `Kit.dev`
 
@@ -5825,6 +6237,9 @@ Opens the overlay when it is closed and closes it when it is open.
 >        shape), items or enemies; any table of "kinds of thing" with shared ancestry can use it.
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core
 
 ### `Kit.lineage({ nodes, traits = {}, exclusive = [] })`
 
@@ -5910,6 +6325,9 @@ _Undocumented: add a JSDoc block in the source._
 >        rebuilt on this.)
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core
 
 ### `Kit.flags(names, label = 'flag')`
 
@@ -5960,6 +6378,9 @@ abilities.missing(abilities.mask(['wings', 'tail']), [0, 2, 5], WALK)   // ['leg
 >        than columns, `Kit.pool`.
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core
 
 ### `Kit.columns(capacity, schema)`
 
@@ -5995,7 +6416,7 @@ for (let each = 0; each < shots.liveEnd(); each++) if (shots.alive[each]) shots.
 ## seeded.js
 
 > Kit seeded: values that depend only on (seed, field name), not on how many values were read before them. Where
-> `Kit.rng` (kit/loot.js) is a stream - the third number depends on the first two having been drawn - this is a
+> `Kit.rng` (kit/rng.js) is a stream - the third number depends on the first two having been drawn - this is a
 > lookup: add a field to a record next month and every old seed keeps its old value for every old field.
 >
 > Owns:  `Kit.seeded.hashText` (a stable 32-bit id for a name), `bits` / `unit` (the counter-based hash),
@@ -6006,6 +6427,9 @@ for (let each = 0; each < shots.liveEnd(); each++) if (shots.alive[each]) shots.
 >        these hashes are for variety and cache keys, never for secrets.
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core
 
 ### `Kit.seeded.hashText(text)`
 
@@ -6128,6 +6552,9 @@ _Undocumented: add a JSDoc block in the source._
 >        share codes for levels, loadouts or replays fit the same shape), compression, or checksums.
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core
 
 ### `Kit.pack.writer()`
 
@@ -6257,6 +6684,9 @@ Kit.pack.fromText('AQID') // Uint8Array [1, 2, 3]
 >        colours (`Kit.theme`), or which ramps exist (a catalogue's `palettes` table, kit/body-recipe.js).
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core blend
 
 ### `Kit.palette.RAMP_DEFAULTS`
 
@@ -6543,6 +6973,9 @@ _Undocumented: add a JSDoc block in the source._
 > Every primitive may add `at` (an offset) and `scale` ([x, y, z], about `at`).
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core
 
 ### `Kit.surface.KINDS`
 
@@ -6691,6 +7124,9 @@ Kit.surface.polygonDistance([[0, 0], [1, 0], [0, 1]], 0.2, 0.2) // -0.2
 >        bone's are in kit/body-surface.js), what a layer paints, or drawing.
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core
 
 ### `Kit.region.OPS`
 
@@ -6809,6 +7245,9 @@ Kit.region.sample(map, 0.25, 0).slot // 6
 > inherited, and a one-number `uniform` scale that IS inherited by its whole subtree. Nothing ever shears.
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core
 
 ### `Kit.rig.VECTOR_STRIDE`
 
@@ -7018,6 +7457,9 @@ Kit.rig.mix(standing, crouched, 0.5, pose);
 > solving, run `Kit.rig.worldTransforms` over whatever hangs from the chain (or over everything).
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core rig
 
 ### `Kit.reach.CHAIN_DEFAULTS`
 
@@ -7165,6 +7607,9 @@ const miss = Kit.reach.chain(plan.parent, pose, world, tailBones, lure.x, lure.y
 >        rotations use `Kit.reach.follow`.
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core
 
 ### `Kit.dynamics.BALL_STRIDE`
 
@@ -7351,6 +7796,9 @@ Kit.reach.follow(plan.parent, pose, world, tailBones, tail.positions);   // poin
 > scale that is not inherited, plus an inherited one-number size).
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer compositions
+> @needs core flags rig
 
 ### Types
 
@@ -7476,6 +7924,9 @@ Kit.reach.follow(plan.parent, pose, world, tailBones, tail.positions);   // poin
 >        all of that works on it unchanged), nor which parts an individual wears (kit/body-recipe.js).
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer compositions
+> @needs core body-plan
 
 ### Types
 
@@ -7515,6 +7966,10 @@ Kit.reach.follow(plan.parent, pose, world, tailBones, tail.positions);   // poin
 >        and regions travel with parts (kit/body-parts.js), or drawing them (renderers; kit/body-debug.js marks them).
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer compositions
+> @needs core surface region body-plan
+> @optional figure-shapes figure-layout sculpt sculpt-relief
 
 ### Types
 
@@ -7611,6 +8066,9 @@ Kit.reach.follow(plan.parent, pose, world, tailBones, tail.positions);   // poin
 > of the catalogue: a seed gives the same individual for as long as the catalogue's tables are unchanged.
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer compositions
+> @needs core lineage flags seeded pack palette body-plan body-parts body-surface
 
 ### Types
 
@@ -7716,6 +8174,9 @@ Kit.reach.follow(plan.parent, pose, world, tailBones, tail.positions);   // poin
 >        recipes as they are plain data).
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer compositions
+> @needs core rig body-plan body-parts body-recipe
 
 ### Types
 
@@ -7776,6 +8237,9 @@ Kit.reach.follow(plan.parent, pose, world, tailBones, tail.positions);   // poin
 >        drawing them, or finding neighbours (`Kit.spatialHash`).
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer compositions
+> @needs core columns
 
 ## body-face.js
 
@@ -7796,6 +8260,9 @@ Kit.reach.follow(plan.parent, pose, world, tailBones, tail.positions);   // poin
 > back of the head for an ear), +Y up the face, +Z out of the surface. Every solid is original and generic.
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-faces.js.
+>
+> @layer compositions
+> @needs core surface
 
 ### Types
 
@@ -7835,6 +8302,9 @@ Kit.reach.follow(plan.parent, pose, world, tailBones, tail.positions);   // poin
 > the reference head; a catalogue scales them with its other head-worn parts.
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-faces.js.
+>
+> @layer compositions
+> @needs core
 
 ## body-samples.js
 
@@ -7854,6 +8324,9 @@ Kit.reach.follow(plan.parent, pose, world, tailBones, tail.positions);   // poin
 > `ground` bone at the origin, so a `size` dial on the root scales the whole body about the point it stands on.
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer compositions
+> @needs core palette body-face
 
 ## body-wardrobe.js
 
@@ -7876,6 +8349,9 @@ Kit.reach.follow(plan.parent, pose, world, tailBones, tail.positions);   // poin
 > Nothing here copies an existing product: names, shapes and outfits are generic descriptions.
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer compositions
+> @needs core palette surface body-face body-hair
 
 ## body-debug.js
 
@@ -7892,6 +8368,9 @@ Kit.reach.follow(plan.parent, pose, world, tailBones, tail.positions);   // poin
 >
 > Runs in node too: `draw` only calls the 2D-context methods listed in CONTEXT_METHODS, so a test passes a
 > recorder object instead of a canvas.
+>
+> @layer compositions
+> @needs core rig body-plan body-surface
 
 ### Types
 
@@ -7915,6 +8394,9 @@ Kit.reach.follow(plan.parent, pose, world, tailBones, tail.positions);   // poin
 >
 > It is registered like a game (near the end of the menu), so the shell gives it a HUD, a back button and
 > clean-up, and the smoke and play tools reach it like any other.
+>
+> @layer screens
+> @needs core ui ui/core rig reach dynamics body-plan body-recipe body-samples body-debug
 
 ## look-settings.js
 
@@ -7931,6 +8413,9 @@ Kit.reach.follow(plan.parent, pose, world, tailBones, tail.positions);   // poin
 >        (look-toon.js, look-ink.js), or the frame (look-view.js).
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core palette
 
 ### `Kit.look.BAND_EDGES`
 
@@ -8194,6 +8679,9 @@ Kit.look.settings('pixel', { toneCount: 5 }).isIndexed // true
 > GLSL here is WebGL1-safe (constant loop bounds, no integer bit operations, no MRT); three.js converts it for
 > WebGL2. Skinned and instanced meshes are supported through three.js's own vertex chunks; morph targets are not.
 > Needs THREE, so it is exercised in the browser (Kit.play('look')) rather than by unit tests.
+>
+> @layer presentation
+> @needs core palette look-settings
 
 ### Types
 
@@ -8249,6 +8737,9 @@ Kit.look.settings('pixel', { toneCount: 5 }).isIndexed // true
 > beyond WebGL1, one colour attachment and five texture reads per texel. What it gives up: normal-based
 > crease lines (there is no normal target), and anti-aliasing (indices cannot be averaged).
 > Needs THREE and WebGL, so it is exercised in the browser (Kit.play('look')) rather than by unit tests.
+>
+> @layer presentation
+> @needs core palette look-settings look-toon
 
 ### Types
 
@@ -8258,6 +8749,88 @@ Kit.look.settings('pixel', { toneCount: 5 }).isIndexed // true
   - `size` *function(): {width: number, height: number, scale: number}* - the targets' size in texels and the scale
   - `readTexels` *function(THREE.WebGLRenderer): Uint8Array* - the resolved colour target as RGBA bytes, bottom row first
   - `dispose` *function(): void*
+
+## figure-shapes.js
+
+> Kit figure shapes: the surface of one bone, as plain arrays. Each body shape primitive (capsule, sphere, box,
+> lathe, extrude; kit/body-plan.js `SHAPES`) has one builder from the shape's data to positions, normals and
+> triangle indices in the bone's own space, at a chosen level of detail, plus a key that is equal exactly when
+> two shapes would build the same surface (so identical shapes share one geometry).
+>
+> Owns:  `Kit.figure.LEVELS` (segment counts per level of detail), `Kit.figure.ACROSS_AXIS` (the extrude
+>        convention), `describeShapes` (a bone of a plan -> its canonical shape descriptors), `shapeKey`,
+>        `buildShape` and the builders behind it (`BUILDERS`, including `stamps`: the flat polygons of a face),
+>        the three things any built solid may then have done to it (`scale`, `basis`, `inflate`),
+>        `smoothProfile`, `triangulate` (ear clipping for extrude and stamp outlines) and `writeBoneMatrix` (a
+>        bone's world transform as a column-major 4 x 4 matrix).
+> Does not own: the shape data (kit/body-plan.js and a catalogue's plans and parts), which bones get drawn and
+>        in what colour (kit/figure-layout.js), or anything THREE (kit/figure.js wraps these arrays in
+>        BufferGeometry).
+>
+> Conventions: the bone's own space of kit/body-plan.js (metres, +Y up, +Z forward, +X left). A shape lives
+> in that space, so the bone's three-axis scale (the dials) stretches it with no rebuild. Triangles wind
+> counter-clockwise seen from outside; normals are unit length and point out.
+>
+> Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-figure.js.
+>
+> @layer models
+> @needs core
+
+### Types
+
+- **ShapeDescriptor** - Everything that decides a bone's surface, in canonical form (no defaults left to fill in).
+  - `kind` *('capsule'\|'sphere'\|'box'\|'lathe'\|'extrude')*
+  - `[end]` *number[]* - capsule: [x, y, z] of its far end in bone space (its start is the joint)
+  - `[radius]` *number* - capsule: radius at the joint; sphere: radius
+  - `[endRadius]` *number* - capsule: radius at the far end (a limb tapers into the next segment)
+  - `[size]` *number[]* - box: [x, y, z]
+  - `[profile]` *number[][]* - lathe: [[radius, along], ...]
+  - `[outline]` *number[][]* - extrude: [[across, along], ...]
+  - `[depth]` *number* - extrude: thickness
+  - `[axis]` *number* - lathe and extrude: the long axis, 0 = x, 1 = y, 2 = z
+  - `[across]` *number* - extrude: the axis the outline's first coordinate lies along
+  - `at` *number[]* - [x, y, z] offset in bone space
+  - `[scale]` *number[]* - [x, y, z] stretch about `at` (an egg-shaped head, a torso deeper than wide); absent = none
+  - `[basis]` *number[][]* - three unit vectors [across, up, out] in bone space: the solid, built and stretched along the bone's axes, is then turned about `at` so its x, y and z lie along them (an ear that leans back, a nose on a tilted face); absent = the bone's own axes
+  - `[inflate]` *number* - metres every vertex is pushed out along its normal after all of the above: the shell a raised region is drawn on (cloth over a limb, hair over a scalp); absent = none
+  - `[smooth]` *boolean* - lathe: round the authored profile (a curve through its points) instead of joining them with straight runs; `LEVELS[level].smoothSteps` points per run
+  - `[layers]` *StampLayer[]* - stamps: flat polygons lying on the bone's surface, drawn in order
+- **StampLayer** - One flat polygon of a `stamps` shape: a layer of an eye, a brow, a lip, a freckle.
+  - `points` *number[]* - x, y, z per vertex, in bone space, counter-clockwise seen from outside
+  - `normal` *number[]* - unit [x, y, z], out of the surface
+  - `slot` *number* - which of the figure's ramps paints it
+  - `tone` *number* - a fixed tone, 0 (darkest) .. 1 (lightest) of that ramp
+  - `[least=0]` *number* - the fewest target texels its smaller side may cover: the look grows a layer that would be smaller (a glint, a pupil) so it survives a low-resolution target
+  - `[drop=0]` *number* - leave the layer out while its smaller side covers fewer target texels than this
+- **ShapeArrays** - A surface as plain arrays, ready for a BufferGeometry.
+  - `positions` *Float32Array* - 3 per vertex, bone space, metres
+  - `normals` *Float32Array* - 3 per vertex, unit length, outward
+  - `indices` *Uint16Array\|Uint32Array* - 3 per triangle, counter-clockwise from outside
+  - `[paint]` *Float32Array* - stamps only, 4 per vertex: ramp slot, tone 0..1, size rule in texels (positive: the least size, grow to it; negative: drop the layer below that size), order of the layer (later layers draw over earlier ones)
+  - `[centres]` *Float32Array* - stamps only, 4 per vertex: its layer's centre (x, y, z) and smaller half extent, metres
+- **BoneSurface**
+  - `shape` *ShapeDescriptor*
+  - `child` *number* - -1 for the bone's own (first) surface; else the child bone an extra link reaches
+
+## figure-detail.js
+
+> Kit figure detail: which level of detail a figure needs for how large it is drawn, chosen so that nobody has
+> to pass one. A level is made for a band of on-screen heights (kit/figure-shapes.js `LEVEL_BY_PIXELS`, with
+> `far` below them for crowds); a figure moves to the next band only once it is clearly inside it, so one that
+> hovers at a boundary does not flicker between two meshes.
+>
+> Owns:  `Kit.figure.DETAIL_BANDS` (the bands, `far` included), `detailFor` (pixels and the level shown now ->
+>        the level to show) and `pixelsTall` (a height in the world and a camera -> target pixels).
+> Does not own: what a level is made of (kit/figure-shapes.js `LEVELS`, kit/sculpt.js `DETAIL`), measuring a
+>        figure or a camera (kit/look-view.js does, each frame), or swapping the meshes (kit/figure.js).
+>
+> Heights are in pixels of the target a look draws on: a pixel look's texels, not the screen's pixels, so a
+> figure 100 texels tall is drawn at the level of 100 pixels however large the texels are shown.
+>
+> Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-sculpt.js.
+>
+> @layer models
+> @needs core figure-shapes
 
 ## look-view.js
 
@@ -8274,6 +8847,9 @@ Kit.look.settings('pixel', { toneCount: 5 }).isIndexed // true
 > Colour: the view writes palette bytes straight to the screen, so it must be drawn outside the kit's HDR
 > post chain (a game does that by returning `render` from create(); see kit/shell.js).
 > Needs THREE and WebGL, so it is exercised in the browser (Kit.play('look')) rather than by unit tests.
+>
+> @layer presentation
+> @needs core palette look-settings look-toon look-ink figure-detail
 
 ### Types
 
@@ -8308,6 +8884,9 @@ Kit.look.settings('pixel', { toneCount: 5 }).isIndexed // true
 >        screen passes in as children.
 >
 > Needs the DOM and kit/ui, so it is exercised in the browser (`Kit.play('look')`, `Kit.play('figures')`).
+>
+> @layer adapters
+> @needs core ui ui/core ui/scroll ui/button ui/layout ui/field look-settings
 
 ### `Kit.look.panel.PANEL_SHARE`
 
@@ -8412,6 +8991,22 @@ const free = Kit.look.panel.freeArea(ctx.size, true);
 >
 > It is registered like a game, so the shell gives it a HUD, a back button and clean-up, and the smoke and
 > play tools reach it like any other. It draws its own frame (see `render` in kit/shell.js).
+>
+> @layer screens
+> @needs core ui/core ui/layout ui/field palette look-settings look-view look-panel
+
+### `Kit.look.standIns`
+
+The showcase's hand-built figures, for a screen that sets other characters beside them (`Kit.play('portrait')`).
+`build(view, FIGURES[index])` adds one to the view; the caller disposes the geometries of `root`.
+
+### `Kit.look.standIns.FIGURES`
+
+The two figures: where each stands, which way it turns, what it is made of and its starting palette.
+
+### `Kit.look.standIns.STAGE`
+
+The world rectangle that must fit in the free part of the screen, world units.
 
 ### Types
 
@@ -8426,65 +9021,6 @@ const free = Kit.look.panel.freeArea(ctx.size, true);
   - `[shiny]` *boolean*
   - `[emissive]` *boolean*
   - `[tone]` *number* - fixed tone 0..1
-
-## figure-shapes.js
-
-> Kit figure shapes: the surface of one bone, as plain arrays. Each body shape primitive (capsule, sphere, box,
-> lathe, extrude; kit/body-plan.js `SHAPES`) has one builder from the shape's data to positions, normals and
-> triangle indices in the bone's own space, at a chosen level of detail, plus a key that is equal exactly when
-> two shapes would build the same surface (so identical shapes share one geometry).
->
-> Owns:  `Kit.figure.LEVELS` (segment counts per level of detail), `Kit.figure.ACROSS_AXIS` (the extrude
->        convention), `describeShapes` (a bone of a plan -> its canonical shape descriptors), `shapeKey`,
->        `buildShape` and the builders behind it (`BUILDERS`, including `stamps`: the flat polygons of a face),
->        the three things any built solid may then have done to it (`scale`, `basis`, `inflate`),
->        `smoothProfile`, `triangulate` (ear clipping for extrude and stamp outlines) and `writeBoneMatrix` (a
->        bone's world transform as a column-major 4 x 4 matrix).
-> Does not own: the shape data (kit/body-plan.js and a catalogue's plans and parts), which bones get drawn and
->        in what colour (kit/figure-layout.js), or anything THREE (kit/figure.js wraps these arrays in
->        BufferGeometry).
->
-> Conventions: the bone's own space of kit/body-plan.js (metres, +Y up, +Z forward, +X left). A shape lives
-> in that space, so the bone's three-axis scale (the dials) stretches it with no rebuild. Triangles wind
-> counter-clockwise seen from outside; normals are unit length and point out.
->
-> Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-figure.js.
-
-### Types
-
-- **ShapeDescriptor** - Everything that decides a bone's surface, in canonical form (no defaults left to fill in).
-  - `kind` *('capsule'\|'sphere'\|'box'\|'lathe'\|'extrude')*
-  - `[end]` *number[]* - capsule: [x, y, z] of its far end in bone space (its start is the joint)
-  - `[radius]` *number* - capsule: radius at the joint; sphere: radius
-  - `[endRadius]` *number* - capsule: radius at the far end (a limb tapers into the next segment)
-  - `[size]` *number[]* - box: [x, y, z]
-  - `[profile]` *number[][]* - lathe: [[radius, along], ...]
-  - `[outline]` *number[][]* - extrude: [[across, along], ...]
-  - `[depth]` *number* - extrude: thickness
-  - `[axis]` *number* - lathe and extrude: the long axis, 0 = x, 1 = y, 2 = z
-  - `[across]` *number* - extrude: the axis the outline's first coordinate lies along
-  - `at` *number[]* - [x, y, z] offset in bone space
-  - `[scale]` *number[]* - [x, y, z] stretch about `at` (an egg-shaped head, a torso deeper than wide); absent = none
-  - `[basis]` *number[][]* - three unit vectors [across, up, out] in bone space: the solid, built and stretched along the bone's axes, is then turned about `at` so its x, y and z lie along them (an ear that leans back, a nose on a tilted face); absent = the bone's own axes
-  - `[inflate]` *number* - metres every vertex is pushed out along its normal after all of the above: the shell a raised region is drawn on (cloth over a limb, hair over a scalp); absent = none
-  - `[smooth]` *boolean* - lathe: round the authored profile (a curve through its points) instead of joining them with straight runs; `LEVELS[level].smoothSteps` points per run
-  - `[layers]` *StampLayer[]* - stamps: flat polygons lying on the bone's surface, drawn in order
-- **StampLayer** - One flat polygon of a `stamps` shape: a layer of an eye, a brow, a lip, a freckle.
-  - `points` *number[]* - x, y, z per vertex, in bone space, counter-clockwise seen from outside
-  - `normal` *number[]* - unit [x, y, z], out of the surface
-  - `slot` *number* - which of the figure's ramps paints it
-  - `tone` *number* - a fixed tone, 0 (darkest) .. 1 (lightest) of that ramp
-  - `[least=0]` *number* - the fewest target texels its smaller side may cover: the look grows a layer that would be smaller (a glint, a pupil) so it survives a low-resolution target
-  - `[drop=0]` *number* - leave the layer out while its smaller side covers fewer target texels than this
-- **ShapeArrays** - A surface as plain arrays, ready for a BufferGeometry.
-  - `positions` *Float32Array* - 3 per vertex, bone space, metres
-  - `normals` *Float32Array* - 3 per vertex, unit length, outward
-  - `indices` *Uint16Array\|Uint32Array* - 3 per triangle, counter-clockwise from outside
-  - `[paint]` *Float32Array* - stamps only, 4 per vertex: ramp slot, tone 0..1, size rule in texels (positive: the least size, grow to it; negative: drop the layer below that size), order of the layer (later layers draw over earlier ones)
-  - `[centres]` *Float32Array* - stamps only, 4 per vertex: its layer's centre (x, y, z) and smaller half extent, metres
-- **BoneSurface**
-  - `shape` *ShapeDescriptor*
-  - `child` *number* - -1 for the bone's own (first) surface; else the child bone an extra link reaches
 
 ## figure-layout.js
 
@@ -8506,6 +9042,10 @@ const free = Kit.look.panel.freeArea(ctx.size, true);
 > for a bake that has a `surface`; anything else with the same shapes can fill them too.
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-figure.js.
+>
+> @layer compositions
+> @needs core body-plan body-parts figure-shapes
+> @optional body-surface
 
 ### Types
 
@@ -8608,6 +9148,9 @@ const free = Kit.look.panel.freeArea(ctx.size, true);
 > pose). Distances are negative inside. Triangles wind counter-clockwise seen from outside.
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-sculpt.js.
+>
+> @layer models
+> @needs core figure-shapes
 
 ### `Kit.sculpt.DETAIL`
 
@@ -8968,6 +9511,9 @@ const { owners, weights } = Kit.sculpt.weights(skin.positions, field.solids);
 > from outside.
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-drape.js.
+>
+> @layer models
+> @needs core
 
 ### `Kit.drape.DRAPE`
 
@@ -9246,6 +9792,9 @@ Kit.drape.ride(skin, cloak.positions, cloakBone, bodyUnder.distance, { clings: 0
 >        says so per feature; kit/figure-sculpt.js gathers them per bone), or what a face is (kit/body-face.js).
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-faces.js.
+>
+> @layer models
+> @needs core sculpt
 
 ### Types
 
@@ -9253,23 +9802,6 @@ Kit.drape.ride(skin, cloak.positions, cloakBone, bodyUnder.distance, { clings: 0
   - `solid` *Object* - a `Solid` of kit/sculpt.js in the base's space (`Kit.sculpt.solid`)
   - `[blend]` *number* - metres: how wide a fillet joins it to what is there (default: from its thickness, `RELIEF`)
   - `[carve=false]` *boolean* - pressed in: the base loses what the mark holds, with the same fillet round the rim
-
-## figure-detail.js
-
-> Kit figure detail: which level of detail a figure needs for how large it is drawn, chosen so that nobody has
-> to pass one. A level is made for a band of on-screen heights (kit/figure-shapes.js `LEVEL_BY_PIXELS`, with
-> `far` below them for crowds); a figure moves to the next band only once it is clearly inside it, so one that
-> hovers at a boundary does not flicker between two meshes.
->
-> Owns:  `Kit.figure.DETAIL_BANDS` (the bands, `far` included), `detailFor` (pixels and the level shown now ->
->        the level to show) and `pixelsTall` (a height in the world and a camera -> target pixels).
-> Does not own: what a level is made of (kit/figure-shapes.js `LEVELS`, kit/sculpt.js `DETAIL`), measuring a
->        figure or a camera (kit/look-view.js does, each frame), or swapping the meshes (kit/figure.js).
->
-> Heights are in pixels of the target a look draws on: a pixel look's texels, not the screen's pixels, so a
-> figure 100 texels tall is drawn at the level of 100 pixels however large the texels are shown.
->
-> Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-sculpt.js.
 
 ## figure-sculpt.js
 
@@ -9289,6 +9821,10 @@ Kit.drape.ride(skin, cloak.positions, cloakBone, bodyUnder.distance, { clings: 0
 > attached parts (a sword, a hat: thin and hard-edged, which a grid would blur) and flat stamps (a face).
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-sculpt.js.
+>
+> @layer compositions
+> @needs core surface rig body-plan figure-shapes figure-layout sculpt drape sculpt-relief
+> @optional body-surface
 
 ### Types
 
@@ -9363,6 +9899,9 @@ Kit.drape.ride(skin, cloak.positions, cloakBone, bodyUnder.distance, { clings: 0
 > and costs draw calls that matter only past a few dozen figures, where `Kit.figure.crowd` is the answer.
 >
 > Needs THREE, so it is exercised in the browser (`Kit.play('figures')`); its decisions are pure and tested.
+>
+> @layer presentation
+> @needs core rig body-plan figure-shapes figure-layout figure-detail figure-sculpt
 
 ### Types
 
@@ -9420,6 +9959,9 @@ Kit.drape.ride(skin, cloak.positions, cloakBone, bodyUnder.distance, { clings: 0
 >
 > Registered like a game, so the shell gives it a HUD, a back button and clean-up, and the smoke and play
 > tools reach it like any other. It draws its own frame (see `render` in kit/shell.js).
+>
+> @layer screens
+> @needs core ui ui/core ui/button ui/layout ui/field palette rig reach dynamics body-plan body-recipe body-edit body-samples look-settings look-view look-panel figure-shapes figure-layout figure
 
 ## motion.js
 
@@ -9445,6 +9987,9 @@ Kit.drape.ride(skin, cloak.positions, cloakBone, bodyUnder.distance, { clings: 0
 > body's left. "Body frame" means left, up, forward.
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-gait.js.
+>
+> @layer compositions
+> @needs core rig reach dynamics body-plan
 
 ### `Kit.motion.GRAVITY`
 
@@ -9937,6 +10482,9 @@ The signed smallest turn from one heading to another, radians in (-pi, pi].
 > left; "body frame" is left, up, forward. A leg's phase runs 0..1: on the ground for the first `duty` of it.
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-gait.js.
+>
+> @layer compositions
+> @needs core blend rig reach dynamics body-plan motion
 
 ### `Kit.gait.STRIDE`
 
@@ -10287,6 +10835,9 @@ const balance = Kit.gait.support(motion, { planted: 0, centerX: 0, centerY: 0, c
 > the chain's bones must not be rolled at rest.
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-gait.js.
+>
+> @layer compositions
+> @needs core rig dynamics body-plan motion
 
 ### `Kit.swim.STYLES`
 
@@ -10447,6 +10998,9 @@ const motion = Kit.motion.state(carpBake, Kit.swim.swim());
 > body's left, tilt positive leans to the body's left.
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-act.js.
+>
+> @layer compositions
+> @needs core blend seeded rig reach body-plan body-surface motion gait
 
 ### `Kit.act.CHANNELS`
 
@@ -11019,6 +11573,9 @@ const blinkGap = Kit.seeded.unit(Kit.act.seedOf(motion), BLINK_FIELD, count);
 > back first, 'settle' overshoots and returns, 'out' decelerates against gravity and 'in' falls with it.
 >
 > Pure (no DOM, no THREE): data only; unit-tested by tools/test-act.js.
+>
+> @layer compositions
+> @needs core act
 
 ### `Kit.act.FIDGETS`
 
@@ -11048,6 +11605,9 @@ The fidgets: what `Kit.act.character` lets a standing body do on its own now and
 > in seconds; `Kit.act.play(motion, 'dive', { target, reach: { mark: 'contact', in: seconds } })` meets it on time.
 >
 > Pure (no DOM, no THREE): data only; unit-tested by tools/test-act.js.
+>
+> @layer compositions
+> @needs core act
 
 ### `Kit.act.CONTACT`
 
@@ -11074,6 +11634,9 @@ moments, in seconds, are `Kit.act.marks(id).contact`; `Kit.act.play` can be aske
 > that solves the legs (`Kit.gait.walk({ before })`); `gaze` and `blink` go after whatever poses the head.
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-act.js.
+>
+> @layer compositions
+> @needs core seeded rig dynamics motion gait swim act act-moves
 
 ## gait-gallery.js
 
@@ -11091,6 +11654,9 @@ moments, in seconds, are `Kit.act.marks(id).contact`; `Kit.act.play` can be aske
 > It is registered like a game, so the shell gives it a HUD, a back button and clean-up, and the smoke and
 > play tools reach it like any other. Its `debugState` reports the furthest any planted foot has slid, measured
 > in the page.
+>
+> @layer screens
+> @needs core ui ui/core rig body-plan body-recipe body-samples body-debug motion gait swim
 
 ## body-sheet.js
 
@@ -11106,6 +11672,9 @@ moments, in seconds, are `Kit.act.marks(id).contact`; `Kit.act.play` can be aske
 >
 > Registered like a game (after the bodies and figures screens), so the shell gives it a HUD, a back button and
 > clean-up, and the smoke and play tools reach it like any other. It draws its own frame (`render`).
+>
+> @layer screens
+> @needs core ui ui/core body-surface body-recipe body-edit body-wardrobe look-view figure
 
 ## body-portrait.js
 
@@ -11123,6 +11692,9 @@ moments, in seconds, are `Kit.act.marks(id).contact`; `Kit.act.play` can be aske
 >
 > Registered like a game, so the shell gives it a HUD, a back button and clean-up, and the play tool reaches it:
 >   node tools/dev.js play portrait --size 1400x800 "log (Kit.currentGame.apply({framing:'head',preset:'pixel'}),1)" "wait 1" "shot head-pixel"
+>
+> @layer screens
+> @needs core ui ui/core body-recipe body-edit body-wardrobe look-settings look-view look-panel look-show figure
 
 ### `Kit.body.portrait.FRAMINGS`
 
@@ -11192,6 +11764,9 @@ columnsFor(FRAMINGS.head, 2) // 2
 >
 > Used by `node tools/dev.js proof <suite> [--catalog wardrobe] [--preset toon]`, which writes shots/proof/*.png.
 > The suites are pure and unit-tested by tools/test-kit.js; the screen needs THREE.
+>
+> @layer screens
+> @needs core ui ui/core rig body-plan body-recipe body-edit body-samples body-wardrobe look-settings look-view figure-shapes figure-layout figure motion gait swim act act-life
 
 ### `Kit.body.proof.DIRECTIONS`
 
@@ -11345,6 +11920,9 @@ const { left, right, top } = Kit.body.proof.sweep(bake, 'dive', 0);
 >        edit does (kit/creator-session.js).
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-creator.js.
+>
+> @layer compositions
+> @needs core body-parts
 
 ### Types
 
@@ -11398,6 +11976,9 @@ const { left, right, top } = Kit.body.proof.sweep(bake, 'dive', 0);
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-creator.js. Time and randomness are
 > passed in, so a test controls both.
+>
+> @layer compositions
+> @needs core space pack creator-rows
 
 ### Types
 
@@ -11443,6 +12024,9 @@ const { left, right, top } = Kit.body.proof.sweep(bake, 'dive', 0);
 >        list's interface (kit/creator-sheets.js).
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-creator.js.
+>
+> @layer compositions
+> @needs core creator-session
 
 ### Types
 
@@ -11475,6 +12059,9 @@ const { left, right, top } = Kit.body.proof.sweep(bake, 'dive', 0);
 >        measuring of the body (`figure.measured`), or pointer events (kit/creator.js reads those).
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-creator.js.
+>
+> @layer compositions
+> @needs core
 
 ### Types
 
@@ -11499,6 +12086,9 @@ const { left, right, top } = Kit.body.proof.sweep(bake, 'dive', 0);
 > Does not own: the names (the catalogue's `icon` fields and the creator's own buttons) or any layout.
 >
 > Every icon is an original, simple stroke drawing. Needs the DOM (kit/ui/), so it is exercised in the browser.
+>
+> @layer presentation
+> @needs core ui ui/core
 
 ## creator-perform.js
 
@@ -11514,6 +12104,10 @@ const { left, right, top } = Kit.body.proof.sweep(bake, 'dive', 0);
 >        pose this hands back into the figure).
 >
 > The two pure parts are unit-tested in tools/test-act.js; the picker in the browser (tools/test-creator-ui.js).
+>
+> @layer adapters
+> @needs core ui ui/logic ui/core ui/collection motion gait act act-life creator-icons
+> @optional act-moves
 
 ### Types
 
@@ -11541,6 +12135,9 @@ const { left, right, top } = Kit.body.proof.sweep(bake, 'dive', 0);
 > sockets, a pair unlinked, a body type), and then only the open pane redraws.
 >
 > Needs the DOM and kit/ui/, so it is exercised in the browser (tools/test-creator-ui.js).
+>
+> @layer adapters
+> @needs core ui ui/logic ui/core ui/scroll ui/button ui/layout ui/tabs ui/collection ui/field creator-rows creator-icons
 
 ### Types
 
@@ -11573,6 +12170,9 @@ const { left, right, top } = Kit.body.proof.sweep(bake, 'dive', 0);
 >        (kit/creator-controls.js).
 >
 > Needs the DOM and kit/ui/, so it is exercised in the browser (tools/test-creator-ui.js).
+>
+> @layer adapters
+> @needs core ui ui/core ui/button look-settings creator-camera creator-icons creator-perform
 
 ## creator-panels.js
 
@@ -11587,6 +12187,9 @@ const { left, right, top } = Kit.body.proof.sweep(bake, 'dive', 0);
 >
 > Every piece of text a person might paste or type (a name, a code) is shown as text, never as markup. Needs the
 > DOM and kit/ui/, so it is exercised in the browser (tools/test-creator-ui.js).
+>
+> @layer adapters
+> @needs core ui ui/core ui/scroll ui/button ui/layout ui/field look-panel creator-session creator-icons creator-controls
 
 ## creator-theme.js
 
@@ -11599,6 +12202,9 @@ const { left, right, top } = Kit.body.proof.sweep(bake, 'dive', 0);
 >
 > Fonts come from Google Fonts only (the one font host the published page allows); every stack falls back to a
 > system face, so the screen is complete without them.
+>
+> @layer presentation
+> @needs core
 
 ## creator.js
 
@@ -11621,6 +12227,9 @@ const { left, right, top } = Kit.body.proof.sweep(bake, 'dive', 0);
 > stage element's box, so it follows the layout.
 >
 > Registered like a game, so the shell gives it a HUD, a back button and clean-up. It draws its own frame (`render`).
+>
+> @layer screens
+> @needs core ui ui/core ui/layout ui/dialog ui/notice rig body-recipe body-edit body-wardrobe look-settings look-view look-panel figure act creator-session creator-slots creator-camera creator-perform creator-controls creator-stage creator-panels creator-theme
 
 ## flight.js
 
@@ -11643,6 +12252,9 @@ const { left, right, top } = Kit.body.proof.sweep(bake, 'dive', 0);
 > rule), and the bend is `lift x (spin x velocity)`: spin about +Y bends a ball flying along -Z towards -X.
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core
 
 ### `Kit.flight.AIR`
 
@@ -11785,6 +12397,9 @@ const over = Kit.flight.crossing(previous, ball.position, 'z', goalLineZ);   // 
 > Angle 0 aims straight up the screen and grows to the right; pulling down and to the left aims to the right.
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core
 
 ### `Kit.slingshot.DEFAULTS`
 
@@ -11883,6 +12498,9 @@ _Undocumented: add a JSDoc block in the source._
 > Conventions: metres, seconds, +Y up; positions are x, y, z per knot, row by row from the `origin` corner.
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core
 
 ### `Kit.netting.DEFAULTS`
 
@@ -11973,6 +12591,9 @@ if (Kit.netting.push(net, ball.x, ball.y, ball.z, 0.11) > 0) slowTheBall();
 > down or up. Screen rectangles are CSS pixels, y down: `{ left, top, right, bottom }`.
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core
 
 ### `Kit.seat.solve(seat, size, band = 0)`
 
@@ -12097,6 +12718,9 @@ _Undocumented: add a JSDoc block in the source._
 >        or how big a subject is on screen (the caller measures: `Kit.seat.span` for a seated camera).
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core look-settings
 
 ### `Kit.pixelGrid.GRAINS`
 
@@ -12178,14 +12802,18 @@ const [right, up] = Kit.pixelGrid.snapShift(point.copy(root.position).applyMatri
 >
 > Owns:  `Kit.paint.TONE` (the tones a painter picks from), `Kit.paint.book` (quads, floors, walls, discs,
 >        lettering -> flat arrays), `Kit.paint.GLYPHS` and `Kit.paint.runs` (a word as runs of lit dots),
->        and `Kit.paint.geometry` (the arrays as a THREE.BufferGeometry ready to dress with `{ stamps: true }`).
+>        and `Kit.paint.STRIDE` (numbers per vertex in a book's arrays).
 > Does not own: colour (kit/palette.js: a ramp is a row of an atlas, named here only by its slot), the look
->        (kit/look-*.js), lit or outlined forms (dress an ordinary mesh for those), or what is painted
+>        (kit/look-*.js), the mesh (`Kit.paint.geometry` in kit/paint-mesh.js turns a book's arrays into a
+>        geometry), lit or outlined forms (dress an ordinary mesh for those), or what is painted
 >        (kit/stadium.js lays out a sports ground with it; a game lays out its own scenery).
 >
 > Conventions: metres, +Y up. A quad is seen from both sides when its mesh's material is double sided.
 >
-> Pure but for `geometry`, which needs THREE when called: the rest runs in node and is unit-tested by tools/test-kit.js.
+> No DOM, no THREE: runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core
 
 ### `Kit.paint.TONE`
 
@@ -12200,6 +12828,11 @@ Enough for a sign, a scoreboard or a shirt number; not for prose.
 ### `Kit.paint.FACE`
 
 The face's cell: dots across and down a glyph, and the dots from one glyph's left edge to the next.
+
+### `Kit.paint.STRIDE`
+
+Numbers per vertex in each array of `PaintBook.arrays()`: what a reader needs to walk them or hand them to a
+renderer (kit/paint-mesh.js builds its vertex attributes with these).
 
 ### `Kit.paint.runs(word)`
 
@@ -12261,17 +12894,6 @@ _Undocumented: add a JSDoc block in the source._
 
 _Undocumented: add a JSDoc block in the source._
 
-### `Kit.paint.geometry(painted)`
-
-A book as a geometry for the look's stamp path: positions, a normal (paint is never lit, but the look wants
-one), `stampPaint` and `stampCentre`.
-
-- `painted` *PaintBook*
-
-**Returns** *THREE.BufferGeometry* dress its mesh with `{ stamps: true, blockRow, inkGroup: 0 }`
-
-**Complexity** O(vertices)
-
 ### Types
 
 - **PaintBook**
@@ -12282,6 +12904,19 @@ one), `stampPaint` and `stampCentre`.
   - `word` *function(Object): PaintBook* - lettering on a wall: `{ text, x, y, z, dot, ramp, tone, reads? }`, centred on (x, y); `reads` is 1 when a viewer looking along -z reads it (the default) and -1 when the viewer looks along +z
   - `quads` *function(): number* - how many quads the book holds
   - `arrays` *function(): {positions: number[], paints: number[]}* - 3 numbers per vertex, and 4 (slot, tone, 0, 0)
+
+## paint-mesh.js
+
+> Kit paint-mesh: a painted book as something a renderer can draw.
+>
+> Owns:  Kit.paint.geometry (a book's arrays as a THREE.BufferGeometry ready to dress with `{ stamps: true }`).
+> Does not own: the book, its tones or its lettering (Kit.paint in paint.js), the layout of its arrays
+>        (`Kit.paint.STRIDE`, read here), or the look that draws the mesh (kit/look-toon.js `LookPart.stamps`).
+>
+> Needs THREE when called, so it is kept apart from paint.js, which runs without a browser.
+>
+> @layer presentation
+> @needs core paint
 
 ## stadium.js
 
@@ -12303,6 +12938,9 @@ one), `stampPaint` and `stampCentre`.
 > says where that edge is (`edge`, a z) and which way the surface lies from it (`toward`, 1 for +z or -1).
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer compositions
+> @needs core paint
 
 ### `Kit.stadium.RAMPS`
 
@@ -12407,6 +13045,9 @@ everyone jumps in a wave.
 >
 > It is registered like a game (last on the menu), so the shell gives it a HUD, a back button and clean-up, and
 > `bun tools/smoke.js gallery` and the play tools reach it like any other.
+>
+> @layer screens
+> @needs core theme ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/dialog ui/notice ui/popover
 
 ## shell.js
 
@@ -12423,6 +13064,9 @@ everyone jumps in a wave.
 > Public surface: `Kit.play(id)`, `Kit.menu()`, `Kit.current` (the live ctx, for tests and
 > tools), `Kit.lastCrash` and `Kit.post_` (test hook).
 > Needs the DOM and WebGL, so it is exercised by tools/smoke.js rather than unit tests.
+>
+> @layer shell
+> @needs core input fx sfx make theme ui post
 
 ### `Kit.play(id)`
 
@@ -12461,3 +13105,6 @@ Test hook: tools/smoke.js switches bloom off while playing and on for screenshot
 > Loaded after kit/shell.js. The shell has already filled `#cards` with plain buttons; this file replaces them,
 > keeping each card's id (`card-<game id>`), which the smoke and play tools press. If the component library did
 > not load, this file does nothing and the shell's cards stay, inside a plain native scroller.
+>
+> @layer shell
+> @needs core sfx ui/logic ui/core ui/scroll ui/button ui/layout ui/collection ui/field shell
