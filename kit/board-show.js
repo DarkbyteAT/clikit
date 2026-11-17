@@ -11,13 +11,13 @@
  *        (kit/board-sample.js).
  *
  * @layer screens
- * @needs core ui/core ui/board ui/board-tools board-sample board-geometry board-picture board-gestures
+ * @needs core ui/core ui/board ui/board-tools board-sample board-picture board-gestures
  */
 (() => {
   if (!Kit.ui.html) return;
   const { html, signal, computed, css, classes } = Kit.ui;
   const { Board, BoardTools, boardToolForKey } = Kit.ui;
-  const { PEOPLE, WALK_UNITS, scene: firstScene, boardOf, viewFor, reachFor, personOf, moved, doorToggled, marked, erased, veiled, large } = Kit.boardSample;
+  const { PEOPLE, WALK_UNITS, scene: firstScene, viewFor, reachOf, allows, personOf, moved, doorToggled, marked, erased, veiled, large } = Kit.boardSample;
   const { PING, PIECE_EFFECT } = Kit.boardPicture;
 
   const BACKDROP_COLOR = 0x06070c;
@@ -93,7 +93,8 @@
    * moving, a hover, a camera: too many to read).
    */
   const REPORT_WORDS = {
-    pieceMoved: (intent, table) => table.nameOf(intent.id) + ' moved ' + intent.distance + ' ' + table.unit + ' to ' + cellWords(intent.to),
+    // A move asked for by a script (Kit.boardShow.ask) may carry no distance: only a hand has walked a path.
+    pieceMoved: (intent, table) => table.nameOf(intent.id) + ' moved ' + (typeof intent.distance === 'number' ? intent.distance + ' ' + table.unit + ' ' : '') + 'to ' + cellWords(intent.to),
     pieceChosen: (intent, table) => (intent.id ? 'Chose ' + table.nameOf(intent.id) : 'Let go of the chosen piece'),
     cellChosen: (intent) => 'Chose ' + cellWords(intent),
     doorToggled: (intent) => (intent.isOpen ? 'Shut' : 'Opened') + ' the door at ' + cellWords(intent),
@@ -131,9 +132,8 @@
     /** Reach and a path for the chosen piece when this seat may move it; the area laid; a marked cell. */
     const overlays = computed(() => {
       if (isLarge.value) return {};
-      const piece = view.value.pieces.find((candidate) => candidate.id === selected.value);
-      const mayMove = piece && Kit.boardGeometry.mayMove(view.value.can, piece.id);
-      const reach = mayMove ? reachFor(boardOf(table.value), piece, table.value.scale, WALK_UNITS) : null;
+      // The reach is worked out on the board this seat is shown, never on the whole map: see Kit.boardSample.reachOf.
+      const reach = reachOf(table.value, seat.value, selected.value, WALK_UNITS);
       const isSeen = (cell) => Kit.boardPicture.isSeen(view.value.board, view.value.light, Math.floor(cell.x), Math.floor(cell.y));
       return { reach, templates: areas.value.filter((area) => isSeen(area.origin)), targets: [{ x: 13, y: 7, kind: 'danger' }].filter(isSeen) };
     });
@@ -159,7 +159,7 @@
     /** The page's answer to each thing the board reports, by intent type: new data, which the board is then handed. */
     const ANSWERS = {
       pieceMoved: (intent) => {
-        table.value = moved(table.value, intent.id, intent.to);
+        table.value = moved(table.value, intent.id, intent.to, seat.value);
       },
       pieceChosen: (intent) => {
         selected.value = intent.id;
@@ -182,8 +182,19 @@
         areas.value = [...areas.value.filter((area) => area.owner !== seat.value), { id: 'area-' + seat.value, owner: seat.value, shape: intent.shape, origin: intent.origin, direction: intent.direction, size: intent.size, colour: person.colour }];
       },
     };
+    /**
+     * What the board reports is a request: the page asks whether this seat may ask it before it answers, as a
+     * server would, whatever the board let the hand try.
+     */
     const onIntent = (intent) => {
-      if (isLarge.value && intent.type !== 'pinged' && intent.type !== 'pieceChosen') return say(intent);
+      if (isLarge.value && intent.type !== 'pinged' && intent.type !== 'pieceChosen') {
+        say(intent);
+        return;
+      }
+      if (!allows(table.value, seat.value, intent)) {
+        report.value = ['Refused: ' + personOf(seat.value).name + ' may not ask for "' + intent.type + '"', ...report.value].slice(0, REPORT_LINES);
+        return;
+      }
       const answer = ANSWERS[intent.type];
       if (answer) answer(intent);
       say(intent);
@@ -320,7 +331,9 @@
 
     /** Ping as one of the company: Di, by the nave's east wall, unless told otherwise. */
     const ping = (personId = 'di', point = PING_AT, pullsView = false) => pingFrom(personId, point, pullsView);
-    return { view: view_, set, tick, ping, land: landOn, state: () => ({ seat: seat.value, tool: tool.value.id, selected: selected.value, isLarge: isLarge.value, pieces: view.value.pieces.length, report: report.value[0], cost: cost.value, camera: handle.current ? handle.current.camera() : null }) };
+    /** Everything this seat's board is handed that says something of the table: for a script that checks nothing leaks. */
+    const handed = () => ({ ...view.value, overlays: overlays.value, selected: selected.value });
+    return { view: view_, set, tick, ping, land: landOn, ask: onIntent, handed, state: () => ({ seat: seat.value, tool: tool.value.id, selected: selected.value, isLarge: isLarge.value, pieces: view.value.pieces.length, report: report.value[0], cost: cost.value, camera: handle.current ? handle.current.camera() : null }) };
   };
 
   /**
@@ -352,6 +365,18 @@
      * @param {string} [_text]  the words shown, such as '-7'; default: the kind's own
      */
     land: (_pieceId, _kind, _text) => {},
+    /**
+     * Ask the page for something as the board would report it, from the seat that is showing: the page answers
+     * as it answers a hand, and refuses what that seat may not ask.
+     * @param {{type: string}} _intent  such as { type: 'pieceMoved', id: 'wren', to: { x: 12, y: 9 } }
+     */
+    ask: (_intent) => {},
+    /**
+     * Everything the showing seat's board is handed that says something of the table, for a script that checks
+     * nothing leaks.
+     * @returns {Object|null} { board, light, pieces, marks, glows, overlays, selected, can, viewer, ... }; null before the screen opens
+     */
+    handed: () => null,
     people: PEOPLE,
   };
 
@@ -371,7 +396,7 @@
       // The address may name a seat: ?play=board&seat=ann opens the player's board, &seat=large the largest one.
       const asked = /[?&]seat=([\w-]+)/.exec(location.search);
       if (asked) show.set(asked[1] === 'large' ? { large: true } : { seat: asked[1] });
-      Object.assign(Kit.boardShow, { set: show.set, state: show.state, ping: show.ping, land: show.land });
+      Object.assign(Kit.boardShow, { set: show.set, state: show.state, ping: show.ping, land: show.land, ask: show.ask, handed: show.handed });
       return { update: show.tick, debugState: show.state };
     },
   });

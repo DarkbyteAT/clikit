@@ -16,9 +16,6 @@
  * @needs core space board-camera board-geometry
  */
 (() => {
-  /** Is this key a row of a table? ("constructor" is a key of every object and a row of none.) */
-  const isRow = (table, key) => Object.keys(table).includes(String(key));
-
   /** @typedef {{x: number, y: number}} Cell */
   /** @typedef {{x: number, y: number}} Point */
   /**
@@ -44,7 +41,8 @@
    * @property {{w: number, h: number, get: function(number, number): *, edges?: Object|null}} board
    * @property {Array<Object>} [pieces]
    * @property {Array<Object>} [marks]
-   * @property {Object} [tool]          { id, colour, width, shape, size, text, layer, snap, reveal, pullsView }
+   * @property {Object} [tool]          { id, colour, width, shape, size, text, layer, snap, reveal, pullsView, picksNames }
+   * @property {Array<{id: string, x0: number, y0: number, x1: number, y1: number}>} [names]  where each piece's name label lies, in cells: read only while `tool.picksNames` is true, when a tap on a label picks its piece
    * @property {Object} [can]           capabilities; absent: a spectator
    * @property {string|null} [viewer]   this person's id, for erasing their own marks
    * @property {Object} [scale]         Kit.boardGeometry Scale
@@ -122,7 +120,7 @@
     0: { act: 'fit' },
   };
 
-  const { cellAt, centreOf, snap, pieceAt, mayMove, sizeOf, rulerDistance, pathDistance, pathExtended, marksAt, erasable, doorAt, brushCells, templateCells, scaleOf } = Kit.boardGeometry;
+  const { isRow, cellAt, centreOf, snap, pieceAt, nameAt, mayMove, sizeOf, rulerDistance, pathDistance, pathExtended, marksAt, erasable, doorAt, brushCells, templateCells, scaleOf } = Kit.boardGeometry;
 
   /**
    * A machine at rest.
@@ -184,10 +182,16 @@
     return done(settled, chosenAt(point, context));
   };
 
-  /** What a tap with the choosing tools picks: the piece under it, else a door the person may work, else the cell. */
+  /**
+   * What a tap with the choosing tools picks: the piece under it, else a door the person may work, else the
+   * cell. A name label is ground (a press on it goes to the cell beneath) unless the tool says names are being
+   * picked (`tool.picksNames`: the page is asking for a creature), when it picks its piece.
+   */
   const chosenAt = (point, context) => {
     const piece = pieceAt(context.pieces || [], point, context.isUnder);
     if (piece) return [{ type: 'pieceChosen', id: piece.id }];
+    const named = toolOf(context).picksNames === true ? nameAt(context.names || [], point) : null;
+    if (named !== null) return [{ type: 'pieceChosen', id: named }];
     const door = (context.can || {}).toggleDoors === true ? doorAt(context.board, point, TUNING.doorReach) : null;
     if (door) return [{ type: 'doorToggled', ...door }];
     const cell = cellAt(point);
@@ -344,9 +348,11 @@
       const cursor = state.cursor || cursorStart(input, context);
       return tapped({ ...state, cursor }, centreOf(cursor), { alt: false, shift: input.shift === true }, context);
     },
+    // Everything in hand is put away at once: what the hand is doing, a ruler, the cell cursor, and the choice of a piece.
     putAway: (state, _input, context) => {
       const hadRuler = !!state.ruler;
-      return done({ ...state, gesture: state.gesture ? { kind: 'spent', pointerId: state.gesture.pointerId } : null, ruler: null }, hadRuler ? [rulerIntent('rulerEnded', { points: [], hover: null }, context)] : []);
+      const intents = [...(hadRuler ? [rulerIntent('rulerEnded', { points: [], hover: null }, context)] : []), ...(context.selected ? [{ type: 'pieceChosen', id: null }] : [])];
+      return done({ ...state, gesture: state.gesture ? { kind: 'spent', pointerId: state.gesture.pointerId } : null, ruler: null, cursor: null }, intents);
     },
     zoomIn: (state, _input, context) => done(state, [cameraIntent(Kit.boardCamera.zoomedAt(context.camera, context.viewport, Kit.boardCamera.focusOf(context.viewport), TUNING.keyZoomFactor, context.zoomLimits), context, 'key')]),
     zoomOut: (state, _input, context) => done(state, [cameraIntent(Kit.boardCamera.zoomedAt(context.camera, context.viewport, Kit.boardCamera.focusOf(context.viewport), 1 / TUNING.keyZoomFactor, context.zoomLimits), context, 'key')]),
@@ -478,7 +484,11 @@
     return handle(state, input, context);
   };
 
-  /** What a dragged piece has used of its reach and has left, in words, when the page handed reach for it. */
+  /**
+   * What a dragged piece has used of its reach and has left, in words, when the page handed reach for it. The
+   * reach read here is what the board was handed less every cell its viewer has not seen (kit/ui/board.js hands
+   * Kit.boardPicture.seenOverlays), so a cell in the fog is never worded as one that can be reached.
+   */
   const reachWords = (gesture, context) => {
     const reach = context.overlays && context.overlays.reach;
     const whole = scaleOf(context.scale), to = gesture.path[gesture.path.length - 1];
@@ -489,6 +499,17 @@
     const left = typeof reach.budget === 'number' ? ', ' + Kit.boardGeometry.rounded(Math.max(0, reach.budget - cell.cost)) + ' ' + whole.unitName + ' left' : '';
     return { label: cell.cost + ' ' + whole.unitName + left, isOutOfReach: false };
   };
+
+  /**
+   * Is there anything in hand that the put-away key (Escape) would put away: a press, drag, stroke or other
+   * gesture under way, a ruler laid or being laid, or a chosen piece? When there is not, the key is not the
+   * board's, and the page that holds the board must still hear it (a dialog closes on it). A cell cursor is the
+   * view's to know (it is shown only while the keyboard is in use), so the view adds that itself.
+   * @param {{gesture: (Object|null), ruler: (Object|null)}} state  as `initial` and `step` give it
+   * @param {{selected?: (string|null)}} context
+   * @returns {boolean}
+   */
+  const holds = (state, context) => (!!state.gesture && state.gesture.kind !== 'spent') || !!state.ruler || !!context.selected;
 
   /**
    * What the hand is doing right now, for the view to draw: nothing here has been asked for yet.
@@ -526,5 +547,5 @@
    */
   const isPressing = (state) => !!state.gesture && state.gesture.kind === 'press';
 
-  Kit.boardGestures = { TUNING, TOOLS, KEYS, initial, step, preview, isPressing, toolOf };
+  Kit.boardGestures = { TUNING, TOOLS, KEYS, initial, step, preview, isPressing, holds, toolOf };
 })();

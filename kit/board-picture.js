@@ -417,24 +417,80 @@
   };
 
   /**
+   * The seen cells of a range as runs along each row: what the overlay layer is clipped to, so that nothing
+   * laid over the ground (an aura, an area's outline, a reach a page should not have handed in) is painted on a
+   * cell the viewer has not seen, not even in the soft edge of the fog.
+   * @param {{w: number, h: number, get: function(number, number): *}} board
+   * @param {ArrayLike<number>|null|undefined} light
+   * @param {CellRange} [range]  default: the whole board
+   * @returns {number[]} three numbers a run: the row, the first column and the column after the last
+   * @complexity O(cells of the range) time, O(runs) space: one run a row on a board with no fog
+   */
+  const seenRuns = (board, light, range = wholeRange(board)) => {
+    const runs = [];
+    for (let y = range.y0; y < range.y1; y++) {
+      let start = -1;
+      for (let x = range.x0; x <= range.x1; x++) {
+        const isIn = x < range.x1 && isSeen(board, light, x, y);
+        if (isIn && start < 0) start = x;
+        if (!isIn && start >= 0) {
+          runs.push(y, start, x);
+          start = -1;
+        }
+      }
+    }
+    return runs;
+  };
+
+  /**
+   * Overlays less every cell a light map does not show: a reach without its cells in the fog, a path as far as
+   * the first cell not seen, and only the targets on seen ground. A page should not hand a viewer such cells at
+   * all; this is the board refusing to draw or word them if one does. Templates are left as they are: a template
+   * is a shape its page lays, and its cells are cut where they are worked out (`overlayShapes`).
+   * @param {Object} [overlays]   { reach, path, targets, templates } as kit/ui/board.js documents them
+   * @param {{w: number, h: number, get: function(number, number): *}|null} [board]  none: nothing is cut
+   * @param {ArrayLike<number>|null} [light]   one brightness a cell; none: every cell of the board is seen
+   * @returns {Object} overlays of the same shape; the ones handed in are not changed
+   * @complexity O(reach cells + path cells + targets)
+   */
+  const seenOverlays = (overlays = {}, board, light) => {
+    if (!board) return overlays;
+    const shows = (cell) => isSeen(board, light, Math.floor(cell.x), Math.floor(cell.y));
+    const hasReach = !!overlays.reach && Array.isArray(overlays.reach.cells);
+    const hasPath = !!overlays.path && Array.isArray(overlays.path.cells);
+    const firstUnseen = hasPath ? overlays.path.cells.findIndex((cell) => !shows(cell)) : -1;
+    return {
+      ...overlays,
+      reach: hasReach ? { ...overlays.reach, cells: overlays.reach.cells.filter(shows) } : overlays.reach,
+      path: hasPath && firstUnseen >= 0 ? { ...overlays.path, cells: overlays.path.cells.slice(0, firstUnseen) } : overlays.path,
+      targets: (overlays.targets || []).filter(shows),
+    };
+  };
+
+  /**
    * What the overlay layer draws: the cells a piece may reach with their rim, a path through cell centres,
-   * highlighted cells, and each area template as its cells, their rim and the shape itself.
+   * highlighted cells, and each area template as its cells, their rim and the shape itself. Given the ground,
+   * no cell its light does not show is in any of them (the rule of this file: an unseen cell is in no list but
+   * the fog's).
    * @param {Object} [overlays]   { reach, path, targets, templates } as kit/ui/board.js documents them
    * @param {Object} [scale]      Kit.boardGeometry Scale: converts template sizes to cells
+   * @param {{board: Object, light: (ArrayLike<number>|null|undefined)}|null} [ground]  the board and its light; none: nothing is cut
    * @returns {{reach: {cells: Array<Cell & {cost: number}>, rim: Array<Object>}|null, path: {points: Point[], colour: (string|undefined)}|null,
    *   targets: Array<{x: number, y: number, colour: string, label: (string|undefined)}>,
    *   templates: Array<{id: string, shape: string, colour: (string|undefined), origin: Point, direction: number, length: number, width: number, cells: Cell[], rim: Array<Object>}>}}
    * @complexity O(reach cells + path cells + targets + template cells)
    */
-  const overlayShapes = (overlays = {}, scale) => {
+  const overlayShapes = (overlays = {}, scale, ground = null) => {
     const whole = Kit.boardGeometry.scaleOf(scale);
-    const reachCells = overlays.reach && Array.isArray(overlays.reach.cells) ? overlays.reach.cells : null;
+    const shown = ground ? seenOverlays(overlays, ground.board, ground.light) : overlays;
+    const shows = (cell) => !ground || !ground.board || isSeen(ground.board, ground.light, cell.x, cell.y);
+    const reachCells = shown.reach && Array.isArray(shown.reach.cells) ? shown.reach.cells : null;
     return {
       reach: reachCells ? { cells: reachCells, rim: rimOf(reachCells) } : null,
-      path: overlays.path && overlays.path.cells && overlays.path.cells.length ? { points: overlays.path.cells.map(Kit.boardGeometry.centreOf), colour: overlays.path.colour } : null,
-      targets: (overlays.targets || []).map((target) => ({ x: target.x, y: target.y, colour: (TARGET_LOOKS[target.kind] || TARGET_LOOKS.target).colour, label: target.label })),
-      templates: (overlays.templates || []).map((template) => {
-        const cells = Kit.boardGeometry.templateCells(template, whole);
+      path: shown.path && shown.path.cells && shown.path.cells.length ? { points: shown.path.cells.map(Kit.boardGeometry.centreOf), colour: shown.path.colour } : null,
+      targets: (shown.targets || []).map((target) => ({ x: target.x, y: target.y, colour: (TARGET_LOOKS[target.kind] || TARGET_LOOKS.target).colour, label: target.label })),
+      templates: (shown.templates || []).map((template) => {
+        const cells = Kit.boardGeometry.templateCells(template, whole).filter(shows);
         return {
           id: template.id, shape: template.shape, colour: template.colour, origin: template.origin, direction: template.direction || 0,
           length: template.size / whole.unitsPerCell, width: template.width === undefined ? 1 : template.width / whole.unitsPerCell, cells, rim: rimOf(cells),
@@ -534,9 +590,10 @@
    * @param {Object} [options.scale]                     Kit.boardGeometry Scale: converts an aura to cells
    * @param {{cellPixels?: number, isBlocked?: function(number, number): boolean, withFigures?: boolean, places?: Array<{id: string, x: number, y: number}>}|null} [options.names]  given: each name is placed
    *   where it covers no neighbour (Kit.boardGeometry.namePlaces; `withFigures`: the bar's figures and the height are on the label too); absent: each takes the place its slot names
-   * @returns {Array<{id: string, piece: Object, x: number, y: number, span: number, namePlace: string, words: string[], stateIds: string[], vars: Object<string, string>, marks: string[],
+   * @returns {Array<{id: string, piece: Object, x: number, y: number, span: number, namePlace: string, nameBox: ({x0: number, y0: number, x1: number, y1: number}|null), words: string[], stateIds: string[], vars: Object<string, string>, marks: string[],
    *   isSelected: boolean, isUnder: boolean, label: string, auraCells: number, auraColour: (string|undefined)}>}
-   *   x, y: the centre of its drawing in cells; span: cells across; auraCells: radius from its centre, 0 for none
+   *   x, y: the centre of its drawing in cells; span: cells across; auraCells: radius from its centre, 0 for none;
+   *   nameBox: the cells its name label is taken to cover (Kit.boardGeometry.nameBox), null when names are not placed or its own is held back
    * @complexity O(n log n), n = pieces
    */
   const pieceRows = (pieces, { selected = null, states = PIECE_STATES, scale, names = null } = {}) => {
@@ -548,6 +605,12 @@
     // A label is as long as everything set on it: the name, the words of its states, and its figures where they show.
     const lettersOf = (piece) => [piece.name, ...wordsOf(piece), ...(names && names.withFigures ? [piece.barLabel, piece.elevation] : [])].filter(Boolean).join(' ').length;
     const places = names ? Kit.boardGeometry.namePlaces(everyPlaced, { ...names, lettersOf }) : null;
+    const placeRows = (names && names.places) || Kit.boardGeometry.NAME_PLACES;
+    // Where the label lies, in cells, for a press on a name; none when names are not placed or this one is held back.
+    const boxOf = (placed) => {
+      const place = places ? placeRows.find((row) => row.id === places.get(placed.piece.id)) : null;
+      return place ? Kit.boardGeometry.nameBox(placed, place, lettersOf(placed.piece), names.cellPixels || Kit.boardGeometry.DEFAULT_CELL_PIXELS) : null;
+    };
     return everyPlaced.map((placed) => {
       const piece = /** @type {Object} */ (placed.piece), stateIds = knownStates(piece);
       const aura = typeof piece.aura === 'number' ? { radius: piece.aura } : piece.aura;
@@ -555,6 +618,7 @@
       return {
         id: piece.id, piece, x: placed.x, y: placed.y, span: placed.span, namePlace: places ? places.get(piece.id) : placed.name, stateIds,
         words: wordsOf(piece),
+        nameBox: boxOf(placed),
         vars: Object.assign({}, ...stateIds.map((id) => states[id].vars || {})),
         marks: stateIds.map((id) => states[id].mark).filter(Boolean),
         isSelected: piece.id === selected, isUnder: isUnder(piece),
@@ -611,37 +675,49 @@
   };
 
   /**
-   * A scene reduced to what a light map shows: the same board with every unlit cell empty, only the walls and
-   * doors that touch a lit cell, and only the pieces standing on a lit cell (and those `keeps` names, such
-   * as the viewer's own). What it returns holds nothing of the dark part, so it can be sent to a viewer who must
-   * not learn it. Art is passed through untouched: a picture is one file, so a server that must hide part of a
+   * A scene reduced to what a light map shows: the same board with every cell without light empty, only the
+   * walls and doors that touch a cell with light, and only the pieces in sight: those with a foot on a cell lit
+   * as brightly as `pieceLight` (by default fully lit, so a creature standing on ground that is only remembered
+   * is left out), and those `keeps` names, such as the viewer's own. What it returns holds nothing of the dark
+   * part and no creature out of sight, so it can be sent to a viewer who must not learn them. A page that wants a
+   * creature drawn where it was last seen adds that piece itself, in the `remembered` state: that is the page's
+   * decision. Art is passed through untouched: a picture is one file, so a server that must hide part of a
    * map sends a picture of its own for that viewer.
    * @param {Object} scene
    * @param {{w: number, h: number, get: function(number, number): *, edges?: {rows: Array<Object>}|null}} scene.board
    * @param {ArrayLike<number>} scene.light             one brightness a cell
    * @param {Array<Object>} [scene.pieces]
-   * @param {function(Object): boolean} [keeps]         a piece kept whatever the light; default: none
+   * @param {Object} [options]
+   * @param {function(Object): boolean} [options.keeps]  a piece kept whatever the light; default: none
+   * @param {number} [options.pieceLight]               the least brightness a piece is kept at, 0..1; default LIGHT.lit.
+   *   LIGHT.dimmed keeps pieces on remembered ground too. Compared as 32-bit floats, so a light map held in a
+   *   Float32Array (Kit.tabletop.lightLevels makes one) meets the value it was written from
    * @returns {{board: {w: number, h: number, get: function(number, number): *, edges: Object|null}, light: number[], pieces: Array<Object>}}
    *   plain data but for `board.get` and the Kit.edges set
+   * @throws when the options are a function (the keeps function goes inside them)
    * @complexity O(cells + edge rows + pieces x size^2) time and space
    */
-  const cut = ({ board, light, pieces = [] }, keeps = () => false) => {
+  const cut = ({ board, light, pieces = [] }, options = {}) => {
+    // The first version took the keeps function itself here: say so, as a function would otherwise be read as no options.
+    if (typeof options === 'function') throw new Error('Kit.boardPicture.cut: the second argument is options, not a function; fix: pass { keeps } (and pieceLight, if pieces on remembered ground are wanted)');
+    const { keeps = () => false, pieceLight = LIGHT.lit } = options;
     const kept = Array.from({ length: board.w * board.h }, (_unused, index) => {
       const x = index % board.w, y = Math.floor(index / board.w);
       return isSeen(board, light, x, y) ? board.get(x, y) : null;
     });
     const levels = kept.map((terrain, index) => (terrain ? lightAt(board, light, index % board.w, Math.floor(index / board.w)) : 0));
     const isKept = (x, y) => x >= 0 && y >= 0 && x < board.w && y < board.h && kept[y * board.w + x] !== null;
+    const isInSight = (x, y) => isKept(x, y) && Math.fround(levels[y * board.w + x]) >= Math.fround(pieceLight);
     const edgeRows = (board.edges ? board.edges.rows : []).filter((row) => isKept(row.x, row.y) || (row.side === 'north' ? isKept(row.x, row.y - 1) : isKept(row.x - 1, row.y)));
     return {
       board: { w: board.w, h: board.h, get: (x, y) => (isKept(x, y) ? kept[y * board.w + x] : null), edges: edgeRows.length ? Kit.edges(edgeRows) : null },
       light: levels,
-      pieces: pieces.filter((piece) => keeps(piece) || Kit.boardGeometry.footprint(piece).some((foot) => isKept(foot.x, foot.y))),
+      pieces: pieces.filter((piece) => keeps(piece) || Kit.boardGeometry.footprint(piece).some((foot) => isInSight(foot.x, foot.y))),
     };
   };
 
   Kit.boardPicture = {
     LAYERS, LIGHT, TERRAIN_LOOKS, PIECE_STATES, PIECE_EFFECTS, PIECE_EFFECT, TARGET_LOOKS, FIGURES, DETAIL_BANDS, PING,
-    lightAt, isSeen, lookOf, lookGlows, detailFor, ground, walls, fog, veil, rimOf, overlayShapes, rulerShape, pingRings, effectRows, pieceRows, cellLabel, seenRange, cut,
+    lightAt, isSeen, lookOf, lookGlows, detailFor, ground, walls, fog, veil, rimOf, seenRuns, seenOverlays, overlayShapes, rulerShape, pingRings, effectRows, pieceRows, cellLabel, seenRange, cut,
   };
 })();

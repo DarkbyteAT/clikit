@@ -4,7 +4,8 @@
  * Owns:  "The Sunken Chapel" as plain data (ground, thin walls and doors, pieces of every kind, lights, a map
  *        picture, drawings), what each of its people is shown and may do (a game master sees it all with the
  *        players' view marked; a player gets a board cut down to what the party has seen), the answers to
- *        what a person asks of it (move, door, mark, erase, fog), a walking reach, and a board of any size
+ *        what a person asks of it (move, door, mark, erase, fog) and whether that person may ask it, a walking
+ *        reach worked out on the ground its viewer is shown, and a board of any size
  *        for measuring the cost of drawing.
  * Does not own: drawing or input (kit/ui/board.js), or a real table: nothing here is sent anywhere. This is
  *        the part a product writes for itself; it is in the kit so the board has something honest to show and
@@ -13,7 +14,7 @@
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
  *
  * @layer compositions
- * @needs core space sight board-geometry board-picture
+ * @needs core space sight tabletop board-geometry board-picture
  */
 (() => {
   /** What a cell holds, by map character: the shape Kit.tabletop gives terrain, with rows for water, boards and grass. */
@@ -82,6 +83,8 @@
   /** How far a hero sees, in cells, and how far one walks in a turn, in the scene's units. */
   const SIGHT_CELLS = 7;
   const WALK_UNITS = 30;
+  /** The middle of a cell, in cells from its corner: where a light a piece carries burns. */
+  const HALF_CELL = 0.5;
   /** The brightness a game master is shown ground at that no player sees. */
   const GM_UNSEEN = 0.62;
   /** Where the party stood on its way in: what it saw from there is remembered. */
@@ -220,19 +223,19 @@
    * for players.
    * @param {SampleScene} scene
    * @param {string} viewerId
-   * @returns {number[]} brightness 0..1 a cell
+   * @returns {number[]} brightness 0..1 a cell, as Kit.tabletop.lightLevels gives it: 32-bit floats, so a
+   *   remembered cell holds Math.fround(LIGHT.dimmed)
    * @complexity O(heroes x sight^2 + cells)
    */
   const lightFor = (scene, viewerId) => {
     const { LIGHT } = Kit.boardPicture;
     const seen = seenFrom(boardOf(scene), heroesOf(scene));
-    const isGm = personOf(viewerId).isGm === true;
-    return scene.explored.map((wasSeen, index) => {
-      const isShown = (seen[index] === 1 || scene.veil[index] === VEIL.shown) && scene.veil[index] !== VEIL.kept;
-      if (isShown) return LIGHT.lit;
-      if (isGm) return GM_UNSEEN;
-      return wasSeen && scene.veil[index] !== VEIL.kept ? LIGHT.dimmed : LIGHT.dark;
-    });
+    // The veil is laid over what the party sees and remembers; the tabletop's own rule then says how bright each is.
+    const isKept = (index) => scene.veil[index] === VEIL.kept;
+    const inView = Uint8Array.from(scene.explored, (_wasSeen, index) => ((seen[index] === 1 || scene.veil[index] === VEIL.shown) && !isKept(index) ? 1 : 0));
+    const explored = Uint8Array.from(scene.explored, (wasSeen, index) => (wasSeen && !isKept(index) ? 1 : 0));
+    const levels = { inView: LIGHT.lit, remembered: LIGHT.dimmed, unseen: LIGHT.dark, gmUnseen: GM_UNSEEN };
+    return Array.from(Kit.tabletop.lightLevels(inView, explored, personOf(viewerId).isGm === true, levels));
   };
 
   /**
@@ -250,9 +253,10 @@
   };
 
   /**
-   * Everything one person's board is handed. For a player it is cut: no ground, wall, door or piece of what
-   * the party has not seen is in it, foes in remembered ground are left out, hidden pieces are left out, a
-   * foe's health is not told, and private marks of others are not sent.
+   * Everything one person's board is handed. For a player it is cut (Kit.boardPicture.cut): no ground, wall,
+   * door or piece of what the party has not seen is in it, a creature on ground that is only remembered is left
+   * out, hidden pieces of others are left out, a foe's health is not told, and private marks of others are not
+   * sent. A creature seen before and out of sight now is added where it was last seen, as `remembered`.
    * @param {SampleScene} scene
    * @param {string} viewerId
    * @returns {{board: Object, light: number[], pieces: Array<Object>, marks: Array<Object>, glows: Array<Object>, art: Array<Object>, scale: Object, can: Object, viewer: string}}
@@ -263,17 +267,18 @@
     const shared = { art: scene.art, scale: scene.scale, ambient: scene.ambient, can, viewer: viewerId };
     if (personOf(viewerId).isGm) return { board, light, pieces: scene.pieces, marks: scene.marks, glows: scene.glows, ...shared };
     const { LIGHT, cut, lightAt } = Kit.boardPicture;
-    const isLitNow = (piece) => Kit.boardGeometry.footprint(piece).some((cell) => lightAt(board, light, cell.x, cell.y) >= LIGHT.lit);
+    const isOwn = (piece) => piece.owner === viewerId;
     const isOnSeenGround = (point) => lightAt(board, light, Math.floor(point.x), Math.floor(point.y)) > LIGHT.dark;
-    const isTold = (piece) => !(piece.states || []).includes('hidden') && (piece.side === 'hero' || isLitNow(piece));
-    const told = scene.pieces.filter(isTold).map((piece) => (piece.side === 'foe' ? { ...piece, bar: null } : piece));
+    // A hidden piece is told only to its owner, and a foe's health to nobody; the cut then keeps what is in sight.
+    const tellable = scene.pieces.filter((piece) => isOwn(piece) || !(piece.states || []).includes('hidden')).map((piece) => (piece.side === 'foe' ? { ...piece, bar: null } : piece));
+    const seen = cut({ board, light, pieces: tellable }, { keeps: isOwn });
+    const inSight = new Set(seen.pieces.map((piece) => piece.id));
     // A creature out of sight that was seen before is sent as it was then: where it stood, in the `remembered`
     // state, and nothing of where it is now. One that is hidden was never seen, so it is not sent at all.
-    const isRecalled = (piece) => !isTold(piece) && !(piece.states || []).includes('hidden') && !!piece.lastSeen && isOnSeenGround(piece.lastSeen);
-    const recalled = scene.pieces.filter(isRecalled).map((piece) => ({ id: piece.id, owner: piece.owner, side: piece.side, name: piece.name, figure: piece.figure, colour: piece.colour, size: piece.size, x: piece.lastSeen.x, y: piece.lastSeen.y, bar: null, states: ['remembered'] }));
-    const seen = cut({ board, light, pieces: [...told, ...recalled] }, (piece) => piece.owner === viewerId);
+    const isRecalled = (piece) => !inSight.has(piece.id) && !!piece.lastSeen && isOnSeenGround(piece.lastSeen);
+    const recalled = tellable.filter(isRecalled).map((piece) => ({ id: piece.id, owner: piece.owner, side: piece.side, name: piece.name, figure: piece.figure, colour: piece.colour, size: piece.size, x: piece.lastSeen.x, y: piece.lastSeen.y, bar: null, states: ['remembered'] }));
     return {
-      board: seen.board, light: seen.light, pieces: seen.pieces,
+      board: seen.board, light: seen.light, pieces: [...seen.pieces, ...recalled],
       // A drawing is sent when it is the viewer's own, or is not private and touches ground the viewer has seen.
       marks: scene.marks.filter((mark) => mark.owner === viewerId || (mark.layer !== 'private' && mark.points.some(isOnSeenGround))),
       glows: scene.glows.filter((glow) => lightAt(board, light, Math.floor(glow.x), Math.floor(glow.y)) > LIGHT.dark),
@@ -281,55 +286,88 @@
     };
   };
 
-  /** The eight neighbours of a cell, each with whether the step is diagonal. */
-  const STEPS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]].map(([x, y]) => ({ x, y, isDiagonal: x !== 0 && y !== 0 }));
-  /** Walking is counted in half cells, so a diagonal can cost one and a half. */
-  const HALVES = { straight: 2, diagonal: 3 };
-
   /**
    * Where a piece can walk this turn and what each cell costs: the reach data a board draws and reads back
-   * when the piece is dragged. Rough ground and water cost double, a diagonal one and a half cells, and a
-   * step never cuts a corner or crosses a wall, a rail or a shut door.
-   * @param {Object} board            from boardOf
+   * when the piece is dragged. The walk is Kit.measure.reach on the ground handed in, counted by the scale's
+   * rule: rough ground and water cost double, and a step never cuts a corner or crosses a wall, a rail or a
+   * shut door. Hand it the board its viewer is shown (`viewFor(...).board`, or use `reachOf`): a cell that
+   * board does not hold cannot be walked, so nothing of unseen ground is in the answer.
+   * @param {{w: number, h: number, get: function(number, number): *, edges?: Object|null}} board  from boardOf, or a cut board
    * @param {Object} piece            the piece that walks
-   * @param {{unitsPerCell: number}} scale
+   * @param {{unitsPerCell: number, rule?: string}} scale
    * @param {number} [budget=WALK_UNITS]  how far it may go, in the scale's units
-   * @returns {{pieceId: string, budget: number, cells: Array<{x: number, y: number, cost: number}>}}
-   * @complexity O(n^2) for n cells in reach (a plain scan for the nearest open cell): under 200 cells for a turn's walk
+   * @returns {{pieceId: string, budget: number, cells: Array<{x: number, y: number, cost: number}>}} cost in the
+   *   scale's units, whole cells rounded down (5-10-5 counts one and a half cells as one)
+   * @complexity O(cells of the board) to lay the ground out as a grid, then Kit.measure.reach: O(n log n) for n cells in reach
    */
   const reachFor = (board, piece, scale, budget = WALK_UNITS) => {
-    const limit = (budget / scale.unitsPerCell) * HALVES.straight;
-    const isOpen = (x, y) => board.inside(x, y) && !board.get(x, y).blocksMove;
-    const best = new Map([[piece.x + ',' + piece.y, { x: piece.x, y: piece.y, halves: 0, isDone: false }]]);
-    for (;;) {
-      const open = [...best.values()].filter((entry) => !entry.isDone).sort((first, second) => first.halves - second.halves)[0];
-      if (!open) break;
-      open.isDone = true;
-      STEPS.forEach((step) => {
-        const x = open.x + step.x, y = open.y + step.y;
-        if (!isOpen(x, y) || board.edges.stopsStep(open.x, open.y, x, y)) return;
-        // A diagonal never squeezes between two blocked corners or through a thin wall beside it.
-        if (step.isDiagonal && (!isOpen(open.x + step.x, open.y) || !isOpen(open.x, open.y + step.y) || board.edges.stopsStep(open.x, open.y, x, open.y) || board.edges.stopsStep(open.x, open.y, open.x, y))) return;
-        const halves = open.halves + (step.isDiagonal ? HALVES.diagonal : HALVES.straight) * board.get(x, y).moveCost;
-        const known = best.get(x + ',' + y);
-        if (halves <= limit && (!known || halves < known.halves)) best.set(x + ',' + y, { x, y, halves, isDone: false });
-      });
-    }
-    const cells = [...best.values()].filter((entry) => entry.halves > 0).map((entry) => ({ x: entry.x, y: entry.y, cost: Math.floor(entry.halves / HALVES.straight) * scale.unitsPerCell }));
-    return { pieceId: piece.id, budget, cells };
+    const ground = Kit.grid(board.w, board.h, { fill: (x, y) => board.get(x, y) });
+    const walked = Kit.measure.reach(ground, { x: piece.x, y: piece.y }, {
+      passable: (terrain) => !!terrain && !terrain.blocksMove,
+      costOf: (terrain) => terrain.moveCost,
+      budget: budget / scale.unitsPerCell,
+      rule: scale.rule,
+      edges: board.edges || undefined,
+    });
+    return { pieceId: piece.id, budget, cells: walked.map((cell) => ({ x: cell.x, y: cell.y, cost: Math.floor(cell.cost) * scale.unitsPerCell })) };
   };
 
   /**
-   * The scene after a piece is moved, with the party's memory brought up to date.
+   * The reach of a piece as one person may be told it: worked out on the board that person is shown, so no
+   * cell they have not seen is in it, and null when the piece is not theirs to move or is not on their board.
+   * @param {SampleScene} scene
+   * @param {string} viewerId
+   * @param {string|null} pieceId
+   * @param {number} [budget=WALK_UNITS]  in the scale's units
+   * @returns {{pieceId: string, budget: number, cells: Array<{x: number, y: number, cost: number}>}|null}
+   * @complexity viewFor, then reachFor
+   */
+  const reachOf = (scene, viewerId, pieceId, budget = WALK_UNITS) => {
+    const shown = viewFor(scene, viewerId);
+    const piece = shown.pieces.find((candidate) => candidate.id === pieceId);
+    return piece && Kit.boardGeometry.mayMove(shown.can, piece.id) ? reachFor(shown.board, piece, shown.scale, budget) : null;
+  };
+
+  /**
+   * May this person ask this of the table? A board's word is a request: the page checks it against what the
+   * person may do before it answers, whatever their board let them try. One row an intent type that changes
+   * the table; a type with no row changes nothing shared (choosing a piece, moving the view) and is allowed.
+   * @type {Object<string, function(Object, Object): boolean>}  (capabilities, intent) -> allowed?
+   */
+  const ASKS = {
+    pieceMoved: (can, intent) => Kit.boardGeometry.mayMove(can, intent.id),
+    doorToggled: (can) => can.toggleDoors === true,
+    markAdded: (can) => can.draw === true,
+    marksErased: (can) => can.erase === 'own' || can.erase === 'all',
+    fogPainted: (can) => can.paintFog === true,
+    pinged: (can) => can.ping === true,
+    templatePlaced: (can) => can.placeTemplates === true,
+  };
+
+  /**
+   * May this person ask this of the table? See ASKS.
+   * @param {SampleScene} scene
+   * @param {string} viewerId
+   * @param {{type: string, id?: string}} intent   as the board reports it
+   * @returns {boolean}
+   * @complexity O(pieces): capabilitiesFor
+   */
+  const allows = (scene, viewerId, intent) => !Kit.boardGeometry.isRow(ASKS, intent.type) || ASKS[intent.type](capabilitiesFor(scene, viewerId), intent);
+
+  /**
+   * The scene after a piece is moved, with the party's memory brought up to date. The page checks again who
+   * may move what: a board's word is a request, and a piece that is not this person's to move stays put.
    * @param {SampleScene} scene
    * @param {string} id
    * @param {{x: number, y: number}} to  the cell its top left corner goes to
-   * @returns {SampleScene}
+   * @param {string} viewerId            who asks
+   * @returns {SampleScene} the same scene when they may not
    * @complexity O(pieces + glows), then the party's sight again: O(heroes x sight^2 + cells)
    */
-  const moved = (scene, id, to) => {
+  const moved = (scene, id, to, viewerId) => {
+    if (!allows(scene, viewerId, { type: 'pieceMoved', id })) return scene;
     const pieces = scene.pieces.map((piece) => (piece.id === id ? { ...piece, x: to.x, y: to.y } : piece));
-    const glows = scene.glows.map((glow) => (glow.id === id ? { ...glow, x: to.x + 0.5, y: to.y + 0.5 } : glow));
+    const glows = scene.glows.map((glow) => (glow.id === id ? { ...glow, x: to.x + HALF_CELL, y: to.y + HALF_CELL } : glow));
     return remembered({ ...scene, pieces, glows });
   };
 
@@ -385,6 +423,15 @@
   const LARGE_SPACING = { pillar: 8, piece: 6, roughX: 7, roughY: 13, roughEvery: 11 };
   /** The bars of the largest board's pieces step through tenths, seven at a time, so neighbours differ. */
   const LARGE_BARS = { steps: 10, stride: 7 };
+  /**
+   * The light of the large board, by the sum of a cell's column and row: past `darkFromShare` of a side it is
+   * never seen (a dark corner), and of every `bandEvery` diagonals the first `bandWidth` are only remembered.
+   */
+  const LARGE_LIGHT = { darkFromShare: 1.6, bandEvery: 40, bandWidth: 8 };
+  /** The lights of the large board: one at every ninth piece, reaching four cells. */
+  const LARGE_GLOWS = { everyPieces: 9, radius: 4 };
+  /** Where the first piece of the large board stands, cells from its corner. */
+  const LARGE_FIRST = 3;
 
   /**
    * A square board of any size, with rough ground, pillars and a piece every few cells, for measuring what
@@ -403,17 +450,19 @@
     const board = Kit.grid(side, side, { fill: terrainAt });
     board.edges = Kit.edges([]);
     const places = [];
-    for (let y = 3; y < side - 1; y += LARGE_SPACING.piece) for (let x = 3; x < side - 1; x += LARGE_SPACING.piece) places.push({ x, y });
+    for (let y = LARGE_FIRST; y < side - 1; y += LARGE_SPACING.piece) for (let x = LARGE_FIRST; x < side - 1; x += LARGE_SPACING.piece) places.push({ x, y });
     const figures = Object.keys(Kit.boardPicture.FIGURES);
     const pieces = places.map((place, index) => ({ id: 'p' + index, x: place.x, y: place.y, name: 'Piece ' + (index + 1), figure: figures[index % figures.length], colour: PEOPLE[index % PEOPLE.length].colour, bar: ((index * LARGE_BARS.stride) % LARGE_BARS.steps) / LARGE_BARS.steps }));
     // A band of dimmed ground and a dark corner, so fog is part of what is measured.
+    const { LIGHT } = Kit.boardPicture;
     const light = Array.from({ length: side * side }, (_unused, index) => {
-      const x = index % side, y = Math.floor(index / side);
-      return x + y > side * 1.6 ? 0 : (x + y) % 40 < 8 ? 0.45 : 1;
+      const diagonal = (index % side) + Math.floor(index / side);
+      if (diagonal > side * LARGE_LIGHT.darkFromShare) return LIGHT.dark;
+      return diagonal % LARGE_LIGHT.bandEvery < LARGE_LIGHT.bandWidth ? LIGHT.dimmed : LIGHT.lit;
     });
-    const glows = places.filter((_place, index) => index % 9 === 0).map((place, index) => ({ id: 'g' + index, x: place.x + 0.5, y: place.y + 0.5, radius: 4, flicker: true }));
+    const glows = places.filter((_place, index) => index % LARGE_GLOWS.everyPieces === 0).map((place, index) => ({ id: 'g' + index, x: place.x + HALF_CELL, y: place.y + HALF_CELL, radius: LARGE_GLOWS.radius, flicker: true }));
     return { board, pieces, light, glows, scale: { unitsPerCell: 5, unitName: 'ft', rule: 'alternating' } };
   };
 
-  Kit.boardSample = { TERRAIN, PEOPLE, VEIL, WALK_UNITS, scene, boardOf, lightFor, capabilitiesFor, viewFor, reachFor, personOf, moved, doorToggled, marked, erased, veiled, large };
+  Kit.boardSample = { TERRAIN, PEOPLE, VEIL, WALK_UNITS, ASKS, scene, boardOf, lightFor, capabilitiesFor, viewFor, reachFor, reachOf, allows, personOf, moved, doorToggled, marked, erased, veiled, large };
 })();

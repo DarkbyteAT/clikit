@@ -2,6 +2,7 @@
 // Unit tests for the pure kit modules (core, model, flow). Run: node tools/test-kit.js
 const fs = require('fs'), path = require('path'), vm = require('vm'), assert = require('assert');
 const { readKit, loadOrder } = require('./dev/modules');
+const { createRunner } = require('./dev/test-run');
 const store = {};
 const sandbox = { setInterval, clearInterval, localStorage: { getItem: (k) => store[k] || null, setItem: (k, v) => (store[k] = v) }, console, performance };
 sandbox.window = sandbox; // in a browser the global object is window
@@ -18,8 +19,9 @@ for (const kitFileName of loadOrder(readKit(), FIRST_KIT_FILES)) {
 const Kit = sandbox.Kit;
 const near = (a, b, m) => assert.ok(Math.abs(a - b) < 1e-9, `${m}: ${a} != ${b}`);
 const mem = () => { const d = {}; return { get: (k, def) => (k in d ? d[k] : def), set: (k, v) => (d[k] = JSON.parse(JSON.stringify(v))), d }; };
-let n = 0;
-const test = (name, fn) => { fn(); n++; console.log('  ok  ' + name); };
+// A test that fails is named, and the run ends with exit code 1: see tools/dev/test-run.js.
+const runner = createRunner();
+const test = runner.test;
 
 test('curve.points interpolates and clamps', () => {
   const c = Kit.curve.of([[0, 2], [10, 4], [20, 10]]);
@@ -446,8 +448,7 @@ test('blend.position is flat inside a row and ramps over the span; blend.along c
   near(Kit.blend.along(zones, { span: 4 })(11).light, 1 + 2 * Kit.blend.smooth(0.25), 'default ease is smoothstep');
 });
 
-const atest = (name, fn) => (pending = pending.then(fn).then(() => { n++; console.log('  ok  ' + name); }));
-let pending = Promise.resolve();
+const atest = runner.later;
 atest('net: peers converge, last writer wins, deletes propagate', async () => {
   const hub = Kit.net.loopback(); const a = Kit.net.session(hub.join('a')), b = Kit.net.session(hub.join('b'));
   const heard = []; b.on('token/', (k, v, from) => heard.push(k + '=' + JSON.stringify(v) + '@' + from.peer));
@@ -1056,6 +1057,31 @@ test('sight.fov with edges is symmetric between floor cells on a random cave wit
   floors.forEach((from) => floors.forEach((to) => assert.strictEqual(sees(from, to), sees(to, from), `(${from.x},${from.y}) <-> (${to.x},${to.y})`)));
   const seenIn = (found) => [...found.values()].reduce((sum, mask) => sum + litCount(mask), 0);
   assert.ok(scattered.length > 20 && seenIn(masks) < 0.8 * seenIn(plainMasks), 'and the thin walls really did hide a good part of the cave');
+});
+test('measure.reach lists every cell a walk can end on within a budget, priced by the rule, as route would find them', () => {
+  const passable = (cell) => cell !== WALL, costOf = (cell) => (cell === '~' ? 2 : 1);
+  const yard = gridOf(['.....', '.....', '.....', '.....', '.....']), middle = { x: 2, y: 2 };
+  const count = (options) => Kit.measure.reach(yard, middle, { passable, ...options }).length;
+  same([count({ budget: 1, rule: 'equal' }), count({ budget: 1, rule: 'manhattan' }), count({ budget: 1 }), count({ budget: 1.5 }), count({ budget: 1, rule: 'euclidean' })], [8, 4, 4, 8, 4], 'one cell of walking: a diagonal is in reach when the rule prices it at one, and under 5-10-5 only from a cell and a half');
+  same([count({ budget: 2, rule: 'equal' }), count({ budget: 2, rule: 'manhattan' })], [24, 12], 'two cells: the whole yard when diagonals count one, a diamond when they count two');
+  const near = Kit.measure.reach(yard, middle, { passable, budget: 1.5 });
+  same([near[0].cost, near[near.length - 1].cost, near.some((cell) => cell.x === 2 && cell.y === 2)], [1, 1.5, false], 'nearest first, a diagonal at one and a half, and not the cell it starts on');
+  // A wall, rough ground and a thin wall each shape the reach as they shape a route.
+  const hall = gridOf(['.#.', '.~.', '...']), from = { x: 0, y: 0 };
+  const costAt = (cells, x, y) => (cells.find((cell) => cell.x === x && cell.y === y) || { cost: 'none' }).cost;
+  const walked = Kit.measure.reach(hall, from, { passable, costOf, budget: 4, rule: 'equal' });
+  same([costAt(walked, 1, 0), costAt(walked, 1, 1), costAt(walked, 0, 1), costAt(walked, 1, 2), costAt(walked, 2, 1), costAt(walked, 2, 0)], ['none', 3, 1, 2, 3, 4], 'never onto the wall; rubble costs two to enter and is not cut into diagonally past the wall\'s corner; beyond the wall the walk goes round');
+  const fenced = Kit.measure.reach(yard, middle, { passable, budget: 1, rule: 'equal', edges: Kit.edges([{ x: 2, y: 2, side: 'east', blocksMove: true }]) });
+  same([costAt(fenced, 3, 2), fenced.length], ['none', 5], 'a thin wall stops the step across it and the diagonals past its ends');
+  // The same walk as route: a cell is listed exactly when route finds a way to it within the budget.
+  const everyCell = Array.from({ length: 9 }, (unused, index) => ({ x: index % 3, y: Math.floor(index / 3) })).filter((cell) => !(cell.x === from.x && cell.y === from.y));
+  for (const budget of [1, 2, 3, 4]) {
+    const listed = Kit.measure.reach(hall, from, { passable, costOf, budget, rule: 'equal' }).map((cell) => cell.x + ',' + cell.y).sort();
+    const routed = everyCell.filter((cell) => Kit.measure.route(hall, from, cell, { passable, costOf, maxCost: budget, rule: 'equal' }) !== null).map((cell) => cell.x + ',' + cell.y).sort();
+    same(listed, routed, 'budget ' + budget);
+  }
+  same(Kit.measure.reach(yard, middle, { passable, budget: 0 }), [], 'no budget, no reach');
+  assert.throws(() => Kit.measure.reach(yard, middle, { passable, budget: 2, rule: 'hexes' }), /^Error: Kit\.measure: unknown distance rule "hexes"/);
 });
 test('measure.route honours edges: round a thin wall, never squeezing diagonally past a wall end, through a window never and an open door always', () => {
   const yard = gridOf(['...', '...', '...']), passable = (cell) => cell !== WALL, from = { x: 0, y: 0 }, to = { x: 1, y: 0 };
@@ -1898,6 +1924,30 @@ for (const file of ['board-camera', 'board-geometry', 'board-picture', 'board-ge
     same(shapes.targets.map((target) => target.colour), ['--board-good', '--board-danger'], 'a kind picks its look; none is a target');
     same([shapes.templates[0].cells.length, shapes.templates[0].rim.length, shapes.templates[0].length], [4, 8, 2]);
     same(boardPicture.overlayShapes(), { reach: null, path: null, targets: [], templates: [] });
+    // Given the ground, no cell its light does not show is in any list: a page that hands them in is not obeyed.
+    const ground = { board: boardFrom(['....', '....']), light: [1, 1, 0, 0, 1, 0.45, 0, 1] };
+    const handed = {
+      reach: { pieceId: 'wren', budget: 30, cells: [{ x: 1, y: 0, cost: 5 }, { x: 2, y: 0, cost: 10 }, { x: 1, y: 1, cost: 5 }, { x: 2, y: 1, cost: 10 }, { x: 9, y: 9, cost: 5 }] },
+      path: { cells: [{ x: 0, y: 0 }, { x: 1, y: 1 }, { x: 2, y: 1 }, { x: 3, y: 1 }], colour: 'red' },
+      targets: [{ x: 1, y: 0 }, { x: 3, y: 0, label: 'there' }],
+      templates: [{ id: 'burst', shape: 'square', origin: { x: 2, y: 1 }, size: 10 }],
+    };
+    const shown = boardPicture.seenOverlays(handed, ground.board, ground.light);
+    same(shown.reach, { pieceId: 'wren', budget: 30, cells: [{ x: 1, y: 0, cost: 5 }, { x: 1, y: 1, cost: 5 }] }, 'reach keeps its seen cells (remembered ground is seen) and loses those in the dark and off the board');
+    same([shown.path.cells, shown.path.colour], [[{ x: 0, y: 0 }, { x: 1, y: 1 }], 'red'], 'a path stops at the first cell not seen: it is not drawn across the dark to a seen cell beyond');
+    same(shown.targets, [{ x: 1, y: 0 }], 'a target in the dark is dropped');
+    same([handed.reach.cells.length, handed.path.cells.length, shown.templates], [5, 4, handed.templates], 'what was handed in is not changed, and a template is left to overlayShapes');
+    const cutShapes = boardPicture.overlayShapes(handed, undefined, ground);
+    same([cutShapes.reach.cells.length, cutShapes.reach.rim.length, cutShapes.path.points.length, cutShapes.targets.length], [2, 6, 2, 1]);
+    same(cutShapes.templates[0].cells, [{ x: 1, y: 0 }, { x: 1, y: 1 }], 'a template keeps only its seen cells, and its rim is theirs');
+    same(boardPicture.overlayShapes(handed).templates[0].cells.length, 4, 'control: with no ground given nothing is cut');
+    same(boardPicture.seenOverlays(handed, ground.board, null).reach.cells.length, 4, 'with no light every cell of the board is seen; off the board never is');
+    same([boardPicture.seenOverlays(handed, null, null), boardPicture.seenOverlays(undefined, ground.board, ground.light)], [handed, { targets: [] }]);
+    // What the overlay layer is clipped to: the seen cells, as runs along each row.
+    same(boardPicture.seenRuns(ground.board, ground.light), [0, 0, 2, 1, 0, 2, 1, 3, 4], 'row 0 is seen from column 0 up to 2; row 1 from 0 up to 2 and again at 3');
+    same(boardPicture.seenRuns(ground.board, null), [0, 0, 4, 1, 0, 4], 'with no fog, one run a row');
+    same(boardPicture.seenRuns(ground.board, ground.light, { x0: 1, y0: 1, x1: 4, y1: 2 }), [1, 1, 2, 1, 3, 4], 'only the cells of the range asked for');
+    same(boardPicture.seenRuns(ground.board, [0, 0, 0, 0, 0, 0, 0, 0]), [], 'nothing seen, nothing to clip to: nothing is painted');
     const ruler = boardPicture.rulerShape([{ x: 0.5, y: 0.5 }, { x: 4.5, y: 0.5 }, { x: 4.5, y: 3.5 }]);
     same([ruler.label, ruler.runs.map((run) => run.label), ruler.runs[0].at], ['35 ft', ['20 ft', '15 ft'], { x: 2.5, y: 0.5 }]);
     assert.strictEqual(boardPicture.rulerShape([{ x: 0.5, y: 0.5 }, { x: 4.5, y: 0.5 }]).runs.length, 0, 'one run needs no run labels');
@@ -1946,14 +1996,20 @@ for (const file of ['board-camera', 'board-geometry', 'board-picture', 'board-ge
   test('board picture: a cut scene holds nothing of the dark: no ground, no wall, no piece, no word of them', () => {
     const board = boardFrom(['..#~', '..#c'], [{ x: 0, y: 0, side: 'east', ...WALL }, { x: 3, y: 1, side: 'north', ...DOOR }, { x: 2, y: 0, side: 'west', ...WALL }]);
     const light = [1, 1, 0, 0, 1, 0.45, 0, 0];
-    const pieces = [{ id: 'wren', x: 0, y: 0, name: 'Wren' }, { id: 'lurker', x: 3, y: 0, name: 'Lurker' }, { id: 'mine', x: 3, y: 1, name: 'Scout' }, { id: 'hulk', x: 1, y: 0, size: 2, name: 'Hulk' }];
-    const seen = boardPicture.cut({ board, light, pieces }, (piece) => piece.id === 'mine');
+    const pieces = [{ id: 'wren', x: 0, y: 0, name: 'Wren' }, { id: 'lurker', x: 3, y: 0, name: 'Lurker' }, { id: 'mine', x: 3, y: 1, name: 'Scout' }, { id: 'hulk', x: 1, y: 0, size: 2, name: 'Hulk' }, { id: 'ghoul', x: 1, y: 1, name: 'Ghoul' }];
+    const keeps = (piece) => piece.id === 'mine';
+    const seen = boardPicture.cut({ board, light, pieces }, { keeps });
     same([seen.board.w, seen.board.h], [4, 2]);
     same(seen.light, [1, 1, 0, 0, 1, 0.45, 0, 0]);
     assert.strictEqual(seen.board.get(0, 0).id, 'floor');
     same([seen.board.get(2, 0), seen.board.get(3, 1), seen.board.get(9, 9)], [null, null, null], 'dark cells and cells off the board hold nothing');
     same(seen.board.edges.rows.map((row) => [row.x, row.y, row.side]), [[1, 0, 'west'], [2, 0, 'west']], 'the door between two dark cells is gone; the wall the lit cell (1, 0) touches stays');
-    same(seen.pieces.map((piece) => piece.id), ['wren', 'mine', 'hulk'], 'the lurker in the dark is gone; the viewer\'s own and one with a foot in the light stay');
+    same(seen.pieces.map((piece) => piece.id), ['wren', 'mine', 'hulk'], 'the lurker in the dark is gone; the viewer\'s own and one with a foot in the light stay; the ghoul on ground that is only remembered is out of sight, though nothing says it hides');
+    assert.ok(!/Ghoul/.test(JSON.stringify(seen.pieces)), 'and no word of it is in what would be sent');
+    same(boardPicture.cut({ board, light, pieces }, { keeps, pieceLight: boardPicture.LIGHT.dimmed }).pieces.map((piece) => piece.id), ['wren', 'mine', 'hulk', 'ghoul'], 'a page that asks for pieces on remembered ground is given them');
+    same(boardPicture.cut({ board, light: Float32Array.from(light), pieces }, { pieceLight: boardPicture.LIGHT.dimmed }).pieces.map((piece) => piece.id), ['wren', 'hulk', 'ghoul'], 'a light map held as 32-bit floats meets the level it was written from');
+    same(boardPicture.cut({ board, light, pieces }).pieces.map((piece) => piece.id), ['wren', 'hulk'], 'with nothing said, only what stands in full light');
+    assert.throws(() => boardPicture.cut({ board, light, pieces }, keeps), /Kit\.boardPicture\.cut: .*\{ keeps \}/, 'a function where the options go is refused, not ignored');
     const cells = Array.from({ length: 8 }, (unused, index) => seen.board.get(index % 4, Math.floor(index / 4)));
     const sent = JSON.stringify({ cells, edges: seen.board.edges.rows, pieces: seen.pieces, light: seen.light });
     assert.ok(!/rough|crate|Lurker|"isDoor":true/.test(sent), 'what would be sent names no dark terrain, no dark door and no hidden piece');
@@ -1996,6 +2052,13 @@ for (const file of ['board-camera', 'board-geometry', 'board-picture', 'board-ge
   });
   test('board gestures: a tap chooses a cell, or opens a door for someone who may; a wander within the slop is still a tap', () => {
     same(play([press(4.5, 5.5), lift(4.5, 5.5)]).intents, [{ type: 'cellChosen', x: 4, y: 5 }]);
+    // A name label is ground, unless the tool says the page is asking for a creature: then a tap on a label picks its piece.
+    const names = [{ id: 'wren', x0: 4.1, y0: 5.2, x1: 4.9, y1: 5.6 }, { id: 'gnawer', x0: 4.4, y0: 5.3, x1: 5.5, y1: 5.7 }];
+    same(play([press(4.5, 5.5), lift(4.5, 5.5)], table({ names })).intents, [{ type: 'cellChosen', x: 4, y: 5 }], 'with labels listed and no word from the tool, the press goes to the ground');
+    same(play([press(4.5, 5.5), lift(4.5, 5.5)], table({ names, tool: { id: 'select', picksNames: true } })).intents, [{ type: 'pieceChosen', id: 'gnawer' }], 'while names are picked, the label drawn last under the press picks its piece');
+    same(play([press(4.2, 5.25), lift(4.2, 5.25)], table({ names, tool: { id: 'select', picksNames: true } })).intents, [{ type: 'pieceChosen', id: 'wren' }]);
+    same(play([press(6.5, 5.5), lift(6.5, 5.5)], table({ names, tool: { id: 'select', picksNames: true } })).intents, [{ type: 'cellChosen', x: 6, y: 5 }], 'off every label it is ground as before');
+    same([boardGeometry.nameAt(names, { x: 4.5, y: 5.5 }), boardGeometry.nameAt(names, { x: 4.2, y: 5.25 }), boardGeometry.nameAt(names, { x: 1, y: 1 }), boardGeometry.nameAt([], { x: 1, y: 1 })], ['gnawer', 'wren', null, null]);
     same(play([press(4.5, 5.5), { type: 'move', pointerId: 1, x: 183, y: 222, time: 50 }, lift(4.5, 5.5)]).intents, [{ type: 'cellChosen', x: 4, y: 5 }], 'three pixels of slip');
     assert.strictEqual(types(play([press(4.5, 5.5, { pointerType: 'touch' }), { type: 'move', pointerId: 1, x: 188, y: 220, time: 50 }, lift(4.7, 5.5)]).intents), 'cellChosen', 'a finger rolls further than a mouse slips');
     same(play([press(4.5, 5.5), lift(4.5, 5.5)], table({ selected: 'wren' })).intents, [{ type: 'cellChosen', x: 4, y: 5 }, { type: 'pieceChosen', id: null }], 'choosing ground lets go of the chosen piece');
@@ -2038,6 +2101,14 @@ for (const file of ['board-camera', 'board-geometry', 'board-picture', 'board-ge
     same(away.intents, [{ type: 'rulerEnded', points: [], distance: 0, cells: 0 }]);
     assert.strictEqual(boardGestures.preview(away.state, ruler).ruler, null);
     assert.strictEqual(boardGestures.step(boardGestures.initial(), { type: 'key', key: 'Escape' }, ruler).intents.length, 0, 'nothing in hand, nothing to put away');
+    // What the put-away key would put away: the view asks before it takes the key from the page.
+    const idle = boardGestures.initial();
+    same([boardGestures.holds(idle, table()), boardGestures.holds(laid.state, ruler), boardGestures.holds(idle, table({ selected: 'wren' })), boardGestures.holds(play([press(2.5, 2.5)]).state, table()), boardGestures.holds(away.state, ruler)], [false, true, true, true, false], 'nothing; a ruler; a chosen piece; a press under way; and nothing again once put away');
+    const chosen = boardGestures.step(play([{ type: 'key', key: 'ArrowRight' }], table({ selected: 'wren' })).state, { type: 'key', key: 'Escape' }, table({ selected: 'wren' }));
+    same([chosen.intents, chosen.state.cursor], [[{ type: 'pieceChosen', id: null }], null], 'Escape lets go of the chosen piece and takes the cell cursor away');
+    const dragging = play([press(2.5, 2.5), drag(4.5, 2.5)]);
+    const dropped = boardGestures.step(dragging.state, { type: 'key', key: 'Escape' }, table());
+    same([boardGestures.holds(dragging.state, table()), dropped.intents, boardGestures.holds(dropped.state, table()), boardGestures.step(dropped.state, lift(4.5, 2.5), table()).intents], [true, [], false, []], 'a drag under way is put away without a word, and lifting the hand afterwards moves nothing');
   });
   test('board gestures: drawing asks to add a mark in the tool\'s colour, simplified; a still hand adds none', () => {
     const pen = table({ tool: { id: 'draw', colour: '#ff0000', width: 0.1 } });
@@ -2126,6 +2197,11 @@ for (const file of ['board-camera', 'board-geometry', 'board-picture', 'board-ge
     const beyond = play([press(2.5, 2.5), drag(6.5, 2.5)], within);
     same([boardGestures.preview(beyond.state, within).drag.label, boardGestures.preview(beyond.state, within).drag.isOutOfReach], ['20 ft', true]);
     assert.strictEqual(boardGestures.preview(held.state, table({ overlays: { reach: { ...reach, pieceId: 'gnawer' } } })).drag.label, '10 ft', 'reach handed for another piece is not this one\'s');
+    // The board hands the hand its overlays less what the viewer has not seen: a reach cell in the fog is then out of reach, not "15 ft".
+    const fogged = table({ overlays: Kit.boardPicture.seenOverlays({ reach }, { w: 10, h: 8, get: () => ({ id: 'floor' }) }, Array.from({ length: 80 }, (unused, index) => (index % 10 === 4 ? 0 : 1))) });
+    same([boardGestures.preview(held.state, fogged).drag.label, boardGestures.preview(held.state, fogged).drag.isOutOfReach], ['10 ft', true], 'dragged onto a cell of the reach that lies in the fog');
+    const nearer = play([press(2.5, 2.5), drag(3.5, 2.5)], fogged);
+    same([boardGestures.preview(nearer.state, fogged).drag.label, boardGestures.preview(nearer.state, fogged).drag.isOutOfReach], ['5 ft, 25 ft left', false], 'control: the seen cell of the same reach is still in reach');
     assert.throws(() => boardGestures.step(boardGestures.initial(), { type: 'shake' }, table()), /unknown input type "shake"/);
     assert.strictEqual(boardGestures.isPressing(play([press(4.5, 5.5)]).state), true);
     const cancelled = play([press(2.5, 2.5), drag(4.5, 2.5), { type: 'cancel', pointerId: 1 }]);
@@ -2237,6 +2313,12 @@ for (const file of ['board-camera', 'board-geometry', 'board-picture', 'board-ge
     near(box.y0, 5.5 + boardGeometry.NAME_BOX.reach, 'the label begins at the reach of its piece');
     near((box.x0 + box.x1) / 2, 5.5, 'and is centred under it');
     const rows = boardPicture.pieceRows([at('a', 5, 5), at('s', 5, 6)], { names: {} });
+    // Each row says where its label lies, so a press on a name can be told (Kit.boardGeometry.nameAt).
+    const boxed = boardPicture.pieceRows([at('a', 5, 5), at('s', 5, 6)], { names: { cellPixels: 60 } });
+    const placedAbove = boardGeometry.nameBox({ x: 5.5, y: 5.5, span: 1 }, boardGeometry.NAME_PLACES.find((place) => place.id === 'above'), boxed[0].piece.name.length, 60);
+    same([boxed[0].namePlace, boxed[0].nameBox], ['above', placedAbove], 'the box of the place its name was given, at the size the board is drawn');
+    assert.ok(boxed[0].nameBox.y1 <= 5.5 - boardGeometry.PIECE_FILL / 2 && boardGeometry.nameAt([{ id: 'a', ...boxed[0].nameBox }], { x: 5.5, y: (boxed[0].nameBox.y0 + boxed[0].nameBox.y1) / 2 }) === 'a', 'it lies clear of the disc, and a point in it is on that name');
+    same(boardPicture.pieceRows([at('a', 5, 5)]).map((row) => row.nameBox), [null], 'with names not placed, no box is claimed');
     same(rows.map((row) => row.id + ' ' + row.namePlace), ['a above', 's below'], 'the rows of the piece layer carry the places when asked to place names');
   });
   test('board picture: a creature last seen is a state with words, and a note on a piece is set beside its name', () => {
@@ -2307,6 +2389,46 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', 'board-sample.
     same([ann.ambient, ann.viewer, ann.scale.unitsPerCell], [scene.ambient, 'ann', 5]);
     same(boardSample.viewFor(scene, 'someone').can, {}, 'a spectator is handed the same cut board and may do nothing');
   });
+  test('board sample: a creature on ground the party only remembers is not sent, whether or not it hides', () => {
+    // The Gloom Bat flies into the store room, which Ann remembers and does not see: nothing marks it hidden.
+    const STORE = { x: 4, y: 11 };
+    const flown = { ...scene, pieces: scene.pieces.map((piece) => (piece.id === 'bat' ? { ...piece, ...STORE } : piece)) };
+    const ann = boardSample.viewFor(flown, 'ann'), gm = boardSample.viewFor(flown, 'gm');
+    assert.strictEqual(boardPicture.lightAt(ann.board, ann.light, STORE.x, STORE.y), Math.fround(boardPicture.LIGHT.dimmed), 'the cell is remembered, not seen now, as the tabletop\'s own light levels give it');
+    assert.ok(ann.board.get(STORE.x, STORE.y), 'and its ground is hers to see');
+    same([ids(ann.pieces).includes('bat'), ids(gm.pieces).includes('bat'), ids(boardSample.viewFor(scene, 'ann').pieces).includes('bat')], [false, true, true], 'out of sight for her, there for the game master, and sent while it was in sight');
+    assert.ok(!/Gloom Bat/.test(JSON.stringify(ann.pieces)), 'no word of it is in her pieces');
+    const hiding = { ...scene, pieces: scene.pieces.map((piece) => (piece.id === 'wren' ? { ...piece, states: ['hidden'] } : piece)) };
+    same([ids(boardSample.viewFor(hiding, 'ann').pieces).includes('wren'), ids(boardSample.viewFor(hiding, 'bob').pieces).includes('wren')], [true, false], 'a piece that hides is told to its owner and to no other player');
+  });
+  test('board sample: a reach is worked out on the board its viewer is shown, so no unseen cell is in it', () => {
+    // Wren by the vestry door: a walk from there, worked out on the whole map, runs into ground Ann has not seen.
+    const there = boardSample.moved(scene, 'wren', { x: 19, y: 3 }, 'ann');
+    const ann = boardSample.viewFor(there, 'ann'), wren = ann.pieces.find((piece) => piece.id === 'wren');
+    const isHers = (cell) => boardPicture.isSeen(ann.board, ann.light, cell.x, cell.y);
+    const onTheWholeMap = boardSample.reachFor(boardSample.boardOf(there), wren, there.scale);
+    assert.ok(onTheWholeMap.cells.some((cell) => !isHers(cell)), 'control: the whole map\'s reach does hold cells she has not seen');
+    const hers = boardSample.reachOf(there, 'ann', 'wren');
+    assert.ok(hers.cells.length > 0 && hers.cells.every(isHers), 'hers holds none');
+    assert.ok(hers.cells.length < onTheWholeMap.cells.length, 'and is the smaller for it');
+    same([hers.pieceId, hers.budget], ['wren', boardSample.WALK_UNITS]);
+    same(boardSample.reachFor(ann.board, wren, there.scale), hers, 'reachFor takes a cut board as it takes a whole one');
+    same([boardSample.reachOf(scene, 'ann', 'warden'), boardSample.reachOf(scene, 'zed', 'wren'), boardSample.reachOf(scene, 'ann', 'lurker'), boardSample.reachOf(scene, 'ann', null)], [null, null, null, null], 'no reach for a piece that is not hers to move, for a spectator, or for a piece she is not shown');
+    assert.ok(boardSample.reachOf(scene, 'gm', 'warden').cells.length > 0, 'the game master is told the reach of any piece');
+  });
+  test('board sample: the page asks who may ask before it answers, whatever a board reports', () => {
+    const asks = (viewerId) => ['pieceMoved', 'doorToggled', 'markAdded', 'marksErased', 'fogPainted', 'pinged', 'templatePlaced', 'pieceChosen', 'constructor'].filter((type) => boardSample.allows(scene, viewerId, { type, id: 'wren' }));
+    same(asks('gm'), ['pieceMoved', 'doorToggled', 'markAdded', 'marksErased', 'fogPainted', 'pinged', 'templatePlaced', 'pieceChosen', 'constructor']);
+    same(asks('ann'), ['pieceMoved', 'doorToggled', 'markAdded', 'marksErased', 'pinged', 'templatePlaced', 'pieceChosen', 'constructor'], 'a player does not paint the fog');
+    same(asks('bob'), ['doorToggled', 'markAdded', 'marksErased', 'pinged', 'templatePlaced', 'pieceChosen', 'constructor'], 'nor move another player\'s piece');
+    same(asks('zed'), ['pieceChosen', 'constructor'], 'a spectator changes nothing; what changes nothing shared is anyone\'s to ask');
+    same(Object.keys(boardSample.ASKS), ['pieceMoved', 'doorToggled', 'markAdded', 'marksErased', 'fogPainted', 'pinged', 'templatePlaced'], 'every report that changes the table has a row');
+    const place = (table, id) => { const piece = table.pieces.find((candidate) => candidate.id === id); return [piece.x, piece.y]; };
+    assert.strictEqual(boardSample.moved(scene, 'warden', { x: 2, y: 2 }, 'ann'), scene, 'a player\'s board asking to move the game master\'s piece is refused: the scene is the same one');
+    assert.strictEqual(boardSample.moved(scene, 'wren', { x: 2, y: 2 }, 'zed'), scene, 'so is a spectator\'s');
+    assert.strictEqual(boardSample.moved(scene, 'wren', { x: 2, y: 2 }, undefined), scene, 'and a move nobody is named for');
+    same([place(boardSample.moved(scene, 'warden', { x: 2, y: 2 }, 'gm'), 'warden'), place(boardSample.moved(scene, 'wren', { x: 11, y: 9 }, 'ann'), 'wren')], [[2, 2], [11, 9]], 'control: who may move a piece does');
+  });
   test('board sample: each seat may do what its place at the table allows', () => {
     const gm = boardSample.capabilitiesFor(scene, 'gm'), ann = boardSample.capabilitiesFor(scene, 'ann');
     same([gm.movePieces, gm.erase, gm.paintFog, gm.clearAll, gm.pingPullsView], ['all', 'all', true, true, true]);
@@ -2323,15 +2445,19 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', 'board-sample.
     assert.ok(reach.cells.every((cell) => !board.get(cell.x, cell.y).blocksMove), 'no cell of the reach is one that stops a step');
     const short = boardSample.reachFor(board, wren, scene.scale, 10);
     assert.ok(short.cells.length < reach.cells.length && short.cells.every((cell) => cell.cost <= 10), 'a shorter walk reaches less');
+    const byRule = (rule) => boardSample.reachFor(board, wren, { ...scene.scale, rule });
+    const costUnder = (rule, x, y) => (byRule(rule).cells.find((cell) => cell.x === x && cell.y === y) || {}).cost;
+    same([costUnder('equal', 12, 11), costUnder('alternating', 12, 11), costUnder('manhattan', 12, 11)], [10, 15, 20], 'two diagonal steps cost what the table\'s rule says: 10 ft when a diagonal is one, 15 under 5-10-5, 20 with no diagonals');
+    assert.ok(byRule('equal').cells.length > byRule('alternating').cells.length && byRule('alternating').cells.length > byRule('manhattan').cells.length, 'and the reach is the larger the cheaper a diagonal is');
     const mud = boardSample.reachFor(board, { id: 'x', x: 3, y: 13 }, scene.scale);
     same([(mud.cells.find((cell) => cell.x === 2 && cell.y === 13) || {}).cost, (mud.cells.find((cell) => cell.x === 4 && cell.y === 13) || {}).cost], [10, 5], 'a step onto rubble costs two');
   });
   test('board sample: moving a piece and opening a door change what the party sees and remembers', () => {
     const lit = (table) => boardSample.lightFor(table, 'ann').filter((value) => value === boardPicture.LIGHT.lit).length;
-    const through = boardSample.moved(scene, 'wren', { x: 18, y: 4 });
+    const through = boardSample.moved(scene, 'wren', { x: 18, y: 4 }, 'ann');
     same([through.pieces[0].x, through.pieces[0].y, scene.pieces[0].x], [18, 4, 10], 'the piece is where it was put, in a new scene');
     assert.ok(sum(through.explored) > sum(scene.explored), 'what she sees from the vestry is remembered');
-    const carried = boardSample.moved(scene, 'isolde', { x: 2, y: 2 }).glows.find((glow) => glow.id === 'isolde');
+    const carried = boardSample.moved(scene, 'isolde', { x: 2, y: 2 }, 'cy').glows.find((glow) => glow.id === 'isolde');
     same([carried.x, carried.y], [2.5, 2.5], 'a light a piece carries goes with it');
     const door = { x: 7, y: 10, side: null, isOpen: false };
     const opened = boardSample.doorToggled(scene, door);
@@ -4623,4 +4749,4 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     assert.strictEqual(edgesAt(0, 200 + TOLERANCE_PX + 1, 200).canScroll, true, 'one pixel more is');
   });
 }
-pending.then(() => console.log(`${n} tests passed`)).catch((e) => { console.error(e); process.exit(1); });
+runner.done();

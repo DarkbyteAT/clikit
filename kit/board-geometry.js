@@ -16,6 +16,16 @@
  * @needs core space sight
  */
 (() => {
+  /**
+   * Is this key a row of a table? The board's pieces are configured by tables of rows (tools, keys, states,
+   * looks, a page's palette), and a key that came from outside is looked up through this: "constructor" is a
+   * key of every object and a row of none.
+   * @param {Object} table
+   * @param {*} key
+   * @returns {boolean}
+   */
+  const isRow = (table, key) => Object.keys(table).includes(String(key));
+
   /** @typedef {{x: number, y: number}} Cell   a column and a row */
   /** @typedef {{x: number, y: number}} Point  a point in cells: (3.5, 2.5) is the centre of cell (3, 2) */
   /**
@@ -218,6 +228,19 @@
     const from = (step, length) => (step === 0 ? -length / 2 : step > 0 ? near : -near - length);
     const x0 = placed.x + from(place.x, width), y0 = placed.y + from(place.y, height);
     return { x0, y0, x1: x0 + width, y1: y0 + height };
+  };
+
+  /**
+   * The piece whose name label a point is on, among labels given as boxes: for a page that is asking the
+   * person to pick a creature, when a press on a name counts as a press on its piece.
+   * @param {Array<{id: string, x0: number, y0: number, x1: number, y1: number}>} names  in drawing order, cells
+   * @param {Point} point
+   * @returns {string|null} the id of the piece drawn last among those whose label holds the point
+   * @complexity O(names)
+   */
+  const nameAt = (names, point) => {
+    const hit = names.filter((box) => point.x >= box.x0 && point.x <= box.x1 && point.y >= box.y0 && point.y <= box.y1).pop();
+    return hit ? hit.id : null;
   };
 
   /** Do two boxes overlap? @param {{x0: number, y0: number, x1: number, y1: number}} first @param {{x0: number, y0: number, x1: number, y1: number}} second @returns {boolean} */
@@ -547,8 +570,8 @@
   };
 
   Kit.boardGeometry = {
-    DEFAULT_SCALE, SNAPS, STACK_SLOTS, PIECE_FILL, NAME_PLACES, NAME_BOX, CONE_OPENING, TEMPLATE_SHAPES,
-    cellAt, centreOf, snap, sizeOf, footprint, stackSlots, placedPieces, nameBox, namePlaces, pieceAt, mayMove, scaleOf, rulerDistance, pathDistance, pathExtended,
+    DEFAULT_SCALE, DEFAULT_CELL_PIXELS, SNAPS, STACK_SLOTS, PIECE_FILL, NAME_PLACES, NAME_BOX, CONE_OPENING, TEMPLATE_SHAPES,
+    isRow, cellAt, centreOf, snap, sizeOf, footprint, stackSlots, placedPieces, nameBox, namePlaces, nameAt, pieceAt, mayMove, scaleOf, rulerDistance, pathDistance, pathExtended,
     templateCells, markDistance, marksAt, erasable, isOpenDoor, doorAt, brushCells, rounded,
   };
 })();

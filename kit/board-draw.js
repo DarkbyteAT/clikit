@@ -825,9 +825,26 @@
     context.globalAlpha = 1;
   };
 
-  /** The overlay layer: auras, reach, the path preview, targets, templates, and what the hand is aiming. */
+  /** How many numbers Kit.boardPicture.seenRuns gives for a run: its row, its first column, the column after its last. */
+  const RUN_NUMBERS = 3;
+  /**
+   * The overlay layer: auras, reach, the path preview, targets, templates, and what the hand is aiming, all
+   * clipped to the cells the viewer has seen. The fog over an unseen cell thins towards seen ground, so anything
+   * painted there would show through its edge: the clip is what keeps an unseen cell the void and nothing else.
+   */
   const paintOverlays = (context, frame) => {
     toBoardSpace(context, frame);
+    context.save();
+    const runs = Kit.boardPicture.seenRuns(frame.board, frame.light, frame.range);
+    context.beginPath();
+    for (let index = 0; index < runs.length; index += RUN_NUMBERS) context.rect(runs[index + 1], runs[index], runs[index + 2] - runs[index + 1], 1);
+    context.clip();
+    paintOverlayShapes(context, frame);
+    context.restore();
+  };
+
+  /** What the overlay layer holds, painted in board space inside the clip paintOverlays sets. */
+  const paintOverlayShapes = (context, frame) => {
     const accent = frame.palette['--board-accent'];
     (frame.auras || []).forEach((aura) => {
       const colour = colourOf(frame, aura.colour, '--board-accent');

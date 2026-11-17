@@ -20,9 +20,9 @@
   if (!Kit.ui.html) return;
   const { html, read, classes, css, useRef, useEffect, useSignal } = Kit.ui;
   const { toScreen, toBoard, fit, held, cellsInView, centredOn, between, isSame } = Kit.boardCamera;
-  const { sizeOf, scaleOf, mayMove, PIECE_FILL, NAME_BOX } = Kit.boardGeometry;
-  const { TERRAIN_LOOKS, PIECE_STATES, PIECE_EFFECTS, PIECE_EFFECT, FIGURES, PING, detailFor, overlayShapes, pieceRows, effectRows, cellLabel, seenRange, lookGlows, lookOf, isSeen } = Kit.boardPicture;
-  const { TUNING, KEYS, initial, step, preview, isPressing, toolOf } = Kit.boardGestures;
+  const { isRow, sizeOf, scaleOf, mayMove, PIECE_FILL, NAME_BOX } = Kit.boardGeometry;
+  const { TERRAIN_LOOKS, PIECE_STATES, PIECE_EFFECTS, PIECE_EFFECT, FIGURES, PING, detailFor, overlayShapes, seenOverlays, pieceRows, effectRows, cellLabel, seenRange, lookGlows, lookOf, isSeen } = Kit.boardPicture;
+  const { TUNING, KEYS, initial, step, preview, isPressing, holds, toolOf } = Kit.boardGestures;
   const { BOARD_TOKEN_DEFAULTS, palette, paint, channelsOf } = Kit.boardDraw;
 
   /** The props that are data (each may be a signal). The `on...` props are callbacks and are passed as they are. */
@@ -72,10 +72,13 @@
   /** WheelEvent.deltaMode values: travel counted in lines, and in pages. */
   const WHEEL_IN_LINES = 1;
   const WHEEL_IN_PAGES = 2;
-  /** Is this key a row of a table? ("constructor" is a key of every object and a row of none.) */
-  const isRow = (table, key) => Object.keys(table).includes(String(key));
 
+  /** The class on the document's root while a pointer is down on a board: nothing on the page can then be selected. */
+  const NO_SELECT_CLASS = 'ui-board-pointer-down';
+  /** How many boards of the page have a pointer down on them: the class stays on until the last lets go. */
+  let boardsPressed = 0;
   css(Kit.theme.defaultsCss(BOARD_TOKEN_DEFAULTS));
+  css('.' + NO_SELECT_CLASS + ', .' + NO_SELECT_CLASS + ' * { user-select: none !important; -webkit-user-select: none !important; }');
   css(`
     .ui-board { position: relative; width: 100%; height: 100%; overflow: hidden; background: var(--board-void); color: var(--board-ink); font-family: var(--body);
       touch-action: none; user-select: none; -webkit-user-select: none; outline: none; cursor: default; isolation: isolate; }
@@ -233,6 +236,9 @@
       /** @type {Map<string, number>} */ pingTimes: new Map(),
       /** @type {Map<string, number>} */ effectTimes: new Map(),
       /** @type {{key: Array<*>, rows: Array<Object>}|null} */ rows: null,
+      /** @type {{key: Array<*>, value: Object}|null} */ seenOverlays: null,
+      /** Has this board put the page's "nothing can be selected" class on, for a pointer that is down on it? */
+      holdsSelection: false,
       /** The cell size names are placed for, in steps of NAME_STEP_PIXELS; 0 while names are not shown. */
       nameStep: 0,
       /** Is the view the fit, untouched by the hand since? Then a new size or new panels fit it again. */
@@ -286,6 +292,27 @@
         return pending ? { ...piece, x: pending.x, y: pending.y } : piece;
       });
 
+    /**
+     * The overlays the hand is told of: what the page handed in less every cell this viewer has not seen, so a
+     * drag never words a cell in the fog as one in reach. Kept until the overlays, the board or the light change.
+     */
+    const overlaysOf = () => {
+      const key = [local.props.overlays, boardOf(), local.props.light];
+      const kept = local.seenOverlays;
+      if (kept && key.every((part, index) => part === kept.key[index])) return kept.value;
+      local.seenOverlays = { key, value: seenOverlays(local.props.overlays, boardOf(), local.props.light) };
+      return local.seenOverlays.value;
+    };
+
+    /**
+     * Where each name label lies, for a tool that picks pieces by their names (`tool.picksNames`). With any
+     * other tool a label is ground and nothing is listed.
+     */
+    const namesOf = () => {
+      const picksNames = !!local.props.tool && local.props.tool.picksNames === true;
+      return picksNames ? rows().filter((row) => row.nameBox).map((row) => ({ id: row.id, ...row.nameBox })) : [];
+    };
+
     /** What Kit.boardGestures reads: the board as it stands. */
     const contextOf = () => ({
       camera: local.camera,
@@ -298,7 +325,8 @@
       viewer: local.props.viewer,
       scale: local.props.scale,
       selected: local.props.selected,
-      overlays: local.props.overlays,
+      overlays: overlaysOf(),
+      names: namesOf(),
       isUnder,
       zoomLimits: local.props.zoomLimits,
       seen: seenOf(),
@@ -478,10 +506,19 @@
         // Capture, so a drag that leaves the board (or crosses a piece) still ends here.
         if (event.isTrusted) local.root.setPointerCapture(event.pointerId);
         input(pointerRow('down', event));
+        holdSelection();
       },
       pointermove: (event) => input(pointerRow('move', event)),
-      pointerup: (event) => input(pointerRow('up', event)),
-      pointercancel: (event) => input({ type: 'cancel', pointerId: event.pointerId }),
+      pointerup: (event) => {
+        input(pointerRow('up', event));
+        holdSelection();
+      },
+      pointercancel: (event) => {
+        input({ type: 'cancel', pointerId: event.pointerId });
+        holdSelection();
+      },
+      // A press that begins on the board never begins a selection of text.
+      selectstart: (event) => event.preventDefault(),
       pointerleave: (event) => {
         if (!event.buttons) input({ type: 'leave' });
       },
@@ -493,14 +530,35 @@
       },
       keydown: (event) => {
         if (!isRow(KEYS, event.key) || event.ctrlKey || event.metaKey || event.altKey) return;
-        local.isKeyboard = true;
+        const putsAway = KEYS[event.key].act === 'putAway';
+        // The put-away key (Escape) is the board's only while the board has something in hand: a gesture, a
+        // ruler, a chosen piece, or the cell cursor. With nothing in hand it is left untouched for whatever
+        // holds the board (a dialog closes on it); with something, the page must not also act on it.
+        if (putsAway && !holds(local.gesture, contextOf()) && !isCursorShown()) return;
         const focused = /** @type {HTMLElement|null} */ (document.activeElement);
         const pieceId = focused && local.root.contains(focused) ? focused.dataset.piece || null : null;
-        const intents = input({ type: 'key', key: event.key, shift: event.shiftKey, pieceId, time: event.timeStamp });
-        // Escape with nothing in hand is left for whatever holds the board (a dialog closes on it).
-        if (event.key !== 'Escape' || intents.length) event.preventDefault();
+        local.isKeyboard = !putsAway;
+        input({ type: 'key', key: event.key, shift: event.shiftKey, pieceId, time: event.timeStamp });
+        event.preventDefault();
+        if (putsAway) event.stopPropagation();
         invalidate('over');
       },
+    };
+
+    /** Is the cell cursor of the keyboard on show? */
+    const isCursorShown = () => local.isKeyboard && !!local.gesture.cursor;
+
+    /**
+     * While a pointer is down on the board, nothing on the page can be selected: a drag that draws, measures
+     * or moves and runs out over a panel beside the board must not select the panel's text. The class is on
+     * the document's root (the selection belongs to the page, not to the board) and comes off with the last pointer.
+     */
+    const holdSelection = () => {
+      const isDown = Object.keys(local.gesture.pointers).length > 0;
+      if (isDown === local.holdsSelection) return;
+      local.holdsSelection = isDown;
+      boardsPressed = Math.max(0, boardsPressed + (isDown ? 1 : -1));
+      document.documentElement.classList.toggle(NO_SELECT_CLASS, boardsPressed > 0);
     };
 
     /** Size the canvases to the element, at the screen's pixel density; fit the board the first time. */
@@ -592,7 +650,7 @@
         art: artOf(),
         scale: local.props.scale,
         auras: rows().filter((row) => row.auraCells > 0).map((row) => ({ x: row.x, y: row.y, radius: row.auraCells, colour: row.auraColour || row.piece.colour })),
-        overlay: overlayShapes(local.props.overlays, local.props.scale),
+        overlay: overlayShapes(local.props.overlays, local.props.scale, { board: boardOf(), light: local.props.light }),
         preview: local.shown || preview(local.gesture, contextOf()),
         marks: local.props.marks,
         hiddenMarkIds: local.hiddenMarkIds,
@@ -815,6 +873,9 @@
 
     /** Stop: every listener, observer and timer is let go. */
     const detach = () => {
+      // A board taken away with a pointer still down gives the page its selection back.
+      local.gesture = initial();
+      holdSelection();
       local.disposers.forEach((dispose) => dispose());
       local.disposers = [];
       cancelAnimationFrame(local.frameId);
@@ -856,7 +917,8 @@
    * @param {Object<string, string>} [props.palette]  the page's colours by key: every colour the board is handed (a piece's ring, a mark, a ruler, a ping, a cursor, a template, a glow, the tool's) may be a CSS colour or a key of this; an event carries back exactly what the tool carried
    * @param {Object<string, string|{picture: string}>} [props.figures]  what a piece is drawn as by its `figure`: default Kit.boardPicture.FIGURES; a product hands in that table with its own rows added
    * @param {{min?: number, max?: number, fitMax?: number}} [props.zoomLimits]  pixels a cell: the least, the most, and the most "fit" may choose (default 6, 160, 72)
-   * @param {Object} [props.tool]             { id: 'select' | 'pan' | 'ruler' | 'ping' | 'draw' | 'erase' | 'template' | 'fog', ...options }
+   * @param {Object} [props.tool]             { id: 'select' | 'pan' | 'ruler' | 'ping' | 'draw' | 'erase' | 'template' | 'fog', ...options }.
+   *   `picksNames: true` (with 'select') says the page is asking for a creature: a press on a name label then chooses its piece; otherwise a label is ground and the press goes to the cell beneath it
    * @param {Object} [props.can]              what this person may do; absent: look, pan, zoom, choose and measure
    * @param {string} [props.viewer]           this person's id (whose marks are "own")
    * @param {{x: number, y: number, zoom: number}} [props.camera]  moves the view whenever its value changes; the board follows the hand by itself
