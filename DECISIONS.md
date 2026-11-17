@@ -1776,3 +1776,40 @@ machine at load 20 to 40, so only the ratios mean anything.
   at a time, instead of afresh for each count, makes `sumOfHighest` O(sides^2 x keep^2) with the same answers
   (about nine times faster at `kh28`), and `keepSteps` must then follow it. Or a product needs one budget across
   several calls: `cost` is the piece to build it from.
+
+## Third-party libraries: a file declares the globals it reads (`@libraries`), and `kit/libraries.json` says which script defines each
+
+- **Problem.** `ui/core` reads Preact, its hooks, htm and signals off the page as it loads. The scripts sat in
+  `vendor/ui`, outside what an importer is sent, and nothing said which a selection needs or in what order, so
+  the importing product kept a list of five paths by hand, keyed by kit file.
+- **Options, where the fact lives.** A list in each importer (stale the day a file reads one more library; nothing
+  checks it). A list in `tools/dev/modules.js` keyed by kit file (a second list beside the file's own
+  declaration). No declaration, the reads derived from the code alone (a reader of the file's header cannot see
+  that it needs a page library, and it would be the one need a file does not state). A tag in the opening
+  comment, held to the code by the check, as `@needs` is.
+- **Options, what the tag's words are.** Script paths (`vendor/ui/htm.umd.js`: long, and moving or upgrading a
+  script edits every file that reads it). Names of the kit's own (`hooks`: one more name to map onto the one
+  the code spells). The global the script defines (`preactHooks`: exactly what the code reads as
+  `window.preactHooks`, so the check compares like with like).
+- **Chosen.** `@libraries <global...>`: the libraries the file's own code reads. `kit/libraries.json` has a row
+  for each script the kit ships: `global`, `file` (from the package root) and `needs` (the globals its wrapper
+  reads as it loads), so a file never declares a library that only another library reads.
+  `libraries(kit, names)` walks the selection's load order and returns `{ global, file }` rows, each after what
+  it needs. Rows, not bare paths: a caller can test `window[global]` once a script has loaded, and a row can gain
+  a field where a string cannot. `vendor/ui` joins `files` in package.json.
+- **The check.** The three rules that hold `@needs` hold `@libraries` too (`unknown-need`, `unused-need`,
+  `undeclared-use`), not three new ones: they ask the same questions of one more tag, and the report's rule
+  column stays as wide as it is. A read is `window.name` (also `globalThis`, `self`), `const { name } = window`,
+  or the name alone unless the file binds it. A fault in the table itself is filed under `(libraries)`.
+- **Not covered.** `THREE` and `CANNON` are not rows. Three's add-on scripts (the post-processing passes) each
+  add members to the one global `THREE`, which a table of one global to a script cannot tell apart from what a
+  file reads, and the two libraries are 1.8 MB under `vendor/` that no importer has asked to be sent. `libraries` answers for the
+  rows of the table, and `kit/README.md` says so.
+- **Evidence.** `tools/test-modules.js`: an importer's copy (the `files` paths and nothing else) names the five
+  scripts, holds them, and loads them in the order given, each defining its global, and fails in the opposite
+  order or with one script missing; each row's `global` and `needs` equal what its script's own wrapper reads;
+  with a browser, the same scripts load as script tags in the order given and raise errors reversed. Each of the
+  three rules is broken in a fixture and in a copy of the real kit, with an accept arm beside it.
+- **Revisit if.** An importer selects a 3D or physics file: add the rows and `@libraries THREE` to the files
+  that read it (the check already reads a bare name), and give a row a way to say it adds to another row's
+  global.
