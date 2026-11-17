@@ -2371,7 +2371,7 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', 'board-sample.
     same([gm.pieces.length, gm.marks.length, gm.glows.length], [scene.pieces.length, scene.marks.length, scene.glows.length]);
     same(ids(ann.pieces), ['wren', 'bram', 'isolde', 'tamsin', 'warden', 'rat-a', 'rat-b', 'bat', 'acolyte', 'wisp'], 'the hidden Lurker and the Hulk out of sight are not in what she is sent');
     const wisp = ann.pieces.find((piece) => piece.id === 'wisp'), truly = scene.pieces.find((piece) => piece.id === 'wisp');
-    same([wisp.x, wisp.y, wisp.states, wisp.bar, wisp.lastSeen], [truly.lastSeen.x, truly.lastSeen.y, ['remembered'], null, undefined], 'a foe seen before and out of sight now is sent where it was last seen, as remembered');
+    same([wisp.x, wisp.y, wisp.states, wisp.bar, wisp.lastSeen], [truly.lastSeen.x, truly.lastSeen.y, ['foe', 'remembered'], null, undefined], 'a foe seen before and out of sight now is sent where it was last seen, as remembered, and still as a foe');
     assert.ok(wisp.x !== truly.x && wisp.y !== truly.y && wisp.x !== truly.x + 0.5, 'and nothing of where it is now');
     let unseenGround = 0, seen = 0;
     for (let y = 0; y < ann.board.h; y++) for (let x = 0; x < ann.board.w; x++) {
@@ -2722,6 +2722,37 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', 'board-draw.js
     same(pairs.filter((pair) => pair.worst < LEAST_APART).map((pair) => [pair.look.stroke, pair.other.stroke, Math.round(pair.worst)]), [], 'no two default colours come close for any kind of sight');
     same(pairs.filter((pair) => pair.worst < NEEDS_PATTERN && (pair.look.line === pair.other.line || pair.look.hatch === pair.other.hatch)).map((pair) => [pair.look.stroke, pair.other.stroke]), [], 'where two colours come nearer, line and hatching both tell the looks apart');
     assert.ok(pairs.some((pair) => pair.worst < NEEDS_PATTERN), 'control: some pairs do come that near, so the rule above is held by something');
+  });
+  test('board tables: a product\'s rows are laid over the kit\'s, table by table, so handing a few loses none', () => {
+    const own = { pieceStates: { blessed: { label: 'blessed' } }, terrainLooks: { mud: { fill: '--board-rough' } }, figures: { owl: 'M0 0' }, effectLooks: { burn: { colour: 'orange' } }, regionLooks: { hazard: { ...boardPicture.REGION_LOOKS.sixth } } };
+    const merged = boardPicture.tablesFor(own);
+    same(Object.keys(merged), ['pieceStates', 'terrainLooks', 'figures', 'effectLooks', 'regionLooks'], 'one table for each prop that carries rows');
+    Object.keys(boardPicture.TABLES).forEach((name) => {
+      const added = Object.keys(own[name])[0];
+      assert.deepStrictEqual(Object.keys(merged[name]), [...Object.keys(boardPicture.TABLES[name]), added], name + ': every row of the kit\'s, then the product\'s');
+      assert.strictEqual(merged[name][added], own[name][added], name + ': the product\'s row is the one handed in');
+    });
+    same([merged.pieceStates.turn.label, merged.pieceStates.hidden.label, merged.terrainLooks.crate.prop, typeof merged.figures.skull, merged.effectLooks.hit.ring], ['their turn', 'hidden from players', 'crate', typeof boardPicture.FIGURES.skull, true], 'the rows the page team lost are there: a turn, a hidden creature');
+    same(boardPicture.tablesFor({ pieceStates: { turn: { label: 'acting' } } }).pieceStates.turn, { label: 'acting' }, 'a row of the same name replaces the kit\'s whole');
+    same([boardPicture.tablesFor().pieceStates, boardPicture.tablesFor({ pieceStates: null }).figures], [boardPicture.PIECE_STATES, boardPicture.FIGURES], 'nothing handed: the kit\'s tables');
+    assert.ok(boardPicture.tablesFor().pieceStates !== boardPicture.PIECE_STATES, 'a merged table is a new one: the kit\'s is never written to');
+    const painter = () => {};
+    same(Object.keys(boardPicture.tablesFor({ objectPainters: { anvil: painter } }, { objectPainters: boardDraw.PROPS }).objectPainters), [...Object.keys(boardDraw.PROPS), 'anvil'], 'a caller adds a table of its own layer: the painter\'s objects');
+    const rows = boardPicture.pieceRows([{ id: 'a', x: 1, y: 1, name: 'Wren', states: ['turn', 'blessed'] }], { states: merged.pieceStates });
+    same([rows[0].label, rows[0].vars['--piece-halo-beat']], ['Wren, their turn, blessed', 'running'], 'a piece in a kit state and a product state is drawn and spoken in both');
+  });
+  test('board pieces: a foe is told by shape, hit points are spoken, and the objects include hay and a trough', () => {
+    const rows = boardPicture.pieceRows([{ id: 'f', x: 1, y: 1, name: 'Gnawer', states: ['foe'], barLabel: '4/9' }, { id: 'h', x: 3, y: 1, name: 'Wren', barLabel: '27/30', states: ['turn'], elevation: '+10' }, { id: 'n', x: 5, y: 1, name: 'Bram' }]);
+    same(rows.map((row) => row.label), ['Gnawer, 4/9, foe', 'Wren, 27/30, their turn, height +10', 'Bram'], 'the bar\'s figures follow the name when the piece carries them, and nothing is said of a bar it does not');
+    same([rows[0].vars['--piece-barbs'], rows[1].vars['--piece-barbs']], ['block', undefined], 'the foe state turns on the barbs round a disc; no other state does');
+    ['hay', 'trough'].forEach((id) => assert.ok(boardPicture.TERRAIN_LOOKS[id].prop === id && typeof boardDraw.PROPS[id] === 'function', id + ' has a look and a painter'));
+    assert.ok(Object.values(boardPicture.TERRAIN_LOOKS).every((look) => !look.prop || typeof boardDraw.PROPS[look.prop] === 'function'), 'every object a kit look names is one the painter draws');
+  });
+  test('board reach: a page may say how strongly its reach is drawn', () => {
+    const cells = [{ x: 1, y: 1, cost: 5 }];
+    same([boardPicture.overlayShapes({ reach: { cells } }).reach.strength, boardPicture.overlayShapes({ reach: { cells, strength: 0.5 } }).reach.strength], [1, 0.5]);
+    const board = { w: 3, h: 3, get: () => ({ id: 'floor' }) };
+    same(boardPicture.overlayShapes({ reach: { cells, strength: 2 } }, undefined, { board, light: null }).reach.strength, 2, 'and it is kept when the overlays are cut to what is seen');
   });
   test('board sample regions: only a game master is handed any, a hero\'s is what it sees now and the players\' is what they are shown', () => {
     const scene = boardSample.scene(), every = boardSample.sightSwitches(scene).map((row) => row.id);

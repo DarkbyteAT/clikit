@@ -434,7 +434,7 @@ async function showChecks({ page, settle, shot, state }) {
   const said = await page.evaluate(() => document.querySelector('.ui-board [aria-live]').textContent);
   check('arrow keys walk a cell cursor and the cell is read out', /^Column \d+, row \d+\./.test(said), said);
   const names = await page.evaluate(() => Array.from(document.querySelectorAll('.ui-board [data-piece]')).map((piece) => piece.getAttribute('aria-label')));
-  check('every piece is a named button', names.length === PIECES.player && names.includes('Wren, their turn') && names.includes('Gloom Bat, height +15'), names);
+  check('every piece is a named button', names.length === PIECES.player && names.includes('Wren, 27/30, their turn') && names.includes('Gloom Bat, foe, height +15'), names);
 
   // ---- two fingers zoom about the point between them
   const before = (await state()).camera.zoom;
@@ -830,6 +830,26 @@ async function regionChecks({ page, settle, shot }) {
   const alike = await overlapOf('blueRising');
   check('two overlapping regions with the same hatching still show both: the later one\'s lines lie between the earlier one\'s', alike.both[0] > 0 && alike.both[1] > 0, alike);
 
+  // (e2) a look's colours are read as every colour the board is handed, and the hatching is drawn in the stroke's
+  const colourOfLook = async (look, rule) => {
+    await bare(setBare, { regionLooks: { ...REGIONS.looks, probe: look }, regions: [{ id: 'probe', cells: blockCells(REGIONS.first), look: 'probe' }] });
+    await settle();
+    const inside = within(await boxOf(...REGIONS.onlyFirst), REGIONS.rim);
+    return { line: await painted(await boxOf(REGIONS.first.from, REGIONS.first.to), rule), hatching: await painted(inside, rule, REGIONS.hatchAlpha) };
+  };
+  const plainLook = { line: 'solid', fillOpacity: 0.1, hatch: 'rising' };
+  const read = {
+    paletteKey: await colourOfLook({ ...plainLook, stroke: 'seat-blue', fill: 'seat-blue' }, 'blue'),
+    token: await colourOfLook({ ...plainLook, stroke: '--board-danger', fill: '--board-danger' }, 'red'),
+    cssColour: await colourOfLook({ ...plainLook, stroke: 'rgb(0, 255, 0)', fill: '#00ff00' }, 'green'),
+    twoColours: await colourOfLook({ ...plainLook, stroke: 'seat-blue', fill: 'seat-green' }, 'blue'),
+    twoColoursTint: await painted(within(await boxOf(...REGIONS.onlyFirst), REGIONS.rim), 'green', REGIONS.hatchAlpha),
+  };
+  const isDrawn = (seen) => seen.line > 0 && seen.hatching > 0;
+  check('a look\'s stroke and fill may be a key of the page\'s palette, a board token by name or a CSS colour', isDrawn(read.paletteKey) && isDrawn(read.token) && isDrawn(read.cssColour), read);
+  check('the hatching is drawn in the stroke\'s colour, not the fill\'s', isDrawn(read.twoColours) && read.twoColoursTint === 0, read);
+  await bare(setBare, { regionLooks: REGIONS.looks });
+
   // (f) a label chip rides its region's edge clear of pieces, of names and of another region's chip
   const layout = await page.evaluate(bareLayout);
   const everyBox = Object.values(layout).flatMap((piece) => [piece.disc, piece.name]);
@@ -902,6 +922,86 @@ async function regionChecks({ page, settle, shot }) {
 }
 
 /**
+ * What the first page built on the board met: a product's rows laid over the kit's tables, a foe told by shape,
+ * figures on names at any zoom, and an object painter of the product's own.
+ * @param {{page: Object, settle: function(): Promise<void>, shot: function(string): Promise<*>}} tools
+ */
+async function adoptionChecks({ page, settle, shot }) {
+  const bare = (expression, argument) => page.evaluate(expression, argument);
+  const count = (area, rule, canvasName) => page.evaluate(countOver, [area, rule, SOLID_ALPHA, CHANNEL_ON, CHANNEL_OFF, canvasName]);
+  const boxOf = (from, to = from) => page.evaluate(cellsBox, [from, to]);
+  const pieces = [
+    { id: 'acting', x: 5, y: 3, name: 'Wren', colour: '#4fd1c5', states: ['turn'], bar: 0.9, barLabel: '27/30', figure: 'skull' },
+    { id: 'unseen', x: 8, y: 3, name: 'Lurker', colour: '#e05252', states: ['hidden', 'foe'] },
+    { id: 'own', x: 5, y: 6, name: 'Bram', colour: '#f6ad55', states: ['blessed'], figure: 'owl' },
+  ];
+  // Each table is handed with one row of the page's own and nothing else, as the page team handed them.
+  const tables = {
+    pieceStates: { blessed: { label: 'blessed', vars: { '--piece-opacity': '0.9' } } },
+    terrainLooks: { mud: { fill: '--board-rough', detail: 'rough' } },
+    figures: { owl: 'M8 60 L60 8 L112 60 L60 112 Z' },
+    effectLooks: { burn: { colour: 'seat-blue', text: 'Burning' } },
+  };
+  await page.evaluate(mountBare, [BARE.desk, BARE, { ...tables, pieces, objectPainters: null, effects: [] }]);
+  await settle();
+  const drawnAs = () => bare(() => Object.fromEntries(Array.from(document.querySelectorAll('#bare-board [data-piece]')).map((element) => {
+    const style = getComputedStyle(element), barbs = element.querySelector('.ui-board-piece-barbs'), disc = element.querySelector('.ui-board-piece-disc');
+    return [element.dataset.piece, {
+      halo: style.getPropertyValue('--piece-halo').trim() !== '', beats: getComputedStyle(element.querySelector('.ui-board-piece-halo')).animationPlayState, opacity: Number(style.opacity),
+      spoken: element.getAttribute('aria-label'), drawing: !!element.querySelector('.ui-board-piece-face svg'), barbs: getComputedStyle(barbs).display,
+      barbsReach: Math.round(barbs.getBoundingClientRect().width - disc.getBoundingClientRect().width), figures: Array.from(element.querySelectorAll('.ui-board-piece-name em')).map((aside) => getComputedStyle(aside).display),
+    }];
+  })));
+  const first = await drawnAs();
+  check('with only a row of the page\'s own in pieceStates, the kit\'s states are still drawn and spoken: a turn\'s halo beats, a hidden creature is faint, and the page\'s row applies',
+    first.acting.halo && first.acting.beats === 'running' && first.unseen.opacity === 0.5 && /hidden from players/.test(first.unseen.spoken) && first.own.opacity === 0.9 && /blessed/.test(first.own.spoken), first);
+  check('with only a row of the page\'s own in figures, a kit figure and the page\'s figure are both drawings', first.acting.drawing && first.own.drawing, first);
+  check('a foe carries barbs that stand out past its disc, and no other piece does; a screen reader hears "foe" and the hit points', first.unseen.barbs === 'block' && first.unseen.barbsReach > 4 && first.acting.barbs === 'none' && first.own.barbs === 'none' && /, foe/.test(first.unseen.spoken) && /^Wren, 27\/30, their turn$/.test(first.acting.spoken), first);
+  await shot('board-foe-barbs');
+
+  // terrainLooks and effectLooks: the kit's crate is still an object, and a hit is still drawn in the danger colour
+  const crate = BARE.map.flatMap((row, y) => [...row].map((letter, x) => (letter === 'c' ? { x, y } : null))).filter(Boolean)[0];
+  const cratePixels = await bare(cellBytes, ['under', crate, BARE.fog.margin]), floorPixels = await bare(cellBytes, ['under', { x: crate.x + 6, y: crate.y }, BARE.fog.margin]);
+  const differs = cratePixels.filter((byte, index) => Math.abs(byte - floorPixels[index]) > CHANNEL_SLACK * 4).length;
+  await bare(setBare, { effects: [{ id: 'blow', pieceId: 'acting', kind: 'hit', text: '-7' }] });
+  await page.waitForTimeout(BRIEF_MS);
+  const disc = (await page.evaluate(bareLayout)).acting.disc;
+  const hit = await count({ left: disc.left - BARE.effectBox.side, right: disc.right + BARE.effectBox.side, top: disc.top - BARE.effectBox.above, bottom: disc.top + BARE.effectBox.below }, 'red', 'over');
+  check('with only rows of the page\'s own in terrainLooks and effectLooks, the kit\'s crate is still drawn as an object and a hit in the danger colour', differs > 200 && hit > 0, { differs, hit });
+
+  // an object painter of the page's own, named by a terrain look
+  const crateBox = await boxOf(crate);
+  const before = await count(crateBox, 'blue', 'under');
+  await bare(() => {
+    window.bare.signals.objectPainters.value = { flag: (context, frame, x, y) => { context.fillStyle = frame.palette['seat-blue']; context.fillRect(x + 0.2, y + 0.2, 0.6, 0.6); } };
+    window.bare.signals.terrainLooks.value = { crate: { fill: '--board-floor', detail: 'cobbles', prop: 'flag' } };
+  });
+  await settle();
+  const painted = await count(crateBox, 'blue', 'under');
+  await bare(() => (window.bare.signals.terrainLooks.value = { crate: { fill: '--board-floor', detail: 'cobbles', prop: 'barrel' } }));
+  await settle();
+  const kits = await count(crateBox, 'blue', 'under');
+  check('a painter the page hands in is used for the terrain look that names it, and the kit\'s painters are still there beside it', before === 0 && painted > 400 && kits === 0, { before, painted, kits });
+
+  await bare(() => window.bare.dispose());
+
+  // figures on names: by default only where a cell is large; a page may show them always
+  // null, not undefined: a value that is not there is not carried to the page, and the prop would have no signal to set.
+  await page.evaluate(mountBare, [BARE.phone, BARE, { pieces, showFiguresFrom: null }]);
+  await settle();
+  const small = { zoom: await bare(() => window.bare.handle.camera().zoom), figures: (await drawnAs()).acting.figures };
+  await bare(setBare, { showFiguresFrom: 0 });
+  await settle();
+  const always = (await drawnAs()).acting.figures;
+  await bare(setBare, { showFiguresFrom: 400 });
+  await settle();
+  const never = (await drawnAs()).acting.figures;
+  check('on a board fitted small a name carries no hit points by default; showFiguresFrom 0 shows them at any zoom, and a high bar hides them', small.zoom < 44 && small.figures[0] === 'none' && always[0] !== 'none' && never[0] === 'none', { small, always, never });
+  await shot('board-figures-always');
+  await bare(() => window.bare.dispose());
+}
+
+/**
  * Stillness when asked for, on the board screen.
  * @param {{page: Object, settle: function(): Promise<void>, shot: function(string): Promise<*>}} tools
  */
@@ -939,6 +1039,7 @@ async function main() {
     await showChecks(tools);
     await bareChecks(tools);
     await regionChecks(tools);
+    await adoptionChecks(tools);
     await stillChecks(tools);
     check('no page error and no console error', session.errors.length === 0, session.errors);
   } finally {
