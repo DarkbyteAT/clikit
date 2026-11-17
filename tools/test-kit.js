@@ -2131,6 +2131,138 @@ for (const file of ['board-camera', 'board-geometry', 'board-picture', 'board-ge
     const cancelled = play([press(2.5, 2.5), drag(4.5, 2.5), { type: 'cancel', pointerId: 1 }]);
     same([cancelled.intents.length, cancelled.state.gesture], [0, null], 'a cancelled drag asks for nothing');
   });
+  test('board geometry: the names of pieces sharing a cell are placed so that none lies on another', () => {
+    const named = (count) => boardGeometry.placedPieces(Array.from({ length: count }, (_unused, index) => ({ id: 'p' + index, x: 2, y: 2 }))).map((row) => row.name);
+    same(named(1), ['below'], 'alone, a name hangs under its piece');
+    same(named(2), ['above', 'below'], 'two: one name over its piece and one under');
+    same(named(4), ['held', 'held', 'held', 'held'], 'four: each name waits until its piece is pointed at');
+    same(boardPicture.pieceRows([{ id: 'a', x: 0, y: 0, name: 'A' }, { id: 'b', x: 0, y: 0, name: 'B' }, { id: 'c', x: 3, y: 0, size: 2, name: 'C' }]).map((row) => row.id + ' ' + row.namePlace), ['a above', 'b below', 'c below']);
+  });
+  test('board picture: a scene lit by its own lights is dark away from them, and the veil is black only where nothing is seen', () => {
+    const board = boardFrom(['.........']), light = [1, 1, 1, 1, 1, 1, 1, 0.45, 0];
+    /** The byte over cell (x, 0): the map has a rim of one cell, so its second row starts one byte in. */
+    const over = (map, x) => map.darkness[map.columns + x + 1];
+    const day = boardPicture.fog(board, light);
+    same([over(day, 0), over(day, 7), over(day, 8)], [0, 140, 255], 'with no shade given, darkness is only what the light map says');
+    const torch = { ambient: 0.5, glows: [{ x: 0.5, y: 0.5, radius: 4 }] };
+    const night = boardPicture.fog(board, light, undefined, torch);
+    same([over(night, 0), over(night, 2), over(night, 6), over(night, 7), over(night, 8)], [0, 64, 128, 198, 255], 'clear at the flame, half way dark half way out, ambient beyond its reach, darker still where dimmed, black where unseen');
+    assert.ok(over(night, 1) < over(night, 2) && over(night, 2) < over(night, 3), 'the dark deepens steadily away from the flame');
+    same(Array.from(boardPicture.fog(board, light, undefined, { ambient: 1, glows: torch.glows }).darkness), Array.from(day.darkness), 'full ambient light is daylight, whatever burns');
+    same(over(boardPicture.fog(board, light, undefined, { ambient: 0.5 }), 0), 128, 'no lights: the ambient darkness everywhere seen');
+    same(over(boardPicture.fog(board, light, undefined, { ambient: -3 }), 0), 255, 'an ambient below nothing is nothing');
+    const veil = boardPicture.veil(board, light);
+    same([over(veil, 0), over(veil, 7), over(veil, 8), veil.darkness[0], veil.isClear], [0, 0, 255, 255, false], 'dimmed ground is not veiled; unseen ground and what lies off the board is');
+    same([veil.x0, veil.y0, veil.columns, veil.rows], [day.x0, day.y0, day.columns, day.rows], 'both maps cover the same cells');
+    const order = (name) => boardPicture.LAYERS.indexOf(name);
+    assert.ok(order('ground') < order('fog') && order('fog') < order('marks') && order('marks') < order('light') && order('light') < order('pieces') && order('pieces') < order('effects'), 'fog under the drawings, light over them, pieces above both');
+  });
+  test('board picture and camera: "fit" means what the viewer has seen, with a cell of margin', () => {
+    const board = boardFrom(Array.from({ length: 8 }, () => '..........'));
+    const light = Array.from({ length: 80 }, (_unused, index) => (index % 10 >= 3 && index % 10 <= 5 && Math.floor(index / 10) >= 2 && Math.floor(index / 10) <= 3 ? 1 : 0));
+    same(boardPicture.seenRange(board, light), { x0: 2, y0: 1, x1: 7, y1: 5 }, 'the seen cells and one more all round');
+    same(boardPicture.seenRange(board, light, 0), { x0: 3, y0: 2, x1: 6, y1: 4 });
+    same(boardPicture.seenRange(board, null), { x0: 0, y0: 0, x1: 10, y1: 8 }, 'no light map: everything is seen');
+    same(boardPicture.seenRange(board, light.map(() => 0)), { x0: 0, y0: 0, x1: 10, y1: 8 }, 'nothing seen: the whole board, so the view is never empty');
+    light[0] = 1;
+    same(boardPicture.seenRange(board, light), { x0: 0, y0: 0, x1: 7, y1: 5 }, 'the margin stops at the edge of the board');
+    const whole = boardCamera.fit(board, VIEW), part = boardCamera.fit(board, VIEW, undefined, { x0: 2, y0: 1, x1: 7, y1: 5 });
+    same([part.x, part.y], [4.5, 3], 'the camera looks at the middle of the range');
+    assert.ok(part.zoom > whole.zoom, 'a part of the board is drawn larger than the whole of it');
+    same(boardCamera.fit(board, VIEW, undefined, { x0: 4, y0: 4, x1: 4, y1: 9 }), whole, 'an empty range is no range');
+    const fitted = boardGestures.step(boardGestures.initial(), { type: 'key', key: '0' }, table({ seen: { x0: 2, y0: 1, x1: 7, y1: 5 } })).intents[0];
+    same([fitted.type, fitted.x, fitted.y, fitted.reason], ['cameraChanged', 4.5, 3, 'fit'], 'the fit key shows what has been seen');
+  });
+}
+
+// ---- the board's sample page (kit/board-sample.js): what each seat is handed, and the answer to each thing the board reports ----
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', 'board-sample.js'), 'utf8'), sandbox, { filename: 'board-sample.js' });
+{
+  const { boardSample, boardPicture } = Kit;
+  const same = (actual, expected, message) => assert.strictEqual(JSON.stringify(actual), JSON.stringify(expected), message);
+  const scene = boardSample.scene(), WIDTH = scene.rows[0].length;
+  const sum = (numbers) => Array.from(numbers).reduce((total, value) => total + value, 0);
+  const ids = (rows) => rows.map((row) => row.id);
+
+  test('board sample: a player is handed only what the party has seen, the game master everything', () => {
+    const gm = boardSample.viewFor(scene, 'gm'), ann = boardSample.viewFor(scene, 'ann');
+    same([gm.pieces.length, gm.marks.length, gm.glows.length], [scene.pieces.length, scene.marks.length, scene.glows.length]);
+    same(ids(ann.pieces), ['wren', 'bram', 'isolde', 'tamsin', 'warden', 'rat-a', 'rat-b', 'bat', 'acolyte'], 'the hidden Lurker and the foes out of sight are not in what she is sent');
+    let unseenGround = 0, seen = 0;
+    for (let y = 0; y < ann.board.h; y++) for (let x = 0; x < ann.board.w; x++) {
+      if (boardPicture.lightAt(ann.board, ann.light, x, y) > 0) seen += 1;
+      else if (ann.board.get(x, y)) unseenGround += 1;
+    }
+    assert.strictEqual(unseenGround, 0, 'a cell she has not seen holds no terrain at all');
+    assert.ok(seen > 0 && seen < ann.board.w * ann.board.h, 'she has seen some of the chapel and not all of it');
+    assert.ok(ann.pieces.filter((piece) => piece.side === 'foe').every((piece) => piece.bar === null), "a foe's health is not hers to see");
+    assert.strictEqual(gm.pieces.find((piece) => piece.id === 'warden').bar, 0.8);
+    same(ids(ann.marks), ['m-arrow'], 'her own drawing; not the private one, nor those on ground she has not seen');
+    const mine = boardSample.viewFor(boardSample.marked(scene, { kind: 'line', layer: 'private', points: [{ x: 22, y: 3 }, { x: 23, y: 3 }] }, 'ann'), 'ann');
+    assert.strictEqual(mine.marks.length, 2, 'her own drawing is hers wherever it lies');
+    assert.ok(ann.glows.length < gm.glows.length && ann.glows.every((glow) => boardPicture.lightAt(ann.board, ann.light, Math.floor(glow.x), Math.floor(glow.y)) > 0), 'no light burns for her where she has not been');
+    same([ann.ambient, ann.viewer, ann.scale.unitsPerCell], [scene.ambient, 'ann', 5]);
+    same(boardSample.viewFor(scene, 'someone').can, {}, 'a spectator is handed the same cut board and may do nothing');
+  });
+  test('board sample: each seat may do what its place at the table allows', () => {
+    const gm = boardSample.capabilitiesFor(scene, 'gm'), ann = boardSample.capabilitiesFor(scene, 'ann');
+    same([gm.movePieces, gm.erase, gm.paintFog, gm.clearAll, gm.pingPullsView], ['all', 'all', true, true, true]);
+    same([ann.movePieces, ann.erase, ann.paintFog, ann.clearAll, ann.pingPullsView, ann.draw], [['wren'], 'own', undefined, undefined, undefined, true]);
+    same([boardSample.personOf('ann').name, boardSample.personOf('zed').isSpectator], ['Ann', true]);
+  });
+  test('board sample: a walk is counted by the table\'s rule, costs double over rubble, and stops at walls, rails and shut doors', () => {
+    const board = boardSample.boardOf(scene), wren = scene.pieces.find((piece) => piece.id === 'wren');
+    const reach = boardSample.reachFor(board, wren, scene.scale);
+    const costAt = (x, y) => (reach.cells.find((cell) => cell.x === x && cell.y === y) || {}).cost;
+    same([reach.pieceId, reach.budget, Math.max(...reach.cells.map((cell) => cell.cost))], ['wren', 30, 30], 'nothing in reach costs more than the walk allows');
+    same([costAt(11, 9), costAt(8, 9), costAt(11, 10), costAt(12, 11), costAt(10, 6)], [5, 10, 5, 15, 15], 'a step is 5 ft; diagonals alternate 5 and 10');
+    same([costAt(10, 9), costAt(10, 5), costAt(7, 10), costAt(9, 8)], [undefined, undefined, undefined, undefined], 'not where she stands, not past the rail, not through the shut door, not onto a pillar');
+    assert.ok(reach.cells.every((cell) => !board.get(cell.x, cell.y).blocksMove), 'no cell of the reach is one that stops a step');
+    const short = boardSample.reachFor(board, wren, scene.scale, 10);
+    assert.ok(short.cells.length < reach.cells.length && short.cells.every((cell) => cell.cost <= 10), 'a shorter walk reaches less');
+    const mud = boardSample.reachFor(board, { id: 'x', x: 3, y: 13 }, scene.scale);
+    same([(mud.cells.find((cell) => cell.x === 2 && cell.y === 13) || {}).cost, (mud.cells.find((cell) => cell.x === 4 && cell.y === 13) || {}).cost], [10, 5], 'a step onto rubble costs two');
+  });
+  test('board sample: moving a piece and opening a door change what the party sees and remembers', () => {
+    const lit = (table) => boardSample.lightFor(table, 'ann').filter((value) => value === boardPicture.LIGHT.lit).length;
+    const through = boardSample.moved(scene, 'wren', { x: 18, y: 4 });
+    same([through.pieces[0].x, through.pieces[0].y, scene.pieces[0].x], [18, 4, 10], 'the piece is where it was put, in a new scene');
+    assert.ok(sum(through.explored) > sum(scene.explored), 'what she sees from the vestry is remembered');
+    const carried = boardSample.moved(scene, 'isolde', { x: 2, y: 2 }).glows.find((glow) => glow.id === 'isolde');
+    same([carried.x, carried.y], [2.5, 2.5], 'a light a piece carries goes with it');
+    const door = { x: 7, y: 10, side: null, isOpen: false };
+    const opened = boardSample.doorToggled(scene, door);
+    same([boardSample.boardOf(scene).get(7, 10).id, boardSample.boardOf(opened).get(7, 10).id], ['door', 'door-open']);
+    assert.ok(lit(opened) > lit(scene), 'through the open door the store room is seen again, not only remembered');
+    same(boardSample.doorToggled(opened, { ...door, isOpen: true }).openDoors, scene.openDoors, 'shut again, the scene is as it was');
+    const gate = { x: 20, y: 13, side: 'north', isOpen: false };
+    assert.strictEqual(boardSample.boardOf(boardSample.doorToggled(scene, gate)).edges.at(20, 13, 'north').blocksMove, false, 'a door on a boundary opens too');
+  });
+  test('board sample: a drawing is kept with its owner, and is erased only by who may erase it', () => {
+    const drawn = boardSample.marked(scene, { kind: 'line', points: [{ x: 1, y: 1 }, { x: 2, y: 2 }], colour: '#fff' }, 'ann');
+    const added = drawn.marks[drawn.marks.length - 1];
+    same([drawn.marks.length, added.owner, added.kind, typeof added.id], [scene.marks.length + 1, 'ann', 'line', 'string']);
+    assert.ok(!ids(scene.marks).includes(added.id), 'its id is new');
+    same(ids(boardSample.erased(scene, ['m-ring', 'm-arrow'], 'ann').marks), ['m-ring', 'm-note', 'm-secret'], "a player's eraser takes her own and leaves the game master's, whatever the board asked");
+    same(ids(boardSample.erased(scene, ['m-ring', 'm-arrow'], 'gm').marks), ['m-note', 'm-secret'], "a game master's takes anyone's");
+    assert.strictEqual(boardSample.erased(scene, ['m-arrow'], 'zed').marks.length, scene.marks.length, 'a spectator erases nothing');
+  });
+  test('board sample: the game master\'s veil shows and keeps cells whatever the party sees', () => {
+    const at = (table, who, x, y) => boardSample.lightFor(table, who)[y * WIDTH + x];
+    same([at(scene, 'ann', 20, 10), at(boardSample.veiled(scene, [{ x: 20, y: 10 }], true), 'ann', 20, 10)], [0, 1], 'a cell shown by hand is lit for a player who never saw it');
+    const kept = boardSample.veiled(scene, [{ x: 10, y: 9 }], false);
+    same([at(scene, 'ann', 10, 9), at(kept, 'ann', 10, 9)], [1, 0], 'a cell kept by hand is dark for a player standing on it');
+    assert.ok(at(kept, 'gm', 10, 9) > 0 && at(kept, 'gm', 10, 9) < 1, 'and the game master sees it dimmed: no player does');
+    assert.strictEqual(sum(scene.veil), 0, 'the scene it was made from is unchanged');
+  });
+  test('board sample: the largest board is as large as a tabletop allows, with pieces, lights and fog to draw', () => {
+    const big = boardSample.large(128);
+    same([big.board.w, big.board.h, big.light.length, new Set(ids(big.pieces)).size], [128, 128, 128 * 128, big.pieces.length]);
+    assert.ok(big.pieces.length > 400 && big.glows.length > 40, 'hundreds of pieces and dozens of lights');
+    assert.ok(big.light.includes(0) && big.light.includes(1) && big.light.some((value) => value > 0 && value < 1), 'seen, dimmed and unseen ground are all on it');
+    assert.ok(big.pieces.every((piece) => piece.x > 0 && piece.y > 0 && piece.x < 127 && piece.y < 127), 'no piece stands in the outer wall');
+    assert.strictEqual(boardSample.large(16).board.w, 16, 'the side is the caller\'s to choose');
+  });
 }
 
 for (const f of ['crowd', 'craft']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', f + '.js'), 'utf8'), sandbox, { filename: f + '.js' });

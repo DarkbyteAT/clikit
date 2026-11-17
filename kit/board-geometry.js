@@ -45,6 +45,7 @@
    * @property {number} x          column coordinate of the centre of its drawing, in cells
    * @property {number} y          row coordinate of that centre
    * @property {number} span       cells across its drawing: its size, or less when it shares a cell
+   * @property {string} name       where its name goes: 'below', 'above', or 'held' until it is pointed at
    */
   /**
    * @typedef {Object} MarkLike    the fields of a drawing geometry reads
@@ -72,13 +73,15 @@
    * How pieces that share a cell are drawn, by how many share it: offsets of each centre from the cell's centre
    * and the share of the cell each is drawn across. Two sit corner to corner, three in a triangle, four in the
    * corners; more than four are drawn as four with the rest beneath, which a caller's list still names.
-   * @type {Array<Array<{dx: number, dy: number, scale: number}>>}
+   * `name` is where each one's name goes so that names do not lie on each other: 'below' its disc, 'above' it,
+   * or 'held' back until the piece is pointed at, chosen or focused.
+   * @type {Array<Array<{dx: number, dy: number, scale: number, name: string}>>}
    */
   const STACK_SLOTS = [
-    [{ dx: 0, dy: 0, scale: 1 }],
-    [{ dx: -0.2, dy: -0.2, scale: 0.62 }, { dx: 0.2, dy: 0.2, scale: 0.62 }],
-    [{ dx: 0, dy: -0.22, scale: 0.54 }, { dx: -0.23, dy: 0.2, scale: 0.54 }, { dx: 0.23, dy: 0.2, scale: 0.54 }],
-    [{ dx: -0.23, dy: -0.23, scale: 0.5 }, { dx: 0.23, dy: -0.23, scale: 0.5 }, { dx: -0.23, dy: 0.23, scale: 0.5 }, { dx: 0.23, dy: 0.23, scale: 0.5 }],
+    [{ dx: 0, dy: 0, scale: 1, name: 'below' }],
+    [{ dx: -0.2, dy: -0.2, scale: 0.62, name: 'above' }, { dx: 0.2, dy: 0.2, scale: 0.62, name: 'below' }],
+    [{ dx: 0, dy: -0.22, scale: 0.54, name: 'above' }, { dx: -0.23, dy: 0.2, scale: 0.54, name: 'held' }, { dx: 0.23, dy: 0.2, scale: 0.54, name: 'held' }],
+    [{ dx: -0.23, dy: -0.23, scale: 0.5, name: 'held' }, { dx: 0.23, dy: -0.23, scale: 0.5, name: 'held' }, { dx: -0.23, dy: 0.23, scale: 0.5, name: 'held' }, { dx: 0.23, dy: 0.23, scale: 0.5, name: 'held' }],
   ];
   /** Share of its cells a piece's disc is drawn across: the rest is the gap that shows the ground between neighbours. */
   const PIECE_FILL = 0.84;
@@ -137,8 +140,9 @@
   /**
    * Where each of several pieces sharing one cell is drawn.
    * @param {number} count  how many share the cell, 1 or more
-   * @returns {Array<{dx: number, dy: number, scale: number}>} one slot per piece (the pieces past the fourth take
-   *   the fourth slot): the offset of its centre from the cell's centre in cells, and the share of the cell it spans
+   * @returns {Array<{dx: number, dy: number, scale: number, name: string}>} one slot per piece (the pieces past the
+   *   fourth take the fourth slot): the offset of its centre from the cell's centre in cells, the share of the
+   *   cell it spans, and where its name goes
    */
   const stackSlots = (count) => {
     const slots = STACK_SLOTS[Math.min(count, STACK_SLOTS.length) - 1] || STACK_SLOTS[0];
@@ -163,7 +167,7 @@
       const size = sizeOf(piece);
       const sharers = size === 1 ? sharing.get(Math.round(piece.x) + ',' + Math.round(piece.y)) : [piece];
       const slot = stackSlots(sharers.length)[sharers.indexOf(piece)];
-      return { piece, x: piece.x + size / 2 + slot.dx, y: piece.y + size / 2 + slot.dy, span: size * slot.scale };
+      return { piece, x: piece.x + size / 2 + slot.dx, y: piece.y + size / 2 + slot.dy, span: size * slot.scale, name: slot.name };
     });
     const layerOf = (row) => (isUnder(row.piece) ? 0 : 1);
     // Sorting is stable, so pieces on one row keep the order the caller gave them.

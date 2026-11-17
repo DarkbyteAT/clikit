@@ -23,6 +23,8 @@
   const BACKDROP_COLOR = 0x06070c;
   /** Below this width the screen is laid out for a phone: the rail lies along the bottom and the report is one line. */
   const PHONE_WIDTH = 640;
+  /** How large a cell is when a phone opens on the viewer's own piece, in CSS pixels: a piece a thumb can press. */
+  const PHONE_CELL_PIXELS = 46;
   /** What the panels cover on each side of the board, in CSS pixels, so "centre" and "fit" land clear of them. */
   const INSETS = { desk: { top: 56, left: 76, right: 316, bottom: 16 }, phone: { top: 118, bottom: 84 } };
   /** The seats the switch offers. */
@@ -37,8 +39,8 @@
   const COMPANY = { pingEverySeconds: 7, cursorTurnsPerSecond: 0.07, cursorCentre: { x: 11.2, y: 13.1 }, cursorReach: { x: 1.6, y: 0.8 }, movesPerSecond: 15 };
   /** Where Di pings: the corner of the nave by the vestry door. */
   const PING_AT = { x: 15.5, y: 6.5 };
-  /** The area Cy has laid before anyone touches the board: a cone from beside Isolde towards the Gnawers. */
-  const FIRST_AREA = { id: 'area-cy', owner: 'cy', shape: 'cone', origin: { x: 10, y: 11 }, direction: -0.72, size: 20, colour: '#b794f4' };
+  /** The area Cy has laid before anyone touches the board: a cone from Isolde towards the Gloom Bat. */
+  const FIRST_AREA = { id: 'area-cy', owner: 'cy', shape: 'cone', origin: { x: 9.5, y: 11 }, direction: -1.9, size: 15, colour: '#b794f4' };
 
   css(`
     .board-show { position: fixed; inset: 0; z-index: -1; pointer-events: auto; color: var(--ink); font-family: var(--body); }
@@ -178,10 +180,10 @@
     const Stage = () => {
       const shown = view.value, others = company.value;
       return html`<${Board} label=${isLarge.value ? 'A board ' + LARGE_SIDE + ' cells a side' : table.value.name}
-        board=${shown.board} light=${shown.light} scale=${shown.scale} art=${shown.art} pieces=${shown.pieces} marks=${shown.marks} glows=${shown.glows}
+        board=${shown.board} light=${shown.light} scale=${shown.scale} art=${shown.art} pieces=${shown.pieces} marks=${shown.marks} glows=${shown.glows} ambient=${shown.ambient}
         selected=${selected.value} overlays=${overlays.value} pings=${pings.value} rulers=${isLarge.value ? [] : others.rulers} cursors=${isLarge.value ? [] : others.cursors}
         tool=${tool.value} can=${shown.can} viewer=${shown.viewer} insets=${isPhone.value ? INSETS.phone : INSETS.desk}
-        onIntent=${onIntent} onReady=${(ready) => (handle.current = ready)} />`;
+        onIntent=${onIntent} onReady=${onReady} />`;
     };
 
     const Seats = () => html`<div class="board-show-seats" role="group" aria-label="Whose board">
@@ -211,6 +213,10 @@
       </aside>`;
     };
 
+    const onReady = (ready) => {
+      handle.current = ready;
+      if (isPhone.value) openView();
+    };
     const zoomBy = (factor) => handle.current && handle.current.centreOn(handle.current.camera(), handle.current.camera().zoom * factor);
     const view_ = html`<div class=${computed(() => classes('board-show'))} data-phone=${computed(() => (isPhone.value ? '' : undefined))} onKeyDown=${onKeyDown}>
       <${Stage} />
@@ -226,6 +232,17 @@
     </div>`;
 
     /**
+     * Go to where a seat starts: everything it has seen, or on a phone its own piece at a size a thumb can
+     * use (a whole chapel on a phone is pieces too small to press; Fit still shows it all).
+     */
+    const openView = () => {
+      if (!handle.current) return;
+      const own = isPhone.value && !isLarge.value ? view.value.pieces.find((piece) => piece.id === selected.value) : null;
+      if (own) handle.current.centreOn({ x: own.x + (own.size || 1) / 2, y: own.y + (own.size || 1) / 2 }, PHONE_CELL_PIXELS);
+      else handle.current.fit();
+    };
+
+    /**
      * Change what the screen shows: for the switch, and for a script or a console.
      * @param {{seat?: string, large?: boolean, tool?: Object, selected?: string|null}} options
      */
@@ -237,7 +254,7 @@
       if (options.seat === undefined && options.large === undefined) return;
       // A seat that may not use the tool in hand is given the plain one, and the view goes to what that seat sees.
       tool.value = options.tool || { id: 'select' };
-      setTimeout(() => handle.current && handle.current.fit(), 0);
+      setTimeout(openView, 0);
     };
 
     let sinceMove = 0, sincePing = COMPANY.pingEverySeconds - 1, sinceCost = 0;
@@ -260,11 +277,11 @@
       if (sinceMove >= 1 / COMPANY.movesPerSecond || !company.value.cursors.length) {
         sinceMove = 0;
         const turn = isStill ? 0.4 : time * COMPANY.cursorTurnsPerSecond * Math.PI * 2;
-        const bram = table.value.pieces.find((piece) => piece.id === 'bram'), warden = table.value.pieces.find((piece) => piece.id === 'warden');
+        const bram = table.value.pieces.find((piece) => piece.id === 'bram'), gnawer = table.value.pieces.find((piece) => piece.id === 'rat-a');
         const cy = personOf('cy'), bob = personOf('bob');
         company.value = {
           cursors: [{ owner: 'cy', name: cy.name, colour: cy.colour, x: COMPANY.cursorCentre.x + Math.cos(turn) * COMPANY.cursorReach.x, y: COMPANY.cursorCentre.y + Math.sin(turn) * COMPANY.cursorReach.y }],
-          rulers: [{ owner: 'bob', name: bob.name, colour: bob.colour, points: [{ x: bram.x + 0.5, y: bram.y + 0.5 }, { x: warden.x + 0.5, y: warden.y + 1.5 }] }],
+          rulers: [{ owner: 'bob', name: bob.name, colour: bob.colour, points: [{ x: bram.x + 0.5, y: bram.y + 0.5 }, { x: gnawer.x + 0.5, y: gnawer.y + 0.5 }] }],
         };
       }
       if (sincePing >= COMPANY.pingEverySeconds && !isStill) {

@@ -26,7 +26,7 @@
   const { BOARD_TOKEN_DEFAULTS, palette, paint, channelsOf } = Kit.boardDraw;
 
   /** The props that are data (each may be a signal). The `on...` props are callbacks and are passed as they are. */
-  const DATA_PROPS = ['board', 'light', 'scale', 'art', 'showGrid', 'pieces', 'selected', 'overlays', 'marks', 'rulers', 'pings', 'cursors', 'glows', 'tool', 'can', 'viewer', 'camera', 'insets', 'label', 'terrainLooks', 'pieceStates', 'layers', 'zoomLimits', 'class'];
+  const DATA_PROPS = ['board', 'light', 'scale', 'art', 'showGrid', 'pieces', 'selected', 'overlays', 'marks', 'rulers', 'pings', 'cursors', 'glows', 'ambient', 'tool', 'can', 'viewer', 'camera', 'insets', 'label', 'terrainLooks', 'pieceStates', 'layers', 'zoomLimits', 'class'];
   /** The callback each intent of Kit.boardGestures is delivered to, beside `onIntent` which gets them all. */
   const INTENT_HANDLERS = {
     pieceMoved: 'onPieceMoved', pieceChosen: 'onPieceChosen', pieceHovered: 'onPieceHovered', cellChosen: 'onCellChosen', cellFocused: 'onCellFocused',
@@ -34,7 +34,22 @@
     marksErased: 'onMarksErased', templatePlaced: 'onTemplatePlaced', fogPainted: 'onFogPainted', cameraChanged: 'onCameraChanged', pointerMoved: 'onPointerMoved',
   };
   /** Which named layers each canvas holds, lowest first. The pieces are elements between `light` and `over`. */
-  const CANVAS_LAYERS = { under: ['ground', 'art', 'grid', 'walls', 'overlays', 'marks'], light: ['light'], over: ['pieces', 'fog', 'effects'] };
+  const CANVAS_LAYERS = { under: ['ground', 'art', 'grid', 'walls', 'overlays', 'fog', 'marks'], light: ['light'], over: ['pieces', 'effects'] };
+  const EVERY_CANVAS = Object.keys(CANVAS_LAYERS);
+  /**
+   * The canvases a change of each data prop repaints. A prop with no row repaints none (the pieces are
+   * elements, and are drawn again by the render itself): someone else's moving cursor repaints the effects
+   * and never the ground.
+   * @type {Object<string, string[]>}
+   */
+  const PROP_CANVASES = {
+    board: EVERY_CANVAS, light: EVERY_CANVAS, layers: EVERY_CANVAS, terrainLooks: ['under'], art: ['under'], showGrid: ['under'], overlays: ['under'], marks: ['under'],
+    // A piece's aura is painted under it; the dark between pools of light is part of the fog, which also trims the pools.
+    pieces: ['under'], pieceStates: ['under'], glows: ['under', 'light'], ambient: ['under', 'light'],
+    scale: ['under', 'over'], tool: ['under', 'over'], rulers: ['over'], pings: ['over'], cursors: ['over'],
+  };
+  /** A piece's bar is drawn as running low below this share of it. */
+  const LOW_BAR_SHARE = 0.34;
   /** Times, in milliseconds. */
   const TIMING = {
     /** A move, a mark or an erasure the person just made is shown this long while the page has not yet answered; then it is taken to be refused. */
@@ -68,42 +83,52 @@
     .ui-board-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
     .ui-board-light { mix-blend-mode: screen; }
     .ui-board-pieces { position: absolute; left: 0; top: 0; width: 0; height: 0; }
-    .ui-board-piece { position: absolute; left: calc(var(--piece-x) * var(--board-cell)); top: calc(var(--piece-y) * var(--board-cell));
-      width: calc(var(--piece-span) * var(--board-cell) * var(--piece-fill)); height: calc(var(--piece-span) * var(--board-cell) * var(--piece-fill));
-      padding: 0; border-radius: 50%; opacity: var(--piece-opacity, 1); cursor: inherit; -webkit-tap-highlight-color: transparent;
+    .ui-board-piece { --piece-unit: calc(var(--piece-span) * var(--board-cell)); position: absolute; left: calc(var(--piece-x) * var(--board-cell)); top: calc(var(--piece-y) * var(--board-cell));
+      width: calc(var(--piece-unit) * var(--piece-fill)); height: calc(var(--piece-unit) * var(--piece-fill));
+      padding: 0; border: 0; background: none; border-radius: 50%; opacity: var(--piece-opacity, 1); cursor: inherit; -webkit-tap-highlight-color: transparent;
       transform: translate(-50%, -50%) translateY(var(--piece-lift, 0px)) scale(var(--piece-scale, 1)); transition: transform 0.12s ease-out; }
-    .ui-board-piece:focus-visible { outline: 2px solid var(--board-ink); outline-offset: 3px; }
-    .ui-board-piece-halo { position: absolute; inset: -9%; border-radius: 50%; pointer-events: none;
-      box-shadow: 0 0 calc(var(--board-cell) * 0.2) calc(var(--board-cell) * 0.07) var(--piece-halo, transparent), inset 0 0 calc(var(--board-cell) * 0.1) var(--piece-halo, transparent);
-      animation: ui-board-beat 1.8s ease-in-out infinite; animation-play-state: var(--piece-halo-beat, paused); }
-    @keyframes ui-board-beat { 50% { opacity: 0.45; transform: scale(1.06); } }
-    .ui-board-piece-disc { position: absolute; inset: 0; border-radius: 50%; overflow: hidden; display: grid; place-items: center; filter: var(--piece-filter, none);
-      background: radial-gradient(circle at 36% 28%, color-mix(in srgb, var(--piece-colour) 46%, var(--board-piece)), var(--board-piece) 78%);
-      border: max(2px, calc(var(--board-cell) * 0.065)) var(--piece-ring-style, solid) var(--piece-colour);
-      box-shadow: 0 calc(var(--board-cell) * 0.07) calc(var(--board-cell) * 0.16) rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(0, 0, 0, 0.65), inset 0 0 0 1px rgba(0, 0, 0, 0.55), inset 0 calc(var(--board-cell) * 0.05) calc(var(--board-cell) * 0.1) rgba(255, 255, 255, 0.12); }
-    .ui-board-piece-disc img { width: 100%; height: 100%; object-fit: cover; -webkit-user-drag: none; }
-    .ui-board-piece-disc svg { width: 62%; height: 62%; fill: var(--board-ink); filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.7)); }
-    .ui-board-piece-glyph { font: 700 calc(var(--piece-span) * var(--board-cell) * 0.36) var(--display); line-height: 1; color: var(--board-ink); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); }
-    .ui-board-piece.is-selected { --piece-lift: calc(var(--board-cell) * -0.06); z-index: 2; }
-    .ui-board-piece.is-selected .ui-board-piece-disc { box-shadow: 0 0 0 2px var(--board-label), 0 0 0 4px var(--board-accent), 0 calc(var(--board-cell) * 0.16) calc(var(--board-cell) * 0.3) rgba(0, 0, 0, 0.75), inset 0 0 0 1px rgba(0, 0, 0, 0.55); }
+    .ui-board-piece:focus-visible { outline: 2px solid var(--board-ink); outline-offset: calc(var(--piece-unit) * 0.1); }
+    .ui-board-piece-halo { position: absolute; inset: -50%; border-radius: 50%; pointer-events: none;
+      background: radial-gradient(circle closest-side, transparent 44%, color-mix(in srgb, var(--piece-halo, transparent) 96%, transparent) 50%, color-mix(in srgb, var(--piece-halo, transparent) 50%, transparent) 70%, transparent 100%);
+      animation: ui-board-beat 2.4s ease-in-out infinite; animation-play-state: var(--piece-halo-beat, paused); }
+    @keyframes ui-board-beat { 0%, 100% { opacity: 0.8; } 38% { opacity: 1; transform: scale(1.04); } 62% { opacity: 0.66; } 80% { opacity: 0.94; } }
+    .ui-board-piece-disc { position: absolute; inset: 0; border-radius: 50%; background: var(--board-piece-rim); filter: var(--piece-filter, none);
+      box-shadow: 0 calc(var(--piece-unit) * 0.09) calc(var(--piece-unit) * 0.1) rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(0, 0, 0, 0.5); }
+    .ui-board-piece-face { position: absolute; inset: 3%; border-radius: 50%; overflow: hidden; display: grid; place-items: center;
+      border: max(2px, calc(var(--piece-unit) * 0.05)) var(--piece-ring-style, solid) var(--piece-colour);
+      background: radial-gradient(circle at 50% 30%, color-mix(in srgb, var(--piece-colour) 40%, var(--board-piece)), color-mix(in srgb, var(--piece-colour) 9%, var(--board-piece)) 82%); }
+    .ui-board-piece-face::after { content: ''; position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
+      background: radial-gradient(circle at 34% 22%, rgba(255, 255, 255, 0.3), transparent 46%), radial-gradient(circle at 50% 118%, rgba(0, 0, 0, 0.5), transparent 62%); }
+    .ui-board-piece-face img { width: 100%; height: 100%; object-fit: cover; -webkit-user-drag: none; }
+    .ui-board-piece-face svg { width: 72%; height: 72%; fill: color-mix(in srgb, var(--piece-colour) 24%, var(--board-ink)); filter: drop-shadow(0 calc(var(--piece-unit) * 0.025) calc(var(--piece-unit) * 0.02) rgba(0, 0, 0, 0.75)); }
+    .ui-board-piece-glyph { font: 700 calc(var(--piece-unit) * 0.4) var(--display); line-height: 1; color: color-mix(in srgb, var(--piece-colour) 24%, var(--board-ink)); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); }
+    .ui-board-piece-rings { position: absolute; inset: -22%; width: 144%; height: 144%; overflow: visible; pointer-events: none; fill: none; }
+    .ui-board-piece-bar-track { stroke: rgba(0, 0, 0, 0.62); stroke-width: 7; }
+    .ui-board-piece-bar { stroke: var(--board-bar); stroke-width: 4.4; stroke-linecap: round; }
+    .ui-board-piece-bar.is-low { stroke: var(--board-bar-low); }
+    .ui-board-piece-chosen { stroke: var(--board-accent); stroke-width: 3; stroke-dasharray: 10 7.3; stroke-linecap: round; transform-box: fill-box; transform-origin: center; animation: ui-board-turn 14s linear infinite; }
+    @keyframes ui-board-turn { to { transform: rotate(360deg); } }
+    .ui-board-piece.is-selected { --piece-lift: calc(var(--board-cell) * -0.05); z-index: 2; }
     .ui-board-piece.is-dragging { --piece-lift: calc(var(--board-cell) * -0.12); --piece-scale: 1.08; z-index: 3; transition: none; }
+    .ui-board-piece.is-dragging .ui-board-piece-disc { box-shadow: 0 calc(var(--piece-unit) * 0.22) calc(var(--piece-unit) * 0.2) rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(0, 0, 0, 0.5); }
     .ui-board-piece.is-under { z-index: 0; }
-    .ui-board-piece-facing { position: absolute; inset: -4%; pointer-events: none; }
-    .ui-board-piece-facing::after { content: ''; position: absolute; right: -6%; top: 50%; width: 16%; height: 16%; background: var(--piece-colour); transform: translateY(-50%) rotate(45deg); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6); }
-    .ui-board-piece-mark { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; font: 700 calc(var(--piece-span) * var(--board-cell) * 0.6) var(--display); line-height: 1; color: var(--board-danger); text-shadow: 0 1px 3px #000; }
-    .ui-board-piece-bar { position: absolute; left: 6%; right: 6%; top: calc(100% + 2px); height: max(3px, calc(var(--board-cell) * 0.075)); border-radius: 99px; background: rgba(0, 0, 0, 0.72); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6); overflow: hidden; pointer-events: none; }
-    .ui-board-piece-bar i { display: block; height: 100%; width: calc(var(--piece-bar) * 100%); border-radius: inherit; background: color-mix(in srgb, var(--board-danger) calc((1 - var(--piece-bar)) * 100%), var(--board-good)); }
-    .ui-board-piece-badges { position: absolute; top: -10%; right: -14%; display: flex; gap: 1px; pointer-events: none; }
-    .ui-board-piece-badges span { display: grid; place-items: center; width: max(13px, calc(var(--board-cell) * 0.3)); height: max(13px, calc(var(--board-cell) * 0.3)); border-radius: 50%;
-      font: 700 max(8px, calc(var(--board-cell) * 0.18)) var(--body); line-height: 1; color: var(--board-ink); background: var(--badge-colour, var(--board-label)); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7), 0 1px 3px rgba(0, 0, 0, 0.6); }
-    .ui-board-piece-name { position: absolute; left: 50%; top: calc(100% + 3px); transform: translateX(-50%); pointer-events: none; white-space: nowrap; max-width: calc(var(--board-cell) * 3.2); overflow: hidden; text-overflow: ellipsis;
-      padding: 1px 6px 2px; border-radius: 99px; font: 600 clamp(9px, calc(var(--board-cell) * 0.25), 13px) var(--body); letter-spacing: 0.01em; color: var(--board-ink);
-      background: color-mix(in srgb, var(--board-label) 82%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--piece-colour) 55%, transparent), 0 2px 6px rgba(0, 0, 0, 0.5); }
-    .ui-board-piece-name em { font-style: normal; opacity: 0.75; margin-left: 0.4em; }
-    .ui-board-piece:has(.ui-board-piece-bar) .ui-board-piece-name { top: calc(100% + max(9px, var(--board-cell) * 0.2)); }
+    .ui-board-piece-facing { position: absolute; inset: -9%; pointer-events: none; }
+    .ui-board-piece-facing::after { content: ''; position: absolute; right: -5%; top: 50%; width: 15%; height: 15%; background: var(--piece-colour); transform: translateY(-50%) rotate(45deg); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6); }
+    .ui-board-piece-mark { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; font: 700 calc(var(--piece-unit) * 0.6) var(--display); line-height: 1; color: var(--board-danger); text-shadow: 0 1px 3px #000; }
+    .ui-board-piece-badges { position: absolute; top: -8%; right: -12%; display: flex; gap: 1px; pointer-events: none; }
+    .ui-board-piece-badges span { display: grid; place-items: center; width: max(14px, calc(var(--board-cell) * 0.32)); height: max(14px, calc(var(--board-cell) * 0.32)); border-radius: 50%;
+      font: 700 max(8px, calc(var(--board-cell) * 0.19)) var(--body); line-height: 1; color: var(--board-ink); background: var(--badge-colour, var(--board-label)); box-shadow: 0 0 0 1.5px var(--board-piece-rim), 0 1px 3px rgba(0, 0, 0, 0.6); }
+    .ui-board-piece-name { position: absolute; left: 50%; top: calc(50% + var(--piece-unit) * 0.52); transform: translateX(-50%); pointer-events: none; white-space: nowrap; max-width: calc(var(--board-cell) * 3.4); overflow: hidden; text-overflow: ellipsis;
+      padding: 0.12em 0.62em 0.2em; border-radius: 99px; font: 600 clamp(10px, calc(var(--board-cell) * 0.22), 13px) var(--body); letter-spacing: 0.01em; color: var(--board-ink);
+      background: color-mix(in srgb, var(--board-label) 93%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--piece-colour) 50%, transparent), 0 2px 6px rgba(0, 0, 0, 0.55); }
+    .ui-board-piece-name em { font-style: normal; font-weight: 500; opacity: 0.7; margin-left: 0.45em; font-variant-numeric: tabular-nums; }
+    .ui-board-piece.is-name-above .ui-board-piece-name { top: auto; bottom: calc(50% + var(--piece-unit) * 0.52); }
+    .ui-board-piece.is-name-held:not(.is-selected, .is-hovered, :focus-visible) .ui-board-piece-name { display: none; }
+    .ui-board-piece.is-selected .ui-board-piece-name { box-shadow: 0 0 0 1.5px var(--board-accent), 0 2px 6px rgba(0, 0, 0, 0.55); }
     .ui-board[data-detail="plain"] .ui-board-piece:not(.is-selected, .is-hovered, :focus-visible) .ui-board-piece-name,
-    .ui-board[data-detail="flat"] .ui-board-piece-name, .ui-board[data-detail="flat"] .ui-board-piece-badges, .ui-board[data-detail="flat"] .ui-board-piece-bar, .ui-board[data-detail="flat"] .ui-board-piece-disc > * { display: none; }
+    .ui-board[data-detail="flat"] .ui-board-piece-name, .ui-board[data-detail="flat"] .ui-board-piece-badges, .ui-board[data-detail="flat"] .ui-board-piece-rings, .ui-board[data-detail="flat"] .ui-board-piece-face > * { display: none; }
     .ui-board-piece.is-hovered, .ui-board-piece:focus-visible { z-index: 2; }
+    @media (prefers-reduced-motion: reduce) { .ui-board-piece-chosen, .ui-board-piece-halo { animation: none; } .ui-board-piece { transition: none; } }
   `);
 
   /** A piece's ring colour for CSS: a token by name, else any CSS colour, else the plain ring. */
@@ -112,8 +137,7 @@
   /** The inline style of a piece: where it stands, how large, its colour, and what its states set. */
   const pieceStyle = (row) => {
     const own = { '--piece-x': row.x, '--piece-y': row.y, '--piece-span': row.span, '--piece-colour': cssColour(row.piece.colour) };
-    const bar = typeof row.piece.bar === 'number' ? { '--piece-bar': Kit.math.clamp(row.piece.bar) } : {};
-    return Object.entries({ ...own, ...bar, ...row.vars }).map(([name, value]) => name + ': ' + value).join('; ');
+    return Object.entries({ ...own, ...row.vars }).map(([name, value]) => name + ': ' + value).join('; ');
   };
 
   /** What is drawn on a piece's face: its picture, else its glyph, else its figure, else the first letter of its name. */
@@ -124,23 +148,36 @@
     return html`<span class="ui-board-piece-glyph">${(piece.name || '?').slice(0, 1)}</span>`;
   };
 
+  /**
+   * The rings round a piece, on a square where 50 is the rim of its disc: its bar as an arc from the top,
+   * and a dashed ring when it is the chosen one.
+   */
+  const RINGS = { box: '-72 -72 144 144', bar: 55.5, chosen: 67, whole: 100 };
+  const pieceRings = (row) => {
+    const share = typeof row.piece.bar === 'number' ? Kit.math.clamp(row.piece.bar) : null;
+    if (share === null && !row.isSelected) return null;
+    const bar = share === null ? null : html`<circle class="ui-board-piece-bar-track" r=${RINGS.bar} />
+      <circle class=${classes('ui-board-piece-bar', share < LOW_BAR_SHARE && 'is-low')} r=${RINGS.bar} pathLength=${RINGS.whole} stroke-dasharray=${share * RINGS.whole + ' ' + RINGS.whole} transform="rotate(-90)" />`;
+    const chosen = row.isSelected ? html`<circle class="ui-board-piece-chosen" r=${RINGS.chosen} />` : null;
+    return html`<svg class="ui-board-piece-rings" viewBox=${RINGS.box} aria-hidden="true">${bar}${chosen}</svg>`;
+  };
+
   /** One piece: a button, so it takes focus and is named; everything on it is decoration. */
   const Piece = ({ row, isDragging, isHovered }) => {
     const piece = row.piece;
     const facing = typeof piece.facing === 'number' ? html`<span class="ui-board-piece-facing" style=${'transform: rotate(' + piece.facing + 'rad)'}></span>` : null;
-    const bar = typeof piece.bar === 'number' ? html`<span class="ui-board-piece-bar"><i></i></span>` : null;
     const badge = (row) => html`<span style=${row.colour ? '--badge-colour: ' + row.colour : ''} title=${row.label}>${row.icon}</span>`;
     const badges = (piece.badges || []).length ? html`<span class="ui-board-piece-badges" aria-hidden="true">${piece.badges.map(badge)}</span>` : null;
-    const height = piece.elevation ? html`<em>${piece.elevation}</em>` : null;
-    return html`<button type="button" class=${classes('ui-board-piece', row.isSelected && 'is-selected', row.isUnder && 'is-under', isDragging && 'is-dragging', isHovered && 'is-hovered')}
+    const asides = [piece.barLabel, piece.elevation].filter(Boolean).map((words) => html`<em>${words}</em>`);
+    return html`<button type="button" class=${classes('ui-board-piece', 'is-name-' + row.namePlace, row.isSelected && 'is-selected', row.isUnder && 'is-under', isDragging && 'is-dragging', isHovered && 'is-hovered')}
       data-piece=${row.id} aria-label=${row.label} aria-pressed=${row.isSelected ? 'true' : 'false'} style=${pieceStyle(row)}>
       <span class="ui-board-piece-halo"></span>
-      <span class="ui-board-piece-disc">${pieceFace(piece)}</span>
+      <span class="ui-board-piece-disc"><span class="ui-board-piece-face">${pieceFace(piece)}</span></span>
+      ${pieceRings(row)}
       ${facing}
       ${row.marks.map((mark) => html`<span class="ui-board-piece-mark" aria-hidden="true">${mark}</span>`)}
-      ${bar}
       ${badges}
-      <span class="ui-board-piece-name" aria-hidden="true">${piece.name}${height}</span>
+      <span class="ui-board-piece-name" aria-hidden="true">${piece.name}${asides}</span>
     </button>`;
   };
 
@@ -240,7 +277,7 @@
       });
       if (!local.frameId && local.root) local.frameId = requestAnimationFrame(frame);
     };
-    const invalidateAll = () => invalidate('under', 'light', 'over');
+    const invalidateAll = () => invalidate(...EVERY_CANVAS);
 
     /** Put the camera on the page: the size of a cell, where the board's corner is, how much detail the pieces show. */
     const applyCamera = () => {
@@ -486,6 +523,7 @@
         hiddenMarkIds: local.hiddenMarkIds,
         pendingMarks: local.pendingMarks,
         glows: local.props.glows,
+        ambient: local.props.ambient,
         rulers: local.props.rulers,
         pings: local.props.pings,
         cursors: local.props.cursors,
@@ -587,7 +625,7 @@
         local.gesture = step(local.gesture, { type: 'cancel', pointerId: -1 }, contextOf()).state;
         local.shown = preview(local.gesture, contextOf());
       }
-      if (DATA_PROPS.some(changed)) invalidateAll();
+      invalidate(...DATA_PROPS.filter(changed).flatMap((name) => PROP_CANVASES[name] || []));
       if (changed('pings')) followPings();
     };
 
@@ -697,9 +735,10 @@
    * @param {Object} props.board              the ground: { w, h, get(x, y) -> Terrain | null, edges? } (a Kit.grid from Kit.tabletop.boardOf fits)
    * @param {ArrayLike<number>} [props.light] brightness 0..1 a cell, at y * w + x; a cell at 0 is drawn as fog and nothing else
    * @param {Object} [props.scale]            { unitsPerCell = 5, unitName = 'ft', rule = 'alternating' }
-   * @param {Array<Object>} [props.pieces]    { id, x, y, size, name, picture | glyph | figure, colour, states, badges, bar, aura, facing, elevation }
+   * @param {Array<Object>} [props.pieces]    { id, x, y, size, name, picture | glyph | figure, colour, states, badges, bar, barLabel, aura, facing, elevation }
    * @param {string|null} [props.selected]    id of the chosen piece
    * @param {Object} [props.overlays]         { reach, path, targets, templates }
+   * @param {number} [props.ambient]          0..1, default 1: how bright ground is that no pool of props.glows reaches (a scene lit by its own torches)
    * @param {Array<Object>} [props.marks]     drawings; also props.rulers (other people's), props.pings, props.cursors, props.glows, props.art
    * @param {Object} [props.tool]             { id: 'select' | 'pan' | 'ruler' | 'ping' | 'draw' | 'erase' | 'template' | 'fog', ...options }
    * @param {Object} [props.can]              what this person may do; absent: look, pan, zoom, choose and measure

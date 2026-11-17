@@ -102,10 +102,10 @@
 
   /** The pieces: four heroes, and foes that between them are large, share a cell, lie fallen, fly, and hide. */
   const PIECES = [
-    { id: 'wren', owner: 'ann', side: 'hero', x: 10, y: 9, name: 'Wren', figure: 'blade', colour: '#4fd1c5', states: ['turn'], bar: 0.9, facing: -Math.PI / 2 },
-    { id: 'bram', owner: 'bob', side: 'hero', x: 12, y: 10, name: 'Bram', figure: 'shield', colour: '#f6ad55', bar: 0.45, badges: [{ id: 'poison', icon: '☠', label: 'poisoned', colour: '#3f7d3a' }] },
-    { id: 'isolde', owner: 'cy', side: 'hero', x: 9, y: 11, name: 'Isolde', figure: 'staff', colour: '#b794f4', bar: 1, aura: { radius: 10, colour: '#b794f4' } },
-    { id: 'tamsin', owner: 'di', side: 'hero', x: 13, y: 12, name: 'Tamsin', figure: 'bow', colour: '#7ddc8a', bar: 0.7 },
+    { id: 'wren', owner: 'ann', side: 'hero', x: 10, y: 9, name: 'Wren', figure: 'blade', colour: '#4fd1c5', states: ['turn'], bar: 0.9, barLabel: '27/30', facing: -Math.PI / 2 },
+    { id: 'bram', owner: 'bob', side: 'hero', x: 12, y: 10, name: 'Bram', figure: 'shield', colour: '#f6ad55', bar: 0.32, barLabel: '12/38', badges: [{ id: 'poison', icon: '☠', label: 'poisoned', colour: '#3f7d3a' }] },
+    { id: 'isolde', owner: 'cy', side: 'hero', x: 9, y: 11, name: 'Isolde', figure: 'staff', colour: '#b794f4', bar: 1, barLabel: '22/22', aura: { radius: 10, colour: '#b794f4' } },
+    { id: 'tamsin', owner: 'di', side: 'hero', x: 13, y: 12, name: 'Tamsin', figure: 'bow', colour: '#7ddc8a', bar: 0.7, barLabel: '19/27' },
     { id: 'warden', owner: 'gm', side: 'foe', x: 11, y: 4, size: 2, name: 'Bone Warden', figure: 'skull', colour: FOE_COLOUR, bar: 0.8, states: ['targeted'] },
     { id: 'rat-a', owner: 'gm', side: 'foe', x: 13, y: 7, name: 'Gnawer', figure: 'beast', colour: FOE_COLOUR, bar: 1 },
     { id: 'rat-b', owner: 'gm', side: 'foe', x: 13, y: 7, name: 'Gnawer', figure: 'beast', colour: FOE_COLOUR, bar: 0.3 },
@@ -115,17 +115,24 @@
     { id: 'lurker', owner: 'gm', side: 'foe', x: 3, y: 9, name: 'Lurker', figure: 'eye', colour: FOE_COLOUR, bar: 1, states: ['hidden'] },
     { id: 'hulk', owner: 'gm', side: 'foe', x: 20, y: 10, size: 2, name: 'Drowned Hulk', figure: 'beast', colour: FOE_COLOUR, bar: 1 },
   ];
+  /** How bright the chapel is where no light reaches: it is lit by its own fires, and dark between them. */
+  const AMBIENT = 0.5;
+  const MOONLIGHT = '#86a8e8';
+  const WISP_LIGHT = '#ff7a3c';
+  /** The lights: a brazier where the map has one, the lantern Bram carries, Isolde's spell, the moon over the garden, the wisp. */
   const GLOWS = [
-    { id: 'altar', x: 11.5, y: 6.5, radius: 5.5, flicker: true },
+    { id: 'altar', x: 11.5, y: 6.5, radius: 6, flicker: true },
+    { id: 'lantern', x: 12.5, y: 10.5, radius: 5, flicker: true },
     { id: 'store', x: 3.5, y: 11.5, radius: 4.5, flicker: true },
-    { id: 'crypt', x: 21.5, y: 14.5, radius: 4.5, flicker: true },
+    { id: 'crypt', x: 21.5, y: 14.5, radius: 5, flicker: true },
     { id: 'isolde', x: 9.5, y: 11.5, radius: 3, colour: '#a98cf0' },
+    { id: 'moon', x: 3.5, y: 3.5, radius: 5.5, colour: MOONLIGHT },
+    { id: 'wisp', x: 19.5, y: 4.5, radius: 3.2, colour: WISP_LIGHT, flicker: true },
   ];
   const MARKS = [
-    { id: 'm-ring', owner: 'gm', colour: '#e8b65a', kind: 'circle', points: [{ x: 12, y: 5 }, { x: 14.4, y: 5 }] },
-    { id: 'm-note', owner: 'gm', colour: '#e8b65a', kind: 'text', text: 'It wakes at the rail', points: [{ x: 14.7, y: 3.2 }] },
+    { id: 'm-ring', owner: 'gm', colour: '#e8b65a', kind: 'circle', points: [{ x: 22.5, y: 3 }, { x: 24.2, y: 3 }] },
+    { id: 'm-note', owner: 'gm', colour: '#e8b65a', kind: 'text', text: 'It wakes at the rail', points: [{ x: 8.3, y: 1.3 }] },
     { id: 'm-arrow', owner: 'ann', colour: '#4fd1c5', kind: 'stroke', width: 0.1, points: [{ x: 9.2, y: 9.2 }, { x: 8.9, y: 8 }, { x: 9.4, y: 6.9 }, { x: 10.3, y: 6.3 }] },
-    { id: 'm-plan', owner: 'bob', colour: '#f6ad55', kind: 'line', points: [{ x: 13.4, y: 10.6 }, { x: 13.6, y: 8.2 }] },
     { id: 'm-secret', owner: 'gm', colour: '#e8b65a', kind: 'box', layer: 'private', points: [{ x: 1.2, y: 8.2 }, { x: 5.8, y: 12.8 }] },
   ];
 
@@ -138,6 +145,7 @@
    * @property {Array<Object>} pieces       Piece rows, each with `owner` and `side` ('hero' or 'foe') beside what the board reads
    * @property {Array<Object>} marks
    * @property {Array<Object>} glows
+   * @property {number} ambient            how bright ground is that no glow reaches, 0..1
    * @property {Array<Object>} art
    * @property {{unitsPerCell: number, unitName: string, rule: string}} scale
    * @property {number[]} explored          1 for each cell the party has ever seen
@@ -187,8 +195,8 @@
    */
   const scene = () => {
     const start = {
-      name: 'The Sunken Chapel', rows: MAP_ROWS, edges: EDGE_ROWS, openDoors: ['16,4', '11,13', '12,13'], pieces: PIECES, marks: MARKS, glows: GLOWS,
-      art: [{ id: 'mosaic', src: MOSAIC, x: 9.5, y: 8.5, w: 5, h: 5, opacity: 0.85 }],
+      name: 'The Sunken Chapel', rows: MAP_ROWS, edges: EDGE_ROWS, openDoors: ['16,4', '11,13', '12,13'], pieces: PIECES, marks: MARKS, glows: GLOWS, ambient: AMBIENT,
+      art: [{ id: 'mosaic', src: MOSAIC, x: 9.5, y: 8.5, w: 5, h: 5, opacity: 0.6 }],
       scale: { unitsPerCell: 5, unitName: 'ft', rule: 'alternating' },
       explored: Array.from({ length: MAP_ROWS.length * MAP_ROWS[0].length }, () => 0), veil: Array.from({ length: MAP_ROWS.length * MAP_ROWS[0].length }, () => VEIL.none),
     };
@@ -248,16 +256,18 @@
    */
   const viewFor = (scene, viewerId) => {
     const board = boardOf(scene), light = lightFor(scene, viewerId), can = capabilitiesFor(scene, viewerId);
-    const shared = { art: scene.art, scale: scene.scale, can, viewer: viewerId };
+    const shared = { art: scene.art, scale: scene.scale, ambient: scene.ambient, can, viewer: viewerId };
     if (personOf(viewerId).isGm) return { board, light, pieces: scene.pieces, marks: scene.marks, glows: scene.glows, ...shared };
     const { LIGHT, cut, lightAt } = Kit.boardPicture;
     const isLitNow = (piece) => Kit.boardGeometry.footprint(piece).some((cell) => lightAt(board, light, cell.x, cell.y) >= LIGHT.lit);
+    const isOnSeenGround = (point) => lightAt(board, light, Math.floor(point.x), Math.floor(point.y)) > LIGHT.dark;
     const isTold = (piece) => !(piece.states || []).includes('hidden') && (piece.side === 'hero' || isLitNow(piece));
     const told = scene.pieces.filter(isTold).map((piece) => (piece.side === 'foe' ? { ...piece, bar: null } : piece));
     const seen = cut({ board, light, pieces: told }, (piece) => piece.owner === viewerId);
     return {
       board: seen.board, light: seen.light, pieces: seen.pieces,
-      marks: scene.marks.filter((mark) => mark.layer !== 'private' || mark.owner === viewerId),
+      // A drawing is sent when it is the viewer's own, or is not private and touches ground the viewer has seen.
+      marks: scene.marks.filter((mark) => mark.owner === viewerId || (mark.layer !== 'private' && mark.points.some(isOnSeenGround))),
       glows: scene.glows.filter((glow) => lightAt(board, light, Math.floor(glow.x), Math.floor(glow.y)) > LIGHT.dark),
       ...shared,
     };

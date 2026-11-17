@@ -24,9 +24,9 @@
   /**
    * @typedef {Object} TerrainLook   how one kind of terrain is drawn
    * @property {string} fill        a theme token name ('--board-floor') or any CSS colour
-   * @property {string} [detail]    the texture drawn when cells are large enough: 'flags', 'cobbles', 'planks', 'rough', 'water' or 'none'
+   * @property {string} [detail]    the texture drawn when cells are large enough: 'cobbles', 'flags', 'blocks', 'planks', 'rough', 'grass', 'water' or 'none'
    * @property {boolean} [raised]   stands above the floor (a wall, a shut door): drawn with a lit top and a shadow at its foot
-   * @property {string} [prop]      a thing standing on the cell, drawn over its ground: 'pillar', 'crate', 'brazier', 'threshold'
+   * @property {string} [prop]      a thing standing on the cell, drawn over its ground: 'pillar', 'crate', 'brazier', 'door', 'door-open'
    */
   /**
    * @typedef {Object} PieceState   one drawn state of a piece
@@ -50,8 +50,14 @@
    * @property {'wall'|'door'|'door-open'|'low'|'veil'} kind   low: stops a step and not sight (a window, a rail); veil: stops sight only
    */
 
-  /** The layers of a board, in drawing order. A page adds its own over any of them by name. */
-  const LAYERS = ['ground', 'art', 'grid', 'walls', 'overlays', 'marks', 'light', 'pieces', 'fog', 'effects'];
+  /**
+   * The layers of a board, in drawing order. A page adds its own over any of them by name. Fog lies over the
+   * ground. Drawings lie over the fog, so the dark between lights does not dim them, and are then cut by the
+   * veil wherever the viewer has not seen the ground: a drawing that runs onto unseen ground stops there. Light
+   * is laid over both and trimmed by the fog. Pieces and their names stand above all of it and are never cut by
+   * the dark at the edge of what is seen (a page hands a viewer only the pieces they may see).
+   */
+  const LAYERS = ['ground', 'art', 'grid', 'walls', 'overlays', 'fog', 'marks', 'light', 'pieces', 'effects'];
 
   /**
    * Named light levels, as brightness from 0 (never seen: nothing of the cell is drawn) to 1 (seen now).
@@ -65,17 +71,18 @@
    * @type {Object<string, TerrainLook>}
    */
   const TERRAIN_LOOKS = {
-    floor: { fill: '--board-floor', detail: 'flags' },
-    wall: { fill: '--board-wall', detail: 'none', raised: true },
+    floor: { fill: '--board-floor', detail: 'cobbles' },
+    wall: { fill: '--board-wall', detail: 'blocks', raised: true },
     rough: { fill: '--board-rough', detail: 'rough' },
-    door: { fill: '--board-door', detail: 'planks', raised: true },
-    'door-open': { fill: '--board-floor', detail: 'flags', prop: 'threshold' },
-    pillar: { fill: '--board-floor', detail: 'flags', prop: 'pillar' },
-    crate: { fill: '--board-floor', detail: 'flags', prop: 'crate' },
-    brazier: { fill: '--board-floor', detail: 'flags', prop: 'brazier' },
+    door: { fill: '--board-floor', detail: 'cobbles', prop: 'door' },
+    'door-open': { fill: '--board-floor', detail: 'cobbles', prop: 'door-open' },
+    pillar: { fill: '--board-floor', detail: 'cobbles', prop: 'pillar' },
+    crate: { fill: '--board-floor', detail: 'cobbles', prop: 'crate' },
+    brazier: { fill: '--board-floor', detail: 'cobbles', prop: 'brazier' },
+    flags: { fill: '--board-floor', detail: 'flags' },
     water: { fill: '--board-water', detail: 'water' },
     wood: { fill: '--board-wood', detail: 'planks' },
-    grass: { fill: '--board-grass', detail: 'rough' },
+    grass: { fill: '--board-grass', detail: 'grass' },
   };
 
   /**
@@ -229,29 +236,98 @@
   };
 
   /**
-   * The fog over a range of cells: one byte of darkness a cell, with a rim of one cell all round so a painter
-   * that softens the map has the neighbours of every cell in view. A cell that is not seen is fully dark.
-   * @param {{w: number, h: number, get: function(number, number): *}} board
-   * @param {ArrayLike<number>|null|undefined} light
-   * @param {CellRange} [range]  default: the whole board
-   * @returns {{x0: number, y0: number, columns: number, rows: number, darkness: Uint8ClampedArray, isClear: boolean}}
-   *   the cell of the first byte, the size of the map, the bytes row by row, and whether no byte holds any darkness
-   * @complexity O(cells of the range) time and space; an index loop, as it runs once per redraw
+   * How much of the light of some pools reaches each cell of a map: 0 where none does, 1 at a pool's middle,
+   * falling off evenly to its rim. Each pool stamps only the cells inside its own radius.
+   * @param {Array<{x: number, y: number, radius: number}>} glows  pools, in cells
+   * @param {number} x0       column of the map's first cell
+   * @param {number} y0       row of the map's first cell
+   * @param {number} columns
+   * @param {number} rows
+   * @returns {Float32Array} one share a cell, row by row
+   * @complexity O(cells of the map + the cells inside each pool)
    */
-  const fog = (board, light, range = wholeRange(board)) => {
+  const poolLight = (glows, x0, y0, columns, rows) => {
+    const lit = new Float32Array(Math.max(0, columns * rows));
+    glows.forEach((glow) => {
+      const reach = Math.ceil(glow.radius);
+      const firstColumn = Math.max(0, Math.floor(glow.x) - reach - x0), lastColumn = Math.min(columns - 1, Math.floor(glow.x) + reach - x0);
+      const firstRow = Math.max(0, Math.floor(glow.y) - reach - y0), lastRow = Math.min(rows - 1, Math.floor(glow.y) + reach - y0);
+      for (let row = firstRow; row <= lastRow; row++) {
+        for (let column = firstColumn; column <= lastColumn; column++) {
+          const away = Math.hypot(x0 + column + HALF_CELL - glow.x, y0 + row + HALF_CELL - glow.y);
+          const share = 1 - away / glow.radius;
+          if (share > lit[row * columns + column]) lit[row * columns + column] = share;
+        }
+      }
+    });
+    return lit;
+  };
+
+  /**
+   * @typedef {Object} DarknessMap   darkness over a range of cells, with a rim of one cell all round, so a painter
+   *                                 that softens the map has the neighbours of every cell in view
+   * @property {number} x0           column of the first byte's cell
+   * @property {number} y0           row of the first byte's cell
+   * @property {number} columns
+   * @property {number} rows
+   * @property {Uint8ClampedArray} darkness  a byte a cell, row by row: 0 clear, 255 black
+   * @property {boolean} isClear     true when no byte holds any darkness
+   */
+  /**
+   * A darkness map over a range, from a rule that gives each cell's darkness.
+   * @param {CellRange} range
+   * @param {function(number, number, number): number} darkAt  (x, y, index into the map) -> darkness 0..1
+   * @returns {DarknessMap}
+   * @complexity O(cells of the range) time and space; index loops, as it runs once per redraw
+   */
+  const darknessOver = (range, darkAt) => {
     const x0 = range.x0 - 1, y0 = range.y0 - 1, columns = range.x1 - range.x0 + 2, rows = range.y1 - range.y0 + 2;
     const darkness = new Uint8ClampedArray(Math.max(0, columns * rows));
     let isClear = true;
     for (let row = 0; row < rows; row++) {
       for (let column = 0; column < columns; column++) {
-        const x = x0 + column, y = y0 + row;
-        const dark = isSeen(board, light, x, y) ? Math.round((1 - lightAt(board, light, x, y)) * FULL_DARKNESS) : FULL_DARKNESS;
-        darkness[row * columns + column] = dark;
-        if (dark > 0) isClear = false;
+        const index = row * columns + column;
+        darkness[index] = Math.round(darkAt(x0 + column, y0 + row, index) * FULL_DARKNESS);
+        if (darkness[index] > 0) isClear = false;
       }
     }
     return { x0, y0, columns, rows, darkness, isClear };
   };
+
+  /**
+   * The fog over a range of cells: how dark each is drawn. A cell that is not seen is fully dark. A scene lit by
+   * its own lights is darker away from them: `shade.ambient` is the brightness of ground no pool reaches, and
+   * each pool of `shade.glows` lifts the dark around it.
+   * @param {{w: number, h: number, get: function(number, number): *}} board
+   * @param {ArrayLike<number>|null|undefined} light
+   * @param {CellRange} [range]  default: the whole board
+   * @param {{ambient?: number, glows?: Array<{x: number, y: number, radius: number}>}} [shade]  default: full daylight
+   * @returns {DarknessMap}
+   * @complexity O(cells of the range + cells inside each pool) time and space
+   */
+  const fog = (board, light, range = wholeRange(board), shade = {}) => {
+    const gloom = 1 - Kit.math.clamp(shade.ambient === undefined ? 1 : shade.ambient);
+    const lit = gloom > 0 ? poolLight(shade.glows || [], range.x0 - 1, range.y0 - 1, range.x1 - range.x0 + 2, range.y1 - range.y0 + 2) : null;
+    return darknessOver(range, (x, y, index) => {
+      const shown = isSeen(board, light, x, y) ? lightAt(board, light, x, y) : 0;
+      // Light eases in towards a pool's middle (smoothstep), so its rim has no visible ring.
+      const reached = lit ? lit[index] * lit[index] * (3 - 2 * lit[index]) : 1;
+      return 1 - shown * (1 - gloom * (1 - reached));
+    });
+  };
+
+  /**
+   * The veil over a range of cells: black over every cell the viewer has not seen and nothing over the rest.
+   * It is laid over drawings, which the dark between lights does not dim but unseen ground must still cut.
+   * @param {{w: number, h: number, get: function(number, number): *}} board
+   * @param {ArrayLike<number>|null|undefined} light
+   * @param {CellRange} [range]  default: the whole board
+   * @returns {DarknessMap}
+   * @complexity O(cells of the range) time and space
+   */
+  const veil = (board, light, range = wholeRange(board)) => darknessOver(range, (x, y) => (isSeen(board, light, x, y) ? 0 : 1));
+
+
 
   /**
    * The rim of a set of cells: each side of a cell that faces a cell outside the set, as a segment.
@@ -360,7 +436,7 @@
       const aura = typeof piece.aura === 'number' ? { radius: piece.aura } : piece.aura;
       const spoken = [piece.name, ...stateIds.map((id) => states[id].label), ...(piece.badges || []).map((badge) => badge.label), piece.elevation ? 'height ' + piece.elevation : ''];
       return {
-        id: piece.id, piece, x: placed.x, y: placed.y, span: placed.span, stateIds,
+        id: piece.id, piece, x: placed.x, y: placed.y, span: placed.span, namePlace: placed.name, stateIds,
         vars: Object.assign({}, ...stateIds.map((id) => states[id].vars || {})),
         marks: stateIds.map((id) => states[id].mark).filter(Boolean),
         isSelected: piece.id === selected, isUnder: isUnder(piece),
@@ -448,6 +524,6 @@
 
   Kit.boardPicture = {
     LAYERS, LIGHT, TERRAIN_LOOKS, PIECE_STATES, TARGET_LOOKS, FIGURES, DETAIL_BANDS, PING,
-    lightAt, isSeen, lookOf, detailFor, ground, walls, fog, rimOf, overlayShapes, rulerShape, pingRings, pieceRows, cellLabel, seenRange, cut,
+    lightAt, isSeen, lookOf, detailFor, ground, walls, fog, veil, rimOf, overlayShapes, rulerShape, pingRings, pieceRows, cellLabel, seenRange, cut,
   };
 })();
