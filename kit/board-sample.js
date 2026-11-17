@@ -5,7 +5,8 @@
  *        picture, drawings), what each of its people is shown and may do (a game master sees it all with the
  *        players' view marked; a player gets a board cut down to what the party has seen), the answers to
  *        what a person asks of it (move, door, mark, erase, fog) and whether that person may ask it, a walking
- *        reach worked out on the ground its viewer is shown, and a board of any size
+ *        reach worked out on the ground its viewer is shown, the regions a game master may switch on (what
+ *        each hero sees now, and what the players are shown), and a board of any size
  *        for measuring the cost of drawing.
  * Does not own: drawing or input (kit/ui/board.js), or a real table: nothing here is sent anywhere. This is
  *        the part a product writes for itself; it is in the kit so the board has something honest to show and
@@ -286,6 +287,59 @@
     };
   };
 
+  /** The switch for what the players are shown, among the switches for what each hero sees. */
+  const PLAYERS_SWITCH = 'players';
+  /** The look of each hero's region, in the order of the scene's heroes, and of the players' region: the last has no hatching, so each hero's shows over it. */
+  const SIGHT_LOOKS = { heroes: ['first', 'second', 'third', 'fourth'], players: 'fifth' };
+
+  /**
+   * The switches a game master has for showing who sees what: one a hero, then one for what the players are
+   * shown. Each names the look its region is drawn with, so a page can draw the switch to match.
+   * @param {SampleScene} scene
+   * @returns {Array<{id: string, label: string, look: string}>}
+   * @complexity O(pieces)
+   */
+  const sightSwitches = (scene) => [
+    ...heroesOf(scene).map((hero, index) => ({ id: hero.id, label: hero.name, look: SIGHT_LOOKS.heroes[index % SIGHT_LOOKS.heroes.length] })),
+    { id: PLAYERS_SWITCH, label: 'Players', look: SIGHT_LOOKS.players },
+  ];
+
+  /**
+   * The regions one person's board is handed. A game master gets one for each switch that is on: the cells a
+   * hero sees now (from where it stands, whatever the veil says), or the cells the players are shown now (the
+   * party's sight with the veil laid over it; not what they only remember). Anyone else gets none, whatever is
+   * switched on: a board draws every region it is handed, on seen ground and unseen, so who may have one is
+   * decided here.
+   * @param {SampleScene} scene
+   * @param {string} viewerId
+   * @param {string[]} [shown]  ids of sightSwitches that are on
+   * @returns {Array<{id: string, cells: Array<{x: number, y: number}>, look: string, label: string}>} the
+   *   players' region first, so each hero's is drawn over it
+   * @complexity O(switches on x sight^2 + cells)
+   */
+  const regionsFor = (scene, viewerId, shown = []) => {
+    if (personOf(viewerId).isGm !== true) return [];
+    const board = boardOf(scene), { LIGHT } = Kit.boardPicture;
+    const cellsOf = (isIn) =>
+      Array.from({ length: board.w * board.h }, (_unused, index) => index)
+        .filter(isIn)
+        .map((index) => ({ x: index % board.w, y: Math.floor(index / board.w) }));
+    const masks = {
+      hero: (id) => {
+        const seen = seenFrom(board, heroesOf(scene).filter((hero) => hero.id === id));
+        return (index) => seen[index] === 1;
+      },
+      players: () => {
+        // Every player is shown the same ground: the first of them stands for all.
+        const light = lightFor(scene, PEOPLE.find((person) => person.isGm !== true).id);
+        return (index) => Math.fround(light[index]) >= Math.fround(LIGHT.lit);
+      },
+    };
+    const on = sightSwitches(scene).filter((row) => shown.includes(row.id));
+    const rows = on.map((row) => ({ id: 'sees-' + row.id, cells: cellsOf(row.id === PLAYERS_SWITCH ? masks.players() : masks.hero(row.id)), look: row.look, label: row.label }));
+    return [...rows.filter((row) => row.id === 'sees-' + PLAYERS_SWITCH), ...rows.filter((row) => row.id !== 'sees-' + PLAYERS_SWITCH)];
+  };
+
   /**
    * Where a piece can walk this turn and what each cell costs: the reach data a board draws and reads back
    * when the piece is dragged. The walk is Kit.measure.reach on the ground handed in, counted by the scale's
@@ -432,12 +486,23 @@
   const LARGE_GLOWS = { everyPieces: 9, radius: 4 };
   /** Where the first piece of the large board stands, cells from its corner. */
   const LARGE_FIRST = 3;
+  /**
+   * The regions of the large board: three discs that lie over each other, each with its centre and its radius
+   * as shares of the board's side. At 128 a side they hold about 4,400, 5,800 and 3,300 cells with stepped
+   * edges all round: what drawing several large regions costs is measured on these.
+   */
+  const LARGE_REGIONS = [
+    { id: 'north', label: 'North watch', centre: { x: 0.36, y: 0.34 }, radius: 0.29 },
+    { id: 'east', label: 'East watch', centre: { x: 0.6, y: 0.5 }, radius: 0.34 },
+    { id: 'south', label: 'South watch', centre: { x: 0.4, y: 0.68 }, radius: 0.25 },
+  ];
 
   /**
    * A square board of any size, with rough ground, pillars and a piece every few cells, for measuring what
    * drawing costs. The largest a tabletop allows is 128 a side.
    * @param {number} [side=128]  cells a side
-   * @returns {{board: Object, pieces: Array<Object>, light: number[], glows: Array<Object>, scale: Object}}
+   * @returns {{board: Object, pieces: Array<Object>, light: number[], glows: Array<Object>, scale: Object, regions: Array<{id: string, cells: Array<{x: number, y: number}>, label: string}>}}
+   *   `regions` is not something every board is handed: a page hands it in when it measures what regions cost
    * @complexity O(side^2)
    */
   const large = (side = 128) => {
@@ -461,8 +526,14 @@
       return diagonal % LARGE_LIGHT.bandEvery < LARGE_LIGHT.bandWidth ? LIGHT.dimmed : LIGHT.lit;
     });
     const glows = places.filter((_place, index) => index % LARGE_GLOWS.everyPieces === 0).map((place, index) => ({ id: 'g' + index, x: place.x + HALF_CELL, y: place.y + HALF_CELL, radius: LARGE_GLOWS.radius, flicker: true }));
-    return { board, pieces, light, glows, scale: { unitsPerCell: 5, unitName: 'ft', rule: 'alternating' } };
+    const everyCell = Array.from({ length: side * side }, (_unused, index) => ({ x: index % side, y: Math.floor(index / side) }));
+    const regions = LARGE_REGIONS.map((row) => ({
+      id: row.id,
+      label: row.label,
+      cells: everyCell.filter((cell) => Math.hypot(cell.x + HALF_CELL - row.centre.x * side, cell.y + HALF_CELL - row.centre.y * side) <= row.radius * side),
+    }));
+    return { board, pieces, light, glows, scale: { unitsPerCell: 5, unitName: 'ft', rule: 'alternating' }, regions };
   };
 
-  Kit.boardSample = { TERRAIN, PEOPLE, VEIL, WALK_UNITS, ASKS, scene, boardOf, lightFor, capabilitiesFor, viewFor, reachFor, reachOf, allows, personOf, moved, doorToggled, marked, erased, veiled, large };
+  Kit.boardSample = { TERRAIN, PEOPLE, VEIL, WALK_UNITS, ASKS, scene, boardOf, lightFor, capabilitiesFor, viewFor, regionsFor, sightSwitches, reachFor, reachOf, allows, personOf, moved, doorToggled, marked, erased, veiled, large };
 })();
