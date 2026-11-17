@@ -860,6 +860,22 @@ test('dice: explosions add flagged bonus dice and are capped; fudge dice and ran
   assert.strictEqual(Kit.dice.check(3, 'adv'), '2d20kh1+3'); assert.strictEqual(Kit.dice.check(-1), '1d20-1'); assert.strictEqual(Kit.dice.check(0, 'dis'), '2d20kl1');
 });
 
+test('dice.roll refuses a face the die does not have, naming the source and the fix', () => {
+  // A source that answers outside what it was asked for would land a 99 on a d20, or no face at all on a fudge die.
+  assert.throws(() => Kit.dice.roll('d20', { int: () => 99 }), /^Error: Kit\.dice\.roll: the random source gave 99 where a whole number from 1 to 20 was asked for.*fix: pass a Kit\.rng/);
+  assert.throws(() => Kit.dice.roll('d20', { int: () => 0 }), /gave 0 where a whole number from 1 to 20/);
+  assert.throws(() => Kit.dice.roll('d20', { int: () => 7.5 }), /gave 7\.5 where/);
+  assert.throws(() => Kit.dice.roll('2d6', () => 1), /gave 7 where a whole number from 1 to 6/, 'a function must stay below 1');
+  assert.throws(() => Kit.dice.roll('2d6', () => Number.NaN), /gave NaN where/);
+  assert.throws(() => Kit.dice.roll('4dF', { int: () => 5 }), /Kit\.dice\.roll: the random source gave 5/, 'a fudge die has three faces');
+  // Accept arm: the ends of the die are faces, from an object, a function and a source that reads its own state.
+  assert.strictEqual(Kit.dice.roll('d20', { int: (low, high) => high }).total, 20);
+  assert.strictEqual(Kit.dice.roll('d20', { int: (low) => low }).total, 1);
+  assert.strictEqual(Kit.dice.roll('d20', scriptedRandom([TOP_FACE])).total, 20);
+  const stateful = { bias: 2, int(low) { return low + this.bias; } };
+  assert.strictEqual(Kit.dice.roll('d20', stateful).total, 3, 'a source whose int reads its own fields');
+});
+
 const WALL = '#';
 const isWall = (cell) => cell === WALL;
 const gridOf = (rows) => Kit.grid.parse(rows, { '#': WALL, '.': '.', '~': '~' });

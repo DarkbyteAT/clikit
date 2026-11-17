@@ -70,9 +70,10 @@ const sumOf = (numbers) => numbers.reduce((sum, value) => sum + value, 0);
  * The random source is scripted: `script[i]` is the choice at the i-th request. A request past the end of the
  * script takes the first choice and records how many there were, and the next script is the odometer successor.
  * @param {string} notation
- * @returns {Map<number, number>} total -> probability
+ * @param {function(Object): (number|string)} [keyOf]  what to tell results apart by; the total unless given
+ * @returns {Map<number|string, number>} total (or key) -> probability
  */
-function enumerateRolls(notation) {
+function enumerateRolls(notation, keyOf = (result) => result.total) {
   const plan = dice.parse(notation);
   const totals = new Map();
   let script = [];
@@ -89,8 +90,8 @@ function enumerateRolls(notation) {
         return low + (position < script.length ? script[position] : 0);
       },
     };
-    const { total } = dice.roll(plan, scripted);
-    totals.set(total, (totals.get(total) || 0) + probability);
+    const key = keyOf(dice.roll(plan, scripted));
+    totals.set(key, (totals.get(key) || 0) + probability);
     script = nextScript(script, choiceCounts);
   }
   return totals;
@@ -446,6 +447,158 @@ test('a plan too large to work out exactly is refused with the size and the limi
   assert.strictEqual(largest.max, 100000);
   near(sumOf(largest.chances), 1, 1e-9, 'sum of chances at the parser limit');
   near(odds.mean(largest), 50050, 1e-6, 'mean at the parser limit');
+});
+
+// ---- one group's face beside the total ---------------------------------------------------------------------------------
+
+/** What each term of a landed roll came to, in notation order: what a rule that reads one group is handed. */
+const subtotalsOf = (result) => result.terms.map((term) => term.subtotal);
+/** Plans whose first term is one group and whose rule reads that group's face beside the total: several die sizes, signs and keep rules. */
+const FACE_RULE_PLANS = ['d20+5', 'd20 adv+2+d4', '2d20kl1-1', '2d6+3', 'd12-d4', '3d4kh1+1d2!', 'd6', '2d3!+1', '-1d6+4'];
+/**
+ * A rule no total can express: the first group's highest and lowest value decide alone, and otherwise the total
+ * is held against the middle of the plan's range. Written once, it classifies a landed roll and gives the odds.
+ */
+const faceRuleFor = (notation) => {
+  const [group] = dice.terms(notation);
+  const { min, max } = dice.range(group);
+  const { min: lowest, max: highest } = dice.range(notation);
+  const target = Math.ceil((lowest + highest) / 2);
+  return (face, ...rest) => (face === max ? 'top' : face === min ? 'bottom' : face + sumOf(rest) >= target ? 'meets' : 'misses');
+};
+
+test('dice.terms: a plan is the sum of its terms, each a plan of its own that rolls and reads alone', () => {
+  assert.deepStrictEqual(dice.terms('d20 adv+5-d4').map((plan) => plan.text), ['2d20kh1', '5', '-1d4']);
+  assert.deepStrictEqual(dice.terms(dice.parse('4d6kh3')).map((plan) => plan.text), ['4d6kh3']);
+  [...NOTATION_FORMS, ...ENUMERABLE_PLANS].forEach((notation) => {
+    const plan = dice.parse(notation);
+    const before = JSON.stringify(plan);
+    const terms = dice.terms(plan);
+    assert.strictEqual(JSON.stringify(plan), before, `${notation}: the plan is left as it was`);
+    assert.strictEqual(terms.length, plan.terms.length, `${notation}: one plan per term`);
+    terms.forEach((term) => assert.strictEqual(dice.parse(term.text).text, term.text, `${notation}: "${term.text}" parses back to itself`));
+    assertSameDistribution(odds.add(...terms), odds.of(plan), `${notation}: its terms sum to it`);
+    // What one term of a landed roll came to is a roll of that term alone: the same faces, the same subtotal.
+    const landed = dice.roll(plan, Kit.rng(SAMPLE_SEED));
+    const again = Kit.rng(SAMPLE_SEED);
+    assert.deepStrictEqual(terms.map((term) => dice.roll(term, again).total), subtotalsOf(landed), `${notation}: each term rolled alone, in order`);
+  });
+  assertThrowsNaming(() => dice.terms(7), /Kit\.dice\.terms: .*fix: pass dice notation or a plan from Kit\.dice\.parse/, 'not a plan');
+});
+
+test('dice.roll: natural is the d20 case of what a group showed, which every group of any size has', () => {
+  const check = dice.roll('d20 adv+5', Kit.rng(3));
+  assert.strictEqual(check.natural, check.terms[0].subtotal, 'a d20 check: natural is the first term');
+  const twoDice = dice.roll('2d6+3', Kit.rng(3));
+  assert.strictEqual(twoDice.natural, null, 'unchanged: no d20, no natural');
+  assert.strictEqual(twoDice.terms[0].subtotal, twoDice.total - 3, 'and the group still says what it showed');
+});
+
+test('outcomes: a rule on one group and the total equals an enumeration of the real roller, for any die size', () => {
+  FACE_RULE_PLANS.forEach((notation) => {
+    const rule = faceRuleFor(notation);
+    const enumerated = enumerateRolls(notation, (result) => rule(...subtotalsOf(result)));
+    const exact = odds.outcomes(dice.terms(notation), rule);
+    assert.deepStrictEqual(Object.keys(exact).sort(), [...enumerated.keys()].sort(), `${notation}: the same classes`);
+    enumerated.forEach((expected, name) => near(exact[name], expected, expected * RELATIVE_TOLERANCE, `${notation}: chance of "${name}"`));
+    near(sumOf(Object.values(exact)), 1, EXACT_TOLERANCE, `${notation}: the classes share out the whole roll`);
+  });
+  // The comparison can fail: the same rule, held to a plan with a different group.
+  const rule = faceRuleFor('d20+5');
+  const other = enumerateRolls('d12+5', (result) => rule(...subtotalsOf(result)));
+  assert.ok(Math.abs(odds.outcomes(dice.terms('d20+5'), rule).meets - other.get('meets')) > 0.01, 'a different die gives different odds');
+});
+
+test('outcomes: a natural 20 hits and a natural 1 misses, by hand, and agrees with seeded rolls', () => {
+  const ARMOUR = 15;
+  const attack = (face, ...rest) => (face === 20 ? 'hit' : face === 1 ? 'miss' : face + sumOf(rest) >= ARMOUR ? 'hit' : 'miss');
+  // d20+5 against 15: faces 10..19 meet it and 20 hits by rule: 11 of 20. Against 30 only the natural 20 hits.
+  near(odds.outcomes(['d20', 5], attack).hit, 11 / 20, EXACT_TOLERANCE, 'plain attack');
+  near(odds.outcomes(['d20', 5], (face, bonus) => (face === 20 ? 'hit' : face + bonus >= 30 ? 'hit' : 'miss')).hit, 1 / 20, EXACT_TOLERANCE, 'only a natural 20 hits armour 30');
+  // The rolls the rule does not tell apart may be added into one first: the answer is the same.
+  const terms = dice.terms('d20 adv+5+d4');
+  const split = odds.outcomes(terms, attack);
+  const joined = odds.outcomes([terms[0], odds.add(...terms.slice(1))], attack);
+  near(joined.hit, split.hit, EXACT_TOLERANCE, 'adding the rest first');
+  const rng = Kit.rng(SAMPLE_SEED);
+  let hits = 0;
+  for (let rollIndex = 0; rollIndex < SAMPLE_ROLLS; rollIndex++) hits += attack(...subtotalsOf(dice.roll('d20 adv+5+d4', rng))) === 'hit' ? 1 : 0;
+  const standardError = Math.sqrt((split.hit * (1 - split.hit)) / SAMPLE_ROLLS);
+  near(hits / SAMPLE_ROLLS, split.hit, SAMPLE_STANDARD_ERRORS * standardError, 'seeded attack rolls');
+  // Any independent rolls combine, not only the terms of one plan: doubles on two dice, an opposed roll with its ties.
+  near(odds.outcomes(['d6', 'd6'], (first, second) => (first === second ? 'doubles' : 'plain')).doubles, 1 / 6, EXACT_TOLERANCE, 'doubles');
+  const opposed = odds.outcomes(['d20+3', 'd20+1'], (mine, theirs) => (mine > theirs ? 'win' : mine === theirs ? 'tie' : 'lose'));
+  near(opposed.win, odds.chance('d20+3', 'above', 'd20+1'), EXACT_TOLERANCE, 'agrees with chance against a roll');
+  near(opposed.tie, odds.chance('d20+3', 'exactly', 'd20+1'), EXACT_TOLERANCE, 'ties');
+});
+
+test('outcomes: certain is exactly 1, an uncertain class never reads as 0 or 1, and mistakes are named', () => {
+  assert.deepStrictEqual({ ...odds.outcomes(['d20', 5], () => 'always') }, { always: 1 });
+  assert.strictEqual(odds.outcomes(['d20'], (face) => face > 0).true, 1, 'a class may be a boolean or a number');
+  // 100d1000 shows its highest total once in 1e300: what is left is too close to 1 for a float.
+  const extreme = odds.outcomes(['100d1000'], (total) => (total === 100000 ? 'top' : 'rest'));
+  assert.ok(extreme.top > 0 && extreme.top < 1e-290, `top is possible and tiny: ${extreme.top}`);
+  assert.ok(extreme.rest < 1 && extreme.rest > 0.999, `rest is uncertain, so under 1: ${extreme.rest}`);
+  // Two chances of 1e-200 multiply to less than a float can hold: the outcome is still possible, so it is not 0.
+  const rare = { min: 0, chances: [1, 1e-200] };
+  const bothRare = odds.outcomes([rare, rare], (first, second) => (first === 1 && second === 1 ? 'both' : 'not both'));
+  assert.ok(bothRare.both > 0, 'a product that underflows is over 0');
+  assert.ok(bothRare['not both'] < 1, 'and what is left is under 1');
+  // Only values that can happen are walked: 1d6! never totals 6, though 6 is inside its range.
+  assert.deepStrictEqual({ ...odds.outcomes(['1d6!'], (total) => (total === 6 ? 'six' : 'other')) }, { other: 1 });
+  assert.ok(Object.isFrozen(odds.outcomes(['d6'], () => 'any')), 'the answer cannot be written to');
+  assertThrowsNaming(() => odds.outcomes('d20', () => 'x'), /Kit\.odds\.outcomes: .*fix: pass a list of rolls/, 'not a list');
+  assertThrowsNaming(() => odds.outcomes([], () => 'x'), /Kit\.odds\.outcomes: .*fix: pass a list of rolls/, 'an empty list');
+  assertThrowsNaming(() => odds.outcomes(['d20'], 'hit'), /Kit\.odds\.outcomes: .*fix: pass \(\.\.\.values\) => name/, 'no rule');
+  assertThrowsNaming(() => odds.outcomes(['d20', 5], (face) => (face > 10 ? 'high' : undefined)), /Kit\.odds\.outcomes: the function gave undefined for 1, 5; fix: return a name/, 'a rule with a gap');
+  assertThrowsNaming(() => odds.outcomes(['100d1000', '100d1000'], () => 'x'), /Kit\.odds\.outcomes: .*LIMITS\.WORK.*fix: add the rolls the rule does not tell apart into one with Kit\.odds\.add/, 'too many combinations');
+});
+
+// ---- comparisons as data ---------------------------------------------------------------------------------------------
+
+test('holds and COMPARISONS: the comparisons chance uses, listed and usable on a landed total', () => {
+  assert.deepStrictEqual(Object.keys(odds.COMPARISONS), ['atLeast', 'atMost', 'exactly', 'above', 'below']);
+  assert.ok(Object.isFrozen(odds.COMPARISONS), 'the table cannot be written to');
+  const CASES = { atLeast: [true, true, false], atMost: [false, true, true], exactly: [false, true, false], above: [true, false, false], below: [false, false, true] };
+  Object.keys(odds.COMPARISONS).forEach((comparison) => {
+    assert.deepStrictEqual([17, 15, 13].map((value) => odds.holds(value, comparison, 15)), CASES[comparison], comparison);
+    // A landed total is a roll that always gives that number, so the two calls must agree.
+    [13, 15, 17].forEach((value) => assert.strictEqual(odds.holds(value, comparison, 15), odds.chance(value, comparison, 15) === 1, `${comparison} ${value}: agrees with chance`));
+  });
+  assertThrowsNaming(() => odds.holds(17, 'atLest', 15), /Kit\.odds\.holds: there is no comparison "atLest"; fix: use one of atLeast, atMost, exactly, above, below/, 'a misspelt comparison');
+  assertThrowsNaming(() => odds.holds(17, 'toString', 15), /Kit\.odds\.holds: there is no comparison "toString"/, 'an inherited name is not a comparison');
+  assertThrowsNaming(() => odds.holds('17', 'atLeast', 15), /Kit\.odds\.holds: .*fix: pass two numbers/, 'text is not a number');
+  assertThrowsNaming(() => odds.holds(17, 'atLeast', Number.NaN), /Kit\.odds\.holds: .*fix: pass two numbers/, 'not a number');
+});
+
+// ---- an uncertain chance is never exactly 1 --------------------------------------------------------------------------
+
+/**
+ * Plans whose lowest total is so unlikely (4^-30 and smaller) that summing every other total reaches 1 in a float.
+ * Measured at the commit before the fix: `chance(plan, 'above', min)` was exactly 1 for each of them.
+ */
+const NEARLY_CERTAIN_PLANS = ['30d4', '55d2', '54d2', '10d100'];
+
+test('chance and summary: a comparison that can fail is under 1 and one that can hold is over 0, however small what is left', () => {
+  NEARLY_CERTAIN_PLANS.forEach((notation) => {
+    const { min, max } = odds.of(notation);
+    const almost = odds.chance(notation, 'above', min);
+    assert.ok(almost < 1, `${notation}: above its lowest total can fail, so it is under 1: got ${almost}`);
+    assert.ok(almost > 0.999999, `${notation}: and still next to 1`);
+    assert.strictEqual(odds.percent(almost), '>99.99%', `${notation}: so the text says it is not certain`);
+    assert.ok(odds.chance(notation, 'below', max) < 1, `${notation}: below its highest total`);
+    assert.ok(odds.chance(notation, 'above', String(min)) < 1, `${notation}: against a roll that always gives its lowest total`);
+    assert.ok(odds.chance(notation, 'atMost', min) > 0, `${notation}: its lowest total is possible`);
+    const rows = odds.summary(notation).rows;
+    assert.strictEqual(rows[0].atLeast, 1, `${notation}: the lowest total or more is certain`);
+    assert.strictEqual(rows[rows.length - 1].atMost, 1, `${notation}: the highest total or less is certain`);
+    rows.slice(1).forEach((row) => assert.ok(row.atLeast < 1 && row.atLeast > 0, `${notation} row ${row.total}: atLeast is strictly between 0 and 1, got ${row.atLeast}`));
+    rows.slice(0, -1).forEach((row) => assert.ok(row.atMost < 1 && row.atMost > 0, `${notation} row ${row.total}: atMost is strictly between 0 and 1, got ${row.atMost}`));
+  });
+  // Certainty is counted over the totals that can happen: 1d6! never totals 6, though 6 is inside its range.
+  assert.strictEqual(odds.chance('1d6!', 'exactly', 6), 0, 'a total inside the range that never happens');
+  assert.strictEqual(odds.chance(odds.branch('d2', (face) => (face === 1 ? 1 : 3)), 'exactly', 2), 0, 'a gap in a distribution made by branch');
+  assert.ok(odds.chance('100d1000', 'atLeast', 100000) > 0, 'once in 1e300 is still possible');
 });
 
 // ---- runner --------------------------------------------------------------------------------------------------------

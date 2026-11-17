@@ -1,7 +1,7 @@
 // Kit dice: dice notation in, a structured roll out. Pure: no DOM, no THREE, no hidden randomness (the caller passes the rng).
 //
-// Owns:  parsing notation into a plan, rolling a plan with a Kit.rng, the lowest and highest total a plan can roll, and a
-//        one-line text form of a result.
+// Owns:  parsing notation into a plan, rolling a plan with a Kit.rng, a plan's terms as plans of their own, the lowest
+//        and highest total a plan can roll, and a one-line text form of a result.
 // Does not own: drawing dice, announcing rolls to other players (send the notation and the rng seed; every screen re-rolls it and
 //               gets the same dice, so a total can never disagree with the dice shown), or any game system's meaning of a result.
 //
@@ -16,6 +16,12 @@
 // Refused, because the text would show something the dice do not do: a group that keeps none of its dice ("4d6kh0",
 // "4d6dl4": it would always total 0) and exploding fudge dice ("4dF!": a fudge die has no top face to roll again on).
 // Parsing is the gate: `roll` and `range` trust the plan they are given, so build plans with `parse`.
+//
+// What one group showed. A roll is the sum of its terms, and a landed roll keeps each apart: `result.terms[i].subtotal`
+// is what the i-th term came to, for dice of any size ("d20 adv+5": terms[0].subtotal is the d20's kept face;
+// "2d6+3": the sum of the two dice). `terms(plan)[i]` is that term as a plan of its own, so the same group can be
+// rolled alone or handed to Kit.odds: a rule that reads one group beside the total (a natural 20 always hits) is
+// one function of the subtotals, used on a landed roll and in `Kit.odds.outcomes(Kit.dice.terms(plan), rule)`.
 //
 // @layer models
 // @needs core rng
@@ -94,7 +100,8 @@
    * @property {1|-1} sign
    * @property {string} text       the term's own notation ("4d6kh3" or "3")
    * @property {Die[]} dice        every die rolled, in roll order (empty for a flat number)
-   * @property {number} subtotal   signed contribution to the total
+   * @property {number} subtotal   signed contribution to the total: what this group showed (the sum of its kept dice;
+   *                               for a group that keeps one die, its face), negative when the term is subtracted
    */
   /**
    * @typedef {Object} RollResult
@@ -102,7 +109,8 @@
    * @property {number} total
    * @property {RolledTerm[]} terms
    * @property {Die[]} dice          every die of every term, flattened for display
-   * @property {number|null} natural the kept face of the first d20 group when exactly one of its dice is kept (a check), else null
+   * @property {number|null} natural the kept face of the first d20 group when exactly one of its dice is kept (a check), else null.
+   *                                 The d20 case of `terms[i].subtotal`, which says what any group of any die size showed
    */
 
   const isDiceTerm = (term) => term.sides !== undefined;
@@ -215,11 +223,23 @@
   }
 
   /**
-   * Turn any random source into "whole number from low to high inclusive".
+   * Turn any random source into "whole number from low to high inclusive", and hold it to that: a source that
+   * answers outside what it was asked for (a fixed 99, a fraction of 1 or more) would land a face the die does
+   * not have, which every screen would then show as an ordinary roll.
    * @param {{int: function(number, number): number}|function(): number} rng  a Kit.rng, or a function returning [0, 1)
    * @returns {function(number, number): number}
+   * @throws when the source gives anything but a whole number from low to high
    */
-  const integerSource = (rng) => (typeof rng === 'function' ? (low, high) => low + Math.floor(rng() * (high - low + 1)) : rng.int);
+  function integerSource(rng) {
+    const draw = typeof rng === 'function' ? (low, high) => low + Math.floor(rng() * (high - low + 1)) : (low, high) => rng.int(low, high);
+    return (low, high) => {
+      const value = draw(low, high);
+      if (Number.isInteger(value) && value >= low && value <= high) return value;
+      throw new Error(
+        `Kit.dice.roll: the random source gave ${value} where a whole number from ${low} to ${high} was asked for, so a die would show a face it does not have; fix: pass a Kit.rng, an object whose int(low, high) stays from low to high, or a function that returns a number from 0 up to but not including 1`
+      );
+    };
+  }
 
   /**
    * Roll the dice of one group, explosions included, without deciding which are kept.
@@ -284,6 +304,7 @@
    * @param {string|RollPlan} notationOrPlan
    * @param {{int: function(number, number): number}|function(): number} [rng]  defaults to a fresh, randomly seeded Kit.rng
    * @returns {RollResult}
+   * @throws when the random source gives a face the die does not have (anything but a whole number in the range asked for)
    * @example
    * const roll = Kit.dice.roll('4d6kh3', Kit.rng(7));
    * roll.total; roll.dice.map((die) => die.value);
@@ -300,6 +321,22 @@
       dice: terms.flatMap((term) => term.dice),
       natural: naturalOf(plan, terms),
     };
+  }
+
+  /**
+   * The terms of a plan, each as a plan of its own with its sign, in notation order. A plan is the sum of them:
+   * rolling them one after another from one rng gives the same dice as rolling the plan, and `roll(plan).terms[i].subtotal`
+   * is a roll of `terms(plan)[i]`. This is how one group is named without reading a plan's insides: roll it alone,
+   * ask Kit.odds about it, or hand the whole list to `Kit.odds.outcomes` with a rule that reads one group beside the rest.
+   * @param {string|RollPlan} notationOrPlan
+   * @returns {RollPlan[]} new plans; the plan passed in is left as it is
+   * @example Kit.dice.terms('d20 adv+5-d4').map((plan) => plan.text) // ["2d20kh1", "5", "-1d4"]
+   * @complexity O(terms) time and space, at most LIMITS.TERMS.
+   */
+  function terms(notationOrPlan) {
+    const plan = typeof notationOrPlan === 'string' ? parse(notationOrPlan) : notationOrPlan;
+    if (!plan || !Array.isArray(plan.terms)) throw new Error(`Kit.dice.terms: cannot read ${plan === null ? 'null' : typeof plan} as a roll; fix: pass dice notation or a plan from Kit.dice.parse`);
+    return plan.terms.map((term) => ({ text: planText([term]), terms: [term] }));
   }
 
   /**
@@ -368,5 +405,5 @@
     return whole ? `${die}${whole < 0 ? '-' : '+'}${Math.abs(whole)}` : die;
   }
 
-  Kit.dice = { parse, roll, range, describe, check, LIMITS };
+  Kit.dice = { parse, roll, terms, range, describe, check, LIMITS };
 })();

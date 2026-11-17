@@ -1,16 +1,24 @@
 // Kit odds: how likely each total of a dice roll is, as plain data. Pure: no DOM, no THREE, no randomness.
 //
 // Owns:  the exact distribution of anything Kit.dice.parse accepts, distributions as values that combine (add, negate,
-//        highest, lowest, branch), the chance of a total meeting a comparison, and the numbers a view needs to show
-//        odds to a person (mean, summary rows, a percentage as text).
-// Does not own: rolling (Kit.dice), drawing a chart, or any game system's meaning of a result. A rule such as
-//        "a natural 20 always hits" is written by the caller with `branch`; a check is `chance(Kit.dice.check(5), 'atLeast', 15)`.
+//        highest, lowest, branch), the chance of a total meeting a comparison (and the comparisons themselves, as a
+//        table and as `holds` for a landed total), the chance of each outcome of a rule that reads several independent
+//        rolls at once (`outcomes`), and the numbers a view needs to show odds to a person (mean, summary rows, a
+//        percentage as text).
+// Does not own: rolling (Kit.dice), drawing a chart, or any game system's meaning of a result. A check is
+//        `chance(Kit.dice.check(5), 'atLeast', 15)`. A rule the kit does not know is the caller's function: of the
+//        total, with `branch`; of one group's face beside the rest ("a natural 20 always hits"), with
+//        `outcomes(Kit.dice.terms('d20+5'), (face, bonus) => ...)`, where the same function also reads a landed roll.
 //
 // A Distribution is { min, max, chances }: chances[i] is the probability of the total min + i, and they sum to 1.
 // Every call takes a "source" wherever it takes a distribution: a Distribution, dice notation, a parsed plan, or a whole
 // number (a roll that always gives that number). So pieces not written for each other combine:
 //   Kit.odds.chance(Kit.odds.add('d20 adv', 5, 'd4'), 'atLeast', 15)   an attack roll plus a bonus die against a target
 //   Kit.odds.chance('d20+3', 'above', 'd20+1')                         one roll against another
+//
+// Certainty. A chance of exactly 1 means certain and exactly 0 means impossible, in `chance`, `outcomes` and the
+// rows of `summary`: anything that can fail is held under 1 and anything that can happen over 0, however small
+// what is left, so a view can tell "never" from "almost never" (`percent` then prints ">99.99%" or "<0.01%").
 //
 // Exactness. The distribution is that of Kit.dice.roll itself, not of an idealised die. Exploding dice have no upper
 // bound in principle; the roller stops after Kit.dice.LIMITS.EXPLOSIONS extra dice per group, and that stop is part of
@@ -46,18 +54,23 @@
   const PERCENT = 100;
   /** The cumulative chance at which a total is the median. */
   const HALF = 0.5;
+  /** The largest number below 1: the most an uncertain chance may be, so float rounding never makes it read as certain. */
+  const ALMOST_CERTAIN = 1 - Number.EPSILON / 2;
+  /** The smallest number above 0: the least a possible chance may be, so an underflowing product never reads as impossible. */
+  const BARELY_POSSIBLE = Number.MIN_VALUE;
 
   /**
-   * The ways a total can be held against a target.
-   * @type {Object<string, function(number, number): boolean>}
+   * The ways a total can be held against a target, by name: the comparisons `chance` and `holds` accept. Frozen
+   * plain data, so a caller can list the names (`Object.keys`) or check one it was handed.
+   * @type {Readonly<Record<'atLeast'|'atMost'|'exactly'|'above'|'below', function(number, number): boolean>>}
    */
-  const COMPARISONS = {
+  const COMPARISONS = Object.freeze({
     atLeast: (total, target) => total >= target,
     atMost: (total, target) => total <= target,
     exactly: (total, target) => total === target,
     above: (total, target) => total > target,
     below: (total, target) => total < target,
-  };
+  });
 
   /**
    * @typedef {Object} Distribution  every total a roll can give and how likely each is; frozen plain data
@@ -101,11 +114,39 @@
     throw new Error(`Kit.odds.${caller}: ${message}`);
   };
 
-  /** Stops a stage that would cost too much before it starts, naming its size and the limit. */
-  const requireWork = (work, context, stage) => {
+  /** What to do about a stage over the work limit, unless the stage has a better answer of its own. */
+  const SMALLER_DICE_FIX = 'use fewer or smaller dice, or keep fewer of them';
+
+  /** Stops a stage that would cost too much before it starts, naming its size, the limit and the fix. */
+  const requireWork = (work, context, stage, fix = SMALLER_DICE_FIX) => {
     if (work <= LIMITS.WORK) return;
-    fail(context.caller, `${stage} for ${context.subject} would take about ${work.toExponential(1)} steps, over Kit.odds.LIMITS.WORK (${LIMITS.WORK.toExponential(1)}); fix: use fewer or smaller dice, or keep fewer of them`);
+    fail(context.caller, `${stage} for ${context.subject} would take about ${work.toExponential(1)} steps, over Kit.odds.LIMITS.WORK (${LIMITS.WORK.toExponential(1)}); fix: ${fix}`);
   };
+
+  /**
+   * The function behind a comparison's name. Only the table's own names count: "toString" is not a comparison.
+   * @param {string} comparison
+   * @param {string} caller  the public function being served, for the error
+   * @returns {function(number, number): boolean}
+   */
+  function comparisonNamed(comparison, caller) {
+    if (Object.prototype.hasOwnProperty.call(COMPARISONS, comparison)) return COMPARISONS[comparison];
+    return fail(caller, `there is no comparison "${comparison}"; fix: use one of ${Object.keys(COMPARISONS).join(', ')}`);
+  }
+
+  /**
+   * A summed chance, held to what is known about it apart from the sum: exactly 1 when nothing that can happen
+   * falls outside it, exactly 0 when nothing that can happen falls inside it, and strictly between otherwise.
+   * @param {number} summed          the chances added up (float rounding and underflow included)
+   * @param {number} possibleInside  how many of the possible cases were added
+   * @param {number} possibleInAll   how many possible cases there are
+   * @returns {number} probability, 0..1
+   */
+  function settledChance(summed, possibleInside, possibleInAll) {
+    if (possibleInside === possibleInAll) return 1;
+    if (possibleInside === 0) return 0;
+    return Math.min(ALMOST_CERTAIN, Math.max(BARELY_POSSIBLE, summed));
+  }
 
   const isWholeNumber = (value) => Number.isInteger(value);
   const zeros = (length) => new Array(length).fill(0);
@@ -553,9 +594,10 @@
 
   /**
    * The chance that a roll meets a comparison against a target. The target may itself be a roll.
-   * An impossible comparison is exactly 0 and a certain one exactly 1, so a view can tell "never" from "almost never".
+   * An impossible comparison is exactly 0 and a certain one exactly 1, and nothing else is: a comparison that can
+   * fail is under 1 and one that can hold is over 0, so a view can tell "never" from "almost never".
    * @param {Source} source
-   * @param {'atLeast'|'atMost'|'exactly'|'above'|'below'} comparison
+   * @param {'atLeast'|'atMost'|'exactly'|'above'|'below'} comparison  one of the names in `COMPARISONS`
    * @param {number|Source} target  a number (it need not be whole), or an independent roll to compare with
    * @returns {number} probability, 0..1
    * @example Kit.odds.chance('d20 adv+5', 'atLeast', 15)  // 0.7975
@@ -563,8 +605,7 @@
    * @complexity O(width) time against a number; O(width x width) against a roll.
    */
   function chance(source, comparison, target) {
-    const holds = Object.prototype.hasOwnProperty.call(COMPARISONS, comparison) ? COMPARISONS[comparison] : null;
-    if (!holds) fail('chance', `there is no comparison "${comparison}"; fix: use one of ${Object.keys(COMPARISONS).join(', ')}`);
+    const isMet = comparisonNamed(comparison, 'chance');
     if (target === undefined || target === null || Number.isNaN(target)) fail('chance', `the target is ${target}; fix: pass a number or a roll to compare with`);
     let distribution = toDistribution(source, 'chance');
     let threshold = target;
@@ -575,15 +616,79 @@
       threshold = 0;
     }
     let met = 0;
-    let metCount = 0;
+    let possibleMet = 0;
+    let possible = 0;
+    // A total inside the range may have no chance at all (1d6! never totals 6), so only totals that can happen are counted.
     distribution.chances.forEach((weight, index) => {
-      if (!holds(distribution.min + index, threshold)) return;
+      if (weight === 0) return;
+      possible += 1;
+      if (!isMet(distribution.min + index, threshold)) return;
       met += weight;
-      metCount += 1;
+      possibleMet += 1;
     });
-    // Every total meeting it is certainty and none is impossibility, whatever rounding the sum picked up.
-    if (metCount === distribution.chances.length) return 1;
-    return metCount === 0 ? 0 : Math.min(1, met);
+    return settledChance(met, possibleMet, possible);
+  }
+
+  /**
+   * Whether one landed number meets a comparison against a target: the question `chance` asks of every total, asked
+   * of a total that has already been rolled.
+   * @param {number} value   a landed total, or one die's face
+   * @param {'atLeast'|'atMost'|'exactly'|'above'|'below'} comparison  one of the names in `COMPARISONS`
+   * @param {number} target  it need not be whole
+   * @returns {boolean}
+   * @example Kit.odds.holds(17, 'atLeast', 15)  // true
+   */
+  function holds(value, comparison, target) {
+    const isMet = comparisonNamed(comparison, 'holds');
+    const isNumber = (candidate) => typeof candidate === 'number' && !Number.isNaN(candidate);
+    if (!isNumber(value) || !isNumber(target)) fail('holds', `cannot hold ${value} against ${target}; fix: pass two numbers (for a roll that has not landed, ask Kit.odds.chance)`);
+    return isMet(value, target);
+  }
+
+  /**
+   * The chance of each outcome of a rule that reads several independent rolls at once. `outcomeOf` is handed one
+   * value from each roll and names the outcome; every combination is walked and its chance added to that name.
+   * This is how a rule that a total alone cannot express is asked about: one group's face beside the rest (a
+   * natural 20 hits whatever the total), doubles, an opposed roll with its ties. With `Kit.dice.terms(plan)` as the
+   * rolls, the values are what `Kit.dice.roll(plan).terms` came to, so the same function names the outcome of a landed roll.
+   * @param {Source[]} sources  one or more independent rolls, such as `Kit.dice.terms('d20 adv+5+d4')`
+   * @param {function(...number): (string|number|boolean)} outcomeOf  one value per roll, in order -> the outcome's name
+   * @returns {Object<string, number>} outcome name -> probability (0..1); frozen. The chances sum to 1; an outcome no
+   *   combination gives is absent; exactly 1 only when every combination gives it
+   * @example
+   * // A natural 20 hits and a natural 1 misses; otherwise the total is held against armour 15:
+   * const attack = (face, ...rest) => (face === 20 ? 'hit' : face === 1 ? 'miss' : face + rest.reduce((sum, value) => sum + value, 0) >= 15 ? 'hit' : 'miss');
+   * Kit.odds.outcomes(Kit.dice.terms('d20+5'), attack)                               // { miss: 0.45, hit: 0.55 }
+   * attack(...Kit.dice.roll('d20+5', rng).terms.map((term) => term.subtotal))        // the same rule on a landed roll
+   * @complexity O(product of the rolls' widths) calls of `outcomeOf` and time, O(rolls + outcomes) space. The product
+   *   grows with every roll the rule is handed, so rolls it does not tell apart are added into one first
+   *   (`[face, Kit.odds.add(...rest)]`); a product over LIMITS.WORK throws.
+   */
+  function outcomes(sources, outcomeOf) {
+    if (!Array.isArray(sources) || !sources.length) fail('outcomes', `the first argument is ${Array.isArray(sources) ? 'an empty list' : typeof sources}; fix: pass a list of rolls, such as Kit.dice.terms('d20+5') or ['d20', 5]`);
+    if (typeof outcomeOf !== 'function') fail('outcomes', 'the second argument must be a function from one value per roll to the name of the outcome; fix: pass (...values) => name');
+    const distributions = sources.map((source) => toDistribution(source, 'outcomes'));
+    const combinations = distributions.reduce((product, distribution) => product * distribution.chances.length, 1);
+    requireWork(combinations, { caller: 'outcomes', subject: 'these rolls' }, 'walking every combination', 'add the rolls the rule does not tell apart into one with Kit.odds.add, or use fewer or smaller dice');
+
+    /** @type {Map<string, {summed: number, possible: number}>} outcome name -> its chance so far and how many combinations gave it */
+    const tally = new Map();
+    let possibleInAll = 0;
+    const record = (values, weight) => {
+      const outcome = outcomeOf(...values);
+      if (!['string', 'number', 'boolean'].includes(typeof outcome)) fail('outcomes', `the function gave ${outcome === null ? 'null' : typeof outcome} for ${values.join(', ')}; fix: return a name (text, a number or true / false) for every combination`);
+      const entry = tally.get(String(outcome)) || { summed: 0, possible: 0 };
+      tally.set(String(outcome), { summed: entry.summed + weight, possible: entry.possible + 1 });
+      possibleInAll += 1;
+    };
+    // One level per roll: each value that can happen is fixed in turn, and the last level names the outcome.
+    const walk = (position, values, weight) => {
+      if (position === distributions.length) return record(values, weight);
+      const { min, chances } = distributions[position];
+      return chances.forEach((chanceOfValue, index) => chanceOfValue > 0 && walk(position + 1, [...values, min + index], weight * chanceOfValue));
+    };
+    walk(0, [], 1);
+    return Object.freeze(Object.fromEntries([...tally].map(([name, { summed, possible }]) => [name, settledChance(summed, possible, possibleInAll)])));
   }
 
   /**
@@ -600,7 +705,8 @@
 
   /**
    * Everything a view needs to print the odds of a roll, without knowing dice: the range, the centre, and one row per
-   * total with its chance and the chance of that total or more, or or less.
+   * total with its chance and the chance of that total or more, or or less. A cumulative chance is exactly 1 only
+   * in the two rows where it is certain (the lowest total or more, the highest or less).
    * @param {Source} source
    * @returns {Summary}
    * @example Kit.odds.summary('2d6').rows[5]  // { total: 7, chance: 0.1667, atLeast: 0.5833, atMost: 0.5833 }
@@ -612,11 +718,13 @@
     // Summed from the far end inward, so the small chances in each tail are not lost beside a number near 1.
     const atLeast = zeros(chances.length);
     const atMost = zeros(chances.length);
+    // Both ends of a distribution are totals that can happen, so only the two whole-range rows are certain: every
+    // other cumulative chance leaves an end out and is held under 1, as `chance` holds it.
     chances.forEach((weight, index) => {
-      atMost[index] = Math.min(1, (atMost[index - 1] || 0) + weight);
+      atMost[index] = Math.min(ALMOST_CERTAIN, (atMost[index - 1] || 0) + weight);
     });
     chances.reduceRight((upper, weight, index) => {
-      atLeast[index] = Math.min(1, upper + weight);
+      atLeast[index] = Math.min(ALMOST_CERTAIN, upper + weight);
       return atLeast[index];
     }, 0);
     atLeast[0] = 1;
@@ -650,5 +758,5 @@
     return `${rounded}%`;
   }
 
-  Kit.odds = { of, uniform, add, negate, highest, lowest, branch, chance, mean, summary, percent, LIMITS };
+  Kit.odds = { of, uniform, add, negate, highest, lowest, branch, chance, holds, outcomes, mean, summary, percent, COMPARISONS, LIMITS };
 })();
