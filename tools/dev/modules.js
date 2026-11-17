@@ -7,6 +7,9 @@
  *     @needs core rng        the kit files it uses directly (names are paths under kit/ without ".js")
  *     @optional theme        files it uses only when the page happens to have loaded them, and works without;
  *                            they are never loaded on its behalf and may sit in any layer
+ *     @page <what it reads>  the file cannot load without a page (it reads the page as it loads, and throws or
+ *                            defines nothing where there is none), so a script made from a selection runs it, and
+ *                            every file that needs it, only where a page loaded that script
  *
  * A name many files add to (`Kit.body`, `Kit.ui`, `Kit.figure`) belongs to no one file, so a use is resolved by
  * what it names:
@@ -18,8 +21,8 @@
  *
  * Owns:  reading those declarations (`readKit`), the load order of any selection (`loadOrder`), the repair of an
  *        order that already exists (`needsOrder`), the rules that keep the graph honest (`checkKit`), one
- *        self-contained script for a selection (`bundle`), the type declarations that go beside it
- *        (`declarations`) and running that script in this process (`load`).
+ *        self-contained script for a selection, for a page and for a process without one (`bundle`), the type
+ *        declarations that go beside it (`declarations`) and running that script in this process (`load`).
  * Does not own: what a layer means (kit/layers.json and kit/README.md), the demo page's script tags
  *        (tools/dev/project.js) or the kit's own unit tests, which load files into a shared sandbox.
  *
@@ -48,6 +51,10 @@ const ROOT_INTERFACE = 'Kit';
 const IDENTIFIER = '[A-Za-z_$][\\w$]*';
 /** A string literal that spells exactly the kit's name: the one string kept readable in a file's code (see `codeOnly`). */
 const KIT_NAME_STRING = /^(['"`])Kit\1$/;
+/** The tag by which a file's opening comment says it cannot load without a page; what follows it on the line is for the reader. */
+const PAGE_TAG = /@page(?![\w-])/;
+/** The name a generated script gives the page that loaded it. A kit file is a closed script and never reads this name. */
+const PAGE_NAME = 'page';
 /** Everything before the first line of code: the comment a file opens with, where declarations live. */
 const OPENING_COMMENT = /^(?:\s*(?:\/\/[^\n]*|\/\*[\s\S]*?\*\/))*/;
 /** Every mention of the kit object in code: `Kit` alone, `Kit.name` or `Kit.name.member` (a chain may break across lines at a dot). */
@@ -85,6 +92,7 @@ const UNDECLARED = 'undeclared';
  * @property {?string} layer      the declared layer, or null when the file has not declared itself
  * @property {string[]} needs     the kit files it declares it uses directly
  * @property {string[]} optional  the kit files it uses only when they happen to be loaded
+ * @property {boolean} readsPage  whether it declares `@page`: it cannot load without a page
  * @property {string[]} provides  the interface names it defines: `Kit.dice` when it assigns the name, `Kit.net.guarded`
  *                                when it adds that member to a name (its own or another file's)
  * @property {string[]} creates   the names it assigns outright and does not take hold of first: the file a bare use
@@ -110,6 +118,7 @@ const UNDECLARED = 'undeclared';
  * @property {number} line      1-based line in the file
  * @property {string} spelling  what was written, in words a reader can search the line for
  * @property {string} fix       what to write instead
+ * @property {string} [refusedBecause]  why the spelling is refused, when the check could follow it to a name
  */
 
 /**
@@ -274,6 +283,18 @@ const UNREAD_ADDITION = {
 };
 
 /**
+ * A name read off the global object (`window.Kit.name`). The name is plain to read, so the use is counted, but
+ * only a page's own script tags leave `Kit` on the global object: a generated script keeps it to itself (see
+ * `bundle`), and a file that looked for it there would find nothing, or another kit.
+ */
+const OFF_THE_GLOBAL_OBJECT = {
+  is: (before) => /\b(?:window|globalThis|self)\s*\.\s*$/.test(before),
+  spelling: 'the global object (window.Kit.name)',
+  refusedBecause: 'where a bundle does not put Kit',
+  fix: 'write Kit.name',
+};
+
+/**
  * Reads every mention of the kit in a file's code: which interface names it uses, and where it reaches the kit
  * by a spelling that cannot be followed to a name. A definition is not a use: `Kit.name = ...` is read by
  * `definitionsIn`, and `Kit.name.member = ...` uses only the name it adds to, which has to exist.
@@ -296,6 +317,8 @@ function kitMentions(code, source, isRoot) {
     const lineOfMention = () => code.slice(0, mention.index).split('\n').length;
     const whole = name ? `Kit.${name}` : ROOT_INTERFACE;
     const isAssigned = ASSIGNMENT_AFTER.test(after);
+    // A bare `window.Kit` outside the root file is refused further down, as a second kit object or as Kit passed along.
+    if (name && !isRoot && OFF_THE_GLOBAL_OBJECT.is(before)) unfollowed.push({ line: lineOfMention(), spelling: OFF_THE_GLOBAL_OBJECT.spelling, fix: OFF_THE_GLOBAL_OBJECT.fix, refusedBecause: OFF_THE_GLOBAL_OBJECT.refusedBecause });
     if (member) return uses.push(isAssigned ? whole : `${whole}.${member}`);
     if (name && (isAssigned || isCreatedWhenAbsent(name, before, after))) return null;
     // Destructuring names what it takes, so each name is a use of its own and the whole is not.
@@ -443,7 +466,7 @@ function describeModule(name, directory) {
   const creates = [...definitions.outright.filter((defined) => !taken.has(defined)), ...(isRoot ? [ROOT_INTERFACE] : [])];
   // Any file that touches the kit at all uses the object itself, which the root file creates.
   const uses = [...new Set(/\bKit\b/.test(code) ? [ROOT_INTERFACE, ...referenced] : referenced)];
-  return { name, file, source, layer: declared(openingComment, 'layer')[0] || null, needs: declared(openingComment, 'needs'), optional: declared(openingComment, 'optional'), provides, creates, uses, code, unfollowed, takenWhole };
+  return { name, file, source, layer: declared(openingComment, 'layer')[0] || null, needs: declared(openingComment, 'needs'), optional: declared(openingComment, 'optional'), readsPage: PAGE_TAG.test(openingComment), provides, creates, uses, code, unfollowed, takenWhole };
 }
 
 /**
@@ -729,11 +752,13 @@ function browserGlobalsRead(source) {
  *                    satisfied by a declared file that defines any part of it, or by the file's own definition
  *   unused-need      a need (or an optional file) that the code never uses: it adds no member the code reads, and
  *                    no use of a name itself is counted to it (see `resolveUses`)
- *   needs-browser    a file in a layer that must run without a browser reads a browser-only global
+ *   needs-browser    a file in a layer that must run without a browser reads a browser-only global, or declares
+ *                    `@page`
  *   indirect-use     the code reaches the kit by a spelling that cannot be followed to a name: `Kit[...]`, `Kit`
  *                    stored or passed along, `'Kit'` as a string, `window[...]`, code run from a string, members
  *                    added from a variable, or a whole `Kit.name` that several files define parts of stored,
- *                    passed along, or read through a local name. Uses are counted from `Kit.name`,
+ *                    passed along, or read through a local name; or by one a bundle cannot serve: a name read off
+ *                    the global object (`window.Kit.name`). Uses are counted from `Kit.name`,
  *                    `Kit.name.member`, `const { name } = Kit` and `const { member } = Kit.name`, in code and
  *                    inside `${ ... }`
  *   circle           files need each other in a circle
@@ -760,7 +785,8 @@ function checkKit(kit) {
     if (!rank.has(module.layer)) return [finding('unknown-layer', name, `declares layer "${module.layer}"; kit/${LAYERS_FILE} has: ${layerIds}`)];
     const { credited, missing } = resolveUses(module, definers);
     const where = (line) => `kit/${name}.js:${line}`;
-    const pageGlobals = layerOf.get(module.layer).needsBrowser === false ? browserGlobalsRead(module.source) : [];
+    const runsWithoutABrowser = layerOf.get(module.layer).needsBrowser === false;
+    const pageGlobals = runsWithoutABrowser ? browserGlobalsRead(module.source) : [];
     return [
       ...module.needs.flatMap((need) => {
         const needed = kit.modules[need];
@@ -772,7 +798,8 @@ function checkKit(kit) {
       ...module.optional.filter((optional) => !credited.has(optional)).map((optional) => finding('unused-need', name, `declares "${optional}" optional and never refers to anything that file defines: remove it from @optional`)),
       ...missing.map((need) => finding('undeclared-use', name, describeMissing(need, definers))),
       ...pageGlobals.slice(0, 1).map((read) => finding('needs-browser', name, `is in layer "${module.layer}", which runs without a browser, and refers to "${read.name}" at ${where(read.line)}`)),
-      ...module.unfollowed.map(({ line, spelling, fix }) => finding(INDIRECT_USE, name, `reaches the kit at ${where(line)} by ${spelling}, which the check cannot follow to a name: ${fix}`)),
+      ...(runsWithoutABrowser && module.readsPage ? [finding('needs-browser', name, `is in layer "${module.layer}", which runs without a browser, and declares @page: take the declaration out, or move the file to a layer that needs a browser`)] : []),
+      ...module.unfollowed.map(({ line, spelling, fix, refusedBecause }) => finding(INDIRECT_USE, name, `reaches the kit at ${where(line)} by ${spelling}, ${refusedBecause || 'which the check cannot follow to a name'}: ${fix}`)),
       ...hiddenTakes(module, definers).map((take) => finding(INDIRECT_USE, name, take.message)),
     ];
   });
@@ -795,11 +822,32 @@ function checkKit(kit) {
 }
 
 /**
+ * The files of a load order that wait for a page: each declares `@page`, or needs a file that waits.
+ * @param {Kit} kit
+ * @param {string[]} order  from `loadOrder`: every file after everything it needs
+ * @returns {Set<string>}
+ * @complexity O(files + needs) in the order
+ */
+function filesThatWaitForAPage(kit, order) {
+  return order.reduce((waiting, name) => {
+    const module = kit.modules[name];
+    // The order lists a file's needs before it, so whether each of them waits is already known.
+    return module.readsPage || module.needs.some((need) => waiting.has(need)) ? waiting.add(name) : waiting;
+  }, new Set());
+}
+
+/**
  * One self-contained script holding a selection of the kit and everything beneath it, and nothing else.
  *
- * The kit's files are classic scripts that add to a global `Kit` through `window`. The script gives them a
- * private `window` of their own, so nothing is added to the real global object and two selections on one page
- * do not see each other.
+ * The kit's files are classic scripts that add to a global `Kit` through `window`. The script stands in for
+ * the page's script tags, with two differences that keep it to itself:
+ *   `Kit`     is a variable of the script. The root file creates it on a `window` of that file's own, so nothing
+ *             is written to the real global object, not even while the script loads, and two selections on one
+ *             page do not see each other.
+ *   `window`  for every other file is the page's own where a page loaded the script (its global object has a
+ *             `document`): listeners, libraries and sizes are read from the real page. Where there is no page
+ *             (Node, a worker) it is an empty object, and the files that cannot load without a page (`@page`,
+ *             and every file that needs one) are not run: the names they define are absent from `Kit` there.
  *
  * @param {Kit} kit
  * @param {string[]} names
@@ -813,8 +861,24 @@ function bundle(kit, names, options = {}) {
   const format = options.format || 'module';
   const order = loadOrder(kit, names);
   if (order[0] !== ROOT_MODULE) throw new Error(`modules: a selection must rest on "${ROOT_MODULE}", which creates Kit; "${order[0]}" does not declare that it needs it.`);
-  const parts = order.map((name) => `// ---- kit/${name}.js\n${kit.modules[name].source}${name === ROOT_MODULE ? '\nKit = window.Kit;' : ''}`);
-  return [`// Generated by clikit from: ${names.join(', ')}. Holds: ${order.join(', ')}. Do not edit.`, 'const window = {};', 'let Kit;', ...parts, format === 'module' ? 'export { Kit };\nexport default Kit;' : 'return Kit;', ''].join('\n');
+  const waiting = filesThatWaitForAPage(kit, order);
+  const scriptOf = (name) => {
+    const { source } = kit.modules[name];
+    // The root file's block has a `window` of its own: where it creates Kit, and all that is ever written to.
+    if (name === ROOT_MODULE) return `{\nconst window = {};\n${source}\nKit = window.Kit;\n}`;
+    return waiting.has(name) ? `if (${PAGE_NAME}) {\n${source}\n}` : source;
+  };
+  return [
+    `// Generated by clikit from: ${names.join(', ')}. Holds: ${order.join(', ')}. Do not edit.`,
+    ...(waiting.size ? [`// Run only where a page loaded this script: ${[...waiting].join(', ')}.`] : []),
+    '// The page that loaded this script (its global object), or null where there is none: Node, a worker.',
+    `const ${PAGE_NAME} = typeof document === 'undefined' ? null : globalThis;`,
+    `const window = ${PAGE_NAME} || {};`,
+    'let Kit;',
+    ...order.map((name) => `// ---- kit/${name}.js\n${scriptOf(name)}`),
+    format === 'module' ? 'export { Kit };\nexport default Kit;' : 'return Kit;',
+    '',
+  ].join('\n');
 }
 
 /** The folder the stub files of a declaration run pretend to live in. Nothing is written there: they exist in memory. */
@@ -974,6 +1038,8 @@ function declarations(kit, names, typescript) {
 
 /**
  * Loads a selection of the kit into this process and returns its own `Kit`. Nothing is added to the global object.
+ * It runs the script `bundle` writes, so the same holds here: where there is no page, the files that cannot load
+ * without one are not run and their names are absent.
  * @param {string[]} names
  * @param {string} [kitDirectory]
  * @returns {Object} the `Kit` object holding exactly the selection and what it needs

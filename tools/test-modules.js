@@ -10,7 +10,9 @@
  *      CLIKIT_TYPESCRIPT=<folder of a typescript package> node tools/test-modules.js   borrows another project's
  *      TypeScript for the declaration tests when `npm install` has not been run here (they say so when skipped)
  *
- * The proof selection is dice, line of sight and shared state. Every rule of the check is broken on purpose in a
+ * The proof selection is dice, line of sight and shared state. A second selection holds files that need a page
+ * beside files that need none (`PAGE_SELECTION`): the one script made from it is imported here, where there is no
+ * page, and loaded by a real page. Every rule of the check is broken on purpose in a
  * throwaway copy of kit/, never in the working tree, and the untouched copy is checked first so a red result
  * cannot come from the copy itself. The rules for a name several files add to, for browser-only names and for
  * optional files are proved on a fixture kit small enough to read at a glance (`FIXTURE_KIT`), so they do not
@@ -24,6 +26,7 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { pathToFileURL } = require('url');
 const { readKit, loadOrder, needsOrder, checkKit, bundle, declarations, load, DEFAULT_KIT_DIRECTORY } = require('./dev/modules');
 
 /** The repository root: where package.json states what an importer needs. */
@@ -80,10 +83,21 @@ const SELECTION = ['dice', 'sight', 'space', 'net-trust'];
 const EXPECTED_ORDER = ['core', 'rng', 'dice', 'sight', 'space', 'net', 'net-trust'];
 /** Kit names that belong to files outside the selection: any of them present means something leaked in. */
 const NAMES_THAT_MUST_BE_ABSENT = ['loot', 'inventory', 'stats', 'table', 'tabletop', 'ui', 'theme', 'input', 'spatialHash'];
+/** A selection that holds files which need a page (sound, the foundation of the components) beside files that need none. */
+const PAGE_SELECTION = ['dice', 'tabletop', 'sfx', 'ui/core'];
+/** The names of `PAGE_SELECTION` that only a page has: the files that define them run only where a page loaded the script. */
+const NAMES_ONLY_A_PAGE_HAS = ['sfx', 'ui'];
+/** The scripts `Kit.ui` reads off the page, as paths under the repository root, in the order index.html loads them. */
+const PAGE_LIBRARIES = ['vendor/ui/preact.umd.min.js', 'vendor/ui/hooks.umd.js', 'vendor/ui/htm.umd.js', 'vendor/ui/signals-core.min.js', 'vendor/ui/signals.min.js'];
+/** The notation both halves of the page proof roll, with one seed, so the page's dice can be held to this process's. */
+const PROOF_ROLL = '4d6kh3+2';
+const PROOF_SEED = 7;
 /** Leaves the page test out, for runs that must not need a browser. */
 const NO_PAGE_FLAG = '--no-page';
 const SESSION_TICKS = 400;
 const SESSION_TICK_SECONDS = 0.05;
+/** How long a page is given to import the script and report, milliseconds: a failed import then reads as its error, not as a hang. */
+const PAGE_TIMEOUT_MS = 10000;
 
 let passed = 0;
 /** The names of the tests that failed: every test runs, so one red rule does not hide the next. */
@@ -213,6 +227,51 @@ const fixtureFindings = (name, declaration, body) =>
 /** The rules the fixture's `clerk` breaks when it declares these needs and runs this code. */
 const clerkBreaks = (needs, body) => fixtureFindings('clerk', ['@layer models', `@needs ${needs}`], body).map((finding) => finding.split(':')[0]);
 
+/** Runs a selection as `load` runs it, from a kit already read, and returns its `Kit`. */
+const runSelection = (someKit, names) => new Function(bundle(someKit, names, { format: 'function' }))();
+
+/**
+ * Runs a selection where there is no page and says what went wrong: the error it threw, or the warnings it printed.
+ * @returns {string[]} empty when the selection loaded and said nothing
+ */
+function complaintsWithoutAPage(someKit, names) {
+  const complaints = [];
+  const realWarn = console.warn;
+  console.warn = (...words) => complaints.push(`warned: ${words.join(' ')}`);
+  try {
+    runSelection(someKit, names);
+  } catch (error) {
+    complaints.push(`threw: ${error.message}`);
+  } finally {
+    console.warn = realWarn;
+  }
+  return complaints;
+}
+
+/**
+ * Runs `run` as if a page had loaded it: the global object is given a `document` and whatever else is named, and
+ * loses them again afterwards. Every write of `Kit` to that global object is recorded and kept off it.
+ * @param {Object} pageGlobals  what the page has, by name (`document` among them)
+ * @param {function(): *} run
+ * @returns {{result: *, kitWrites: number, namesAdded: string[]}} what `run` returned, how often `Kit` was written
+ *   to the global object, and the names the global object gained and kept
+ */
+function onAPage(pageGlobals, run) {
+  let kitWrites = 0;
+  const lent = ['Kit', ...Object.keys(pageGlobals)];
+  // Some runtimes have a few of a page's names already (an `addEventListener`): what was there is put back.
+  const before = lent.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
+  Object.assign(globalThis, pageGlobals);
+  Object.defineProperty(globalThis, 'Kit', { configurable: true, get: () => undefined, set: () => (kitWrites += 1) });
+  const namesBefore = Object.getOwnPropertyNames(globalThis);
+  try {
+    const result = run();
+    return { result, kitWrites, namesAdded: Object.getOwnPropertyNames(globalThis).filter((name) => !namesBefore.includes(name)) };
+  } finally {
+    lent.forEach((name, index) => (before[index] ? Object.defineProperty(globalThis, name, before[index]) : delete globalThis[name]));
+  }
+}
+
 /** Serves a folder on a free local port; resolves with the origin, a log of requested paths and a close function. */
 function serveFolder(directory) {
   const requested = [];
@@ -341,10 +400,20 @@ async function main() {
       'destructured and renamed': 'const { tabletop: board, nobodyDefinesThis = null } = Kit;\n  const reachesUp = () => board || nobodyDefinesThis;',
       'inside a template literal': 'const reachesUp = () => `${Kit.tabletop}`;',
       'inside a template nested in a template': 'const reachesUp = () => `a ${[1].map(() => `b ${Kit.tabletop}`)}`;',
+    };
+    Object.entries(FOLLOWED).forEach(([spelling, statement]) => assert.deepStrictEqual(rulesBroken(sightRunning(statement), 'sight'), ['undeclared-use'], `${spelling} is counted as a use of tabletop`));
+
+    // Read off the global object, where only a page's own script tags put Kit: a bundle keeps it to itself, so the
+    // use is counted and the spelling refused.
+    const OFF_THE_GLOBAL_OBJECT = {
       'through window': 'const reachesUp = () => window.Kit.tabletop;',
       'through globalThis': 'const reachesUp = () => globalThis.Kit.tabletop;',
     };
-    Object.entries(FOLLOWED).forEach(([spelling, statement]) => assert.deepStrictEqual(rulesBroken(sightRunning(statement), 'sight'), ['undeclared-use'], `${spelling} is counted as a use of tabletop`));
+    Object.entries(OFF_THE_GLOBAL_OBJECT).forEach(([spelling, statement]) => assert.deepStrictEqual(rulesBroken(sightRunning(statement), 'sight'), ['undeclared-use', 'indirect-use'], `${spelling} is a use of tabletop, and refused`));
+    const [offTheGlobalObject] = checkKit(readMutatedKit(sightRunning(OFF_THE_GLOBAL_OBJECT['through window']))).findings.filter((finding) => finding.rule === 'indirect-use');
+    assert.match(offTheGlobalObject.message, /^reaches the kit at kit\/sight\.js:\d+ by the global object \(window\.Kit\.name\), where a bundle does not put Kit: write Kit\.name$/);
+    // Accept arm: the file that creates Kit does so on its own window, so it alone may read Kit back off it.
+    assert.deepStrictEqual(rulesBroken([['core', 'Kit.isDevelopment = () => {', 'Kit.gamesOffWindow = () => window.Kit.games;\n  Kit.isDevelopment = () => {']], 'core'), [], 'core reads Kit off the window it created it on');
 
     // Spellings no reading of the text can resolve: the name is computed, or the kit travels under another name.
     const REFUSED = {
@@ -477,6 +546,100 @@ async function main() {
     assert.deepStrictEqual(needsOrder(fixture, ['core', 'receipt', 'till', 'skin']), ['core', 'till', 'receipt', 'skin'], 'a file ahead of its need is moved behind it');
     assert.deepStrictEqual(needsOrder(fixture, ['receipt']), ['core', 'till', 'receipt'], 'a need the order left out is added');
     assert.throws(() => needsOrder(fixture, ['no-such-file']), /there is no kit file "no-such-file"/);
+  });
+
+  await test('fixture: a file that declares @page, and every file that rests on it, runs only where a page loaded the script', () => {
+    const fixture = fixtureKit({
+      'core.js': kitFile(['@layer primitives', '@optional skin'], "const Kit = (window.Kit = { games: [] });\n  Kit.flip = () => 1;\n  Kit.inkOf = () => (Kit.skin ? Kit.skin.ink : 'plain');\n  Kit.paperCoreSees = () => window.paperOfThePage;"),
+      'skin.js': kitFile(['@layer presentation', '@needs core', '@page reads the title of the page as it loads'], 'Kit.skin = { ink: document.title, paper: window.paperOfThePage };'),
+      'receipt.js': kitFile(['@layer presentation', '@needs core till skin'], 'Kit.receipt = { print: () => Kit.skin.ink + Kit.till.open().total };'),
+      'label.js': kitFile(['@layer presentation', '@needs core', '@optional skin'], "Kit.label = { ink: () => (Kit.skin ? Kit.skin.ink : 'plain') };"),
+    });
+    const selection = ['receipt', 'label'];
+    assert.deepStrictEqual(checkKit(fixture).findings, [], 'the fixture with a page file in it is clean');
+    assert.deepStrictEqual(loadOrder(fixture, selection), ['core', 'till', 'skin', 'receipt', 'label'], 'the order is what it would be without the declaration');
+
+    // No page: the page file and the file that needs it are left out; a file that uses it only when it is there runs.
+    const withoutAPage = runSelection(fixture, selection);
+    assert.deepStrictEqual(Object.keys(withoutAPage).sort(), ['flip', 'games', 'inkOf', 'label', 'paperCoreSees', 'till']);
+    assert.strictEqual(withoutAPage.label.ink(), 'plain');
+
+    // A page: every file runs, reads the page through `window`, and nothing is written to the page.
+    const seen = onAPage({ document: { title: 'blue' }, paperOfThePage: 'laid' }, () => {
+      const Kit = runSelection(fixture, selection);
+      return { names: Object.keys(Kit).sort(), skin: Kit.skin, printed: Kit.receipt.print(), label: Kit.label.ink(), paperCoreSees: Kit.paperCoreSees() };
+    });
+    assert.deepStrictEqual(seen.result.names, ['flip', 'games', 'inkOf', 'label', 'paperCoreSees', 'receipt', 'skin', 'till']);
+    assert.deepStrictEqual(seen.result.skin, { ink: 'blue', paper: 'laid' }, 'a page file reads the page: `document` and `window` are the page\'s');
+    assert.strictEqual(seen.result.printed, 'blue1', 'the file that rests on it runs after it');
+    assert.strictEqual(seen.result.label, 'blue');
+    assert.strictEqual(seen.kitWrites, 0, 'Kit is never written to the page, not even while the script loads');
+    assert.deepStrictEqual(seen.namesAdded, [], 'and the page gains no other name');
+    assert.strictEqual(seen.result.paperCoreSees, undefined, 'the file that creates Kit does so on a window of its own, which is not the page');
+
+    // The script says which of its files wait for a page, and says nothing when none does.
+    assert.match(bundle(fixture, selection), /^\/\/ Run only where a page loaded this script: skin, receipt\.$/m);
+    assert.doesNotMatch(bundle(fixtureKit(), ['receipt', 'skin']), /Run only where a page/, 'accept arm: without the declaration no file waits');
+    assert.deepStrictEqual(Object.keys(runSelection(fixtureKit(), ['receipt', 'skin'])).sort(), ['flip', 'games', 'inkOf', 'receipt', 'skin', 'till'], 'accept arm: and a presentation file that reads nothing as it loads still runs without a page');
+
+    // A layer that runs without a browser cannot hold a file that waits for a page.
+    const clerkWaiting = fixtureFindings('clerk', ['@layer models', '@needs core till-drawer', '@page'], 'Kit.clerk = { serve: () => Kit.till.Drawer() };');
+    assert.deepStrictEqual(clerkWaiting, ['needs-browser: is in layer "models", which runs without a browser, and declares @page: take the declaration out, or move the file to a layer that needs a browser']);
+  });
+
+  await test('the real kit: every file imports where there is no page, quietly, and each @page is one its file needs', () => {
+    const complaining = Object.keys(kit.modules).map((name) => [name, complaintsWithoutAPage(kit, [name])]).filter(([, complaints]) => complaints.length);
+    assert.deepStrictEqual(complaining, [], 'a file that cannot load without a page declares @page, or rests on a file that does');
+    assert.deepStrictEqual(complaintsWithoutAPage(kit, Object.keys(kit.modules)), [], 'and the whole kit as one selection loads too');
+
+    const pageFiles = Object.keys(kit.modules).filter((name) => kit.modules[name].readsPage);
+    assert.ok(pageFiles.includes('sfx'), 'the real kit has page files, so the checks below are not empty');
+    // Most page files rest on another page file, and wait because it does. To see what one file does alone, every
+    // other page file is stood in for by a file that needs no page (it makes the names the real one creates, empty).
+    const standIn = (module) => ({ ...module, readsPage: false, source: `(() => {\n${module.creates.map((created) => `  ${created} = {};`).join('\n')}\n})();\n` });
+    const reaching = (name) => ({ ...kit, modules: { ...kit.modules, ...Object.fromEntries(pageFiles.filter((other) => other !== name).map((other) => [other, standIn(kit.modules[other])])) } });
+    const failingAlone = Object.keys(kit.modules).map((name) => [name, complaintsWithoutAPage(reaching(name), [name])]).filter(([, complaints]) => complaints.length);
+    assert.deepStrictEqual(failingAlone, [], 'reached alone, every file loads or waits: one that cannot load without a page says so itself, whatever it rests on');
+    pageFiles.forEach((name) => {
+      const reached = reaching(name);
+      const undeclared = { ...reached, modules: { ...reached.modules, [name]: { ...kit.modules[name], readsPage: false } } };
+      assert.notDeepStrictEqual(complaintsWithoutAPage(undeclared, [name]), [], `kit/${name}.js without its @page throws or warns where there is no page`);
+    });
+  });
+
+  let rolledInNode;
+  await test('node: one script holding page files beside pure ones imports where there is no page, and so does load', async () => {
+    const globalsBefore = Object.getOwnPropertyNames(globalThis).sort().join();
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'clikit-import-'));
+    try {
+      const file = path.join(directory, 'kit.mjs');
+      fs.writeFileSync(file, bundle(kit, PAGE_SELECTION));
+      const imported = await import(pathToFileURL(file).href);
+      const Kit = imported.default;
+      assert.strictEqual(imported.Kit, Kit, 'the default export and the named one are the same Kit');
+      rolledInNode = Kit.dice.describe(Kit.dice.roll(PROOF_ROLL, Kit.rng(PROOF_SEED)));
+      assert.strictEqual(rolledInNode, load(['dice']).dice.describe(load(['dice']).dice.roll(PROOF_ROLL, load(['dice']).rng(PROOF_SEED))), 'its dice roll what dice alone rolls');
+      assert.strictEqual(typeof Kit.tabletop.boardOf, 'function', 'the shared tabletop is there');
+      NAMES_ONLY_A_PAGE_HAS.forEach((name) => assert.ok(!(name in Kit), `Kit.${name} waits for a page`));
+      assert.deepStrictEqual(Object.keys(load(PAGE_SELECTION)).sort(), Object.keys(Kit).sort(), 'load gives the same names: it runs the same script');
+      // Accept arm: the names are absent because there is no page, not because the script lacks the files.
+      const onPage = onAPage({ document: {}, addEventListener: () => {}, KIT_DEV: true }, () => {
+        const realWarn = console.warn;
+        console.warn = () => {}; // the libraries are not on this stand-in page, and ui/core says so
+        try {
+          const pageKit = load(PAGE_SELECTION);
+          return { names: Object.keys(pageKit), isDevelopment: pageKit.isDevelopment() };
+        } finally {
+          console.warn = realWarn;
+        }
+      });
+      NAMES_ONLY_A_PAGE_HAS.forEach((name) => assert.ok(onPage.result.names.includes(name), `with a page, Kit.${name} is there`));
+      assert.strictEqual(onPage.kitWrites, 0, 'and Kit is not written to it');
+      assert.strictEqual(onPage.result.isDevelopment, false, "core reads a window of its own, so a page's KIT_DEV does not reach a bundle: as before");
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+    assert.strictEqual(Object.getOwnPropertyNames(globalThis).sort().join(), globalsBefore, 'no new globals');
   });
 
   await test('importing: the files package.json lists are enough to load a selection, and the README names them', () => {
@@ -617,6 +780,64 @@ async function main() {
         assert.strictEqual(fromPage.kitOnWindow, false, 'the module keeps Kit to itself');
         assert.deepStrictEqual(fromPage.result, fromNode, 'the page and Node agree on every result, the roll included');
         assert.deepStrictEqual(site.requested.filter((url) => url !== '/favicon.ico'), ['/', '/kit.js'], 'the page fetched the page and one script');
+      } finally {
+        if (browser) await browser.close();
+        site.close();
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+    });
+
+    await test('page: the script that imports without a page gives a real page its page files, reads the page, and writes nothing to it', async () => {
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'clikit-page-'));
+      fs.writeFileSync(path.join(directory, 'kit.js'), bundle(kit, PAGE_SELECTION));
+      PAGE_LIBRARIES.forEach((library) => fs.cpSync(path.join(PROJECT_ROOT, library), path.join(directory, library), { recursive: true }));
+      // The page sets no `Kit` of its own, and counts every write of one: a script that used the page's window to
+      // create Kit, even for a moment, is seen.
+      fs.writeFileSync(
+        path.join(directory, 'index.html'),
+        `<!doctype html><meta charset="utf-8">
+        ${PAGE_LIBRARIES.map((library) => `<script src="/${library}"></script>`).join('\n        ')}
+        <script type="module">
+          let kitWrites = 0;
+          Object.defineProperty(window, 'Kit', { configurable: true, get: () => undefined, set: () => (kitWrites += 1) });
+          const { default: Kit } = await import('./kit.js');
+          delete window.Kit;
+          const { html, mount } = Kit.ui;
+          mount(html\`<p id="proof">\${'drawn by ' + Kit.dice.describe(Kit.dice.roll('${PROOF_ROLL}', Kit.rng(${PROOF_SEED})))}</p>\`, document.body);
+          document.title = JSON.stringify({
+            kitWrites,
+            kitOnWindow: 'Kit' in window,
+            names: Object.keys(Kit),
+            sound: typeof Kit.sfx.play,
+            drawn: document.getElementById('proof').textContent,
+            sharedStyleInDocument: Boolean(document.getElementById('kit-ui-css')),
+            isDevelopment: Kit.isDevelopment(),
+          });
+        </script>`,
+      );
+      const site = await serveFolder(directory);
+      let browser = null;
+      try {
+        browser = await chromium.launch({ headless: true });
+        const page = await browser.newPage();
+        const errors = [];
+        page.on('pageerror', (error) => errors.push(error.message));
+        page.on('console', (message) => ['error', 'warning'].includes(message.type()) && errors.push(message.text()));
+        await page.goto(site.origin);
+        // A script that fails to import never reports: the wait runs out, and the error the page raised is what is shown.
+        const reported = await page.waitForFunction(() => document.title.startsWith('{'), null, { timeout: PAGE_TIMEOUT_MS }).then(() => true, () => false);
+        assert.deepStrictEqual(errors, [], 'the page reports no error and no warning');
+        assert.ok(reported, 'the page imported the script and reported');
+        const fromPage = JSON.parse(await page.title());
+        NAMES_ONLY_A_PAGE_HAS.forEach((name) => assert.ok(fromPage.names.includes(name), `in a page, Kit.${name} is there`));
+        assert.strictEqual(fromPage.sound, 'function', 'sfx loaded: its listeners went on the page\'s window');
+        assert.strictEqual(fromPage.drawn, `drawn by ${rolledInNode}`, 'a view made with the page\'s libraries is in the document, holding the roll Node made');
+        assert.strictEqual(fromPage.sharedStyleInDocument, true, 'the components\' stylesheet is in the page\'s document');
+        assert.strictEqual(fromPage.kitWrites, 0, 'Kit was never written to the page\'s window');
+        assert.strictEqual(fromPage.kitOnWindow, false, 'and is not on it afterwards');
+        assert.strictEqual(fromPage.isDevelopment, false, 'core reads a window of its own: a bundle on a local page is not in development, as before');
+        // Sorted: a browser asks for the scripts of a page side by side, so the order they arrive in is not the page's.
+        assert.deepStrictEqual(site.requested.filter((url) => url !== '/favicon.ico').sort(), ['/', ...PAGE_LIBRARIES.map((library) => `/${library}`), '/kit.js'].sort(), 'the page fetched itself, the libraries and one script');
       } finally {
         if (browser) await browser.close();
         site.close();
