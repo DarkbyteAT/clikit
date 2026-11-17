@@ -1847,13 +1847,15 @@ machine at load 20 to 40, so only the ratios mean anything.
   or the name alone unless the file binds it. A fault in the table itself is filed under `(libraries)`.
 - **Not covered.** `THREE` and `CANNON` are not rows. Three's add-on scripts (the post-processing passes) each
   add members to the one global `THREE`, which a table of one global to a script cannot tell apart from what a
-  file reads, and the two libraries are 1.8 MB under `vendor/` that no importer has asked to be sent. `libraries` answers for the
-  rows of the table, and `kit/README.md` says so.
+  file reads, and the two libraries are 1.8 MB under `vendor/` that no importer has asked to be sent.
+  `libraries` answers for the rows of the table, and `kit/README.md` says so.
 - **Evidence.** `tools/test-modules.js`: an importer's copy (the `files` paths and nothing else) names the five
   scripts, holds them, and loads them in the order given, each defining its global, and fails in the opposite
   order or with one script missing; each row's `global` and `needs` equal what its script's own wrapper reads;
-  with a browser, the same scripts load as script tags in the order given and raise errors reversed. Each of the
-  three rules is broken in a fixture and in a copy of the real kit, with an accept arm beside it.
+  with a browser, the same scripts load as script tags in the order given and raise errors reversed, and the
+  page that proves the one bundle of dice, tabletop, sfx and ui/core loads the scripts `libraries` names for
+  that selection, so that proof fails when the call names too few, or names them in the wrong order. Each of
+  the three rules is broken in a fixture and in a copy of the real kit, with an accept arm beside it.
 - **Revisit if.** An importer selects a 3D or physics file: add the rows and `@libraries THREE` to the files
   that read it (the check already reads a bare name), and give a row a way to say it adds to another row's
   global.

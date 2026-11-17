@@ -12,7 +12,8 @@
  *
  * The proof selection is dice, line of sight and shared state. A second selection holds files that need a page
  * beside files that need none (`PAGE_SELECTION`): the one script made from it is imported here, where there is no
- * page, and loaded by a real page. Every rule of the check is broken on purpose in a
+ * page, and loaded by a real page, after the third-party scripts `libraries` names for that selection (no list
+ * of them is kept here). Every rule of the check is broken on purpose in a
  * throwaway copy of kit/, never in the working tree, and the untouched copy is checked first so a red result
  * cannot come from the copy itself. The rules for a name several files add to, for browser-only names and for
  * optional files are proved on a fixture kit small enough to read at a glance (`FIXTURE_KIT`), so they do not
