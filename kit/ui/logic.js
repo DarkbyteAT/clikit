@@ -2,8 +2,9 @@
  * Kit ui logic: the decisions the components make, as pure functions.
  *
  * Owns:  `Kit.uiLogic`: the notice queue (what is showing, what waits), roving focus (which item an arrow key
- *        lands on), selection (single and multiple), text search over rows, fraction clamping, where a popover goes
- *        and which ends of a scroll pane have more beyond them. The form controls' own decisions are in ui/form-logic.js.
+ *        lands on), selection (single and multiple), text search over rows, fraction clamping, where a popover goes,
+ *        which ends of a scroll pane have more beyond them, and a stylesheet turned into one with no specificity.
+ *        The form controls' own decisions are in ui/form-logic.js.
  * Does not own: any element or event (the component files beside this one apply these decisions to the DOM).
  *
  * Pure: runs in node and is unit-tested by tools/test-kit.js. It loads before kit/ui.js and needs nothing.
@@ -145,5 +146,91 @@
     return { canScroll, before: canScroll && offset > tolerance, after: canScroll && offset < extent - viewport - tolerance };
   };
 
-  Kit.uiLogic = { createQueue, enqueue, dismiss, rovingIndex, toggleSelection, isSelected, searchRows, clampFraction, placePanel, edgesBeyond };
+  /** Where a selector's pseudo-element starts (`::placeholder`), outside brackets and parentheses; -1 when it has none. */
+  const pseudoElementStart = (selector) => {
+    let depth = 0;
+    for (let index = 0; index < selector.length; index += 1) {
+      const character = selector[index];
+      if (character === '(' || character === '[') depth += 1;
+      else if (character === ')' || character === ']') depth -= 1;
+      else if (depth === 0 && character === ':' && selector[index + 1] === ':') return index;
+    }
+    return -1;
+  };
+
+  /**
+   * One selector as a rule of no specificity: the part before a pseudo-element goes inside `:where()`, which
+   * counts for nothing, and the pseudo-element stays outside it (it is not allowed inside).
+   * @param {string} selector
+   * @returns {string}
+   * @example whereOfSelector('.ui-file::file-selector-button') // ':where(.ui-file)::file-selector-button'
+   */
+  const whereOfSelector = (selector) => {
+    const pseudoStart = pseudoElementStart(selector);
+    const subject = pseudoStart < 0 ? selector : selector.slice(0, pseudoStart);
+    if (!subject.trim()) return selector;
+    return `:where(${subject.trim()})${pseudoStart < 0 ? '' : selector.slice(pseudoStart)}`;
+  };
+
+  /** Splits a selector list at its top-level commas (a comma inside `:is(a, b)` or `[x="a,b"]` is not one). */
+  const splitSelectorList = (list) => {
+    const parts = [];
+    let depth = 0;
+    let quote = '';
+    let start = 0;
+    for (let index = 0; index < list.length; index += 1) {
+      const character = list[index];
+      if (quote) quote = character === quote ? '' : quote;
+      else if (character === '"' || character === "'") quote = character;
+      else if (character === '(' || character === '[') depth += 1;
+      else if (character === ')' || character === ']') depth -= 1;
+      else if (character === ',' && depth === 0) {
+        parts.push(list.slice(start, index));
+        start = index + 1;
+      }
+    }
+    return [...parts, list.slice(start)];
+  };
+
+  /** Where the block that opens at `openIndex` (a `{`) closes, counting nested braces and skipping strings. */
+  const blockEnd = (text, openIndex) => {
+    let depth = 0;
+    let quote = '';
+    for (let index = openIndex; index < text.length; index += 1) {
+      const character = text[index];
+      if (quote) quote = character === quote ? '' : quote;
+      else if (character === '"' || character === "'") quote = character;
+      else if (character === '{') depth += 1;
+      else if (character === '}' && (depth -= 1) === 0) return index;
+    }
+    return text.length - 1;
+  };
+
+  /**
+   * A stylesheet whose rules have no specificity: every selector of a style rule is put inside `:where()`, so a
+   * single class of the importing page beats it wherever its own stylesheet sits, and the rules keep their order
+   * among themselves. At-rules (`@media`, `@keyframes`) are copied as they are.
+   * @param {string} rules plain CSS without comments inside a selector
+   * @returns {string}
+   * @complexity O(rules length) time and space
+   * @example lowSpecificityCss('.a, .b:hover { color: red; }') // ':where(.a), :where(.b:hover) { color: red; }'
+   */
+  const lowSpecificityCss = (rules) => {
+    let output = '';
+    let cursor = 0;
+    while (cursor < rules.length) {
+      const open = rules.indexOf('{', cursor);
+      if (open < 0) return output + rules.slice(cursor);
+      const prelude = rules.slice(cursor, open);
+      const close = blockEnd(rules, open);
+      const body = rules.slice(open, close + 1);
+      const leading = prelude.slice(0, prelude.length - prelude.trimStart().length);
+      const head = prelude.trim();
+      output += head.startsWith('@') ? prelude + body : `${leading}${splitSelectorList(head).map((selector) => whereOfSelector(selector.trim())).join(', ')} ${body}`;
+      cursor = close + 1;
+    }
+    return output;
+  };
+
+  Kit.uiLogic = { createQueue, enqueue, dismiss, rovingIndex, toggleSelection, isSelected, searchRows, clampFraction, placePanel, edgesBeyond, lowSpecificityCss };
 })();

@@ -3949,4 +3949,25 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     assert.strictEqual(edgesAt(0, 200 + TOLERANCE_PX + 1, 200).canScroll, true, 'one pixel more is');
   });
 }
+// ---- kit/ui/logic.js: a stylesheet with no specificity ----
+{
+  const { lowSpecificityCss } = Kit.uiLogic;
+  test('uiLogic lowSpecificityCss: every selector goes inside :where(), keeping lists, bodies and order', () => {
+    assert.strictEqual(lowSpecificityCss('.a { color: red; }'), ':where(.a) { color: red; }');
+    assert.strictEqual(lowSpecificityCss('.a, .b:hover { color: red; }'), ':where(.a), :where(.b:hover) { color: red; }', 'each selector of a list is wrapped on its own');
+    assert.strictEqual(lowSpecificityCss('[data-tone="warn"].ui-banner { x: 1; }\n.ui-banner-text b { y: 2; }'), ':where([data-tone="warn"].ui-banner) { x: 1; }\n:where(.ui-banner-text b) { y: 2; }', 'order and descendant selectors are kept');
+    assert.strictEqual(lowSpecificityCss('.a[data-x="1,2"], .b:is(.c, .d) { z: 3; }'), ':where(.a[data-x="1,2"]), :where(.b:is(.c, .d)) { z: 3; }', 'a comma inside brackets or parentheses does not split a selector');
+  });
+  test('uiLogic lowSpecificityCss: a pseudo-element stays outside :where(), at-rules and content strings are left alone', () => {
+    assert.strictEqual(lowSpecificityCss('.ui-file::file-selector-button { a: 1; }'), ':where(.ui-file)::file-selector-button { a: 1; }', 'a pseudo-element is not allowed inside :where()');
+    assert.strictEqual(lowSpecificityCss('.a::after { content: "{x}"; }'), ':where(.a)::after { content: "{x}"; }', 'braces in a string do not end a rule');
+    assert.strictEqual(lowSpecificityCss('@keyframes spin { from { opacity: 0; } }\n.a { b: 1; }'), '@keyframes spin { from { opacity: 0; } }\n:where(.a) { b: 1; }', 'a keyframes block is copied as it is');
+    assert.strictEqual(lowSpecificityCss('@media (width < 10px) { .a { b: 1; } }'), '@media (width < 10px) { .a { b: 1; } }', 'at-rules are copied whole');
+  });
+  test('uiLogic select: an option whose id is the empty text is refused with the reason and the fix', () => {
+    const refusal = (() => { try { Kit.uiLogic.selectRules([{ id: '', label: 'None' }], undefined); return ''; } catch (error) { return error.message; } })();
+    assert.match(refusal, /^Kit\.ui\.Select: option 1 of `options` has the empty text as its `id`, which a native select uses for "nothing chosen"\. Give it another id such as "none", and leave `value` out when nothing is chosen\./);
+    assert.doesNotThrow(() => Kit.uiLogic.selectRules([{ id: 'none', label: 'None' }], 'none'), 'control: the suggested id is accepted');
+  });
+}
 pending.then(() => console.log(`${n} tests passed`)).catch((e) => { console.error(e); process.exit(1); });

@@ -156,7 +156,7 @@
       -webkit-mask-composite: source-in;
       mask-composite: intersect;
     }
-  `);
+  `, { lowSpecificity: true });
 
   Object.assign(Kit.ui, { ScrollPane, scrollable });
 })();

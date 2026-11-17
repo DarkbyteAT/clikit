@@ -26,7 +26,7 @@
  * Needs the DOM; exercised by tools/test-ui.js (in a browser) and the component gallery (Kit.play('gallery')).
  *
  * @layer presentation
- * @needs core theme ui
+ * @needs core theme ui ui/logic
  * @page reads the component libraries off window as it loads, and puts the shared stylesheet in the document
  * @libraries preact preactHooks htm preactSignals
  */
@@ -44,6 +44,10 @@
     '--ui-good': '#7ddc8a', // success and "on" states
     '--ui-fill': '#6ea8ff', // default fill of meters and progress bars
     '--ui-speed': '0.16s', // duration of state transitions; 0s under reduced motion
+    '--ui-title-size': '15px', // the first line of a banner and the summary line of a disclosure
+    '--ui-detail-size': '13px', // the second line of a banner
+    '--ui-panel-size': '14px', // the text of a disclosure's panel
+    '--ui-note-size': '12px', // the line of help, error or count under a field
   };
 
   const libraries = { preact: window.preact, preactHooks: window.preactHooks, htm: window.htm, preactSignals: window.preactSignals };
@@ -187,9 +191,12 @@
    * has no browser box, inherits its font and colour, and shows the accent focus ring), so a component states
    * only what is its own.
    * @param {string} rules plain CSS; read colours, type and shape from the theme tokens so every skin restyles it
+   * @param {{lowSpecificity?: boolean}} [options] `lowSpecificity`: every selector is put inside `:where()`, so one class
+   *   of the importing page beats the rule (see "Restyling a component" in kit/README.md); the rules keep their order
+   * @example css('.shop-card { padding: var(--ui-pad); }', { lowSpecificity: true }); // a page's `.my-card { padding: 0 }` wins
    */
-  const css = (rules) => {
-    styleElement().append(rules + '\n');
+  const css = (rules, { lowSpecificity = false } = {}) => {
+    styleElement().append((lowSpecificity ? Kit.uiLogic.lowSpecificityCss(rules) : rules) + '\n');
   };
 
   /**

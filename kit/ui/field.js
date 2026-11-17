@@ -153,7 +153,7 @@
    * on a phone is the system's, and screen readers and the keyboard already know it).
    * @param {Object} props
    * @param {string} props.label always given; `hideLabel` keeps it for screen readers only
-   * @param {{id: string|number, label: string, disabled?: boolean}[]} props.options at least one `{ id, label, disabled? }`; ids are unique
+   * @param {{id: string|number, label: string, disabled?: boolean}[]} props.options at least one `{ id, label, disabled? }`; ids are unique and never empty text ('' is what a native select holds for no choice)
    * @param {string|number|Object} [props.value] the chosen option's id, plain or a signal; leave it out for no choice yet
    * @param {function(string|number): void} [props.onChange] called with the chosen option's id, as you gave it (a number stays a number)
    * @param {string} [props.placeholder='Choose one'] what is shown while nothing is chosen
@@ -163,7 +163,7 @@
    * @param {boolean} [props.disabled]
    * @param {string} [props.id]
    * @param {string} [props.class] extra CSS classes
-   * @throws when `options` is empty or malformed, two options share an id, or `value` names no option, naming the fix
+   * @throws when `options` is empty or malformed, an option's id is missing or empty text, two options share an id, or `value` names no option, naming the fix
    * @example html`<${Select} label="Roll" value=${kind} options=${[{ id: 'attack', label: 'Attack' }, { id: 'save', label: 'Saving throw' }]} onChange=${setKind} />`
    */
   const Select = ({ label, options, value, onChange, placeholder = 'Choose one', hint, error, hideLabel = false, disabled, id, class: className }) => {
@@ -341,7 +341,7 @@
     .ui-input::placeholder { color: var(--dim); opacity: .8; }
     .ui-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     .ui-input[aria-invalid="true"] { border-color: var(--hot); }
-    .ui-field-note { font-size: 12px; color: var(--dim); }
+    .ui-field-note { font-size: var(--ui-note-size); color: var(--dim); }
     .ui-field-note[data-error] { color: var(--hot); }
     .ui-field-foot { display: flex; justify-content: space-between; gap: var(--ui-gap); }
     .ui-field-foot .ui-field-note { flex: 1 1 auto; }
@@ -372,7 +372,7 @@
     .ui-slider input { width: 100%; height: var(--ui-hit); margin: 0; background: none; accent-color: var(--accent); touch-action: pan-y; cursor: pointer; }
     .ui-slider input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius); }
     .ui-slider input:disabled { opacity: .5; }
-  `);
+  `, { lowSpecificity: true });
 
   Object.assign(Kit.ui, { TextField, TextArea, Select, FileField, Toggle, Slider });
 })();

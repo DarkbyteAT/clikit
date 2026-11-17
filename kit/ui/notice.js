@@ -18,6 +18,8 @@
   /** Toasts on screen at once; more than this wait their turn, so a burst never covers the play area. */
   const MAX_TOASTS = 3;
   const DEFAULT_TOAST_MS = 2600;
+  /** The word on a banner's dismiss button until the caller gives its own (a product in another language, or another voice). */
+  const DEFAULT_DISMISS_LABEL = 'Dismiss';
 
   const toasts = signal(createQueue(MAX_TOASTS));
   const banners = signal(createQueue(1));
@@ -38,13 +40,13 @@
 
   /**
    * The one drawing of a banner, shared by `Banner` and the queue so the two cannot drift apart.
-   * @param {{title: string, text?: string, tone?: string, action?: {label: string, onClick: function(): void}, onDismiss?: function(): void, role?: string, id?: string, class?: string}} props
+   * @param {{title: string, text?: string, tone?: string, action?: {label: string, onClick: function(): void}, onDismiss?: function(): void, dismissLabel?: string, role?: string, id?: string, class?: string}} props
    */
-  const BannerBody = ({ title, text, tone, action, onDismiss, role, id, class: className }) =>
+  const BannerBody = ({ title, text, tone, action, onDismiss, dismissLabel = DEFAULT_DISMISS_LABEL, role, id, class: className }) =>
     html`<div id=${id} class=${classes('ui-banner', className)} role=${role} data-tone=${tone}>
       <div class="ui-banner-text"><b>${title}</b>${text ? html`<span>${text}</span>` : null}</div>
       ${action ? html`<${Button} variant="primary" onClick=${action.onClick}>${action.label}<//>` : null}
-      ${onDismiss ? html`<${Button} variant="quiet" onClick=${onDismiss}>Dismiss<//>` : null}
+      ${onDismiss ? html`<${Button} variant="quiet" onClick=${onDismiss}>${dismissLabel}<//>` : null}
     </div>`;
 
   /** A queued banner: it leaves the queue when dismissed or acted on. */
@@ -53,6 +55,7 @@
       title=${notice.title}
       text=${notice.text}
       tone=${notice.tone}
+      dismissLabel=${notice.dismissLabel}
       action=${notice.action && {
         label: notice.action.label,
         onClick: () => {
@@ -71,7 +74,8 @@
    * @param {string} [props.text] a second line of detail
    * @param {'good'|'warn'|'bad'} [props.tone] colours the edge; leave out for a neutral banner
    * @param {{label: string, onClick: function(): void}} [props.action] a button on the banner
-   * @param {function(): void} [props.onDismiss] shows a Dismiss button that calls this; you stop drawing the banner
+   * @param {function(): void} [props.onDismiss] shows a dismiss button that calls this; you stop drawing the banner
+   * @param {string} [props.dismissLabel='Dismiss'] the word on that button
    * @param {string} [props.id]
    * @param {string} [props.class] extra CSS classes
    * @example html`<${Banner} tone="bad" title="That move was refused" text=${reason} onDismiss=${() => (refusal.value = null)} />`
@@ -105,14 +109,14 @@
 
   /**
    * Shows a banner across the top that stays until dismissed. One at a time; later ones follow in order.
-   * @param {{title: string, text?: string, tone?: 'good'|'warn'|'bad', action?: {label: string, onClick: function(): void}}} spec
+   * @param {{title: string, text?: string, tone?: 'good'|'warn'|'bad', action?: {label: string, onClick: function(): void}, dismissLabel?: string}} spec `dismissLabel`: the word on the dismiss button (default "Dismiss")
    * @returns {function(): void} dismiss it
    * @example Kit.ui.announce({ title: 'Table closed', text: 'The host left.', action: { label: 'Rejoin', onClick: rejoin } });
    */
-  const announce = ({ title, text, tone, action }) => {
+  const announce = ({ title, text, tone, action, dismissLabel }) => {
     ensureMounted();
     const id = ++nextNoticeId;
-    banners.value = enqueue(banners.value, { id, title, text, tone, action });
+    banners.value = enqueue(banners.value, { id, title, text, tone, action, dismissLabel });
     return () => dismissBanner(id);
   };
 
@@ -131,13 +135,13 @@
     .ui-toast { padding: 8px 14px; border-radius: 999px; font: 600 14px var(--body); max-width: 100%; }
     .ui-banner { pointer-events: auto; width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-gap); padding: 8px var(--ui-pad); border-radius: var(--radius-lg); }
     .ui-banner-text { flex: 1 1 160px; display: flex; flex-direction: column; min-width: 0; }
-    .ui-banner-text b { font: 700 15px var(--display); }
-    .ui-banner-text span { font-size: 13px; color: var(--dim); }
+    .ui-banner-text b { font: 700 var(--ui-title-size) var(--display); }
+    .ui-banner-text span { font-size: var(--ui-detail-size); color: var(--dim); }
     [data-tone="good"].ui-toast, [data-tone="good"].ui-banner { border-color: var(--ui-good); }
     [data-tone="warn"].ui-toast, [data-tone="warn"].ui-banner { border-color: var(--accent); }
     [data-tone="bad"].ui-toast, [data-tone="bad"].ui-banner { border-color: var(--hot); }
     @keyframes ui-notice-in { from { opacity: 0; transform: translateY(8px); } }
-  `);
+  `, { lowSpecificity: true });
 
   Object.assign(Kit.ui, { Banner, notify, announce, clearNotices });
 })();
