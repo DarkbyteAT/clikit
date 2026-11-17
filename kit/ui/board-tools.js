@@ -13,7 +13,7 @@
 (() => {
   if (!Kit.ui.html) return;
   const { html, read, classes, css, useRef } = Kit.ui;
-  const { TOOLS } = Kit.boardGestures;
+  const { TOOLS, toolOf } = Kit.boardGestures;
   const { TEMPLATE_SHAPES, DEFAULT_SCALE } = Kit.boardGeometry;
 
   /** The tools in rail order, each with the key that picks it and its drawing (stroked paths in a 24 by 24 box). */
@@ -124,11 +124,13 @@
    * @example html`<${Kit.ui.BoardTools} tool=${tool} can=${can} onTool=${(next) => (tool.value = next)} />`
    */
   const BoardTools = ({ tool, can, scale, tools, lying, label = 'Board tools', onTool, onMarksCleared, class: className }) => {
-    const inHand = read(tool) || { id: 'select' }, allowed = read(can) || {}, whole = { ...DEFAULT_SCALE, ...(read(scale) || {}) };
+    const allowed = read(can) || {}, whole = { ...DEFAULT_SCALE, ...(read(scale) || {}) };
+    // The rail shows what the board does: a tool this person may not use is the plain one in both, by one rule,
+    // so the options of a tool they were never offered (the fog brush, to a player) are never on the rail.
+    const filled = toolOf({ tool: read(tool), can: allowed }), inHand = filled;
     // The options each tool was last used with, so picking the pen again brings back its ink.
     const remembered = useRef({});
     remembered.current[inHand.id] = inHand;
-    const filled = { ...(TOOLS[inHand.id] || {}).defaults, ...inHand };
     const pick = (id) => onTool({ ...(TOOLS[id].defaults || {}), ...(remembered.current[id] || {}), id });
     const change = (options) => onTool({ ...filled, ...options });
     const options = OPTIONS[inHand.id] ? OPTIONS[inHand.id](filled, change, whole, allowed) : [];
@@ -143,10 +145,11 @@
    * The tool a key picks on the rail, for a page that wants the rail's shortcuts.
    * @param {string} key    KeyboardEvent.key
    * @param {Object} [can]  capabilities
+   * @param {string[]} [ids]  the tool ids the rail offers, when not all (its `tools` prop)
    * @returns {string|null} a tool id the person may use, or null
    */
-  const toolForKey = (key, can = {}) => {
-    const row = allowedTools(can).find((candidate) => candidate.key === String(key).toLowerCase());
+  const toolForKey = (key, can = {}, ids) => {
+    const row = allowedTools(can, ids).find((candidate) => candidate.key === String(key).toLowerCase());
     return row ? row.id : null;
   };
 

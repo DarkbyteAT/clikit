@@ -205,7 +205,7 @@ const pick = await ctx.ui.dialog({ title: 'Bait', variant: 'sheet', body: (close
 | `ui/gallery.js` | the component gallery screen |
 | `ui/menu.js` | loaded after the shell: the main menu's search field and scrolling list of cards |
 | `ui/board.js` | `Board`: a 2D tabletop board. It draws the scene it is handed (ground, walls and doors, a map picture, fog and light, pieces as medallions, marks on cells, drawings, rulers, pings, cursors, passing effects on pieces) and reports what the person did as intents (`onPieceMoved`, `onPinged`, `onMarkAdded` ...); pan and zoom by mouse, touch and keys; every piece a named button, cells read out. Three canvases and one layer of elements; a prop repaints only the canvases that show it (`PROP_CANVASES`) |
-| `ui/board-tools.js` | `BoardTools`, `boardToolForKey`: the rail of board tools a person may use (select, pan, ruler, ping, draw with words, erase, area, fog) and each tool's options; upright or lying along the bottom of a phone |
+| `ui/board-tools.js` | `BoardTools`, `boardToolForKey`: the rail of board tools a person may use (select, pan, ruler, ping, draw with words, erase, area, fog) and each tool's options; upright or lying along the bottom of a phone; a tool the person may not use is shown as the plain one, as the board treats it (`Kit.boardGestures.toolOf`) |
 
 Checks: `bun tools/test-ui.js` (behaviour in a real browser: finger drags, focus, keys, 44px targets) and
 `bun tools/touch-scroll.js <selector>` ("this element scrolls under a real touch drag"; `--self-test` proves the check).

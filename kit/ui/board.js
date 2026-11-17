@@ -228,6 +228,7 @@
       dirty: { under: true, light: true, over: true },
       frameId: 0,
       /** @type {*} */ pressTimer: 0,
+      pressFrame: 0,
       /** @type {*} */ pendingTimer: 0,
       /** @type {Map<string, {x: number, y: number, fromX: number, fromY: number}>} */ pendingMoves: new Map(),
       /** @type {Array<Object>} */ pendingMarks: [],
@@ -441,6 +442,20 @@
       };
     };
 
+    /**
+     * Ask, once a press has been held long enough, whether it is a long press. The clock alone does not decide:
+     * the question waits for the next frame, and a browser hands a frame the pointer moves that were waiting
+     * before it runs the frame's callbacks. So a drag begun while the page was too busy to hear it move (a
+     * long frame, a loaded machine) is heard as a drag first, and is not taken for a press that stayed still.
+     */
+    const armLongPress = () => {
+      clearTimeout(local.pressTimer);
+      cancelAnimationFrame(local.pressFrame);
+      if (!isPressing(local.gesture)) return;
+      const ask = () => input({ type: 'tick', time: performance.now() });
+      local.pressTimer = setTimeout(() => (local.pressFrame = requestAnimationFrame(ask)), TUNING.longPressMs + 1);
+    };
+
     /** After a step: refresh the preview, repaint what it changed, arm the long press, and redraw the pieces if a drag moved. */
     const afterStep = () => {
       const before = local.shown, shown = preview(local.gesture, contextOf());
@@ -449,8 +464,7 @@
       if (keys.under !== local.keys.under) invalidate('under');
       if (keys.over !== local.keys.over) invalidate('over');
       local.keys = keys;
-      clearTimeout(local.pressTimer);
-      if (isPressing(local.gesture)) local.pressTimer = setTimeout(() => input({ type: 'tick', time: performance.now() }), TUNING.longPressMs + 1);
+      armLongPress();
       local.root.toggleAttribute('data-panning', shown.isPanning);
       local.root.toggleAttribute('data-dragging', !!shown.drag);
       const dragKey = (drag) => (drag ? drag.id + ':' + drag.x + ':' + drag.y : '');
@@ -879,6 +893,7 @@
       local.disposers.forEach((dispose) => dispose());
       local.disposers = [];
       cancelAnimationFrame(local.frameId);
+      cancelAnimationFrame(local.pressFrame);
       clearTimeout(local.pressTimer);
       clearTimeout(local.pendingTimer);
       local.frameId = 0;

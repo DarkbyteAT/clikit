@@ -2080,6 +2080,14 @@ never run the lint or the types, and debt built up unseen.
 - **A failed unit test is named.** `tools/dev/test-run.js` runs the tests of `test-kit.js` and `test-dev.js`:
   it stops at the first failure, sets the exit code and lets the process end, because a process that exits
   straight after writing to a pipe loses lines on macOS (measured: the last line of a 300 KB run was gone).
+- **A long press is judged a frame after its time is up.** A drag begun while the page was busy for longer
+  than the long press (a slow frame; in the gate, a machine three teams were testing on) was taken for a still
+  press and pinged, because the timer ran before the browser had handed over the move. The question now waits
+  for the next frame, which a browser starts by delivering waiting pointer moves. Cost: a ping answers up to a
+  frame later. Held by a browser check that stalls the page for 800 ms after a press.
+- **The rail asks the gesture machine which tool is in hand.** `BoardTools` showed the options of whatever
+  tool it was handed, so a player's rail handed the fog brush showed the fog's options while the board
+  treated the tool as the plain one. Both now use `Kit.boardGestures.toolOf`.
 - **Revisit if.** A phone drops frames on the largest board (then paint `under` to a cached canvas larger than
   the view and pan it), a product needs objects the kit does not draw (then `PROPS` becomes a prop), or pieces
   number in the thousands (then pieces out of view stop being elements).

@@ -37,6 +37,8 @@ const BLUE_SLACK = 2;
 const PIECES = { player: 10, gameMaster: 12 };
 /** The drag of a piece: how many cells east, in how many mouse moves, and how close to the cell it must land (CSS pixels). */
 const DRAG = { cells: 2, steps: 8, slack: 3 };
+/** How long the page is made to spin after a press, in milliseconds: well past the half second of a long press. */
+const STALL_MS = 800;
 /** The pan tried on a piece that is not the player's: how far the hand goes, CSS pixels, and how close the board must follow. */
 const PAN = { x: 60, y: 10, slack: 4 };
 /** Where the note is placed: this many cells south of Wren, on the open floor of the nave's door. */
@@ -383,6 +385,20 @@ async function showChecks({ page, settle, shot, state }) {
   check('a player\'s board that asks to move the game master\'s piece is refused by the page', String(refusal.warden) === String(wardenWas) && /^Refused: Ann may not ask for "pieceMoved"/.test(refusal.report), refusal);
   await page.evaluate((to) => Kit.boardShow.ask({ type: 'pieceMoved', id: 'wren', to }), ASKED.wrenTo);
   await settle();
+  // ---- the rail shows what the board does with a tool this seat may not use: the plain one, with no options
+  const railOf = () => page.evaluate(() => ({
+    pressed: [...document.querySelectorAll('.ui-board-tools-button[aria-pressed="true"]')].map((button) => button.getAttribute('aria-label')),
+    options: [...document.querySelectorAll('.ui-board-tools-options')].map((panel) => panel.getAttribute('aria-label')),
+  }));
+  await page.evaluate(() => Kit.boardShow.set({ tool: { id: 'fog' } }));
+  await settle();
+  const playersRail = await railOf();
+  await page.evaluate(() => Kit.boardShow.set({ tool: { id: 'draw' } }));
+  await settle();
+  const pensRail = await railOf();
+  await page.evaluate(() => Kit.boardShow.set({ tool: { id: 'select' } }));
+  await settle();
+  check('handed the fog brush, a player\'s rail shows the plain tool and no fog options; handed the pen, the pen and its options', String(playersRail.pressed) === 'Move and choose' && playersRail.options.length === 0 && String(pensRail.pressed) === 'Draw' && pensRail.options.length === 1, { playersRail, pensRail });
   // ---- the reach a player's board is handed holds no cell she has not seen, wherever she stands
   const reach = await page.evaluate(() => {
     const handed = Kit.boardShow.handed(), cells = handed.overlays.reach ? handed.overlays.reach.cells : [];
@@ -556,6 +572,24 @@ async function bareChecks({ page, settle, shot }) {
   check('Escape during a drag puts the piece back: no move is asked for, and the page does not hear the key', dropped.heard === 1 && dropped.moved.length === 0, dropped);
   await page.keyboard.press('Escape');
   check('and with the hand empty again the page hears Escape again', (await heard()).length === 2, await heard());
+
+  // a move the page was too busy to hear yet is heard before a still press is judged to be a long one
+  await page.evaluate(mountBare, [BARE.desk, BARE, { can: { movePieces: 'all', ping: true } }]);
+  await settle();
+  const pressedThroughStall = async (isMoved) => {
+    await bare(() => window.bare.intents.splice(0));
+    const disc = (await bare(bareLayout)).alone.disc, start = { x: (disc.left + disc.right) / 2, y: (disc.top + disc.bottom) / 2 };
+    await page.mouse.move(start.x, start.y);
+    // The page does nothing but spin from just after the press until well past the long press.
+    await page.evaluate((stallMs) => document.addEventListener('pointerdown', () => setTimeout(() => { const until = performance.now() + stallMs; while (performance.now() < until); }, 0), { once: true, capture: true }), STALL_MS);
+    await Promise.all([page.mouse.down(), isMoved ? page.mouse.move(start.x + ESCAPE_DRAG, start.y) : Promise.resolve()]);
+    await page.waitForTimeout(STALL_MS + BRIEF_MS);
+    await page.mouse.up();
+    await settle();
+    return bare(() => window.bare.intents.map((intent) => intent.type).filter((type) => type === 'pinged' || type === 'pieceMoved'));
+  };
+  const busyDrag = await pressedThroughStall(true), busyHold = await pressedThroughStall(false);
+  check('a drag begun while the page is too busy to hear it move is a drag, not a long press; a press that stays still through the same wait is a ping', String(busyDrag) === 'pieceMoved' && String(busyHold) === 'pinged', { busyDrag, busyHold });
 
   // (page team d) a press on a name label picks its piece only while the tool says names are being picked
   const nameOf = async (id) => {
