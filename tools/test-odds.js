@@ -642,6 +642,279 @@ test('highest and lowest: rolls far apart are answered at once, and the answer i
   });
 });
 
+// ---- what a call would take, and a bound on it -----------------------------------------------------------------------
+
+/** `COMBINATION_STEPS` of kit/odds.js: what one combination walked by `outcomes` counts as, in steps. */
+const STEPS_PER_COMBINATION = 12;
+/** Steps of working 2d6 out: the first die writes 6 totals and the second 11. */
+const STEPS_OF_2D6 = 6 + 11;
+/** Steps past which a call is a noticeable wait: a hundred million is from half a second to a second of work. */
+const LONG_WAIT_STEPS = 1e8;
+/** The average of a d20. */
+const D20_MEAN = 10.5;
+/** The check the gap was met with: a natural roll and eight bonus rolls, every one inside `Kit.dice.LIMITS`. */
+const LARGE_CHECK = { natural: '20d100', bonuses: new Array(8).fill('20d100') };
+
+/** How many totals wide a sum of dice numbered 1..faces is (a die of no faces adds nothing). */
+const widthOfDice = (diceCount, faces) => diceCount * Math.max(faces - 1, 0) + 1;
+
+/** Steps of a plain sum of dice, counted die by die: each die added writes every total the dice so far can give. */
+const walkedPlainSteps = (diceCount, faces) => {
+  let steps = 0;
+  for (let die = 1; die <= diceCount; die++) steps += widthOfDice(die, faces);
+  return steps;
+};
+
+/**
+ * Steps of a keep rule, counted the way `sumOfHighest` loops: for every lowest kept face and every count of dice
+ * above it, the terms of one weight, a plain sum of the dice above, and that sum added into the answer.
+ */
+const walkedKeepSteps = (diceCount, faces, keepCount) => {
+  if (keepCount === 0) return 0;
+  if (keepCount === diceCount) return walkedPlainSteps(diceCount, faces);
+  let steps = 0;
+  for (let threshold = 1; threshold <= faces; threshold++) {
+    const facesAbove = faces - threshold;
+    const mostAbove = facesAbove ? keepCount - 1 : 0;
+    for (let aboveCount = 0; aboveCount <= mostAbove; aboveCount++) {
+      steps += diceCount - keepCount + 1;
+      steps += walkedPlainSteps(aboveCount, facesAbove);
+      steps += widthOfDice(aboveCount, facesAbove);
+    }
+  }
+  return steps;
+};
+
+/**
+ * Steps of an exploding group, counted make-up by make-up: under the cap every die that began the roll ends on a
+ * lower face; at the cap each die still unread may be a top face. Each distinct sum of lower dice is worked out
+ * once, and every make-up adds its sum into the answer.
+ */
+const walkedExplodingSteps = (term) => {
+  const cap = dice.LIMITS.EXPLOSIONS;
+  const lowerFaces = term.sides - 1;
+  const worked = new Set();
+  let steps = 0;
+  const visit = (tops, others) => {
+    const othersKept = !term.keep ? others : term.keep.highest ? term.keep.count - Math.min(tops, term.keep.count) : Math.min(others, term.keep.count);
+    if (!worked.has(`${others}:${othersKept}`)) steps += term.keep ? walkedKeepSteps(others, lowerFaces, othersKept) : walkedPlainSteps(others, lowerFaces);
+    worked.add(`${others}:${othersKept}`);
+    steps += widthOfDice(othersKept, lowerFaces);
+  };
+  for (let tops = 0; tops < cap; tops++) visit(tops, term.count);
+  for (let laterTops = 0; laterTops <= term.count; laterTops++) visit(cap + laterTops, term.count - laterTops);
+  return steps;
+};
+
+/** Steps and width of one term of a plan, counted by the walks above. */
+const walkedTerm = (term) => {
+  if (term.sides === undefined) return { steps: 0, width: 1 };
+  const keptCount = term.keep ? term.keep.count : term.count;
+  if (term.explodes) return { steps: walkedExplodingSteps(term), width: (term.keep ? term.keep.count : term.count + dice.LIMITS.EXPLOSIONS) * term.sides + 1 };
+  return { steps: term.keep ? walkedKeepSteps(term.count, term.sides, term.keep.count) : walkedPlainSteps(term.count, term.sides), width: widthOfDice(keptCount, term.sides) };
+};
+
+/** Steps of summing rolls of these widths one after another: each sum costs the product of the two widths. */
+const walkedSummingSteps = (widths) => {
+  let steps = 0;
+  let width = widths[0];
+  widths.slice(1).forEach((next) => {
+    steps += width * next;
+    width += next - 1;
+  });
+  return steps;
+};
+
+/** Steps of working a whole notation out: every term, then the terms summed in order. */
+const walkedPlanSteps = (notation) => {
+  const terms = dice.parse(notation).terms.map(walkedTerm);
+  return sumOf(terms.map((term) => term.steps)) + walkedSummingSteps(terms.map((term) => term.width));
+};
+
+/** Large plans the parser accepts: a keep rule, exploding dice with and without one, and the largest plain group. */
+const LARGE_PLANS = ['100d1000', '100d1000kh28', '100d1000kl20', '100d1000!', '50d20!kh10', '50d20!kl10', '60d200+60d200-60d200', '20d100+20d100+20d100'];
+
+test('cost: the steps of working rolls out, adding them and walking their combinations, by hand', () => {
+  // 2d6 is 11 totals wide. A whole number is one chance to read.
+  assert.deepStrictEqual({ ...odds.cost(['2d6']) }, { of: STEPS_OF_2D6, add: STEPS_OF_2D6, outcomes: STEPS_OF_2D6 + STEPS_PER_COMBINATION * 11 });
+  assert.deepStrictEqual({ ...odds.cost([5]) }, { of: 1, add: 1, outcomes: 1 + STEPS_PER_COMBINATION });
+  // d20+5 as one roll: 20 totals, then the d20 summed with the modifier (20 x 1).
+  assert.strictEqual(odds.cost(['d20+5']).of, 40);
+  // As two rolls the same sum is counted under `add`, and every pair of values under `outcomes`.
+  assert.deepStrictEqual({ ...odds.cost(['d20', 5]) }, { of: 21, add: 21 + 20, outcomes: 21 + STEPS_PER_COMBINATION * 20 });
+  // A distribution already made costs nothing to work out again: only the sums and the combinations remain.
+  const made = [odds.of('2d6'), odds.of('d20'), odds.of('3d4')];
+  assert.deepStrictEqual({ ...odds.cost(made) }, { of: 0, add: 11 * 20 + 30 * 10, outcomes: STEPS_PER_COMBINATION * 11 * 20 * 10 });
+  // Chances passed in from outside are read entry by entry.
+  assert.strictEqual(odds.cost([{ min: 0, chances: [0.25, 0.5, 0.25] }]).of, 3);
+  assert.ok(Object.isFrozen(odds.cost(['d6'])), 'the answer cannot be written to');
+});
+
+test('cost: equals a count made by walking the same loops, for every notation form and for large plans', () => {
+  [...NOTATION_FORMS, ...ENUMERABLE_PLANS, ...LARGE_PLANS].forEach((notation) => {
+    const walked = walkedPlanSteps(notation);
+    assert.strictEqual(odds.cost([notation]).of, walked, `${notation}: steps to work it out`);
+    assert.strictEqual(odds.cost([dice.parse(notation)]).of, walked, `${notation}: the same for its parsed plan`);
+  });
+  // The walk can disagree: a keep rule is not a plain sum, and exploding dice are not plain dice.
+  assert.notStrictEqual(odds.cost(['4d6kh3']).of, walkedPlanSteps('4d6'));
+  assert.notStrictEqual(odds.cost(['3d6!']).of, walkedPlanSteps('3d6'));
+});
+
+test('cost: never under what the calls really do, counted from the calls themselves', () => {
+  const lists = [['d20', 5], ['d20 adv', 5, 'd4'], ['2d6', '2d6', '2d6'], ['4d6kh3', 'd8'], ['1d6!', 'd4'], ['3d2!kh2', '2d3!kl1', 3], ['4dF', '2dF']];
+  lists.forEach((rolls) => {
+    const estimate = odds.cost(rolls);
+    // `add` sums distributions that have been trimmed to the totals that can happen: the product of their real widths.
+    const realWidths = rolls.map((roll) => odds.of(roll).chances.length);
+    assert.ok(estimate.add - estimate.of >= walkedSummingSteps(realWidths), `${rolls}: the sums add counts are at least the sums add makes`);
+    // `outcomes` calls the rule once per combination that can happen.
+    let ruleCalls = 0;
+    odds.outcomes(rolls, () => {
+      ruleCalls += 1;
+      return 'any';
+    });
+    assert.ok(estimate.outcomes - estimate.of >= STEPS_PER_COMBINATION * ruleCalls, `${rolls}: the combinations counted are at least the ${ruleCalls} walked`);
+  });
+  // Where every total in a roll's range can happen the count is exact, not only a ceiling.
+  let ruleCalls = 0;
+  odds.outcomes(['d20 adv', 5, 'd4'], () => {
+    ruleCalls += 1;
+    return 'any';
+  });
+  assert.strictEqual(odds.cost(['d20 adv', 5, 'd4']).outcomes - odds.cost(['d20 adv', 5, 'd4']).of, STEPS_PER_COMBINATION * ruleCalls);
+  assert.strictEqual(odds.cost(['2d6', 'd20', '3d4']).add - odds.cost(['2d6', 'd20', '3d4']).of, 11 * 20 + 30 * 10);
+});
+
+test('cost: found from the sizes alone, so a plan that takes seconds to work out is priced at once', () => {
+  let estimate;
+  const took = elapsedMs(() => {
+    estimate = { keep: odds.cost(['100d1000kh28']), exploding: odds.cost(['100d1000!']), check: odds.cost([LARGE_CHECK.natural, ...LARGE_CHECK.bonuses]) };
+  });
+  assert.ok(took < QUICK_MS, `pricing took ${took.toFixed(0)} ms, over ${QUICK_MS}: the rolls are being worked out`);
+  // Measured before the count existed: 19.8 s, 2.1 s, and 0.9 s to add the check's rolls.
+  assert.ok(estimate.keep.of > 10 * LONG_WAIT_STEPS, `a large keep rule is many long waits: ${estimate.keep.of}`);
+  assert.ok(estimate.exploding.of > LONG_WAIT_STEPS && estimate.exploding.of < estimate.keep.of, `100 exploding d1000 are a long wait, and less than the keep rule: ${estimate.exploding.of}`);
+  assert.ok(estimate.check.add > LONG_WAIT_STEPS && estimate.check.add < estimate.keep.of, `the check's sums are a long wait: ${estimate.check.add}`);
+  // What the check's rolls cost grows with each one added: nine of them are not nine times one.
+  assert.ok(estimate.check.add > 30 * odds.cost([LARGE_CHECK.natural, LARGE_CHECK.bonuses[0]]).add);
+  // An ordinary check costs next to nothing.
+  assert.ok(odds.cost(['d20 adv', 5, 'd4']).outcomes < 5000);
+});
+
+test('cost: mistakes are named, with the same words the calls use', () => {
+  assertThrowsNaming(() => odds.cost('d20'), /Kit\.odds\.cost: the argument is string; fix: pass a list of rolls/, 'not a list');
+  assertThrowsNaming(() => odds.cost([]), /Kit\.odds\.cost: the argument is an empty list; fix: pass a list of rolls/, 'an empty list');
+  assertThrowsNaming(() => odds.cost(['d20', null]), /Kit\.odds\.cost: cannot read null as a roll/, 'something that is not a roll');
+  assertThrowsNaming(() => odds.cost([2.5]), /Kit\.odds\.cost: 2\.5 is not a whole number/, 'a fractional number');
+  assertThrowsNaming(() => odds.cost(['2d6 3']), /Kit\.dice: cannot read/, 'bad notation keeps the parser\'s message');
+  assertThrowsNaming(() => odds.cost([{ text: 'x', terms: [] }]), /Kit\.odds\.cost: "x" has no terms/, 'a plan with no terms');
+  assertThrowsNaming(() => odds.cost([{ text: 'x', terms: [{ sign: 1, count: 500, sides: 6, isFudge: false, explodes: false, keep: null }] }]), /Kit\.odds\.cost: .*500.*DICE_PER_TERM/, 'a hand-made plan over the dice limit');
+  assertThrowsNaming(() => odds.cost([{ min: 0, chances: [0.5, 0.2] }]), /Kit\.odds\.cost: .*sum to 1/, 'chances that do not sum to 1');
+  // Accept arm: each of those shapes, sound, is priced.
+  assert.ok(odds.cost(['d20', 5]).add > 0 && odds.cost([2]).of > 0 && odds.cost([{ text: 'x', terms: dice.parse('2d6').terms }]).of === STEPS_OF_2D6 && odds.cost([{ min: 0, chances: [0.5, 0.5] }]).of === 2);
+});
+
+/** Every call that works rolls out, as the arguments it takes and what `cost` says it takes: `configured` holds each to exactly that. */
+const BOUNDED_CALLS = [
+  { name: 'of', given: ['4d6kh3+2'], steps: () => odds.cost(['4d6kh3+2']).of },
+  { name: 'negate', given: ['2d6+1d4'], steps: () => odds.cost(['2d6+1d4']).of },
+  { name: 'mean', given: ['3d6!'], steps: () => odds.cost(['3d6!']).of },
+  { name: 'summary', given: ['2d20kl1'], steps: () => odds.cost(['2d20kl1']).of },
+  { name: 'add', given: ['d20 adv', 5, 'd4'], steps: () => odds.cost(['d20 adv', 5, 'd4']).add },
+  { name: 'highest', given: ['d20', '2d6', 9], steps: () => odds.cost(['d20', '2d6', 9]).of },
+  { name: 'lowest', given: ['d20', '2d6', 9], steps: () => odds.cost(['d20', '2d6', 9]).of },
+  { name: 'chance', given: ['d20+5', 'atLeast', 15], steps: () => odds.cost(['d20+5']).of },
+  { name: 'chance', given: ['d20+3', 'above', 'd20+1'], steps: () => odds.cost(['d20+3', 'd20+1']).add },
+  { name: 'outcomes', given: [['d20', 5, 'd4'], (face, bonus, extra) => (face === 20 || face + bonus + extra >= 15 ? 'hit' : 'miss')], steps: () => odds.cost(['d20', 5, 'd4']).outcomes },
+  { name: 'uniform', given: [3, 40], steps: () => 38 },
+  // d20 costs 20. Ten faces lead to 0 (one chance to read, one total wide) and ten to 2d6 (worked out, then 11
+  // totals added in). The answer then holds every total from 0 to 12: 13 more.
+  { name: 'branch', given: ['d20', (face) => (face >= 11 ? '2d6' : 0)], steps: () => 20 + 10 * (1 + 1) + 10 * (STEPS_OF_2D6 + 11) + 13 },
+];
+
+test('configured: a call that takes exactly mostSteps is answered as it is without a bound, and one step more is refused', () => {
+  BOUNDED_CALLS.forEach(({ name, given, steps }) => {
+    const exact = steps();
+    const unbounded = odds[name](...given);
+    assert.deepStrictEqual(odds.configured({ mostSteps: exact })[name](...given), unbounded, `${name}(${given}): answered at mostSteps ${exact}`);
+    assertThrowsNaming(() => odds.configured({ mostSteps: exact - 1 })[name](...given), new RegExp(`^Kit\\.odds\\.${name}: this call would take about \\S+ steps, over mostSteps \\(${exact - 1}\\); fix: `), `${name}(${given}): refused at mostSteps ${exact - 1}`);
+  });
+});
+
+test('configured: a refused call does no work, and the check the gap was met with is refused in no time', () => {
+  const bounded = odds.configured({ mostSteps: 1e6 });
+  // As wide as the eight bonuses added together (8 x 1981 - 7 totals), made without the 0.7 s that adding them takes.
+  const bonusesAdded = odds.uniform(160, 16000);
+  let ruleCalls = 0;
+  const countingRule = () => {
+    ruleCalls += 1;
+    return 'any';
+  };
+  const took = elapsedMs(() => {
+    // Unbounded, these took 0.7 s, 0.2 s, 2.7 s, 19.8 s and 18.6 s.
+    assertThrowsNaming(() => bounded.add(0, ...LARGE_CHECK.bonuses), /Kit\.odds\.add: .*over mostSteps \(1000000\)/, 'adding the bonuses');
+    assertThrowsNaming(() => bounded.add(LARGE_CHECK.natural, bonusesAdded), /Kit\.odds\.add: .*over mostSteps/, 'adding the natural roll to a sum already made');
+    assertThrowsNaming(() => bounded.outcomes([LARGE_CHECK.natural, bonusesAdded], countingRule), /Kit\.odds\.outcomes: .*over mostSteps/, 'walking the check');
+    assertThrowsNaming(() => bounded.of('100d1000kh28'), /Kit\.odds\.of: .*over mostSteps/, 'a keep rule the stage limit lets through');
+    assertThrowsNaming(() => bounded.chance(new Array(8).fill('100d1000!').join('+'), 'atLeast', 400000), /Kit\.odds\.chance: .*over mostSteps/, 'a plan that was worked on for seconds and then refused');
+  });
+  assert.strictEqual(ruleCalls, 0, 'the rule of a refused call is never called');
+  assert.ok(took < QUICK_MS, `the refusals took ${took.toFixed(0)} ms, over ${QUICK_MS}: work was done before refusing`);
+  // Accept arm: the same table answers an ordinary check, with the answers Kit.odds gives.
+  assert.deepStrictEqual(bounded.add('d20 adv', 5, 'd4'), odds.add('d20 adv', 5, 'd4'));
+  assert.deepStrictEqual(bounded.outcomes(['d20', 5], (face, bonus) => (face + bonus >= 15 ? 'hit' : 'miss')), odds.outcomes(['d20', 5], (face, bonus) => (face + bonus >= 15 ? 'hit' : 'miss')));
+});
+
+test('configured: branch counts what each total leads to as its function names it, and stops at the first outcome too many', () => {
+  const bounded = odds.configured({ mostSteps: 5000 });
+  let asked = 0;
+  const damage = (face) => {
+    asked += 1;
+    return face >= 11 ? '100d1000' : 0;
+  };
+  assertThrowsNaming(() => bounded.branch('d20', damage), /Kit\.odds\.branch: .*over mostSteps \(5000\)/, 'an outcome that is itself a large roll');
+  assert.strictEqual(asked, 11, 'ten cheap outcomes are taken and the eleventh, the first large one, stops the call');
+  // An answer that would hold a huge range of totals is refused before it is laid out.
+  assertThrowsNaming(() => bounded.branch('d2', (face) => (face === 1 ? 0 : 100000000)), /Kit\.odds\.branch: .*over mostSteps/, 'two outcomes very far apart');
+  // The call's own mistakes keep their own words.
+  assertThrowsNaming(() => bounded.branch('d6', () => undefined), /Kit\.odds\.branch: .*total 1/, 'a branch that returns nothing');
+  assertThrowsNaming(() => bounded.branch('d6', 'hit'), /Kit\.odds\.branch: the second argument must be a function/, 'no function');
+  // Accept arm: a branch within the bound gives what Kit.odds.branch gives.
+  assert.deepStrictEqual(bounded.branch('d20', (face) => (face >= 11 ? '2d6' : 0)), odds.branch('d20', (face) => (face >= 11 ? '2d6' : 0)));
+});
+
+test('configured: the same names as Kit.odds, which is left as it was; calls it does not bound are the same functions', () => {
+  const names = Object.keys(odds);
+  const before = names.map((name) => odds[name]);
+  const bounded = odds.configured({ mostSteps: 1000 });
+  assert.deepStrictEqual(Object.keys(bounded), names, 'every name, in the same order');
+  assert.deepStrictEqual(names.map((name) => odds[name]), before, 'Kit.odds itself is not changed by the call');
+  ['holds', 'percent', 'cost', 'configured', 'COMPARISONS', 'LIMITS'].forEach((name) => assert.strictEqual(bounded[name], odds[name], `${name} is passed through`));
+  // With no options nothing is bounded: every name is the function Kit.odds has.
+  const plain = odds.configured();
+  names.forEach((name) => assert.strictEqual(plain[name], odds[name], `${name} without a bound`));
+  assert.deepStrictEqual(Object.keys(odds.configured({})), names);
+  // The call's own mistakes keep their own words under a bound.
+  assertThrowsNaming(() => bounded.outcomes('d20', () => 'x'), /Kit\.odds\.outcomes: .*fix: pass a list of rolls/, 'not a list');
+  assertThrowsNaming(() => bounded.add(), /Kit\.odds\.add: nothing to add/, 'nothing to add');
+  assertThrowsNaming(() => bounded.chance('2d6', 'atLeast'), /Kit\.odds\.chance: .*target/, 'a missing target');
+  assertThrowsNaming(() => bounded.uniform(3, 1), /Kit\.odds\.uniform: .*3.*1/, 'a range the wrong way round');
+  assertThrowsNaming(() => bounded.of('2d6 3'), /Kit\.dice: cannot read/, 'bad notation');
+});
+
+test('configured: mostSteps is a whole number of 1 or more, and a mistake in the options is named', () => {
+  const REFUSED = [0, -1, 2.5, '5', Number.NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, null, undefined];
+  REFUSED.forEach((mostSteps) => assertThrowsNaming(() => odds.configured({ mostSteps }), /^Kit\.odds\.configured: mostSteps is .*; fix: give a whole number of steps from 1 to 9007199254740991, or leave it out for no bound/, `mostSteps ${mostSteps}`));
+  assertThrowsNaming(() => odds.configured({ mostStep: 1000 }), /Kit\.odds\.configured: unknown option "mostStep"; fix: the options are: mostSteps/, 'a misspelt option');
+  [null, 5, 'fast', [1000]].forEach((options) => assertThrowsNaming(() => odds.configured(options), /Kit\.odds\.configured: options are .*; fix: pass an object such as \{ mostSteps: 1000000 \}/, `options ${JSON.stringify(options)}`));
+  // Accept arm: both ends of the range. One step admits a roll already made and refuses any roll still to work out.
+  const made = odds.of('d20');
+  near(odds.configured({ mostSteps: 1 }).mean(made), D20_MEAN, EXACT_TOLERANCE, 'the mean of a roll already made, at one step');
+  assertThrowsNaming(() => odds.configured({ mostSteps: 1 }).mean('d20'), /Kit\.odds\.mean: .*over mostSteps \(1\)/, 'one step is not enough for a d20');
+  near(odds.configured({ mostSteps: Number.MAX_SAFE_INTEGER }).mean('d20'), D20_MEAN, EXACT_TOLERANCE, 'the mean of a d20, at the most steps there are');
+});
+
 // ---- runner --------------------------------------------------------------------------------------------------------
 
 let failed = 0;

@@ -3,8 +3,9 @@
 // Owns:  the exact distribution of anything Kit.dice.parse accepts, distributions as values that combine (add, negate,
 //        highest, lowest, branch), the chance of a total meeting a comparison (and the comparisons themselves, as a
 //        table and as `holds` for a landed total), the chance of each outcome of a rule that reads several independent
-//        rolls at once (`outcomes`), and the numbers a view needs to show odds to a person (mean, summary rows, a
-//        percentage as text).
+//        rolls at once (`outcomes`), the numbers a view needs to show odds to a person (mean, summary rows, a
+//        percentage as text), and what a call would take before it is made (`cost`), with the same calls held to a
+//        bound for a product that answers rolls it did not write (`configured`).
 // Does not own: rolling (Kit.dice), drawing a chart, or any game system's meaning of a result. A check is
 //        `chance(Kit.dice.check(5), 'atLeast', 15)`. A rule the kit does not know is the caller's function: of the
 //        total, with `branch`; of one group's face beside the rest ("a natural 20 always hits"), with
@@ -107,6 +108,41 @@
    * @typedef {Object} Context  what an error should name
    * @property {string} caller   the Kit.odds function the caller used
    * @property {string} subject  what was being worked out ('"4d6kh3"')
+   */
+  /**
+   * @typedef {Object} Cost  the steps calls on a list of rolls would take, as `cost` counts them
+   * @property {number} of        working each roll out on its own: what `of` takes for each in turn, and with it
+   *                              `negate`, `mean`, `summary`, `highest`, `lowest` and `chance` against a number
+   * @property {number} add       that, then summing the rolls pairwise: what `add(...rolls)` takes, and `chance` of
+   *                              one roll against another
+   * @property {number} outcomes  that, then every combination of one value per roll: what `outcomes(rolls, rule)`
+   *                              takes with a rule that does little
+   */
+  /**
+   * @typedef {Object} Measure  what working one roll out would take
+   * @property {number} steps  to turn it into a distribution: 0 for one Kit.odds already made
+   * @property {number} width  how many totals wide that distribution is, at most
+   */
+  /**
+   * @typedef {Object} Odds  every name of Kit.odds, as `configured` hands them back. The two calls with an argument
+   *   that may be left out are written as arrows, the one spelling that says so to a type checker
+   * @property {function(Source): Distribution} of
+   * @property {function(number, number): Distribution} uniform
+   * @property {function(...Source): Distribution} add
+   * @property {function(Source): Distribution} negate
+   * @property {function(...Source): Distribution} highest
+   * @property {function(...Source): Distribution} lowest
+   * @property {function(Source, function(number): Source): Distribution} branch
+   * @property {function(Source, ('atLeast'|'atMost'|'exactly'|'above'|'below'), (number|Source)): number} chance
+   * @property {function(number, ('atLeast'|'atMost'|'exactly'|'above'|'below'), number): boolean} holds
+   * @property {function(Source[], function(...number): (string|number|boolean)): Object<string, number>} outcomes
+   * @property {function(Source): number} mean
+   * @property {function(Source): Summary} summary
+   * @property {(probability: number, decimals?: number) => string} percent
+   * @property {function(Source[]): Cost} cost
+   * @property {(options?: {mostSteps?: number}) => Odds} configured
+   * @property {Readonly<Record<'atLeast'|'atMost'|'exactly'|'above'|'below', function(number, number): boolean>>} COMPARISONS
+   * @property {{WORK: number}} LIMITS
    */
 
   /** @param {string} caller @param {string} message @returns {never} */
@@ -248,7 +284,11 @@
     return { min: diceCount, chances };
   }
 
-  /** Rough step count of `sumOfHighest`, for the work limit. */
+  /**
+   * Rough step count of `sumOfHighest`, for the work limit. It leaves out a factor of about keepCount / 3 (the
+   * full count is `keepSteps`: 100d1000kh28 passes here and measured 19.8 s). Kept as it is, because tightening it
+   * would refuse plans that are answered today; a caller who needs the bound asks `cost` or `configured`.
+   */
   const keepWork = (diceCount, faces, keepCount) => (faces * faces * keepCount * keepCount) / 4 + faces * keepCount * diceCount;
 
   /**
@@ -276,7 +316,8 @@
    * plus the threshold once for each remaining kept place. Every roll has exactly one threshold and one count above,
    * so the cases neither overlap nor miss anything.
    * @returns {Raw}
-   * @complexity O(faces^2 x keepCount^2 + faces x keepCount x diceCount) time, O(faces x keepCount) space.
+   * @complexity O(faces^2 x keepCount^3 + faces x keepCount x diceCount) time (the dice above each threshold are
+   *   summed afresh for every count of them; `keepSteps` is the count), O(faces x keepCount) space.
    */
   function sumOfHighest(diceCount, faces, keepCount, context) {
     if (keepCount === 0) return point(0);
@@ -428,12 +469,21 @@
   }
 
   /**
+   * What an error about a plan should name. A plan with no terms is refused here, before anything is worked out.
+   * @returns {Context}
+   */
+  function planContext(plan, caller) {
+    const context = { caller, subject: typeof plan.text === 'string' ? `"${plan.text}"` : 'the plan' };
+    if (!plan.terms.length) fail(caller, `${context.subject} has no terms; fix: build the plan with Kit.dice.parse`);
+    return context;
+  }
+
+  /**
    * The distribution of a plan's total: its terms are independent, so their distributions are summed.
    * @returns {Raw}
    */
   function planDistribution(plan, caller) {
-    const context = { caller, subject: typeof plan.text === 'string' ? `"${plan.text}"` : 'the plan' };
-    if (!plan.terms.length) fail(caller, `${context.subject} has no terms; fix: build the plan with Kit.dice.parse`);
+    const context = planContext(plan, caller);
     return plan.terms
       .map((term, position) => termDistribution(requireTerm(term, position, context), context))
       .reduce((total, term) => convolve(total, term, context));
@@ -465,6 +515,150 @@
     return fail(caller, `cannot read ${source === null ? 'null' : typeof source} as a roll; fix: pass dice notation, a Kit.dice.parse plan, a whole number or a distribution`);
   }
 
+  // ---- what a call would take ----------------------------------------------------------------------------------------
+  //
+  // A step is one chance worked out (a multiply-and-add, the unit of LIMITS.WORK). Each count here follows the loops
+  // of the function it is named for and is found from sizes alone, so asking costs about what reading the notation
+  // does. Change a function's loops and its count together.
+
+  /**
+   * What one combination walked by `outcomes` counts as, in steps. Fixing a value per roll, calling the rule and
+   * tallying its answer measured 56 to 87 ns with a rule that only compares, against 4 to 7 ns for a step of adding
+   * two rolls.
+   * A rule that does more costs more: that part is the caller's own.
+   */
+  const COMBINATION_STEPS = 12;
+
+  const totalOf = (numbers) => numbers.reduce((sum, value) => sum + value, 0);
+
+  /** How many totals wide a sum of dice numbered 1..faces is (a die of no faces adds nothing). */
+  const plainWidth = (diceCount, faces) => diceCount * Math.max(faces - 1, 0) + 1;
+
+  /** Steps of `sumOfDice`: each die added writes every total the dice so far can give, 1 + die x (faces - 1) of them. */
+  const plainSteps = (diceCount, faces) => (Math.max(faces - 1, 0) * diceCount * (diceCount + 1)) / 2 + diceCount;
+
+  /**
+   * Steps of `sumOfHighest` (and of `sumOfLowest`, its mirror): for every threshold and every count of dice above
+   * it, the terms of one weight, a plain sum of the dice above, and that sum added into the answer.
+   * @param {number} diceCount
+   * @param {number} faces
+   * @param {number} keepCount
+   * @returns {number}
+   * @complexity O(keepCount) time: the thresholds are summed in closed form.
+   */
+  function keepSteps(diceCount, faces, keepCount) {
+    if (keepCount === 0) return 0;
+    if (keepCount === diceCount) return plainSteps(diceCount, faces);
+    // Dice of no faces have no threshold to split by.
+    if (faces < 1) return 0;
+    const weightTerms = diceCount - keepCount + 1;
+    // Every threshold but the top face leaves 1..faces-1 faces above it. Over those thresholds, a plain sum of
+    // `aboveCount` dice is 1 + aboveCount x (faces above - 1) totals wide; `widening` is the sum of (faces above - 1).
+    const lowerThresholds = faces - 1;
+    const widening = (lowerThresholds * (lowerThresholds - 1)) / 2;
+    const stepsWithAbove = (aboveCount) => {
+      const summing = (widening * aboveCount * (aboveCount + 1)) / 2 + lowerThresholds * aboveCount;
+      const addingIn = widening * aboveCount + lowerThresholds;
+      return lowerThresholds * weightTerms + summing + addingIn;
+    };
+    // The top face as threshold has no die above it: one weight and one total.
+    const topThreshold = weightTerms + 1;
+    return topThreshold + totalOf(Array.from({ length: keepCount }, (_, aboveCount) => stepsWithAbove(aboveCount)));
+  }
+
+  /** Steps of `sumOfGroup`. @param {{count: number}|null} keep */
+  const groupSteps = (diceCount, faces, keep) => (keep ? keepSteps(diceCount, faces, keep.count) : plainSteps(diceCount, faces));
+
+  /**
+   * Steps of `sumOfExplodingGroup`: each distinct sum of lower dice once, and one adding-in for every make-up of the
+   * group. The make-ups are the ones `explosions` lists: under the cap every die that began the roll ends on a
+   * lower face; at the cap each die still unread may be a top face instead.
+   * @param {Object} term  a dice term of a plan, with `explodes` true
+   * @returns {number}
+   * @complexity O(diceCount + cap) time without a keep rule; that times keepCount with one.
+   */
+  function explodingSteps(term) {
+    const { count: diceCount, sides, keep } = term;
+    const lowerFaces = sides - 1;
+    const underCap = Array.from({ length: DICE_LIMITS.EXPLOSIONS }, (_, tops) => ({ tops, others: diceCount }));
+    const atCap = Array.from({ length: diceCount + 1 }, (_, laterTops) => ({ tops: DICE_LIMITS.EXPLOSIONS + laterTops, others: diceCount - laterTops }));
+    const makeUps = [...underCap, ...atCap].map((makeUp) => ({ others: makeUp.others, othersKept: keptOfExplosion(makeUp, keep).othersKept }));
+    // Many make-ups share the same lower dice (the same number rolled, the same number kept): each is summed once.
+    const lowerSums = new Map(makeUps.map((makeUp) => [`${makeUp.others}:${makeUp.othersKept}`, makeUp]));
+    const summing = totalOf([...lowerSums.values()].map((makeUp) => groupSteps(makeUp.others, lowerFaces, keep && { count: makeUp.othersKept })));
+    const addingIn = totalOf(makeUps.map((makeUp) => plainWidth(makeUp.othersKept, lowerFaces)));
+    return summing + addingIn;
+  }
+
+  /**
+   * What the signed contribution of one term of a plan would take: the count beside `termDistribution`.
+   * @returns {Measure}
+   */
+  function termMeasure(term) {
+    if (!isDiceTerm(term)) return { steps: 0, width: 1 };
+    const keep = term.keep || null;
+    if (term.explodes) return { steps: explodingSteps(term), width: (keep ? keep.count : term.count + DICE_LIMITS.EXPLOSIONS) * term.sides + 1 };
+    return { steps: groupSteps(term.count, term.sides, keep), width: plainWidth(keep ? keep.count : term.count, term.sides) };
+  }
+
+  /**
+   * Steps of summing rolls one after another, as `add` and the terms of a plan are summed: each sum costs the
+   * product of the two widths (`convolve`), and leaves a roll one total narrower than the two widths together.
+   * @param {number[]} widths  how many totals wide each roll is, in order
+   * @returns {number}
+   */
+  function summingSteps(widths) {
+    const summed = widths.slice(1).reduce(
+      (sum, nextWidth) => ({ steps: sum.steps + sum.width * nextWidth, width: sum.width + nextWidth - 1 }),
+      { steps: 0, width: widths[0] }
+    );
+    return summed.steps;
+  }
+
+  /**
+   * What working a plan out would take: each term, then the terms summed in order. Every term is first held to
+   * what the parser makes, as it is when the plan is worked out, so a count is never made from a size that is not one.
+   * @returns {Measure}
+   */
+  function planMeasure(plan, caller) {
+    const context = planContext(plan, caller);
+    const terms = plan.terms.map((term, position) => termMeasure(requireTerm(term, position, context)));
+    const widths = terms.map((term) => term.width);
+    return { steps: totalOf(terms.map((term) => term.steps)) + summingSteps(widths), width: totalOf(widths) - widths.length + 1 };
+  }
+
+  /**
+   * What working a roll out would take, found without working it out. A plan (or notation) is counted from its
+   * sizes. Anything else is already a number or a list of chances, and reading it is all it costs: nothing for a
+   * distribution made here, one step per chance otherwise.
+   * @param {Source} source
+   * @param {string} caller  the public function being served, for error messages
+   * @returns {Measure}
+   * @complexity O(terms x (dice + cap) x keep) time for a plan; O(width) for chances passed in; O(1) otherwise.
+   */
+  function measured(source, caller) {
+    const plan = typeof source === 'string' ? Kit.dice.parse(source) : source;
+    if (plan && !madeHere.has(plan) && Array.isArray(plan.terms)) return planMeasure(plan, caller);
+    const width = toDistribution(plan, caller).chances.length;
+    if (madeHere.has(plan)) return { steps: 0, width };
+    // A number is one chance to read. Chances passed in are checked one by one, impossible ends included.
+    return { steps: typeof plan === 'number' ? 1 : plan.chances.length, width };
+  }
+
+  /**
+   * The steps calls on a list of rolls would take: the count behind `cost`, and what `configured` holds each call to.
+   * @param {Source[]} rolls
+   * @param {string} caller  the public function being served, for error messages
+   * @returns {Cost} frozen
+   */
+  function costOf(rolls, caller) {
+    const measures = rolls.map((roll) => measured(roll, caller));
+    const widths = measures.map((measure) => measure.width);
+    const working = totalOf(measures.map((measure) => measure.steps));
+    const combinations = widths.reduce((product, width) => product * width, 1);
+    return Object.freeze({ of: working, add: working + summingSteps(widths), outcomes: working + COMBINATION_STEPS * combinations });
+  }
+
   // ---- the interface -------------------------------------------------------------------------------------------------
 
   /**
@@ -472,9 +666,10 @@
    * @param {Source} source  dice notation, a plan from Kit.dice.parse, a whole number, or a distribution (returned as is)
    * @returns {Distribution}
    * @example Kit.odds.of('2d6')  // { min: 2, max: 12, chances: [1/36, 2/36, ... 1/36] }
-   * @complexity Time, with n dice of s sides in a group: O(n^2 s) for a plain group; O(s^2 k^2 + s k n) keeping k;
+   * @complexity Time, with n dice of s sides in a group: O(n^2 s) for a plain group; O(s^2 k^3 + s k n) keeping k;
    *   O(n^3 s) exploding. Terms are then summed pairwise at O(width x width). Space is O(width of the
-   *   result), at most TERMS x (DICE_PER_TERM + EXPLOSIONS) x SIDES totals. A stage over LIMITS.WORK steps throws.
+   *   result), at most TERMS x (DICE_PER_TERM + EXPLOSIONS) x SIDES totals. A stage over LIMITS.WORK steps throws;
+   *   `cost([source]).of` is the whole count, before any of it is done.
    */
   const of = (source) => toDistribution(source, 'of');
 
@@ -763,5 +958,142 @@
     return `${rounded}%`;
   }
 
-  Kit.odds = { of, uniform, add, negate, highest, lowest, branch, chance, holds, outcomes, mean, summary, percent, COMPARISONS, LIMITS };
+  /**
+   * How many steps calls on these rolls would take, found from their sizes without working any of them out: what a
+   * product asks before it answers a roll someone else wrote. A step is one chance worked out, the unit of
+   * LIMITS.WORK: 4 to 13 ns measured on a laptop, so a hundred million steps is about a second. A check inside
+   * Kit.dice.LIMITS can take seconds (nine rolls of 20d100: 0.9 s to add, 2.7 s more to walk with `outcomes`;
+   * 100d1000kh28: 19.8 s), and the stage limit LIMITS.WORK does not stop those. The count is never under what the
+   * calls do: a roll still to be worked out is counted at its full range, which a total that cannot happen (1d6!
+   * never totals 6) makes a little wide.
+   * @param {Source[]} rolls  one or more, as `outcomes` takes them
+   * @returns {Cost} frozen
+   * @example
+   * Kit.odds.cost(['d20 adv', 5, 'd4']).add            // 165: nothing to refuse
+   * Kit.odds.cost(new Array(9).fill('20d100')).add     // 141,408,818: most of a second, so refuse it or roll samples instead
+   * Kit.odds.cost(['100d1000kh28']).of                 // 2,012,403,656, where LIMITS.WORK lets the plan through
+   * @complexity O(rolls + terms x (dice + EXPLOSIONS) x keep) time, O(rolls) space: microseconds for any notation
+   *   the parser accepts. Chances passed in from outside are read once, O(width).
+   */
+  function cost(rolls) {
+    if (!Array.isArray(rolls) || !rolls.length) fail('cost', `the argument is ${Array.isArray(rolls) ? 'an empty list' : typeof rolls}; fix: pass a list of rolls, such as Kit.dice.terms('d20+5') or ['d20', 5]`);
+    return costOf(rolls, 'cost');
+  }
+
+  /** The options `configured` takes. */
+  const ODDS_OPTIONS = ['mostSteps'];
+
+  /**
+   * Refuses a call that would take more steps than its bound, before any of them is taken.
+   * @param {number} steps      what the call would take
+   * @param {number} mostSteps  the bound
+   * @param {string} caller     the call being held, for the error
+   */
+  function requireSteps(steps, mostSteps, caller) {
+    // Asked this way round so a count that is not a number is refused, never let through.
+    if (steps <= mostSteps) return;
+    fail(caller, `this call would take about ${steps.toExponential(1)} steps, over mostSteps (${mostSteps}); fix: use fewer or smaller dice, or configure a larger mostSteps`);
+  }
+
+  /** The steps a call on one roll would take: working that roll out. */
+  const stepsOfOneRoll = (caller) => (source) => costOf([source], caller).of;
+
+  /**
+   * What each call that works rolls out would take, from the arguments it is handed: the count `configured` holds
+   * the call to. An argument the call itself refuses (a list that is not one, a missing target) counts as nothing,
+   * so the call's own error is the one the caller sees.
+   * @type {Object<string, function(...*): number>}
+   */
+  const STEPS_OF = {
+    of: stepsOfOneRoll('of'),
+    negate: stepsOfOneRoll('negate'),
+    mean: stepsOfOneRoll('mean'),
+    summary: stepsOfOneRoll('summary'),
+    add: (...sources) => costOf(sources, 'add').add,
+    highest: (...sources) => costOf(sources, 'highest').of,
+    lowest: (...sources) => costOf(sources, 'lowest').of,
+    // Against a number the totals are only read; against a roll the two are summed (one of them mirrored).
+    chance: (source, comparison, target) => (typeof target === 'number' || target === undefined || target === null ? costOf([source], 'chance').of : costOf([source, target], 'chance').add),
+    outcomes: (sources) => (Array.isArray(sources) ? costOf(sources, 'outcomes').outcomes : 0),
+    uniform: (low, high) => (isWholeNumber(low) && isWholeNumber(high) ? Math.max(high - low + 1, 0) : 0),
+  };
+
+  /**
+   * `branch` under a bound. What each total leads to is known only as the caller's function names it, so the count
+   * grows outcome by outcome and the call stops at the first outcome that takes it over: working the roll out,
+   * then each outcome worked out and added in, then the answer laid out from the lowest outcome to the highest.
+   * @param {Source} source
+   * @param {function(number): Source} outcomeOf
+   * @param {number} mostSteps
+   * @returns {Distribution}
+   */
+  function boundedBranch(source, outcomeOf, mostSteps) {
+    // Not a function: `branch` says so in its own words.
+    if (typeof outcomeOf !== 'function') return branch(source, outcomeOf);
+    let steps = costOf([source], 'branch').of;
+    requireSteps(steps, mostSteps, 'branch');
+    let lowestOutcome = Infinity;
+    let highestOutcome = -Infinity;
+    return branch(source, (total) => {
+      const outcome = outcomeOf(total);
+      // Nothing to count: `branch` names the total the function gave nothing for.
+      if (outcome === undefined || outcome === null) return outcome;
+      const measure = measured(outcome, 'branch');
+      steps += measure.steps + measure.width;
+      requireSteps(steps, mostSteps, 'branch');
+      const distribution = toDistribution(outcome, 'branch');
+      lowestOutcome = Math.min(lowestOutcome, distribution.min);
+      highestOutcome = Math.max(highestOutcome, distribution.max);
+      // The answer holds every total between the lowest outcome and the highest, whatever lies between them.
+      requireSteps(steps + highestOutcome - lowestOutcome + 1, mostSteps, 'branch');
+      return distribution;
+    });
+  }
+
+  /**
+   * Kit.odds with a bound of its own: every name of Kit.odds, with each call that works rolls out (`of`, `add`,
+   * `negate`, `highest`, `lowest`, `branch`, `chance`, `outcomes`, `mean`, `summary`, `uniform`) refused by name
+   * before it starts when it would take more than `mostSteps`. The count is the one `cost` gives, so a call is
+   * answered exactly as Kit.odds answers it or not begun at all. This is for a product that shows the odds of a
+   * roll a player sent: one small message can otherwise hold it for seconds. Each call is held on its own, so a
+   * rule that makes five calls can take five times the bound. Kit.odds itself is `configured()` with no options,
+   * and is not changed by a call.
+   * @param {Object} [options]
+   * @param {number} [options.mostSteps]  the most steps one call may take: a whole number from 1 to
+   *   Number.MAX_SAFE_INTEGER. A million is about a hundredth of a second, and the rolls a table writes by hand
+   *   take far less (20d20kh10 is 39,057; `cost` says what a step is). Left out, calls are bounded only stage
+   *   by stage, by LIMITS.WORK
+   * @returns {Odds} the same names as Kit.odds
+   * @throws when an option is unknown or out of range
+   * @example
+   * const odds = Kit.odds.configured({ mostSteps: 1e6 });
+   * odds.chance('d20 adv+5', 'atLeast', 15)          // 0.7975, as Kit.odds gives
+   * odds.add(...new Array(9).fill('20d100'))         // throws "Kit.odds.add: this call would take about 1.4e+8 steps, over mostSteps (1000000); fix: ..."
+   * @complexity O(1): a fixed number of names, bound once. Each bounded call then costs one `cost` more than it did.
+   */
+  function configured(options = {}) {
+    const refuse = (message) => fail('configured', message);
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) refuse(`options are ${options === null ? 'null' : Array.isArray(options) ? 'a list' : typeof options}; fix: pass an object such as { mostSteps: 1000000 }, or nothing for no bound`);
+    const unknownOption = Object.keys(options).find((name) => !ODDS_OPTIONS.includes(name));
+    if (unknownOption !== undefined) refuse(`unknown option "${unknownOption}"; fix: the options are: ${ODDS_OPTIONS.join(', ')}`);
+    if (!('mostSteps' in options)) return { ...Kit.odds };
+    // An option that is named but empty is a mistake, not "no bound": a bound nobody set must not read as one that was.
+    const { mostSteps } = options;
+    if (!Number.isSafeInteger(mostSteps) || mostSteps < 1) refuse(`mostSteps is ${mostSteps}; fix: give a whole number of steps from 1 to ${Number.MAX_SAFE_INTEGER}, or leave it out for no bound (Kit.odds.cost says what a call would take)`);
+    const held = Object.entries(STEPS_OF).map(([name, stepsOf]) => [
+      name,
+      (...given) => {
+        requireSteps(stepsOf(...given), mostSteps, name);
+        return Kit.odds[name](...given);
+      },
+    ]);
+    return {
+      ...Kit.odds,
+      ...Object.fromEntries(held),
+      /** Kit.odds.branch under this bound. @param {Source} source @param {function(number): Source} outcomeOf @returns {Distribution} */
+      branch: (source, outcomeOf) => boundedBranch(source, outcomeOf, mostSteps),
+    };
+  }
+
+  Kit.odds = { of, uniform, add, negate, highest, lowest, branch, chance, holds, outcomes, mean, summary, percent, cost, configured, COMPARISONS, LIMITS };
 })();
