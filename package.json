@@ -2,7 +2,7 @@
   "name": "clikit",
   "private": true,
   "main": "tools/dev/modules.js",
-  "files": ["kit", "tools/dev/modules.js", "tools/dev/source.js"],
+  "files": ["kit", "tools/dev/modules.js", "tools/dev/source.js", "vendor/ui"],
   "description": "A framework of small pieces that click together into web games. These dependencies are development tooling only: the kit has no runtime dependencies and needs no build step. Jobs run through the Makefile.",
   "devDependencies": {
     "@biomejs/biome": "2.6.8",

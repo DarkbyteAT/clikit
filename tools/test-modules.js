@@ -25,6 +25,7 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { readKit, loadOrder, needsOrder, checkKit, bundle, declarations, load, DEFAULT_KIT_DIRECTORY } = require('./dev/modules');
+const { libraries } = require('./dev/modules');
 
 /** The repository root: where package.json states what an importer needs. */
 const PROJECT_ROOT = path.join(__dirname, '..');
@@ -80,6 +81,27 @@ const SELECTION = ['dice', 'sight', 'space', 'net-trust'];
 const EXPECTED_ORDER = ['core', 'rng', 'dice', 'sight', 'space', 'net', 'net-trust'];
 /** Kit names that belong to files outside the selection: any of them present means something leaked in. */
 const NAMES_THAT_MUST_BE_ABSENT = ['loot', 'inventory', 'stats', 'table', 'tabletop', 'ui', 'theme', 'input', 'spatialHash'];
+/** A component file: what an importer who draws a button selects. It rests on ui/core, which reads the libraries. */
+const COMPONENT_SELECTION = ['ui/button'];
+/** The third-party scripts a page loads before that selection, in order: what `libraries` must give for it. */
+const COMPONENT_LIBRARIES = [
+  { global: 'preact', file: 'vendor/ui/preact.umd.min.js' },
+  { global: 'preactHooks', file: 'vendor/ui/hooks.umd.js' },
+  { global: 'htm', file: 'vendor/ui/htm.umd.js' },
+  { global: 'preactSignalsCore', file: 'vendor/ui/signals-core.min.js' },
+  { global: 'preactSignals', file: 'vendor/ui/signals.min.js' },
+];
+/** The declaration ui/core makes of the libraries it reads, as its opening comment spells it. */
+const UI_CORE_LIBRARIES_LINE = ' * @libraries preact preactHooks htm preactSignals\n';
+/**
+ * A library table small enough to read at a glance: `quill` writes with `inkwell`, so it loads after it;
+ * `blotter` stands alone. Paths are from the folder that would hold the fixture's kit folder.
+ */
+const FIXTURE_LIBRARIES = [
+  { global: 'inkwell', file: 'vendor/inkwell.js', needs: [], says: 'holds ink' },
+  { global: 'quill', file: 'vendor/quill.js', needs: ['inkwell'], says: 'writes with ink' },
+  { global: 'blotter', file: 'vendor/blotter.js', says: 'dries a page' },
+];
 /** Leaves the page test out, for runs that must not need a browser. */
 const NO_PAGE_FLAG = '--no-page';
 const SESSION_TICKS = 400;
@@ -506,6 +528,207 @@ async function main() {
     IMPORTER_CALLS.forEach((call) => assert.ok(importing.includes(`\`${call}\``) || importing.includes(`${call}(`), `kit/README.md "Importing part of the kit" names ${call}`));
   });
 
+  /** A page file that prints with the quill: the code every library case below starts from. */
+  const WRITES_WITH_QUILL = 'Kit.printer = { print: (text) => window.quill.write(text) };';
+  /**
+   * The fixture kit with a library table and `printer`, a page file that declares these libraries and runs this code.
+   * @param {?string} declaredLibraries  the words after `@libraries`, or null for a file that has no such line
+   * @param {string} body                the file's code
+   * @param {Object[]} [table]           the rows of its kit/libraries.json
+   */
+  const printerKit = (declaredLibraries, body, table = FIXTURE_LIBRARIES) =>
+    fixtureKit({
+      'libraries.json': JSON.stringify(table),
+      'printer.js': kitFile(['@layer presentation', '@needs core', ...(declaredLibraries === null ? [] : [`@libraries ${declaredLibraries}`])], body),
+    });
+  /** What the check says of `printer`, as `rule: message` lines. */
+  const printerFindings = (declaredLibraries, body) =>
+    checkKit(printerKit(declaredLibraries, body))
+      .findings.filter((finding) => finding.module === 'printer')
+      .map((finding) => `${finding.rule}: ${finding.message}`);
+  /** The rules `printer` breaks. */
+  const printerBreaks = (declaredLibraries, body) => printerFindings(declaredLibraries, body).map((finding) => finding.split(':')[0]);
+
+  await test('fixture: a file declares the libraries it reads off the page, and the check holds the declaration to the code', () => {
+    assert.deepStrictEqual(printerFindings('quill', WRITES_WITH_QUILL), [], 'accept arm for every refusal below: the library read is the library declared');
+    assert.deepStrictEqual(printerKit('quill', WRITES_WITH_QUILL).modules.printer.libraries, ['quill'], 'the declaration is read from the opening comment');
+    assert.deepStrictEqual(fixtureKit().modules.receipt.libraries, [], 'a file with no such line declares none');
+    assert.deepStrictEqual(printerFindings(null, WRITES_WITH_QUILL), ['undeclared-use: reads the library "quill" off the page at kit/printer.js:5 without declaring it: add "quill" to @libraries in its opening comment (or stop reading it)']);
+    assert.deepStrictEqual(printerFindings('quill blotter', WRITES_WITH_QUILL), ['unused-need: declares the library "blotter" and never reads it off the page: remove it from @libraries']);
+    assert.deepStrictEqual(printerFindings('quill parchment', WRITES_WITH_QUILL), ['unknown-need: declares the library "parchment", and kit/libraries.json lists no script that defines it (it lists inkwell, quill, blotter): correct the name, or add the row']);
+    // What a library needs is the table's to say: a file declares only what its own code reads.
+    assert.deepStrictEqual(printerBreaks('quill inkwell', WRITES_WITH_QUILL), ['unused-need'], 'quill needs inkwell, and printer does not read it');
+
+    // Every spelling that reads a global off the page is a read.
+    const READS = {
+      'the bare name': 'Kit.printer = { print: (text) => quill.write(text) };',
+      'through globalThis': 'Kit.printer = { print: (text) => globalThis.quill.write(text) };',
+      'through self': 'Kit.printer = { print: (text) => self.quill.write(text) };',
+      'destructured from window': 'const { quill } = window;\n  Kit.printer = { print: (text) => quill.write(text) };',
+      'destructured from window and renamed': 'const { quill: pen } = window;\n  Kit.printer = { print: (text) => pen.write(text) };',
+      'as a default value': 'Kit.printer = { print: (text, pen = quill) => pen.write(text) };',
+      'inside a template literal': 'Kit.printer = { print: (text) => `${window.quill.write(text)}` };',
+    };
+    Object.entries(READS).forEach(([spelling, body]) => {
+      assert.deepStrictEqual(printerBreaks(null, body), ['undeclared-use'], `${spelling} is a read of the library`);
+      assert.deepStrictEqual(printerBreaks('quill', body), [], `accept arm: ${spelling}, declared`);
+    });
+
+    // A name the file owns, or a property of something else, is not the page's: declared, it is a library never read.
+    const NOT_READS = {
+      'a key of an object literal': "Kit.printer = { quill: 'a feather' };",
+      'a property of something else': 'Kit.printer = { penOf: (desk) => desk.quill };',
+      'a parameter': 'Kit.printer = { lengthOf: (quill) => quill.length };',
+      'a name the file binds itself': 'const quill = { write: (text) => text };\n  Kit.printer = { print: (text) => quill.write(text) };',
+      'a function the file declares': 'function quill(text) {\n    return text;\n  }\n  Kit.printer = { print: (text) => quill(text) };',
+      'destructured from something else': 'const desk = { quill: 1 };\n  const { quill } = desk;\n  Kit.printer = { has: () => quill };',
+      'the local name of a renamed entry': 'const desk = { pen: 1 };\n  const { pen: quill } = desk;\n  Kit.printer = { has: () => quill };',
+      'a word in a comment or a string': "// The quill is on the desk.\n  Kit.printer = { name: 'quill' };",
+    };
+    Object.entries(NOT_READS).forEach(([spelling, body]) => {
+      assert.deepStrictEqual(printerBreaks(null, body), [], `${spelling} is not a read of the library`);
+      assert.deepStrictEqual(printerBreaks('quill', body), ['unused-need'], `${spelling}, declared, is a library never read`);
+    });
+    // A name the file owns does not excuse the page's global of the same name read through window.
+    assert.deepStrictEqual(printerBreaks(null, 'const quill = window.quill;\n  Kit.printer = { print: (text) => quill.write(text) };'), ['undeclared-use']);
+
+    // A kit folder with no table ships no library, so none can be declared.
+    assert.deepStrictEqual(fixtureKit().libraries, [], 'no kit/libraries.json: an empty table');
+    const noTable = fixtureKit({ 'printer.js': kitFile(['@layer presentation', '@needs core', '@libraries quill'], WRITES_WITH_QUILL) });
+    assert.deepStrictEqual(checkKit(noTable).findings.map((finding) => `${finding.module} ${finding.rule}`), ['printer unknown-need']);
+  });
+
+  await test('fixture: the libraries of a selection come each once, after what they need, in the order the selection loads', () => {
+    const writingDesk = fixtureKit({
+      'libraries.json': JSON.stringify(FIXTURE_LIBRARIES),
+      'printer.js': kitFile(['@layer presentation', '@needs core', '@libraries quill'], WRITES_WITH_QUILL),
+      'desk.js': kitFile(['@layer presentation', '@needs core printer', '@libraries blotter inkwell'], 'Kit.desk = { dry: () => window.blotter.press(window.inkwell.level(Kit.printer.print)) };'),
+    });
+    assert.deepStrictEqual(checkKit(writingDesk).findings, [], 'accept arm: the fixture is clean');
+    const inkwell = { global: 'inkwell', file: 'vendor/inkwell.js' };
+    const quill = { global: 'quill', file: 'vendor/quill.js' };
+    const blotter = { global: 'blotter', file: 'vendor/blotter.js' };
+    assert.deepStrictEqual(libraries(writingDesk, ['printer']), [inkwell, quill], 'what a declared library needs comes first, and a library nobody reads is left out');
+    assert.deepStrictEqual(libraries(writingDesk, ['desk']), [inkwell, quill, blotter], 'printer loads before desk, so its libraries come first; inkwell is listed once');
+    assert.deepStrictEqual(libraries(writingDesk, ['desk', 'printer']), [inkwell, quill, blotter], 'the order is the load order, however the selection is named');
+    assert.deepStrictEqual(libraries(writingDesk, ['till', 'ledger-in']), [], 'a selection that reads no library needs none');
+    assert.deepStrictEqual(libraries(fixtureKit(), ['receipt']), [], 'nor does any selection of a kit with no table');
+    assert.throws(() => libraries(writingDesk, ['no-such-file']), /modules: there is no kit file "no-such-file"/, 'an unknown name fails as loadOrder does');
+    assert.deepStrictEqual(libraries(writingDesk, []), [], 'an empty selection loads nothing, as loadOrder says, so it needs nothing');
+    // A row handed back is the caller's own: changing it changes nothing in the kit.
+    libraries(writingDesk, ['printer'])[0].file = 'elsewhere.js';
+    assert.deepStrictEqual(libraries(writingDesk, ['printer']), [inkwell, quill]);
+    // A file that declares a library the table does not list cannot be answered for: the call says which file and what to do.
+    assert.throws(() => libraries(printerKit('quill parchment', WRITES_WITH_QUILL), ['printer']), /modules: libraries: kit\/printer\.js declares the library "parchment", and kit\/libraries\.json lists no script that defines it.*fix: correct the name/);
+  });
+
+  await test('fixture: a library table that cannot be ordered is a finding, and a row that is not a library is refused as the kit is read', () => {
+    /** The findings about the table itself, for a fixture whose printer is sound. */
+    const tableFindings = (table) => checkKit(printerKit('quill', WRITES_WITH_QUILL, table)).findings.filter((finding) => finding.module === '(libraries)');
+    assert.deepStrictEqual(tableFindings(FIXTURE_LIBRARIES), [], 'accept arm: the fixture table is sound');
+
+    const needsUnlisted = [{ global: 'quill', file: 'vendor/quill.js', needs: ['inkwel'] }];
+    assert.deepStrictEqual(tableFindings(needsUnlisted), [{ rule: 'unknown-need', module: '(libraries)', message: 'kit/libraries.json: "quill" needs "inkwel", and no row defines that global: correct the name, or add the row' }]);
+    assert.throws(() => libraries(printerKit('quill', WRITES_WITH_QUILL, needsUnlisted), ['printer']), /modules: libraries: kit\/libraries\.json: "quill" needs "inkwel", and no row defines that global/);
+
+    const inACircle = [
+      { global: 'quill', file: 'vendor/quill.js', needs: ['inkwell'] },
+      { global: 'inkwell', file: 'vendor/inkwell.js', needs: ['quill'] },
+    ];
+    assert.deepStrictEqual(tableFindings(inACircle), [{ rule: 'circle', module: '(libraries)', message: 'kit/libraries.json: libraries need each other in a circle: quill -> inkwell -> quill. One of them must load without the other: remove that need' }]);
+    assert.throws(() => libraries(printerKit('quill', WRITES_WITH_QUILL, inACircle), ['printer']), /modules: libraries: kit\/libraries\.json: libraries need each other in a circle: quill -> inkwell -> quill/);
+
+    const NOT_A_LIBRARY = {
+      'a row with no file': [{ global: 'quill' }],
+      'a row with no global': [{ file: 'vendor/quill.js' }],
+      'needs that are not a list': [{ global: 'quill', file: 'vendor/quill.js', needs: 'inkwell' }],
+      'a row that is not an object': ['quill'],
+    };
+    Object.entries(NOT_A_LIBRARY).forEach(([fault, table]) => assert.throws(() => printerKit('quill', WRITES_WITH_QUILL, table), /modules: row 1 of kit\/libraries\.json is not a library.*fix: write it as \{ "global": /, fault));
+    const definedTwice = [FIXTURE_LIBRARIES[1], FIXTURE_LIBRARIES[0], { global: 'quill', file: 'vendor/second-quill.js' }];
+    assert.throws(() => printerKit('quill', WRITES_WITH_QUILL, definedTwice), /modules: row 3 of kit\/libraries\.json defines "quill", which row 1 already defines.*fix: keep one row for each global/);
+    assert.throws(() => printerKit('quill', WRITES_WITH_QUILL, { quill: 'vendor/quill.js' }), /modules: kit\/libraries\.json is not a list.*fix: write it as \[\{ "global": /);
+  });
+
+  await test('the real kit: ui/core declares the libraries it reads, and the check goes red when declaration and code part, only in a copy', () => {
+    assert.deepStrictEqual(kit.modules['ui/core'].libraries, ['preact', 'preactHooks', 'htm', 'preactSignals']);
+    assert.deepStrictEqual(Object.keys(kit.modules).filter((name) => kit.modules[name].libraries.length), ['ui/core'], 'no other file reads a library the kit ships');
+    assert.deepStrictEqual(rulesBroken([], 'ui/core'), [], 'accept arm: an unmutated copy is clean');
+    const redeclared = (line) => [['ui/core', UI_CORE_LIBRARIES_LINE, line]];
+    assert.deepStrictEqual(rulesBroken(redeclared(' * @libraries preact preactHooks htm\n'), 'ui/core'), ['undeclared-use'], 'ui/core reads window.preactSignals');
+    assert.deepStrictEqual(rulesBroken(redeclared(''), 'ui/core'), ['undeclared-use', 'undeclared-use', 'undeclared-use', 'undeclared-use'], 'with no declaration, each library it reads is named');
+    assert.deepStrictEqual(rulesBroken(redeclared(' * @libraries preact preactHooks htm preactSignals preactSignalsCore\n'), 'ui/core'), ['unused-need'], 'the signals script reads signals-core; ui/core does not');
+    assert.deepStrictEqual(rulesBroken(redeclared(' * @libraries preact preactHooks htm preactSignals react\n'), 'ui/core'), ['unknown-need'], 'a library the kit does not ship');
+    assert.deepStrictEqual(rulesBroken([['sight', 'Kit.sight = {', 'const template = () => window.htm;\n  Kit.sight = { template,']], 'sight'), ['undeclared-use'], 'any file that reads one must say so');
+  });
+
+  await test("the real kit: each row of kit/libraries.json says what its script's own wrapper says", () => {
+    /**
+     * What a library script does when it finds no module loader, read from the wrapper it opens with: the global
+     * it defines and the globals it hands its own code. Two shapes: `make((root||self).name={},root.a,root.b)`
+     * and `root.name=make()`.
+     */
+    const UMD_PAGE_BRANCH = /:\w+\(\(\w+\|\|self\)\.(\w+)=\{\}((?:,\w+\.\w+)*)\)\}\(this,|:\w+\.(\w+)=\w+\(\)\}\(this,/;
+    const wrapperOf = (file) => {
+      const match = UMD_PAGE_BRANCH.exec(fs.readFileSync(path.join(PROJECT_ROOT, file), 'utf8'));
+      assert.ok(match, `${file} opens with a wrapper this test can read`);
+      return { global: match[1] || match[3], needs: (match[2] || '').split(',').filter(Boolean).map((read) => read.split('.')[1]).sort() };
+    };
+    assert.deepStrictEqual(kit.libraries.map((library) => library.global), COMPONENT_LIBRARIES.map((library) => library.global), 'the table lists the libraries of the components, and no other');
+    kit.libraries.forEach((library) => assert.deepStrictEqual({ global: library.global, needs: [...library.needs].sort() }, wrapperOf(library.file), `the row of ${library.file}`));
+    // The comparison can fail: a row that leaves out a need differs from its script.
+    const signals = kit.libraries.find((library) => library.global === 'preactSignals');
+    assert.notDeepStrictEqual({ global: signals.global, needs: signals.needs.filter((need) => need !== 'preactHooks').sort() }, wrapperOf(signals.file));
+  });
+
+  await test('libraries: the scripts a page loads before a selection of the real kit, in order; none for a selection that reads none', () => {
+    assert.deepStrictEqual(libraries(kit, COMPONENT_SELECTION), COMPONENT_LIBRARIES, 'a component rests on ui/core, which reads them');
+    assert.deepStrictEqual(libraries(kit, [...SELECTION, ...COMPONENT_SELECTION]), COMPONENT_LIBRARIES, 'files that read none add none');
+    assert.deepStrictEqual(libraries(kit, SELECTION), [], 'dice, sight and shared state read no library');
+    assert.throws(() => libraries(kit, ['no-such-file']), /modules: there is no kit file "no-such-file"/);
+  });
+
+  await test('importing: the libraries of a selection are among the files package.json lists, and load in the order given', () => {
+    const { files } = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8'));
+    COMPONENT_LIBRARIES.forEach(({ file }) => assert.ok(files.some((listed) => file === listed || file.startsWith(`${listed}/`)), `package.json "files" covers ${file}`));
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'clikit-import-libraries-'));
+    try {
+      // An importer's copy, as in the test above: exactly the listed paths, and package.json itself.
+      [...files, 'package.json'].forEach((listed) => fs.cpSync(path.join(PROJECT_ROOT, listed), path.join(directory, listed), { recursive: true }));
+      // Run in a process of its own, from another folder: asks the copy which scripts the selection needs, loads
+      // each from the copy into one bare global object (in the order given, or reversed when asked), and reports
+      // whether each script left the global its row names.
+      const script = `
+        const fs = require('fs'); const path = require('path'); const vm = require('vm');
+        const root = ${JSON.stringify(directory)};
+        const clikit = require(root);
+        const rows = clikit.libraries(clikit.readKit(), ${JSON.stringify(COMPONENT_SELECTION)});
+        const page = vm.createContext({});
+        const loaded = (process.argv[1] === 'reversed' ? [...rows].reverse() : rows).map((row) => {
+          vm.runInContext(fs.readFileSync(path.join(root, row.file), 'utf8'), page, { filename: row.file });
+          return { global: row.global, isDefined: vm.runInContext('typeof ' + row.global, page) !== 'undefined' };
+        });
+        console.log(JSON.stringify({ rows, loaded }));`;
+      const run = (order) => spawnSync(process.execPath, ['-e', script, order], { cwd: os.tmpdir(), encoding: 'utf8' });
+      const asGiven = run('given');
+      assert.strictEqual(asGiven.status, 0, `the copy must hold and load every script it names: ${asGiven.stderr}`);
+      const seen = JSON.parse(asGiven.stdout);
+      assert.deepStrictEqual(seen.rows, COMPONENT_LIBRARIES, 'the copy names what this checkout names');
+      assert.deepStrictEqual(seen.loaded, COMPONENT_LIBRARIES.map(({ global }) => ({ global, isDefined: true })), 'each script loads after what it reads, and defines the global its row names');
+      // The comparison can fail twice over: the same scripts in the opposite order do not load, and a copy
+      // missing one of them cannot load it.
+      assert.notStrictEqual(run('reversed').status, 0, 'the order given is one the scripts need');
+      fs.rmSync(path.join(directory, COMPONENT_LIBRARIES[2].file));
+      assert.notStrictEqual(run('given').status, 0, 'a copy missing a listed script fails');
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+    const readme = fs.readFileSync(path.join(DEFAULT_KIT_DIRECTORY, 'README.md'), 'utf8');
+    const importing = readme.slice(readme.indexOf('## Importing part of the kit'), readme.indexOf('## Declaring a file'));
+    assert.ok(importing.includes('libraries(kit, names)'), 'kit/README.md "Importing part of the kit" names libraries(kit, names)');
+    assert.ok(readme.slice(readme.indexOf('## Declaring a file')).includes('`@libraries '), 'kit/README.md "Declaring a file" names the tag');
+  });
+
   let typescript = null;
   try {
     typescript = require(process.env.CLIKIT_TYPESCRIPT || 'typescript');
@@ -617,6 +840,45 @@ async function main() {
         assert.strictEqual(fromPage.kitOnWindow, false, 'the module keeps Kit to itself');
         assert.deepStrictEqual(fromPage.result, fromNode, 'the page and Node agree on every result, the roll included');
         assert.deepStrictEqual(site.requested.filter((url) => url !== '/favicon.ico'), ['/', '/kit.js'], 'the page fetched the page and one script');
+      } finally {
+        if (browser) await browser.close();
+        site.close();
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+    });
+
+    await test('page: the libraries of a selection load as script tags in the order given, and each defines its global', async () => {
+      const rows = libraries(kit, COMPONENT_SELECTION);
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'clikit-page-libraries-'));
+      rows.forEach(({ file }) => {
+        fs.mkdirSync(path.dirname(path.join(directory, file)), { recursive: true });
+        fs.copyFileSync(path.join(PROJECT_ROOT, file), path.join(directory, file));
+      });
+      /** A page that loads the scripts in this order, then says which of the globals the rows name are there. */
+      const pageLoading = (ordered) =>
+        `<!doctype html><meta charset="utf-8">${ordered.map(({ file }) => `<script src="${file}"></script>`).join('')}<script>
+          document.title = JSON.stringify(${JSON.stringify(rows.map(({ global }) => global))}.map((name) => typeof window[name] !== 'undefined'));
+        </script>`;
+      fs.writeFileSync(path.join(directory, 'index.html'), pageLoading(rows));
+      fs.writeFileSync(path.join(directory, 'reversed.html'), pageLoading([...rows].reverse()));
+      const site = await serveFolder(directory);
+      let browser = null;
+      try {
+        browser = await chromium.launch({ headless: true });
+        /** Opens one of the two pages; gives the errors it raised and whether each global was defined, in row order. */
+        const visit = async (address) => {
+          const page = await browser.newPage();
+          const errors = [];
+          page.on('pageerror', (error) => errors.push(error.message));
+          await page.goto(`${site.origin}${address}`);
+          await page.waitForFunction(() => document.title.startsWith('['));
+          return { errors, defined: JSON.parse(await page.title()) };
+        };
+        assert.deepStrictEqual(await visit('/'), { errors: [], defined: rows.map(() => true) }, 'in the order given every script loads and defines its global');
+        // A browser may ask for scripts ahead of running them, so what was fetched is compared as a set.
+        assert.deepStrictEqual(site.requested.filter((url) => url !== '/favicon.ico').sort(), ['/', ...rows.map(({ file }) => `/${file}`)].sort(), 'the page fetched the page and exactly the scripts named');
+        // The comparison can fail: the same scripts in the opposite order raise errors in the same browser.
+        assert.notDeepStrictEqual((await visit('/reversed.html')).errors, [], 'the order given is one the scripts need');
       } finally {
         if (browser) await browser.close();
         site.close();

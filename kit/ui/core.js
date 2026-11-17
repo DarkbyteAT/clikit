@@ -24,6 +24,7 @@
  *
  * @layer presentation
  * @needs core ui
+ * @libraries preact preactHooks htm preactSignals
  */
 (() => {
   const STYLE_ID = 'kit-ui-css';

@@ -232,8 +232,9 @@ pieces first (unit-tested by `tools/test-creator.js`), then components (`tools/t
 A project takes a selection: the kit files it names, plus everything those files need, and nothing else. The
 selection's order comes from what each file declares (see *Declaring a file*), so nobody keeps a list by hand.
 
-**What an importer needs.** Three paths at one commit, listed as `files` in [`../package.json`](../package.json):
-`kit/`, `tools/dev/modules.js` and `tools/dev/source.js`, plus `package.json` itself, whose `main` makes
+**What an importer needs.** Four paths at one commit, listed as `files` in [`../package.json`](../package.json):
+`kit/`, `tools/dev/modules.js`, `tools/dev/source.js` and `vendor/ui` (the third-party scripts the components
+read off the page; see *Libraries a page loads first*), plus `package.json` itself, whose `main` makes
 `require('clikit')` return `tools/dev/modules.js`. Nothing else in the repository is read, and
 `tools/test-modules.js` loads a copy holding only those paths. The kit has no runtime dependencies.
 
@@ -246,6 +247,7 @@ selection's order comes from what each file declares (see *Declaring a file*), s
 | `loadOrder(kit, names)` | the files a selection loads, lowest first |
 | `bundle(kit, names)` | the selection as the text of one ES module whose default export is `Kit` |
 | `declarations(kit, names, typescript)` | the type declarations of that module, as the text of a `.d.ts` to put beside it |
+| `libraries(kit, names)` | the third-party scripts a page loads before that module, in order, as `{ global, file }` rows; empty when the selection reads none |
 | `checkKit(kit)`, `needsOrder(kit, names)`, `declaredNames(kit)` | the graph check and its helpers, for a project that keeps its own copy of `kit/` |
 | `importsOf(text)`, `readSource(text)`, `tokenize(text)` | what one of the project's own ES modules imports, read from tokens, and the reader beneath it |
 
@@ -273,6 +275,34 @@ Kit.dice.roll('4d6kh3', Kit.rng(7)).total;
 
 Two selections loaded side by side are separate kits and do not see each other. Every file under `kit/` declares
 itself, so any of them can be selected, alone or as something another file needs.
+
+### Libraries a page loads first
+
+Some kit files read a third-party library off the page as they load: `ui/core`, which every component rests on,
+reads Preact, its hooks, htm and signals. Each such file says so in its opening comment (`@libraries`, see
+*Declaring a file*), and [`libraries.json`](libraries.json) has one row for each script the kit ships: the
+global it defines, its path, and the globals it needs loaded before it. `libraries(kit, names)` puts the two
+together for a selection, so nobody keeps a list of scripts by hand:
+
+```js
+const { readKit, libraries } = require('clikit');
+libraries(readKit(), ['ui/button']);
+// [ { global: 'preact',            file: 'vendor/ui/preact.umd.min.js' },
+//   { global: 'preactHooks',       file: 'vendor/ui/hooks.umd.js' },
+//   { global: 'htm',               file: 'vendor/ui/htm.umd.js' },
+//   { global: 'preactSignalsCore', file: 'vendor/ui/signals-core.min.js' },
+//   { global: 'preactSignals',     file: 'vendor/ui/signals.min.js' } ]
+```
+
+The rows come lowest first: each script after the scripts it needs, in the order the selection's files load, each
+once. `file` is a path from the folder that holds `kit/` (the package root: `path.join(kit.directory, '..', file)`),
+to copy or serve; a page loads each as a classic `<script>`, in that order, before the kit files that read them.
+`global` is the name the script defines on `window`, to test that it loaded. A selection that reads no library
+gives an empty list.
+
+The table lists the libraries the kit ships to an importer, which today are those of the components. `THREE` and
+`CANNON`, which the 3D and physics files read, are not rows of it: a page that selects those files loads them itself,
+as `index.html` does (see "Third-party libraries" in `../DECISIONS.md`).
 
 ### Types for a bundle
 
@@ -308,6 +338,7 @@ A file says where it sits and what it uses in its opening comment. Names are pat
 | `@layer models` | the layer the file belongs to. The layers, lowest first, and which of them run without a browser are in [`layers.json`](layers.json) |
 | `@needs core rng` | the kit files it uses directly. They are loaded before it |
 | `@optional theme` | files it uses only when the page happens to have loaded them, and works without. They are never loaded on its behalf and may sit in any layer |
+| `@libraries preact htm` | the third-party libraries its own code reads off the page, each by the global name its script defines. [`libraries.json`](libraries.json) says which script that is and what that script needs first, so a file never declares a library only another library reads |
 
 A reach is optional only when the file works without it: its guard runs where the name is used
 (`Kit.theme ? ... : null` inside a function). A guard that ends the file as it loads (`if (!Kit.ui) return;` at
@@ -340,13 +371,13 @@ The check (`node tools/dev.js modules`) reads the code as well as the declaratio
 |---|---|
 | `undeclared` | a kit file has no `@layer` in its opening comment, so nothing is known about it; the finding names the file and what to add |
 | `unknown-layer` | the layer is not in `layers.json` |
-| `unknown-need` | a need names no file, or a file that has not declared itself |
+| `unknown-need` | a need names no file, or a file that has not declared itself; or a library, declared under `@libraries` or needed by a row of `libraries.json`, that no row of that table defines |
 | `reaches-upward` | a need lives in a higher layer than the file |
-| `undeclared-use` | the code refers to a `Kit` name that no declared file defines (see *A name many files add to*) |
-| `unused-need` | a need, or an optional file, that defines nothing the code refers to |
+| `undeclared-use` | the code refers to a `Kit` name that no declared file defines (see *A name many files add to*); or it reads a library of `libraries.json` off the page that `@libraries` does not name |
+| `unused-need` | a need, or an optional file, that defines nothing the code refers to; or a library declared under `@libraries` that the code never reads off the page |
 | `needs-browser` | a file in a layer that runs without a browser reads a browser-only global (`document`, `navigator`, `requestAnimationFrame`, `THREE`, `CANNON`). A parameter of that name (of an arrow, a function or a method written in shorthand), or a property of something else (`entry.document`), is not the global |
 | `indirect-use` | the code reaches the kit by a spelling the check cannot follow to a name |
-| `circle` | files need each other in a circle |
+| `circle` | files need each other in a circle, or the rows of `libraries.json` do |
 
 A file may need a file in its own layer or a lower one. When the check says a file reaches upward, move what it
 uses down a layer or have the caller pass it in; `Kit.sight` takes the board as an argument, so it needs no board file.
@@ -364,6 +395,7 @@ The check learns what a file uses from how the code spells it, so only spellings
 | `!Kit.name`, `Kit.name && ...`, `if (Kit.name)`, `typeof Kit.name`, `Kit.name(...)` | counts a use of `Kit.name` itself |
 | `Kit[...]`, `Kit?.name`, `'Kit'` as a string, `Kit` stored under another name or passed along, a pattern with `...rest` or nesting | refuses (`indirect-use`): write `Kit.name` |
 | `window[...]` (also `globalThis`, `self`), `eval`, `Function(...)` | refuses (`indirect-use`): write the name, or the code, out |
+| `window.preact` (also `globalThis`, `self`), `const { preact } = window`, and `preact` alone, for a global `libraries.json` lists | counts a read of that library. The name alone is the file's own, and no read, when the file binds it: `const preact = ...`, a parameter, a pattern that takes it from anything but the global object. A key (`{ preact: value }`) and a property of something else (`options.preact`) read nothing |
 | a whole `Kit.name` stored or passed along (`const ui = Kit.ui`) when several files define parts of it | refuses (`indirect-use`): write `Kit.name.member`, or `const { member } = Kit.name` |
 
 ## Script load order

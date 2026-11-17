@@ -7,6 +7,8 @@
  *     @needs core rng        the kit files it uses directly (names are paths under kit/ without ".js")
  *     @optional theme        files it uses only when the page happens to have loaded them, and works without;
  *                            they are never loaded on its behalf and may sit in any layer
+ *     @libraries preact htm  the third-party libraries it reads off the page, each by the global name its script
+ *                            defines; kit/libraries.json says which script that is and what it needs first
  *
  * A name many files add to (`Kit.body`, `Kit.ui`, `Kit.figure`) belongs to no one file, so a use is resolved by
  * what it names:
@@ -19,7 +21,8 @@
  * Owns:  reading those declarations (`readKit`), the load order of any selection (`loadOrder`), the repair of an
  *        order that already exists (`needsOrder`), the rules that keep the graph honest (`checkKit`), one
  *        self-contained script for a selection (`bundle`), the type declarations that go beside it
- *        (`declarations`) and running that script in this process (`load`).
+ *        (`declarations`), running that script in this process (`load`) and the third-party scripts a page
+ *        loads before a selection (`libraries`).
  * Does not own: what a layer means (kit/layers.json and kit/README.md), the demo page's script tags
  *        (tools/dev/project.js) or the kit's own unit tests, which load files into a shared sandbox.
  *
@@ -39,6 +42,12 @@ const { tokenize, readSource, valueAt, objectMembers, functionAt, bodyEndIndex, 
 const DEFAULT_KIT_DIRECTORY = path.join(__dirname, '..', '..', 'kit');
 /** The ordered layer table, lowest first, relative to the kit folder. */
 const LAYERS_FILE = 'layers.json';
+/** The table of third-party libraries the kit ships, relative to the kit folder. A kit folder without one ships none. */
+const LIBRARIES_FILE = 'libraries.json';
+/** How a row of that table is written: quoted by the error for a row that is not one. */
+const LIBRARY_ROW_SHAPE = '{ "global": "<the name the script defines on the page>", "file": "<its path from the folder that holds kit/>", "needs": ["<the globals it reads as it loads>"] }';
+/** The module a finding about the library table is filed under: it is about no one kit file. */
+const LIBRARY_TABLE = '(libraries)';
 /** The file that creates the `Kit` object every other file adds to. */
 const ROOT_MODULE = 'core';
 /** The interface name of the `Kit` object itself: what a file uses merely by adding to the kit. */
@@ -85,6 +94,8 @@ const UNDECLARED = 'undeclared';
  * @property {?string} layer      the declared layer, or null when the file has not declared itself
  * @property {string[]} needs     the kit files it declares it uses directly
  * @property {string[]} optional  the kit files it uses only when they happen to be loaded
+ * @property {string[]} libraries the third-party libraries it declares it reads off the page, each by the global
+ *                                name its script defines (`preact`, `htm`)
  * @property {string[]} provides  the interface names it defines: `Kit.dice` when it assigns the name, `Kit.net.guarded`
  *                                when it adds that member to a name (its own or another file's)
  * @property {string[]} creates   the names it assigns outright and does not take hold of first: the file a bare use
@@ -120,10 +131,20 @@ const UNDECLARED = 'undeclared';
  */
 
 /**
+ * @typedef {Object} Library  one row of kit/libraries.json: a third-party script a page loads before the kit files that read it
+ * @property {string} global   the name the script defines on the page's global object (`preactHooks`), which is
+ *                             also the word a kit file declares it by under `@libraries`
+ * @property {string} file     the script, as a path from the folder that holds the kit folder (the package root)
+ * @property {string[]} needs  the libraries, by global, that must have loaded before it; none when the row names none
+ * @property {string} [says]   what the library is, in one line
+ */
+
+/**
  * @typedef {Object} Kit
  * @property {string} directory
  * @property {Layer[]} layers                    lowest first
  * @property {Object<string, KitModule>} modules  by name
+ * @property {Library[]} libraries               the third-party libraries the kit ships, in the table's order
  */
 
 /** Lists every script under a folder, as paths relative to it without ".js", sorted. */
@@ -443,11 +464,33 @@ function describeModule(name, directory) {
   const creates = [...definitions.outright.filter((defined) => !taken.has(defined)), ...(isRoot ? [ROOT_INTERFACE] : [])];
   // Any file that touches the kit at all uses the object itself, which the root file creates.
   const uses = [...new Set(/\bKit\b/.test(code) ? [ROOT_INTERFACE, ...referenced] : referenced)];
-  return { name, file, source, layer: declared(openingComment, 'layer')[0] || null, needs: declared(openingComment, 'needs'), optional: declared(openingComment, 'optional'), provides, creates, uses, code, unfollowed, takenWhole };
+  return { name, file, source, layer: declared(openingComment, 'layer')[0] || null, needs: declared(openingComment, 'needs'), optional: declared(openingComment, 'optional'), libraries: declared(openingComment, 'libraries'), provides, creates, uses, code, unfollowed, takenWhole };
 }
 
 /**
- * Reads a kit folder: its layer table and every file's declarations.
+ * Reads a kit folder's table of third-party libraries.
+ * @param {string} kitDirectory
+ * @returns {Library[]} in the table's order, each with its `needs` as a list; none when the folder has no table
+ * @throws when the table is not a list, a row is not a library or two rows define one global, naming the row and the fix
+ * @complexity O(rows squared): each row is looked for among those before it, in a table of a handful
+ */
+function readLibraryTable(kitDirectory) {
+  const file = path.join(kitDirectory, LIBRARIES_FILE);
+  if (!fs.existsSync(file)) return [];
+  const rows = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!Array.isArray(rows)) throw new Error(`modules: kit/${LIBRARIES_FILE} is not a list; fix: write it as [${LIBRARY_ROW_SHAPE}]`);
+  const isLibrary = (row) => Boolean(row) && typeof row.global === 'string' && typeof row.file === 'string' && (row.needs === undefined || Array.isArray(row.needs));
+  rows.forEach((row, index) => {
+    if (!isLibrary(row)) throw new Error(`modules: row ${index + 1} of kit/${LIBRARIES_FILE} is not a library; fix: write it as ${LIBRARY_ROW_SHAPE}`);
+    const firstIndex = rows.findIndex((other) => isLibrary(other) && other.global === row.global);
+    // Two scripts that define one global cannot both be meant: which one a page loads would depend on the row order.
+    if (firstIndex < index) throw new Error(`modules: row ${index + 1} of kit/${LIBRARIES_FILE} defines "${row.global}", which row ${firstIndex + 1} already defines; fix: keep one row for each global`);
+  });
+  return rows.map((row) => ({ ...row, needs: row.needs || [] }));
+}
+
+/**
+ * Reads a kit folder: its layer table, its table of third-party libraries and every file's declarations.
  * @param {string} [kitDirectory]
  * @returns {Kit}
  * @complexity O(total source length)
@@ -455,7 +498,7 @@ function describeModule(name, directory) {
 function readKit(kitDirectory = DEFAULT_KIT_DIRECTORY) {
   const layers = JSON.parse(fs.readFileSync(path.join(kitDirectory, LAYERS_FILE), 'utf8'));
   const modules = Object.fromEntries(listModuleNames(kitDirectory).map((name) => [name, describeModule(name, kitDirectory)]));
-  return { directory: kitDirectory, layers, modules };
+  return { directory: kitDirectory, layers, modules, libraries: readLibraryTable(kitDirectory) };
 }
 
 /**
@@ -690,30 +733,151 @@ function parameterNames(tokens, shape) {
 }
 
 /**
- * Where a file's code reads a browser-only global. A parameter that happens to carry such a name (a database
- * row called `document`) is the function's own, for as far as that function reaches, whether the function is an
- * arrow, a declaration, an expression or a method written in shorthand, and a property of something else
- * (`entry.document`) is not the page's.
+ * Where a file's code mentions one of some global names as the page's own. A parameter that happens to carry such
+ * a name (a database row called `document`) is the function's own, for as far as that function reaches, whether
+ * the function is an arrow, a declaration, an expression or a method written in shorthand, and a property of
+ * something else (`entry.document`) is not the page's.
+ * @param {Object[]} tokens   the file's code tokens, from `readSource`
+ * @param {Set<string>} names the global names looked for
+ * @returns {number[]} the index of each such token, in source order
+ * @complexity O(tokens x functions whose parameters carry one of the names)
+ */
+function globalNameIndexes(tokens, names) {
+  const isNamed = (token) => token.type === 'ident' && names.has(token.value);
+  if (!tokens.some(isNamed)) return [];
+  const shadows = tokens.flatMap((token, index) => {
+    const shape = functionAt(tokens, index) || shorthandMethodAt(tokens, index);
+    if (!shape) return [];
+    const reach = { from: shape.paramsOpen, to: bodyEndIndex(tokens, shape) };
+    return parameterNames(tokens, shape).filter((name) => names.has(name)).map((name) => ({ name, ...reach }));
+  });
+  return tokens.flatMap((token, index) => {
+    if (!isNamed(token)) return [];
+    const isPropertyOfSomethingElse = valueAt(tokens, index - 1) === '.' && !GLOBAL_OBJECTS.has(valueAt(tokens, index - 2));
+    const isParameter = shadows.some((shadow) => shadow.name === token.value && index >= shadow.from && index < shadow.to);
+    return isPropertyOfSomethingElse || isParameter ? [] : [index];
+  });
+}
+
+/**
+ * Where a file's code reads a browser-only global (see `globalNameIndexes` for what is not one).
  * @param {string} source  the file's text
  * @returns {{name: string, line: number}[]} in source order
  * @complexity O(tokens x functions whose parameters carry a browser-only name)
  */
 function browserGlobalsRead(source) {
   const tokens = readSource(source).code;
-  const isBrowserOnly = (token) => token.type === 'ident' && BROWSER_ONLY.has(token.value);
-  if (!tokens.some(isBrowserOnly)) return [];
-  const shadows = tokens.flatMap((token, index) => {
-    const shape = functionAt(tokens, index) || shorthandMethodAt(tokens, index);
-    if (!shape) return [];
-    const reach = { from: shape.paramsOpen, to: bodyEndIndex(tokens, shape) };
-    return parameterNames(tokens, shape).filter((name) => BROWSER_ONLY.has(name)).map((name) => ({ name, ...reach }));
-  });
-  return tokens.flatMap((token, index) => {
-    if (!isBrowserOnly(token)) return [];
-    const isPropertyOfSomethingElse = valueAt(tokens, index - 1) === '.' && !GLOBAL_OBJECTS.has(valueAt(tokens, index - 2));
-    const isParameter = shadows.some((shadow) => shadow.name === token.value && index >= shadow.from && index < shadow.to);
-    return isPropertyOfSomethingElse || isParameter ? [] : [{ name: token.value, line: token.line }];
-  });
+  return globalNameIndexes(tokens, BROWSER_ONLY).map((index) => ({ name: tokens[index].value, line: tokens[index].line }));
+}
+
+/** The words that make the name after them the file's own: `const name`, `function name`. */
+const BINDING_KEYWORDS = new Set(['const', 'let', 'var', 'function', 'class']);
+
+/**
+ * How a file comes by a name that is also a library's global, at one of the tokens `globalNameIndexes` found:
+ *
+ *     page   read off the page: `window.name`, or taken from the global object by a pattern (`const { name } = window`)
+ *     own    bound by the file itself: declared (`const name`), or taken from anything else by a pattern
+ *     none   a key, which names a property and reads nothing: `{ name: value }`
+ *     bare   the name alone: the page's global, unless the file binds that name itself somewhere
+ *
+ * @param {Object[]} tokens  the file's code tokens
+ * @param {number} index
+ * @returns {('page'|'own'|'none'|'bare')}
+ */
+function libraryNameKind(tokens, index) {
+  const before = valueAt(tokens, index - 1);
+  // A property of anything but the global object has already been left out, so a dot here is `window.name`.
+  if (before === '.') return 'page';
+  if (BINDING_KEYWORDS.has(before)) return 'own';
+  const startsAnEntry = before === '{' || before === ',';
+  const isKey = startsAnEntry && valueAt(tokens, index + 1) === ':';
+  const braceOpen = tokens[index].parent;
+  const braceClose = braceOpen >= 0 && tokens[braceOpen].value === '{' ? tokens[braceOpen].mate : undefined;
+  // `{ ... } = source` is a pattern: its entries take names from the source, and bind them in the file.
+  const isInPattern = braceClose !== undefined && valueAt(tokens, braceClose + 1) === '=';
+  if (isInPattern && startsAnEntry && GLOBAL_OBJECTS.has(valueAt(tokens, braceClose + 2))) return 'page';
+  if (isInPattern && ((startsAnEntry && !isKey) || before === ':')) return 'own';
+  return isKey ? 'none' : 'bare';
+}
+
+/**
+ * Where a file's code reads a library off the page: `window.name` (also `globalThis` and `self`), a pattern
+ * that takes the name from the global object, or the name alone when the file does not bind it itself. Read from
+ * the file's code with strings and comments blanked, so a library named in prose is no read and one read inside a
+ * template literal's `${ ... }` is.
+ * @param {KitModule} module
+ * @param {Library[]} table
+ * @returns {{global: string, line: number}[]} one entry for each library read, at its first read, in source order
+ * @complexity O(tokens x functions whose parameters carry a library's name); a file whose code spells no
+ *   library's name is not read at all
+ */
+function libraryReads(module, table) {
+  const globals = new Set(table.map((library) => library.global));
+  // Most files spell no library's name as a word of its own (`html` is not `htm`): told apart without being tokenised.
+  const spelled = new RegExp(`(?<![\\w$])(?:${[...globals].map(escapeForPattern).join('|')})(?![\\w$])`);
+  if (!globals.size || !spelled.test(module.code)) return [];
+  const tokens = readSource(module.code).code;
+  const mentions = globalNameIndexes(tokens, globals).map((index) => ({ global: tokens[index].value, line: tokens[index].line, kind: libraryNameKind(tokens, index) }));
+  const ownNames = new Set(mentions.filter((mention) => mention.kind === 'own').map((mention) => mention.global));
+  const firstReadLine = new Map();
+  mentions
+    .filter((mention) => mention.kind === 'page' || (mention.kind === 'bare' && !ownNames.has(mention.global)))
+    .forEach((read) => firstReadLine.has(read.global) || firstReadLine.set(read.global, read.line));
+  return [...firstReadLine].map(([global, line]) => ({ global, line }));
+}
+
+/**
+ * Holds what a file declares under `@libraries` to the table and to what its code reads off the page, by the
+ * same three rules that hold `@needs`: a library the table does not list (`unknown-need`), one declared and
+ * never read (`unused-need`), one read and not declared (`undeclared-use`).
+ * @param {KitModule} module
+ * @param {Library[]} table
+ * @returns {{rule: string, message: string}[]}
+ * @complexity O(libraries declared and read x rows), plus what `libraryReads` costs
+ */
+function libraryFindings(module, table) {
+  const listed = table.map((library) => library.global);
+  const reads = libraryReads(module, table);
+  const isRead = (global) => reads.some((read) => read.global === global);
+  return [
+    ...module.libraries.filter((global) => !listed.includes(global)).map((global) => ({ rule: 'unknown-need', message: `declares the library "${global}", and kit/${LIBRARIES_FILE} lists no script that defines it (it lists ${listed.join(', ') || 'no library'}): correct the name, or add the row` })),
+    ...module.libraries.filter((global) => listed.includes(global) && !isRead(global)).map((global) => ({ rule: 'unused-need', message: `declares the library "${global}" and never reads it off the page: remove it from @libraries` })),
+    ...reads.filter((read) => !module.libraries.includes(read.global)).map((read) => ({ rule: 'undeclared-use', message: `reads the library "${read.global}" off the page at kit/${module.name}.js:${read.line} without declaring it: add "${read.global}" to @libraries in its opening comment (or stop reading it)` })),
+  ];
+}
+
+/**
+ * Lists libraries so that each comes after every library it needs. What cannot be ordered is reported, not
+ * thrown, so the check can list every fault of a table and `libraries` can refuse with the first.
+ * @param {Library[]} table
+ * @param {string[]} globals  the libraries to start from, each a global the table lists, in the order they are walked
+ * @returns {{ordered: Library[], faults: {rule: string, message: string}[]}} `ordered`: those rows and
+ *   everything they need, each once, lowest first; `faults`: a need no row defines (`unknown-need`, left out
+ *   of the order) and libraries that need each other in a circle (`circle`)
+ * @complexity O(rows reached + their needs)
+ */
+function libraryOrder(table, globals) {
+  const byGlobal = new Map(table.map((library) => [library.global, library]));
+  const ordered = [];
+  const faults = [];
+  const state = new Map(); // global -> 'visiting' | 'done'
+  const visit = (library, trail) => {
+    if (state.get(library.global) === 'done') return;
+    if (state.get(library.global) === 'visiting') {
+      faults.push({ rule: 'circle', message: `kit/${LIBRARIES_FILE}: libraries need each other in a circle: ${[...trail.slice(trail.indexOf(library.global)), library.global].join(' -> ')}. One of them must load without the other: remove that need` });
+      return;
+    }
+    state.set(library.global, 'visiting');
+    library.needs.forEach((need) => {
+      if (byGlobal.has(need)) visit(byGlobal.get(need), [...trail, library.global]);
+      else faults.push({ rule: 'unknown-need', message: `kit/${LIBRARIES_FILE}: "${library.global}" needs "${need}", and no row defines that global: correct the name, or add the row` });
+    });
+    state.set(library.global, 'done');
+    ordered.push(library);
+  };
+  globals.forEach((global) => visit(byGlobal.get(global), []));
+  return { ordered, faults };
 }
 
 /**
@@ -722,13 +886,17 @@ function browserGlobalsRead(source) {
  *
  *   undeclared       the file's opening comment has no `@layer`, so nothing is known about it
  *   unknown-layer    the layer is not in kit/layers.json
- *   unknown-need     a need names no file, or a file that has not declared itself
+ *   unknown-need     a need names no file, or a file that has not declared itself; a library declared under
+ *                    `@libraries`, or needed by a row of kit/libraries.json, is one no row of that table defines
  *   reaches-upward   a need lives in a higher layer than the file
  *   undeclared-use   the code refers to an interface that no declared file defines. A member resolves to the file
  *                    that adds it; the name itself (`!Kit.ui`, `Kit.ui(ctx)`, `Object.assign(Kit.ui, ...)`) is
- *                    satisfied by a declared file that defines any part of it, or by the file's own definition
+ *                    satisfied by a declared file that defines any part of it, or by the file's own definition.
+ *                    Also: the code reads a library of kit/libraries.json off the page (`window.preact`) that
+ *                    `@libraries` does not name (see `libraryReads`)
  *   unused-need      a need (or an optional file) that the code never uses: it adds no member the code reads, and
- *                    no use of a name itself is counted to it (see `resolveUses`)
+ *                    no use of a name itself is counted to it (see `resolveUses`). Also: a library declared
+ *                    under `@libraries` that the code never reads off the page
  *   needs-browser    a file in a layer that must run without a browser reads a browser-only global
  *   indirect-use     the code reaches the kit by a spelling that cannot be followed to a name: `Kit[...]`, `Kit`
  *                    stored or passed along, `'Kit'` as a string, `window[...]`, code run from a string, members
@@ -736,7 +904,9 @@ function browserGlobalsRead(source) {
  *                    passed along, or read through a local name. Uses are counted from `Kit.name`,
  *                    `Kit.name.member`, `const { name } = Kit` and `const { member } = Kit.name`, in code and
  *                    inside `${ ... }`
- *   circle           files need each other in a circle
+ *   circle           files need each other in a circle, or the rows of kit/libraries.json do
+ *
+ * A finding about the library table itself is filed under the module `(libraries)`.
  *
  * @param {Kit} kit
  * @returns {{findings: {rule: string, module: string, message: string}[], declared: number, total: number}}
@@ -774,6 +944,7 @@ function checkKit(kit) {
       ...pageGlobals.slice(0, 1).map((read) => finding('needs-browser', name, `is in layer "${module.layer}", which runs without a browser, and refers to "${read.name}" at ${where(read.line)}`)),
       ...module.unfollowed.map(({ line, spelling, fix }) => finding(INDIRECT_USE, name, `reaches the kit at ${where(line)} by ${spelling}, which the check cannot follow to a name: ${fix}`)),
       ...hiddenTakes(module, definers).map((take) => finding(INDIRECT_USE, name, take.message)),
+      ...libraryFindings(module, kit.libraries).map(({ rule, message }) => finding(rule, name, message)),
     ];
   });
 
@@ -791,7 +962,9 @@ function checkKit(kit) {
     state.set(name, 'done');
   };
   names.forEach((name) => visit(name, []));
-  return { findings: [...undeclared, ...perModule, ...circles], declared: names.length, total: Object.keys(kit.modules).length };
+  // The table is walked whole, so a fault in a row no file declares yet is found before a file comes to rest on it.
+  const tableFaults = libraryOrder(kit.libraries, kit.libraries.map((library) => library.global)).faults.map(({ rule, message }) => finding(rule, LIBRARY_TABLE, message));
+  return { findings: [...undeclared, ...perModule, ...circles, ...tableFaults], declared: names.length, total: Object.keys(kit.modules).length };
 }
 
 /**
@@ -973,6 +1146,36 @@ function declarations(kit, names, typescript) {
 }
 
 /**
+ * The third-party scripts a page loads before a selection of the kit, in an order where each comes after the
+ * libraries it needs: what the selection's files declare under `@libraries`, and what kit/libraries.json says
+ * each of those needs. Libraries come in the order the selection's files load, each once. Nothing is read from
+ * disk: the paths are the table's, and the scripts they name are among the `files` of package.json.
+ * @param {Kit} kit
+ * @param {string[]} names  the same selection handed to `bundle`
+ * @returns {{global: string, file: string}[]} lowest first. `global`: the name the script defines on the page's
+ *   global object; `file`: the script, as a path from the folder that holds the kit folder
+ *   (`path.join(kit.directory, '..', file)`), the package root for an importer. Empty when the selection reads no
+ *   library. The rows are the caller's own
+ * @throws when a name is unknown, a file in the selection has not declared its layer or files need each other in
+ *   a circle (as `loadOrder` does), and when a file declares a library, or a library needs one, that no row of
+ *   the table defines, naming the file or the row and the fix
+ * @complexity O(files x needs) in the selection for its load order, plus O(libraries reached + their needs)
+ * @example libraries(kit, ['ui/button']).map((library) => library.file)
+ *   // ['vendor/ui/preact.umd.min.js', 'vendor/ui/hooks.umd.js', 'vendor/ui/htm.umd.js', 'vendor/ui/signals-core.min.js', 'vendor/ui/signals.min.js']
+ */
+function libraries(kit, names) {
+  const listed = new Set(kit.libraries.map((library) => library.global));
+  const declaredGlobals = loadOrder(kit, names).flatMap((name) => {
+    const unlisted = kit.modules[name].libraries.find((global) => !listed.has(global));
+    if (unlisted !== undefined) throw new Error(`modules: libraries: kit/${name}.js declares the library "${unlisted}", and kit/${LIBRARIES_FILE} lists no script that defines it; fix: correct the name after @libraries, or add the row`);
+    return kit.modules[name].libraries;
+  });
+  const { ordered, faults } = libraryOrder(kit.libraries, declaredGlobals);
+  if (faults.length) throw new Error(`modules: libraries: ${faults[0].message}`);
+  return ordered.map(({ global, file }) => ({ global, file }));
+}
+
+/**
  * Loads a selection of the kit into this process and returns its own `Kit`. Nothing is added to the global object.
  * @param {string[]} names
  * @param {string} [kitDirectory]
@@ -983,4 +1186,4 @@ function load(names, kitDirectory = DEFAULT_KIT_DIRECTORY) {
   return new Function(bundle(readKit(kitDirectory), names, { format: 'function' }))();
 }
 
-module.exports = { readKit, loadOrder, needsOrder, checkKit, bundle, declarations, load, declaredNames, tokenize, readSource, importsOf, DEFAULT_KIT_DIRECTORY };
+module.exports = { readKit, loadOrder, needsOrder, checkKit, bundle, declarations, libraries, load, declaredNames, tokenize, readSource, importsOf, DEFAULT_KIT_DIRECTORY };

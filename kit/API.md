@@ -5767,6 +5767,7 @@ Pure geometry: boxes in, a position out.
 >
 > @layer presentation
 > @needs core ui
+> @libraries preact preactHooks htm preactSignals
 
 ### `Kit.ui.html`
 
