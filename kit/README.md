@@ -143,7 +143,7 @@ Kit.pack.toText(catalog.encode(recipe));                              // an 8-ch
 | `fx.js` | `Kit.fx(ctx)`: particles, rings, frames, pops, shake, flash, floaters, hitstop, slow motion |
 | `sfx.js` | `Kit.sfx`: WebAudio synth, preset table, mute, haptic buzz |
 | `make.js` | `Kit.make(ctx)`: linear-colour materials, shapes, instancing, batches, canvas textures, stage (sky, fog, lights), glow, frame, dots |
-| `theme.js` | `Kit.theme`: design tokens, skins, fonts and scoped CSS so each game's HUD is its own |
+| `theme.js` | `Kit.theme`: design tokens and the default of each (`TOKEN_DEFAULTS`, put on the page by `installDefaults`), the reset of a native button (`buttonResetCss`), the colour and face of inherited text (`baseTextCss`), skins, fonts and scoped CSS so each game's HUD is its own |
 | `ui.js` | `Kit.ui(ctx)`: stat, pips, progress, actions, toast, hint, modals (choose, banner, panel); adapters `shop`, `offer`, `checklist` |
 | `post.js` | `Kit.post(renderer)`: HDR bloom, vignette, exposure, ACES tone mapping, with a plain fallback |
 | `physics.js` | `Kit.physics(options)`: cannon.js world, fixed timestep, mesh syncing, hits, blasts |
@@ -183,7 +183,7 @@ const pick = await ctx.ui.dialog({ title: 'Bait', variant: 'sheet', body: (close
 | File | Owns |
 |---|---|
 | `ui/logic.js` | pure. `Kit.uiLogic`: notice queue, roving focus, selection, row search, popover placement |
-| `ui/core.js` | `Kit.ui.html`, `signal` / `computed` / `effect` / `batch`, `bind` (Kit model in, signal out), `mount`, `css`, the `--ui-*` tokens |
+| `ui/core.js` | `Kit.ui.html`, `signal` / `computed` / `effect` / `batch`, `bind` (Kit model in, signal out), `mount`, `css`, the `--ui-*` tokens, the base rules (see *What the components bring to a page*) |
 | `ui/scroll.js` | `ScrollPane`, `scrollable(element)`: native scrolling, contained overscroll, snap, fade edges, keyboard, safe area |
 | `ui/button.js` | `Button`: variants; pressed, disabled and busy states |
 | `ui/layout.js` | `Stack` (container-query row), `Cluster`, `Empty` |
@@ -199,6 +199,33 @@ const pick = await ctx.ui.dialog({ title: 'Bait', variant: 'sheet', body: (close
 
 Checks: `bun tools/test-ui.js` (behaviour in a real browser: finger drags, focus, keys, 44px targets) and
 `bun tools/touch-scroll.js <selector>` ("this element scrolls under a real touch drag"; `--self-test` proves the check).
+
+#### What the components bring to a page
+
+A page that loads the components and sets no rule of its own draws them in the default look. The library's
+stylesheet (`<style id="kit-ui-css">`, made when `ui/core.js` loads) brings what they stand on:
+
+| Base rule | Where it lives | Who it touches |
+|---|---|---|
+| A value for every theme token (`--ink`, `--panel`, `--accent`, `--hot` ...) | `Kit.theme.TOKEN_DEFAULTS`, put on the page by `Kit.theme.installDefaults()` as `:where(:root) { ... }` in `<style id="kit-theme-defaults">` | nothing the page has set: a value the page gives a token on `:root`, `html` or `body` wins, wherever its stylesheet sits |
+| A value for every `--ui-*` token | `Kit.ui.UI_TOKEN_DEFAULTS`, written the same way (`Kit.theme.defaultsCss(table)`) | the same: nothing the page has set |
+| `box-sizing: border-box` | `ui/core.js` | every element whose class starts with `ui-` |
+| The reset of a native button (font and colour inherited, no border, no grey box, pointer cursor, `touch-action: manipulation`) and the accent focus ring | `Kit.theme.buttonResetCss(selectors)`, called by `ui/core.js` | a `<button>` that is a component, or inside a component or anything `Kit.ui.mount` rendered. It has no specificity, so any rule of the page for its buttons wins; a button elsewhere on the page is never matched |
+
+| The colour and face of text a component leaves inherited: `color: var(--ink); font-family: var(--body)` | `Kit.theme.baseTextCss(selectors)`, called by `ui/core.js` | the element `Kit.ui.mount` renders into (`.ui-host`), at no specificity: it replaces what the host would inherit and loses to any rule for it |
+
+`views.js` installs the same token defaults, its own `--view-*` the same way, resets its own buttons and gives the
+outermost element of each view the same base text, without the component library.
+`node tools/dev.js tokens` lists every token a kit file reads, who reads it and where its value comes from, and
+fails (with `node tools/test-dev.js`) when a read would have no value on such a page: a file whose CSS reads a
+token `@needs` the file whose `..._TOKEN_DEFAULTS` table lists it, gives it a value itself, or names a fallback.
+
+What stays the page's: its background (the default look is light text on dark panels, so on a white page the
+few pieces with no surface of their own, such as a quiet button or a toggle's label, are light on white), the
+size of inherited text (the demo's is 15px), the text of a component rendered into the page's own tree without
+`Kit.ui.mount`, text selection and tap highlight, and loading the web fonts the default `--display` and `--body`
+name first (every stack ends in a system face;
+`Kit.theme.loadFonts(['Chakra Petch:wght@500;700', 'IBM Plex Sans:wght@400;600'])` asks for them).
 
 ### Character creator (`Kit.creator`, the `creator` screen: "Character Maker")
 
@@ -223,7 +250,7 @@ pieces first (unit-tested by `tools/test-creator.js`), then components (`tools/t
 
 | File | Owns |
 |---|---|
-| `views.js` | `Kit.views`: skill tree, inventory, reel, achievement and synergy screens generated from models |
+| `views.js` | `Kit.views`: skill tree, inventory, reel, achievement and synergy screens generated from models; its stylesheet brings the theme's token defaults, resets its own buttons and sets each view's base text |
 | `dev.js` | `Kit.debug`, development checks and the developer overlay |
 | `shell.js` | loaded last: renderer, frame loop, the `ctx` each game gets, launch / restart / exit, quality governor, menu |
 

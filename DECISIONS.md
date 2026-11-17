@@ -1776,3 +1776,67 @@ machine at load 20 to 40, so only the ratios mean anything.
   at a time, instead of afresh for each count, makes `sumOfHighest` O(sides^2 x keep^2) with the same answers
   (about nine times faster at `kh28`), and `keepSteps` must then follow it. Or a product needs one budget across
   several calls: `cost` is the piece to build it from.
+
+## Theme token defaults: one table in the theme, put on the page by every stylesheet that reads it
+
+- **Problem.** The kit's CSS reads eighteen of the theme's tokens (`--ink`, `--panel`, `--accent` ...) and
+  `--hot`, which no table listed. The only place any of them had a value was the demo page's own `:root` rule, so
+  on a page that loaded the components and set no rule of its own every declaration that read one was dropped
+  (304 of the kit's 418 token reads, in 18 files).
+- **Options.** A table in `kit/ui/core.js` naming every token a component reads (a second home for `--ink`
+  beside `Kit.theme.TOKEN_DEFAULTS`, which `resolve` and `clear` already use, and a third for `kit/views.js`,
+  which needs no component). Leave the theme `@optional` for the components and install its defaults only when
+  the page happened to load it (a selection of `ui/button` alone still draws without tokens). The theme owns the
+  table and puts it on the page; the files that read it need the theme.
+- **Chosen.** The last. `TOKEN_DEFAULTS` gains `--hot` and `--accent-soft` (written from `--accent`, so a skin
+  gets a wash that matches); `Kit.theme.installDefaults()` writes the table once as `:where(:root) { ... }`, and
+  `kit/ui/core.js` and `kit/views.js` call it as they install their own rules and now `@needs theme`. `:where`
+  has no specificity, so a value the page gives a token on `:root`, `html` or `body` wins wherever its stylesheet
+  sits. The `--ui-*` and `--view-*` tables are written the same way (`Kit.theme.defaultsCss(table)`): they were
+  plain `:root` rules, which beat a page's own `:root` value whenever the kit's stylesheet came later.
+- **The demo page.** `index.html` keeps its own copy of the values: its menu is static markup painted before any
+  script has run, and the legacy HUD must keep its look when the libraries fail to load. The copy is no longer
+  the only home: `tools/test-kit.js` fails when a value there differs from the kit's. Its `:root` rule beats the
+  kit's, so the page draws exactly what it drew.
+- **Held by.** `node tools/dev.js tokens` (and `tools/test-dev.js`): a token read in a kit file's CSS must be in a
+  `..._TOKEN_DEFAULTS` table of a file it needs, be given a value by the file itself, or name a fallback. The
+  reads come from the source through `tools/dev/source.js`; there is no second list.
+- **Cost.** A selection holding a component or `views` now loads `theme`. `Kit.theme.resolve().tokens` has two
+  more keys, which `apply` sets on `<body>` like the rest. A page that set a `--ui-*` or `--view-*` token on
+  `:root` ahead of the kit's stylesheet used to lose to the kit's default and now gets its own value.
+- **Found, and left drawing as it does.** `kit/creator-perform.js` reads `--muted`, which no table and no skin has
+  ever set, so the heading and the small text of the Character Maker's performance list take the panel's full
+  ink. They were probably meant to be `--dim`; that is a change to how the demo looks and is the owner's to
+  make. The two reads now say `var(--muted, inherit)`, which draws exactly as before and passes the check.
+
+## The reset of a native button: only the kit's buttons, at no specificity
+
+- **Problem.** A tab, a pressable card and every control built on a native `<button>` relied on the demo page's
+  `button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; ... }`. Elsewhere a tab
+  drew with the browser's grey box and outset border.
+- **Options.** The same bare `button` rule from the kit (it restyles every button of the importing page). The
+  six declarations repeated in each component's own rule (every file that draws a button repeats them, and a
+  button a caller puts in a panel keeps the grey box). Selectors for the kit's buttons at their natural
+  specificity (`[class^="ui-"] button` outranks `.ui-card`, so the reset would undo a component's own colour).
+  The kit's buttons inside `:where()`.
+- **Chosen.** The last: `Kit.theme.buttonResetCss(selectors)` gives the reset and the accent focus ring for the
+  buttons named, with no specificity, so it only ever undoes the browser's look. `kit/ui/core.js` names a button
+  that is a component and a button inside a component or anything `Kit.ui.mount` rendered; `kit/views.js` names
+  its own. A button elsewhere on a page is never matched, and any rule of the page for its buttons wins.
+- **The demo page.** `index.html` applied its reset to every button and still does, for its own (the chips, the
+  footer, the legacy HUD's actions and choices). Where both rules reach a button they say the same and the
+  page's wins, so nothing there changes.
+- **Inherited text.** Text a component sets no colour or face for (a card's lines, a field's note, the title
+  of a finished deed) took both from the demo page's `body` and `#hud, #modal, #floaters`; on a bare page it was
+  black serif on the kit's dark panels. Options: the rule on every element of a component (it beats inheritance
+  inside a component, so a primary button's label would stop taking the button's colour); on the outermost
+  element of each component (a caller's own container between two components would stop passing its text style
+  down); on the element a tree of the kit starts at. Chosen: the last, `Kit.theme.baseTextCss(selectors)`, at no
+  specificity: `color: var(--ink); font-family: var(--body)` on what `Kit.ui.mount` renders into (`.ui-host`)
+  and on the outermost element of a view. In the demo every host sits in `#hud` or `#modal`, which say the same,
+  so nothing there changes; a page that wants another colour sets `--ink`, or a rule on `.ui-host`. A component
+  rendered into a page's own tree without `mount` still inherits the page's text.
+- **Left to the page, on purpose.** The size of inherited text (the demo's is 15px; a component sets the size
+  of nearly all its text itself), the page background, text selection, the tap highlight, and loading the web
+  fonts the default faces name first (a network request is the page's to make; every stack ends in a system
+  face).
