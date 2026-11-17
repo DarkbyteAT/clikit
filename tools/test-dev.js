@@ -21,7 +21,7 @@ const { parseStep, parseScript, resolvePoint, editDistance } = require('./dev/pl
 const { scriptSources, insertScriptTag, removeScriptTag, compareTags, belongsToGame, tagFor, orderFaults, describeOrderFault, reorderKitTags, renderLoadOrder, loadOrderBlockOf, withLoadOrderBlock, auditTags, repairTags, LOAD_ORDER_WIDTH } = require('./dev/project');
 const scaffold = require('./dev/scaffold');
 const { POLICIES, simulate, analyze, seededRandom, formatClock } = require('./dev/simulate');
-const { parseSmokeOutput, parseBiomeOutput, renderTable, scopedRows, parseAllowMissing, missingToolRow, biomeRows, typeRows, smokeRows, EXTERNAL_TOOLS } = require('./dev/check');
+const { parseSmokeOutput, parseBiomeOutput, renderTable, scopedRows, parseAllowMissing, missingToolRow, biomeRows, typeRows, smokeRows, pageTestRows, PAGE_TESTS, EXTERNAL_TOOLS } = require('./dev/check');
 const { checkBudgets, checkSculptBudgets, BUDGETS, SCREEN_BUDGETS, SCULPT_BUDGETS } = require('./dev/budgets');
 const { parseTscOutput, countByFile, compareWithBaseline } = require('./dev/typecheck');
 const { reuseRatio, appendLedgerRow, tokensByTier } = require('./dev/metrics');
@@ -345,6 +345,31 @@ test('simulate: policies differ, time advances, and the analysis flags dead stre
   const first = seededRandom(5), second = seededRandom(5);
   assert.strictEqual(first(), second(), 'the same seed gives the same run');
   assert.strictEqual(formatClock(3725), '1:02:05');
+});
+
+test('check: the browser tests of a screen are a row that their exit code decides', () => {
+  const tests = [{ script: 'test-thing.js', screen: 'thing', timeoutMs: 1000 }];
+  const installed = () => true;
+  const ran = [];
+  const passing = (script, args, timeout) => {
+    ran.push([script, args, timeout]);
+    return { status: 0, output: '  ok   it opens\n  ok   it draws\nthing tests passed\n' };
+  };
+  const failing = () => ({ status: 1, output: '  ok   it opens\n  FAIL it draws (saw: 3)\n  FAIL it closes\nTHING TESTS FAILED: 2\n' });
+  const crashing = () => ({ status: null, output: 'Error: browser gone\n' });
+  // Given a test that passes, its row passes and says how many checks ran.
+  assert.deepStrictEqual(pageTestRows([], { isInstalled: installed, run: passing, tests }), [{ name: 'page tests (test-thing.js)', status: 'PASS', detail: '2 checks: thing tests passed' }]);
+  assert.deepStrictEqual(ran, [['test-thing.js', [], 1000]], 'it is run once, with its own time allowance');
+  // Given one that fails, the row fails and names the first check that failed; a crash with no verdict fails too.
+  assert.deepStrictEqual(pageTestRows([], { isInstalled: installed, run: failing, tests }), [{ name: 'page tests (test-thing.js)', status: 'FAIL', detail: 'FAIL it draws (saw: 3)' }]);
+  assert.deepStrictEqual(pageTestRows([], { isInstalled: installed, run: crashing, tests })[0], { name: 'page tests (test-thing.js)', status: 'FAIL', detail: 'no verdict (exit null): Error: browser gone' });
+  // A check scoped to other screens leaves it out; one that names its screen runs it.
+  assert.deepStrictEqual(pageTestRows(['miner'], { isInstalled: installed, run: passing, tests }), []);
+  assert.strictEqual(pageTestRows(['thing'], { isInstalled: installed, run: passing, tests }).length, 1);
+  // Without the browser it has not passed: a failure, or a SKIP that says NOT VERIFIED when accepted by name.
+  assert.strictEqual(pageTestRows([], { isInstalled: () => false, run: passing, tests })[0].status, 'FAIL');
+  assert.match(pageTestRows([], { allowMissing: ['playwright'], isInstalled: () => false, run: passing, tests })[0].detail, /NOT VERIFIED/);
+  assert.ok(PAGE_TESTS.some((row) => row.script === 'test-board.js' && row.screen === 'board'), 'the board is held by the gate');
 });
 
 test('check: a tool that is not installed fails its row unless the caller accepted it by name', () => {
