@@ -17,7 +17,7 @@
   /**
    * A book as a geometry for the look's stamp path: positions, a normal (paint is never lit, but the look wants
    * one), `stampPaint` and `stampCentre`.
-   * @param {PaintBook} painted
+   * @param {ReturnType<typeof Kit.paint.book>} painted
    * @returns {THREE.BufferGeometry} dress its mesh with `{ stamps: true, blockRow, inkGroup: 0 }`
    * @complexity O(vertices)
    */
