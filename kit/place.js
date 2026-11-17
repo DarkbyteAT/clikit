@@ -3,12 +3,16 @@
 //   placement      - the gesture as a pure state machine: points in, one resolved action out
 //                    const drag = Kit.placement({ cellAt, trayKindAt, pieceAt, canPlace });
 //                    drag.begin(point); drag.move(point); const action = drag.end(point);
-//   pointerOnPlane - where the pointer ray meets any plane (upright boards, tilted tables); needs THREE at call time
 //
 // Owns: deciding what a press-drag-release means (place / move / remove / tap / cancel) and which cell is hovered.
 // Does not own: the board contents (the game applies the returned action to its own layout, e.g. a Kit.grid plus
-// Kit.history), hit-testing of the tray, or any drawing of ghosts and highlights. `placement` is unit-tested in
-// tools/test-kit.js; `pointerOnPlane` is the only function here that touches THREE.
+// Kit.history), hit-testing of the tray, any drawing of ghosts and highlights, or turning a pointer into a point on
+// the board (Kit.placement.pointerOnPlane in kit/place-pointer.js).
+//
+// No DOM, no THREE: runs in node and is unit-tested by tools/test-kit.js.
+//
+// @layer compositions
+// @needs core
 (() => {
   /**
    * @typedef {{ x: number, y: number }} PlacePoint  A pointer position in whatever space the game's callbacks understand.
@@ -132,21 +136,5 @@
     };
   };
 
-  /**
-   * World point where the pointer ray meets a plane. Kit.input.ground() covers horizontal floors; this covers
-   * upright boards and tilted tables, with perspective or orthographic cameras.
-   * @param {THREE.Camera} camera the camera the scene is drawn with (ctx.camera).
-   * @param {number} normalisedX pointer x in -1..1 (input.pointer.nx or a drag event's nx).
-   * @param {number} normalisedY pointer y in -1..1, up positive (ny).
-   * @param {THREE.Plane} plane the surface, e.g. new THREE.Plane(new THREE.Vector3(0, 0, 1), 0) for the z = 0 wall.
-   * @returns {THREE.Vector3|null} the hit point, or null when the ray is parallel to or points away from the plane.
-   */
-  const pointerOnPlane = (camera, normalisedX, normalisedY, plane) => {
-    const raycaster = new THREE.Raycaster();
-    raycaster.setFromCamera(new THREE.Vector2(normalisedX, normalisedY), camera);
-    return raycaster.ray.intersectPlane(plane, new THREE.Vector3());
-  };
-
   Kit.placement = placement;
-  Kit.placement.pointerOnPlane = pointerOnPlane;
 })();

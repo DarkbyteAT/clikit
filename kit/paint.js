@@ -6,19 +6,29 @@
  *
  * Owns:  `Kit.paint.TONE` (the tones a painter picks from), `Kit.paint.book` (quads, floors, walls, discs,
  *        lettering -> flat arrays), `Kit.paint.GLYPHS` and `Kit.paint.runs` (a word as runs of lit dots),
- *        and `Kit.paint.geometry` (the arrays as a THREE.BufferGeometry ready to dress with `{ stamps: true }`).
+ *        and `Kit.paint.STRIDE` (numbers per vertex in a book's arrays).
  * Does not own: colour (kit/palette.js: a ramp is a row of an atlas, named here only by its slot), the look
- *        (kit/look-*.js), lit or outlined forms (dress an ordinary mesh for those), or what is painted
+ *        (kit/look-*.js), the mesh (`Kit.paint.geometry` in kit/paint-mesh.js turns a book's arrays into a
+ *        geometry), lit or outlined forms (dress an ordinary mesh for those), or what is painted
  *        (kit/stadium.js lays out a sports ground with it; a game lays out its own scenery).
  *
  * Conventions: metres, +Y up. A quad is seen from both sides when its mesh's material is double sided.
  *
- * Pure but for `geometry`, which needs THREE when called: the rest runs in node and is unit-tested by tools/test-kit.js.
+ * No DOM, no THREE: runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer models
+ * @needs core
  */
 (() => {
   const POSITION = 3;
   /** Numbers per vertex of a stamp's paint (ramp slot, tone, size rule, order) and of its centre (x, y, z, half extent). */
   const PAINT = 4;
+  /**
+   * Numbers per vertex in each array of `PaintBook.arrays()`: what a reader needs to walk them or hand them to a
+   * renderer (kit/paint-mesh.js builds its vertex attributes with these).
+   * @type {{position: number, paint: number}} `position`: x, y, z; `paint`: ramp slot, tone, size rule, order
+   */
+  const STRIDE = Object.freeze({ position: POSITION, paint: PAINT });
   /** Corners of a quad as two triangles. */
   const QUAD_CORNERS = [0, 1, 2, 0, 2, 3];
   const TURN = Math.PI * 2;
@@ -139,24 +149,5 @@
     return self;
   };
 
-  /**
-   * A book as a geometry for the look's stamp path: positions, a normal (paint is never lit, but the look wants
-   * one), `stampPaint` and `stampCentre`.
-   * @param {PaintBook} painted
-   * @returns {THREE.BufferGeometry} dress its mesh with `{ stamps: true, blockRow, inkGroup: 0 }`
-   * @complexity O(vertices)
-   */
-  const geometry = (painted) => {
-    const { positions, paints } = painted.arrays();
-    const count = positions.length / POSITION;
-    const made = new THREE.BufferGeometry();
-    made.setAttribute('position', new THREE.Float32BufferAttribute(positions, POSITION));
-    made.setAttribute('normal', new THREE.Float32BufferAttribute(Float32Array.from({ length: count * POSITION }, (_zero, index) => (index % POSITION === 1 ? 1 : 0)), POSITION));
-    made.setAttribute('stampPaint', new THREE.Float32BufferAttribute(paints, PAINT));
-    // A stamp may be grown about its centre; paint never is, so each vertex is its own centre.
-    made.setAttribute('stampCentre', new THREE.Float32BufferAttribute(Float32Array.from({ length: count * PAINT }, (_zero, index) => (index % PAINT === POSITION ? 1 : positions[Math.floor(index / PAINT) * POSITION + (index % PAINT)])), PAINT));
-    return made;
-  };
-
-  Kit.paint = { TONE, GLYPHS, FACE, runs, book, geometry };
+  Kit.paint = { TONE, GLYPHS, FACE, STRIDE, runs, book };
 })();
