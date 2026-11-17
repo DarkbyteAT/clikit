@@ -7,6 +7,8 @@
  *      node tools/test-modules.js --no-page   leaves the page test out (what `make test` and `check` run: no browser)
  *      CLIKIT_PLAYWRIGHT=<folder of a playwright package> node tools/test-modules.js   borrows another project's
  *      Playwright when this runtime has none, or has one whose browser is not downloaded
+ *      CLIKIT_TYPESCRIPT=<folder of a typescript package> node tools/test-modules.js   borrows another project's
+ *      TypeScript for the declaration tests when `npm install` has not been run here (they say so when skipped)
  *
  * The proof selection is dice, line of sight and shared state. Every rule of the check is broken on purpose in a
  * throwaway copy of kit/, never in the working tree, and the untouched copy is checked first so a red result
@@ -21,7 +23,39 @@ const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const path = require('path');
-const { readKit, loadOrder, needsOrder, checkKit, bundle, load, DEFAULT_KIT_DIRECTORY } = require('./dev/modules');
+const { spawnSync } = require('child_process');
+const { readKit, loadOrder, needsOrder, checkKit, bundle, declarations, load, DEFAULT_KIT_DIRECTORY } = require('./dev/modules');
+
+/** The repository root: where package.json states what an importer needs. */
+const PROJECT_ROOT = path.join(__dirname, '..');
+/** What `require('clikit')` hands an importer: every call the README's "Importing part of the kit" names. */
+const IMPORTER_CALLS = ['readKit', 'loadOrder', 'needsOrder', 'checkKit', 'bundle', 'declarations', 'load', 'declaredNames', 'tokenize', 'readSource', 'importsOf'];
+/**
+ * A file an importer might write against a bundle of dice and odds. Each line is one statement, so the line a
+ * type error is reported on says which call it is; `WRONG_CALL_LINES` lists the lines that must be errors.
+ */
+const TYPED_CALLS = [
+  "import Kit from './kit.js';",
+  "const plan = Kit.dice.parse('d20+5');",
+  'export const total = Kit.dice.roll(plan, Kit.rng(7)).total.toFixed(0);',
+  "export const chance = Kit.odds.chance('d20+5', 'atLeast', 15) + 1;",
+  "export const hit = Kit.odds.outcomes(Kit.dice.terms(plan), (face, bonus) => (face + bonus >= 15 ? 'hit' : 'miss')).hit.toFixed(2);",
+  "/** @type {import('./kit.js').Types.dice.RollResult} */",
+  "export const landed = Kit.dice.roll('d6');",
+  'export const face = landed.terms[0].subtotal + (landed.natural || 0);',
+  "export const names = Object.keys(Kit.odds.COMPARISONS).concat(String(Kit.dice.LIMITS.SIDES), String(Kit.games.length));",
+  "Kit.odds.chance('d20+5', 'atLest', 15);",
+  'Kit.dice.roll(5);',
+  "Kit.odds.chnce('d20', 'atLeast', 3);",
+  "Kit.dice.roll('d20').total.trim();",
+  'Kit.loot;',
+  "Kit.odds.holds('17', 'atLeast', 15);",
+  'landed.terms[0].subtotl;',
+];
+/** The 1-based lines of `TYPED_CALLS` that misuse the kit: a misspelt comparison, a number for notation, a member that is not there, text methods on a number, a file outside the selection, text for a number, a misspelt field. */
+const WRONG_CALL_LINES = [10, 11, 12, 13, 14, 15, 16];
+/** What an importer had to put beside a bundle before the kit described itself: `Kit` with no type at all. */
+const UNTYPED_STAND_IN = 'declare const Kit: any;\nexport { Kit };\nexport default Kit;\n';
 
 /** What an importer asks for: dice, line of sight (and the board it looks across), shared state with its trust checks. */
 const SELECTION = ['dice', 'sight', 'space', 'net-trust'];
@@ -427,6 +461,103 @@ async function main() {
     assert.deepStrictEqual(needsOrder(fixture, ['receipt']), ['core', 'till', 'receipt'], 'a need the order left out is added');
     assert.throws(() => needsOrder(fixture, ['no-such-file']), /there is no kit file "no-such-file"/);
   });
+
+  await test('importing: the files package.json lists are enough to load a selection, and the README names them', () => {
+    const { files, main } = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8'));
+    assert.ok(Array.isArray(files) && files.length, 'package.json has a "files" list: the paths an importer needs');
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'clikit-import-'));
+    try {
+      // An importer's copy: exactly the listed paths, and package.json itself, at one commit.
+      [...files, 'package.json'].forEach((listed) => fs.cpSync(path.join(PROJECT_ROOT, listed), path.join(directory, listed), { recursive: true }));
+      const script = `const clikit = require(${JSON.stringify(directory)}); const Kit = clikit.load(['odds']); console.log(JSON.stringify({ calls: Object.keys(clikit), total: Kit.dice.roll('2d6+3', Kit.rng(7)).total, order: clikit.loadOrder(clikit.readKit(), ['odds']) }));`;
+      const run = spawnSync(process.execPath, ['-e', script], { cwd: os.tmpdir(), encoding: 'utf8' });
+      assert.strictEqual(run.status, 0, `the copy must load on its own: ${run.stderr}`);
+      const seen = JSON.parse(run.stdout);
+      assert.strictEqual(seen.total, load(['odds']).dice.roll('2d6+3', load(['odds']).rng(7)).total, 'the copy rolls what this checkout rolls');
+      assert.deepStrictEqual(seen.order, ['core', 'rng', 'dice', 'odds']);
+      IMPORTER_CALLS.forEach((call) => assert.ok(seen.calls.includes(call), `require('clikit') hands over ${call}`));
+      // The comparison can fail: without the file `main` requires, the same copy does not load.
+      fs.rmSync(path.join(directory, 'tools', 'dev', 'source.js'));
+      assert.notStrictEqual(spawnSync(process.execPath, ['-e', script], { cwd: os.tmpdir(), encoding: 'utf8' }).status, 0, 'a copy missing a listed file fails');
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+    assert.ok(files.includes(main), '"main" is one of the listed files');
+    const readme = fs.readFileSync(path.join(DEFAULT_KIT_DIRECTORY, 'README.md'), 'utf8');
+    const importing = readme.slice(readme.indexOf('## Importing part of the kit'), readme.indexOf('## Declaring a file'));
+    files.forEach((listed) => assert.ok(importing.includes(`\`${listed}\``) || importing.includes(`\`${listed}/\``), `kit/README.md "Importing part of the kit" names ${listed}`));
+    IMPORTER_CALLS.forEach((call) => assert.ok(importing.includes(`\`${call}\``) || importing.includes(`${call}(`), `kit/README.md "Importing part of the kit" names ${call}`));
+  });
+
+  let typescript = null;
+  try {
+    typescript = require(process.env.CLIKIT_TYPESCRIPT || 'typescript');
+  } catch {
+    console.log('  SKIP declaration tests: TypeScript is not installed here (run `npm install`, or set CLIKIT_TYPESCRIPT). NOT VERIFIED here.');
+  }
+  await test('declarations: refuses anything that is not the typescript package, naming the fix', () => {
+    assert.throws(() => declarations(kit, ['dice']), /modules: declarations needs the typescript package.*fix: pass require\('typescript'\)/);
+    assert.throws(() => declarations(kit, ['dice'], {}), /fix: pass require\('typescript'\)/);
+  });
+  if (typescript) {
+    /** The 1-based lines of a file an importer's type checker faults, when it sits beside a bundle and these declarations. */
+    const faultedLines = (declarationText, calls) => {
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'clikit-types-'));
+      try {
+        fs.writeFileSync(path.join(directory, 'kit.js'), bundle(kit, ['dice', 'odds']));
+        fs.writeFileSync(path.join(directory, 'kit.d.ts'), declarationText);
+        fs.writeFileSync(path.join(directory, 'calls.js'), calls.join('\n'));
+        // An importer's own settings: strict, no library check, the kit reached only through the import.
+        const options = { allowJs: true, checkJs: true, noEmit: true, strict: true, skipLibCheck: true, types: [], target: typescript.ScriptTarget.ES2022, module: typescript.ModuleKind.NodeNext, moduleResolution: typescript.ModuleResolutionKind.NodeNext };
+        fs.writeFileSync(path.join(directory, 'package.json'), '{ "type": "module" }');
+        const program = typescript.createProgram([path.join(directory, 'calls.js')], options);
+        const faults = typescript.getPreEmitDiagnostics(program).filter((fault) => fault.file && fault.file.fileName.endsWith('calls.js'));
+        return [...new Set(faults.map((fault) => fault.file.getLineAndCharacterOfPosition(fault.start).line + 1))].sort((first, second) => first - second);
+      } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+    };
+
+    await test('declarations: beside a bundle, a wrong call to the kit is a type error and a right one is not', () => {
+      const text = declarations(kit, ['dice', 'odds'], typescript);
+      assert.deepStrictEqual(faultedLines(text, TYPED_CALLS), WRONG_CALL_LINES, 'exactly the misuses are faulted');
+      // The comparison can fail: beside the same bundle, an untyped `Kit` lets every misuse through.
+      const faultedUntyped = faultedLines(UNTYPED_STAND_IN, TYPED_CALLS);
+      assert.deepStrictEqual(WRONG_CALL_LINES.filter((line) => faultedUntyped.includes(line)), [], 'without the declarations no misuse is caught');
+      assert.match(text, /^\/\/ Generated by clikit from the docstrings of: core, rng, dice, odds\./, 'the file says what it describes');
+    });
+
+    await test('declarations: the file is sound on its own for the proof selection and for the whole kit', () => {
+      const soundness = (names) => {
+        const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'clikit-types-'));
+        try {
+          const file = path.join(directory, 'kit.d.ts');
+          fs.writeFileSync(file, declarations(kit, names, typescript));
+          const program = typescript.createProgram([file], { noEmit: true, strict: true, types: [], lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'] });
+          return { syntax: program.getSyntacticDiagnostics().length, meaning: program.getSemanticDiagnostics().map((fault) => typescript.flattenDiagnosticMessageText(fault.messageText, ' ')) };
+        } finally {
+          fs.rmSync(directory, { recursive: true, force: true });
+        }
+      };
+      assert.deepStrictEqual(soundness(['odds']), { syntax: 0, meaning: [] }, 'dice and odds: well formed, and every type the docstrings name resolves');
+      // Any selection must be a well-formed file. Whether each type resolves is as good as that file's docstrings:
+      // one that names a type no typedef declares reads as `any` to an importer, and is a fault of the docstring.
+      assert.strictEqual(soundness(SELECTION).syntax, 0, 'the proof selection gives a well-formed declaration');
+      assert.strictEqual(soundness(Object.keys(kit.modules)).syntax, 0, 'every kit file gives a well-formed declaration');
+      // The check can fail: a broken file is seen as one.
+      assert.throws(() => assert.deepStrictEqual(soundness(['odds']), { syntax: 1, meaning: [] }));
+    });
+
+    await test('declarations: a name several files add to, a name with no docstring and a factory are each typed as far as the docs go', () => {
+      const text = declarations(kit, SELECTION, typescript);
+      assert.match(text, /"session": typeof Types\.net\./, 'Kit.net.session comes from net');
+      assert.match(text, /"guarded": typeof Types\.net_trust\./, 'and Kit.net.guarded from net-trust, under the same name');
+      assert.match(text, /"rng": typeof Types\.rng\.rng;/, 'a factory has the signature its docstring gives');
+      assert.match(text, /export type Rng = \{/, 'and the type it returns is carried over');
+      assert.match(text, /"games": any;/, 'a name the kit defines without a docstring is listed, and untyped');
+      assert.doesNotMatch(text, /"loot"/, 'a file outside the selection is not declared');
+    });
+  }
 
   let chromium = null;
   if (process.argv.includes(NO_PAGE_FLAG)) {

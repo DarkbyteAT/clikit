@@ -54,8 +54,8 @@ files by subject; a file's layer is the one its opening comment declares (see *D
 | `net.js` | `Kit.net.session` (shared key -> value state over any transport, events, presence, rate-limited outbox), `Kit.net.loopback` |
 | `net-trust.js` | `Kit.net.guarded` (drop malformed and impossible-version messages), `Kit.net.withSender` (stamp senders locally), `Kit.net.checked` (hold your own writes to the table's rule), `Kit.net.remember` (keep a loopback table in storage), `Kit.net.isSaneEntry` |
 | `net-claude.js` | `Kit.net.open` (join a shared table in one call: hosted when the platform is there, single-player otherwise), `Kit.net.claude` (the hosted transport: room + database + user), `Kit.net.claude.capabilities` (what to publish with). One optional transport: a project with its own server writes its own to the same interface |
-| `dice.js` | `Kit.dice` (parse / roll / range / describe / check: notation such as `4d6kh3`, `d20 adv`, `3d6!`; seeded, every die listed). `range` is the lowest and highest total a roll can give, explosions included. `parse` refuses notation whose text would misstate the roll, naming the fix: a group that keeps no dice (`4d6kh0`) and exploding fudge dice (`4dF!`) |
-| `odds.js` | `Kit.odds`: how likely a roll is, exactly, for anything `Kit.dice.parse` accepts. A distribution is plain data (`of`, `uniform`) that combines (`add`, `negate`, `highest`, `lowest`, `branch`); `chance` of a total against a target or another roll; `mean`, `summary` rows and `percent` text for a view |
+| `dice.js` | `Kit.dice` (parse / roll / terms / range / describe / check: notation such as `4d6kh3`, `d20 adv`, `3d6!`; seeded, every die listed). A landed roll says what each group showed (`terms[i].subtotal`, for dice of any size; `natural` is the d20 case), and `terms` gives each term as a plan of its own. `range` is the lowest and highest total a roll can give, explosions included. `parse` refuses notation whose text would misstate the roll, naming the fix: a group that keeps no dice (`4d6kh0`) and exploding fudge dice (`4dF!`). `roll` refuses a random source that gives a face the die does not have |
+| `odds.js` | `Kit.odds`: how likely a roll is, exactly, for anything `Kit.dice.parse` accepts. A distribution is plain data (`of`, `uniform`) that combines (`add`, `negate`, `highest`, `lowest`, `branch`); `chance` of a total against a target or another roll, with the comparisons as a table (`COMPARISONS`) and `holds` for a landed total; `outcomes` for a rule that reads several rolls at once (one group's face beside the total: `outcomes(Kit.dice.terms('d20+5'), rule)`); `mean`, `summary` rows and `percent` text for a view. A chance is exactly 0 or 1 only when impossible or certain |
 | `sight.js` | `Kit.sight` (field of view by symmetric shadowcasting, line of sight), `Kit.measure` (distance rules, routes through terrain, area templates, labels) |
 | `scrub.js` | `Kit.scrub`: drive a CSS animation from the game clock |
 
@@ -231,7 +231,23 @@ pieces first (unit-tested by `tools/test-creator.js`), then components (`tools/t
 
 A project takes a selection: the kit files it names, plus everything those files need, and nothing else. The
 selection's order comes from what each file declares (see *Declaring a file*), so nobody keeps a list by hand.
-`tools/dev/modules.js` does the work and is what `require('clikit')` returns.
+
+**What an importer needs.** Three paths at one commit, listed as `files` in [`../package.json`](../package.json):
+`kit/`, `tools/dev/modules.js` and `tools/dev/source.js`, plus `package.json` itself, whose `main` makes
+`require('clikit')` return `tools/dev/modules.js`. Nothing else in the repository is read, and
+`tools/test-modules.js` loads a copy holding only those paths. The kit has no runtime dependencies.
+
+**What `require('clikit')` returns.** Every call an importer makes:
+
+| Call | Gives |
+|---|---|
+| `load(names)` | a `Kit` of its own in this process, holding exactly the selection |
+| `readKit()` | the kit graph the calls below take as `kit` |
+| `loadOrder(kit, names)` | the files a selection loads, lowest first |
+| `bundle(kit, names)` | the selection as the text of one ES module whose default export is `Kit` |
+| `declarations(kit, names, typescript)` | the type declarations of that module, as the text of a `.d.ts` to put beside it |
+| `checkKit(kit)`, `needsOrder(kit, names)`, `declaredNames(kit)` | the graph check and its helpers, for a project that keeps its own copy of `kit/` |
+| `importsOf(text)`, `readSource(text)`, `tokenize(text)` | what one of the project's own ES modules imports, read from tokens, and the reader beneath it |
 
 ```js
 // Without a browser: a Kit of its own, holding exactly the selection. Nothing is added to the global object.
@@ -243,7 +259,7 @@ Kit.dice.roll('4d6kh3', Kit.rng(7)).total;
 ```html
 <!-- In a page: one generated ES module. `Kit` is its default export and is not put on `window`. -->
 <script type="module">
-  import Kit from './kit.js';   // node tools/dev.js bundle dice sight space net-trust --out web/kit.js
+  import Kit from './kit.js';   // node tools/dev.js bundle dice sight space net-trust --out web/kit.js --types
 </script>
 ```
 
@@ -251,11 +267,37 @@ Kit.dice.roll('4d6kh3', Kit.rng(7)).total;
 |---|---|
 | See what a selection loads, in order | `node tools/dev.js order dice` (prints core, rng, dice) |
 | Write a selection as one script | `node tools/dev.js bundle <name...> --out <file>` (`make bundle`) |
+| Write its type declarations beside it | add `--types`: `<file>.js` gets `<file>.d.ts` |
 | Check the graph | `node tools/dev.js modules` (`make modules`) |
 | Test all of the above, in Node and in a page | `bun tools/test-modules.js` |
 
 Two selections loaded side by side are separate kits and do not see each other. Every file under `kit/` declares
 itself, so any of them can be selected, alone or as something another file needs.
+
+### Types for a bundle
+
+The declarations are generated from the docstrings, which stay the one home of each signature. With `kit.d.ts`
+beside `kit.js`, a project's type checker (`tsc` with `checkJs`) holds its calls to the kit: `Kit` has exactly
+the names the selection defines, a name with a docstring has that docstring's signature, and a name outside the
+selection is an error. Every `@typedef` of a kit file is exported as `Types.<file>.<Name>`:
+
+```js
+/** @typedef {import('../vendor/kit.js').Types.dice.RollResult} RollResult */
+```
+
+Generating needs the `typescript` package, which translates docstring types; `declarations` takes it as an
+argument and `bundle --types` uses the one installed here (or the folder named in `CLIKIT_TYPESCRIPT`). Limits:
+a name the kit defines without a docstring, or as a value with no `@type`, is `any`; a docstring that names a
+type no `@typedef` in its file declares is as wrong in the declarations as it is in the file.
+
+### Checking an importer's own layers
+
+A project built on the kit is the next layer up and keeps its own layer order: which folder is a layer, what a
+layer's interface file is and which loads a test may make are its rules, not the kit's. What the kit gives it is
+the reading: `importsOf(text)` lists every import of an ES module (`static`, `reexport`, `dynamic`, and `type`
+for a docstring's `import('...')`) with its line, and every load that leaves no path to read (`require`, `eval`,
+a computed `import(...)`, `import.meta`) by form, so the project's check is a rule over that list. `checkKit` is
+the kit's own check: it reads classic scripts that add to a global `Kit` and is not meant for ES modules.
 
 ## Declaring a file
 

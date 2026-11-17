@@ -16,13 +16,16 @@ const { spawnSync } = require('child_process');
 const project = require('./dev/project');
 
 const { ROOT } = project;
+/** What a bundled script's name ends in, and what the declarations written beside it end in instead. */
+const SCRIPT_SUFFIX = '.js';
+const DECLARATION_SUFFIX = '.d.ts';
 /** Width of the rule column in `modules` output: the longest rule name, "undeclared-use". */
 const RULE_COLUMN_WIDTH = 14;
 /** Width of the label column in `tags` output: the longest label, "MISSING FILE". */
 const TAG_LABEL_WIDTH = 12;
 const BYTES_PER_KILOBYTE = 1024;
 /** Flags that take no value; every other `--flag` consumes the next argument. */
-const BOOLEAN_FLAGS = new Set(['landscape', 'summary', 'fast', 'force', 'fix', 'update', 'strict', 'all', 'smoke', 'totals', 'touch', 'rigid']);
+const BOOLEAN_FLAGS = new Set(['landscape', 'summary', 'fast', 'force', 'fix', 'update', 'strict', 'all', 'smoke', 'totals', 'touch', 'rigid', 'types']);
 
 /**
  * Splits command-line arguments into positionals and flags.
@@ -277,15 +280,36 @@ function commandOrder({ positionals }) {
   return 0;
 }
 
+/**
+ * The `typescript` package, for `bundle --types`. It is development tooling the kit does not need to run, so a
+ * checkout without it can borrow another project's by naming its folder in CLIKIT_TYPESCRIPT.
+ * @returns {Object}
+ * @throws when there is none, naming both fixes
+ */
+function requireTypescript() {
+  try {
+    return require(process.env.CLIKIT_TYPESCRIPT || 'typescript');
+  } catch {
+    throw new Error('--types needs the typescript package: run `npm install` in the project root, or set CLIKIT_TYPESCRIPT to a folder that holds it');
+  }
+}
+
 function commandBundle({ positionals, flags }) {
   const names = selectionOf(positionals, 'bundle');
   if (typeof flags.out !== 'string') throw new Error(`say where to write the script: add --out <file>, e.g. node tools/dev.js bundle ${names.join(' ')} --out web/kit.js`);
   const { modules, kit } = readKitGraph();
   const script = modules.bundle(kit, names);
   const file = path.resolve(flags.out);
+  if (flags.types && !file.endsWith(SCRIPT_SUFFIX)) throw new Error(`--types writes <name>.d.ts beside <name>.js: give --out a file ending in ${SCRIPT_SUFFIX}`);
+  // Made before anything is written, so a selection is never left with a script and no declarations.
+  const types = flags.types ? modules.declarations(kit, names, requireTypescript()) : null;
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, script);
   console.log(`bundle: ${file} (${(Buffer.byteLength(script) / BYTES_PER_KILOBYTE).toFixed(1)} kB) holds ${modules.loadOrder(kit, names).join(', ')}`);
+  if (types === null) return 0;
+  const typesFile = `${file.slice(0, -SCRIPT_SUFFIX.length)}${DECLARATION_SUFFIX}`;
+  fs.writeFileSync(typesFile, types);
+  console.log(`bundle: ${typesFile} (${(Buffer.byteLength(types) / BYTES_PER_KILOBYTE).toFixed(1)} kB) declares ${modules.loadOrder(kit, names).join(', ')}`);
   return 0;
 }
 
@@ -396,7 +420,7 @@ const COMMANDS = {
   tags: { usage: 'tags [--fix]', about: 'check that every script tag in index.html has its file, every kit file loads after the files it declares it needs, and kit/README.md lists the same order; --fix adds missing tags, reorders the kit tags and rewrites that list', example: 'node tools/dev.js tags', run: commandTags },
   modules: { usage: 'modules', about: 'check what each kit file declares (@layer, @needs) against what its code uses; no file may need a higher layer', example: 'node tools/dev.js modules', run: commandModules },
   order: { usage: 'order <name...>', about: 'the generated load order of a selection of kit files and everything beneath them', example: 'node tools/dev.js order dice sight', run: commandOrder },
-  bundle: { usage: 'bundle <name...> --out <file>', about: 'one ES module holding a selection of the kit and nothing else, for another project to import', example: 'node tools/dev.js bundle dice sight space net-trust --out web/kit.js', run: commandBundle },
+  bundle: { usage: 'bundle <name...> --out <file> [--types]', about: 'one ES module holding a selection of the kit and nothing else, for another project to import; --types writes its type declarations (<file>.d.ts, from the docstrings) beside it', example: 'node tools/dev.js bundle dice sight space net-trust --out web/kit.js', run: commandBundle },
   types: { usage: 'types [file...] [--update]', about: 'tsc --checkJs over the JSDoc; a file may not exceed its baseline of errors', example: 'node tools/dev.js types games/miner.js', run: commandTypes },
   format: { usage: 'format <file...>', about: 'format the files you own with Biome (never the whole shared tree)', example: 'node tools/dev.js format games/miner.js', run: commandFormat },
   sim: { usage: 'sim <id> [--hours n] [--policy names]', about: "play a game's headless model for simulated hours and print the progression curve", example: 'node tools/dev.js sim miner --hours 3', run: ({ raw }) => delegate('sim.js', raw) },

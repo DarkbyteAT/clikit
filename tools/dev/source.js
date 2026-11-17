@@ -1,14 +1,19 @@
 /**
  * Dev tools source reader: a light JavaScript tokenizer and the few structural questions the lint and the API
  * generator ask of a kit or game file (which functions are assigned to Kit.*, what a factory returns, where a
- * name is declared, what a JSDoc block says).
+ * name is declared, what a JSDoc block says), and the one question a project built on the kit asks of its own
+ * ES modules (what does this file import: `importsOf`).
  *
- * Owns:  tokens with line numbers, bracket matching, the comments attached to each token, Kit.* export discovery
- *        and JSDoc parsing. Everything here is pure: text in, plain data out (unit-tested by tools/test-dev.js).
- * Does not own: any rule about what good code looks like (lint.js) or any output format (docs.js).
+ * Owns:  tokens with line numbers, bracket matching, the comments attached to each token, Kit.* export discovery,
+ *        the imports of an ES module and JSDoc parsing. Everything here is pure: text in, plain data out
+ *        (unit-tested by tools/test-dev.js).
+ * Does not own: any rule about what good code looks like (lint.js), any rule about which file may import which
+ *        (the kit's own graph is tools/dev/modules.js; an importer's layer rules are the importer's) or any
+ *        output format (docs.js).
  *
  * It is not a parser. It recognises the shapes this codebase uses (classic scripts, arrow functions, object
- * literals, `Kit.name = ...` assignments) and deliberately stays ignorant of everything else.
+ * literals, `Kit.name = ...` assignments) and the import and export statements of an ES module, and deliberately
+ * stays ignorant of everything else.
  */
 'use strict';
 
@@ -376,9 +381,33 @@ function returnedObjectIndex(code, shape, declarations) {
  * @property {KitExport[]} members what a factory returns (functions only; empty otherwise)
  */
 
+/** The tokens that spell a method of `Object` before its `(`: `Object`, `.`, the method's name. */
+const OBJECT_METHOD_TOKENS = 3;
+
+/** Does a call of `Object.<method>` start at `index` (the `Object` token)? */
+const isObjectMethodCallAt = (code, index, method) => valueAt(code, index) === 'Object' && valueAt(code, index + 1) === '.' && valueAt(code, index + 2) === method && valueAt(code, index + OBJECT_METHOD_TOKENS) === '(';
+
+/**
+ * The object literals written directly as arguments of the call whose `(` is at `callOpen`.
+ * @param {Token[]} code
+ * @param {number} callOpen
+ * @returns {number[]} the index of each literal's `{`; none when the call never closes
+ */
+function literalArguments(code, callOpen) {
+  const callClose = code[callOpen].mate;
+  if (callClose === undefined) return [];
+  const inside = Array.from({ length: callClose - callOpen - 1 }, (_unused, offset) => callOpen + 1 + offset);
+  // An argument starts right after the call's `(` or one of its own commas; a `{` anywhere deeper is not one.
+  const startsArgument = (index) => index === callOpen + 1 || (code[index - 1].value === ',' && code[index - 1].parent === callOpen);
+  return inside.filter((index) => code[index].value === '{' && code[index].parent === callOpen && code[index].mate !== undefined && startsArgument(index));
+}
+
 /**
  * Finds what a file adds to the kit: every `Kit.path = ...` assignment, the members of object literals assigned
- * that way, and one level of what each exported factory returns.
+ * that way, and one level of what each exported factory returns. A name many files add to is read by each
+ * spelling the kit uses: `Kit.path = Object.assign(Kit.path || {}, { members })`, `Kit.path = Object.freeze({ members })`
+ * and `Object.assign(Kit.path, { members })` (also on `Kit` itself). Members copied from anything but an object
+ * literal are not in the text and are not listed.
  * @param {Source} source
  * @returns {KitExport[]}
  * @example kitExports(readSource('Kit.fmt = (value) => String(value);'))[0].name // 'Kit.fmt'
@@ -426,16 +455,152 @@ function kitExports(source) {
       path.push(code[cursor + 1].value);
       cursor += 2;
     }
-    if (path.length < 2 || valueAt(code, cursor) !== '=') return [];
     const name = path.join('.');
+    const membersOfLiterals = (callOpen) => literalArguments(code, callOpen).flatMap((openIndex) => membersOf(openIndex, name, 1));
+    // `Object.assign(Kit.path, { members })`: the name is the call's first argument, so it follows the `(`.
+    const isAddedTo = valueAt(code, cursor) === ',' && valueAt(code, index - 1) === '(' && isObjectMethodCallAt(code, index - 1 - OBJECT_METHOD_TOKENS, 'assign');
+    if (isAddedTo) return membersOfLiterals(index - 1);
+    if (path.length < 2 || valueAt(code, cursor) !== '=') return [];
     const valueIndex = cursor + 1;
     const own = describe(name, code[index], functionAt(code, valueIndex), 1);
-    const isNamespace = valueAt(code, valueIndex) === '{';
     const kept = own.kind === 'function' || own.jsdoc ? [own] : [];
-    return isNamespace ? [...kept, ...membersOf(valueIndex, name, 1)] : kept;
+    if (valueAt(code, valueIndex) === '{') return [...kept, ...membersOf(valueIndex, name, 1)];
+    const buildsFromLiterals = isObjectMethodCallAt(code, valueIndex, 'assign') || isObjectMethodCallAt(code, valueIndex, 'freeze');
+    return buildsFromLiterals ? [...kept, ...membersOfLiterals(valueIndex + OBJECT_METHOD_TOKENS)] : kept;
   };
 
   return code.flatMap((_token, index) => exportsAt(index));
+}
+
+/**
+ * @typedef {Object} ImportSeen  one import a file makes
+ * @property {string} specifier  the path or package name, as written
+ * @property {number} line       1-based line of the specifier
+ * @property {'static'|'reexport'|'dynamic'|'type'} kind  `static`: an import statement; `reexport`: `export ... from`;
+ *   `dynamic`: `import('...')` in code; `type`: `import('...')` inside a comment (the type import of a docstring)
+ */
+
+/**
+ * @typedef {Object} OpaqueLoad  a place a file loads code, or learns its own address, with no path to read
+ * @property {'computed-import'|'unread-import'|'require'|'createRequire'|'eval'|'Function'|'import-meta'} form
+ * @property {number} line      1-based
+ * @property {string} spelling  what was written, in words a reader can search the line for
+ * @property {string} fix       what to write instead
+ */
+
+/** An `import('path')` written inside a comment: how a docstring names a type from another file. */
+const COMMENT_IMPORT_PATTERN = /\bimport\s*\(\s*(['"])([^'"\n]+)\1\s*\)/g;
+/** A template literal with no `${ ... }` part: plain text between backticks. */
+const PLAIN_TEMPLATE_PATTERN = /^`(?:[^`$\\]|\$(?!\{))*`$/;
+/** The forms of `OpaqueLoad`, each with what a finding should say. */
+const OPAQUE_FORMS = {
+  'computed-import': { spelling: 'import(...) of a path worked out at run time', fix: "spell the path as plain text: import('./file.js')" },
+  'unread-import': { spelling: 'an import statement with no path after "from"', fix: "write it plainly: import { name } from './file.js'" },
+  require: { spelling: 'require(...)', fix: 'an ES module imports: write import ... from' },
+  createRequire: { spelling: 'createRequire', fix: 'write import ... from' },
+  eval: { spelling: 'eval(...)', fix: 'write the code as code' },
+  Function: { spelling: 'Function(...)', fix: 'write the code as code' },
+  'import-meta': { spelling: 'import.meta', fix: 'have the caller pass in what the address was for' },
+};
+/** The tokens of `* as name` in `export * as name from`: the star, the word and the name. */
+const NAMESPACE_REEXPORT_TOKENS = 3;
+/** Names that load code when called as plain functions, with the form each is reported as. */
+const LOADING_CALLS = { require: 'require', eval: 'eval', Function: 'Function' };
+
+/** The text a string token (or a template with no expressions) spells, or null for any other token. */
+const writtenText = (token) => {
+  if (!token) return null;
+  if (token.type === 'string') return token.value.slice(1, -1);
+  return token.type === 'template' && PLAIN_TEMPLATE_PATTERN.test(token.value) ? token.value.slice(1, -1) : null;
+};
+
+/**
+ * The path of the import statement whose `import` keyword is at `index`: the first string directly in the
+ * statement (names in braces sit one bracket deeper), which must follow `from` unless the import is for effect.
+ * @param {Token[]} code
+ * @param {number} index
+ * @returns {?Token} the string token, or null when the statement ends first
+ */
+function staticImportPath(code, index) {
+  const statementParent = code[index].parent;
+  for (let cursor = index + 1; cursor < code.length && code[cursor].value !== ';'; cursor++) {
+    const token = code[cursor];
+    if (token.parent !== statementParent || token.type !== 'string') continue;
+    return cursor === index + 1 || code[cursor - 1].value === 'from' ? token : null;
+  }
+  return null;
+}
+
+/**
+ * The path of the re-export whose `export` keyword is at `index` (`export * from`, `export * as name from`,
+ * `export { a, b } from`), or null when the statement exports something of the file's own.
+ * @param {Token[]} code
+ * @param {number} index
+ * @returns {?Token}
+ */
+function reexportPath(code, index) {
+  let cursor = index + 1;
+  if (valueAt(code, cursor) === '{' && code[cursor].mate !== undefined) cursor = code[cursor].mate + 1;
+  else if (valueAt(code, cursor) === '*') cursor += valueAt(code, cursor + 1) === 'as' ? NAMESPACE_REEXPORT_TOKENS : 1;
+  else return null;
+  return valueAt(code, cursor) === 'from' && code[cursor + 1] && code[cursor + 1].type === 'string' ? code[cursor + 1] : null;
+}
+
+/**
+ * Every import an ES module makes, and every place it loads code in a way that leaves no path to read. Read from
+ * tokens, so a string, a comment or a regular expression that merely contains the word `import` is not one, and
+ * a statement spread over several lines is. The one thing read from comments is `import('path')`: a docstring's
+ * type import is a dependency of the file too.
+ *
+ * This states what a file reaches and holds no rule about what it may reach: a project built on the kit checks
+ * its own layer order with it (which folder a path lands in, which loads it allows).
+ * @param {string} text  the file's source
+ * @returns {{imports: ImportSeen[], opaque: OpaqueLoad[]}} each in source order
+ * @example importsOf("import Kit from '../vendor/kit.js';").imports[0].specifier // '../vendor/kit.js'
+ * @complexity O(length of the text) time and space.
+ */
+function importsOf(text) {
+  const { tokens, code } = readSource(text);
+  const imports = [];
+  const opaque = [];
+  const see = (kind, specifier, line) => imports.push({ specifier, line, kind });
+  const refuse = (form, line) => opaque.push({ form, line, ...OPAQUE_FORMS[form] });
+
+  code.forEach((token, index) => {
+    // A property of that name (`tool.import(...)`, `object.require(...)`) is the object's own business.
+    if (token.type !== 'ident' || valueAt(code, index - 1) === '.') return;
+    const next = valueAt(code, index + 1);
+    if (token.value === 'import' && next === '(') {
+      const argumentIndex = index + 2;
+      const argument = code[argumentIndex];
+      // The path is the whole first argument: a string followed by more of an expression (`'./' + name`) is not one.
+      const endsArgument = [')', ','].includes(valueAt(code, argumentIndex + 1));
+      const written = endsArgument ? writtenText(argument) : null;
+      if (written === null) refuse('computed-import', token.line);
+      else see('dynamic', written, argument.line);
+    } else if (token.value === 'import' && next === '.') {
+      if (valueAt(code, index + 2) === 'meta') refuse('import-meta', token.line);
+    } else if (token.value === 'import') {
+      const pathToken = staticImportPath(code, index);
+      if (pathToken) see('static', pathToken.value.slice(1, -1), pathToken.line);
+      else refuse('unread-import', token.line);
+    } else if (token.value === 'export') {
+      const pathToken = reexportPath(code, index);
+      if (pathToken) see('reexport', pathToken.value.slice(1, -1), pathToken.line);
+    } else if (token.value === 'createRequire') {
+      refuse('createRequire', token.line);
+    } else if (next === '(' && Object.prototype.hasOwnProperty.call(LOADING_CALLS, token.value)) {
+      refuse(LOADING_CALLS[token.value], token.line);
+    }
+  });
+
+  tokens
+    .filter((token) => token.type === 'comment')
+    .forEach((comment) => {
+      [...comment.value.matchAll(COMMENT_IMPORT_PATTERN)].forEach((match) => see('type', match[2], comment.line + comment.value.slice(0, match.index).split('\n').length - 1));
+    });
+  const byLine = (first, second) => first.line - second.line;
+  return { imports: imports.sort(byLine), opaque: opaque.sort(byLine) };
 }
 
 /** Splits a `{type} rest` JSDoc tag body into its type (braces balanced) and the remaining text. */
@@ -517,6 +682,7 @@ module.exports = {
   objectMembers,
   returnedObjectIndex,
   kitExports,
+  importsOf,
   parseJsdoc,
   jsdocBefore,
   lineCommentBefore,

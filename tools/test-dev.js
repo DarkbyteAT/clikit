@@ -14,7 +14,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { tokenize, readSource, kitExports, parseJsdoc } = require('./dev/source');
+const { tokenize, readSource, kitExports, parseJsdoc, importsOf } = require('./dev/source');
 const { RULES, lintSource, summarize } = require('./dev/lint');
 const { describeModule, renderApi } = require('./dev/docs');
 const { parseStep, parseScript, resolvePoint, editDistance } = require('./dev/play');
@@ -66,6 +66,100 @@ test('kitExports finds assignments, namespace members, shorthand resolved to dec
   const counter = kitExports(source).find((entry) => entry.name === 'Kit.counter');
   assert.deepStrictEqual(counter.members.map((member) => member.name), ['.bump', '.read']);
   assert.ok(kitExports(source)[0].jsdoc.includes('Adds'), 'the JSDoc of the declaration is attached to the export');
+});
+
+test('kitExports reads members added to a name that already exists, by every spelling the kit uses', () => {
+  const names = (text) => kitExports(readSource(text)).map((entry) => `${entry.name}(${entry.params})`);
+  // A file that adds to another file's name, or creates it only when absent, exports those members all the same.
+  assert.deepStrictEqual(names('/** Guards. */\nconst guarded = (transport) => transport;\nconst LIMIT = 5;\nObject.assign(Kit.net, { guarded, LIMIT, /** Stamps. */ withSender: (transport, stamp) => transport });'), ['Kit.net.guarded(transport)', 'Kit.net.withSender(transport, stamp)']);
+  assert.deepStrictEqual(names('/** Plans. */\nfunction plan(spec) { return spec; }\nKit.body = Object.assign(Kit.body || {}, { plan });'), ['Kit.body.plan(spec)']);
+  assert.deepStrictEqual(names('/** Lists. */\nconst listed = (games) => games;\nObject.assign(Kit, { listed });'), ['Kit.listed(games)']);
+  assert.deepStrictEqual(names('/** Reads. */\nconst read = () => 1;\nKit.table = Object.freeze({ read });'), ['Kit.table.read()']);
+  // What is copied from anything but an object literal is not in the text, and a call on something else is not the kit's.
+  assert.deepStrictEqual(names('const extras = {};\nObject.assign(Kit.net, extras);\nObject.assign(other, { /** Not ours. */ stray: () => 1 });\nKit.wrapped = Object.assign(wrapper, original);'), []);
+  assert.deepStrictEqual(names('Object.assign(Kit.net, isHosted ? { /** One. */ hosted: () => 1 } : {}, pick({ /** Two. */ inner: () => 2 }));'), [], 'a literal that is only part of an argument is not what is added');
+});
+
+test('importsOf reads every import of an ES module from its tokens, and lists the loads it cannot follow', () => {
+  const seen = (text) => importsOf(text).imports.map((entry) => `${entry.kind} ${entry.specifier} @${entry.line}`);
+  const forms = (text) => importsOf(text).opaque.map((entry) => `${entry.form} @${entry.line}`);
+  // Every spelling of a static import and a re-export, however it is laid out.
+  assert.deepStrictEqual(
+    seen(
+      [
+        "import Kit from '../vendor/kit.js';",
+        "import { a, b as c } from './one.js'; import './effect.js';",
+        'import whole, * as everything from "./two.js";',
+        'import {',
+        '  spread,',
+        '  over,',
+        "} from './three.js';",
+        "export { d } from './four.js';",
+        "export * from './five.js';",
+        "export * as six from './six.js';",
+        "import data from './seven.json' with { type: 'json' };",
+        "import { 'a name' as named, from } from './eight.js';",
+        "  /* a comment first */ import late from './nine.js';",
+      ].join('\n')
+    ),
+    [
+      'static ../vendor/kit.js @1',
+      'static ./one.js @2',
+      'static ./effect.js @2',
+      'static ./two.js @3',
+      'static ./three.js @7',
+      'reexport ./four.js @8',
+      'reexport ./five.js @9',
+      'reexport ./six.js @10',
+      'static ./seven.json @11',
+      'static ./eight.js @12',
+      'static ./nine.js @13',
+    ]
+  );
+  // A dynamic import with its path written out is followed, in code and in a docstring's type; the rest is not an import.
+  assert.deepStrictEqual(
+    seen(["const later = await import('./later.js');", "/** @typedef {import('./types.js').Shape} Shape */", 'const plain = import(`./plain.js`);', "import('./data.json', { with: { type: 'json' } });"].join('\n')),
+    ['dynamic ./later.js @1', 'type ./types.js @2', 'dynamic ./plain.js @3', 'dynamic ./data.json @4']
+  );
+  assert.deepStrictEqual(
+    seen(
+      [
+        "const text = \"import x from './in-a-string.js'\";",
+        "// import y from './in-a-comment.js'",
+        "const pattern = /import z from '.\\/in-a-regex.js'/;",
+        "export const value = 'from';",
+        'export { local };',
+        "'./a-bare-string-after-an-export.js';",
+        "tool.import('./a-method.js'); const from = './not-an-import.js';",
+        "const template = `import t from './in-a-template.js'`;",
+      ].join('\n')
+    ),
+    []
+  );
+  // Loads that leave no path to read are listed by form, so a caller decides which it allows.
+  assert.deepStrictEqual(
+    forms(
+      [
+        'const built = await import(folder + name);',
+        'const templated = import(`./${name}.js`);',
+        "const joined = import('./folder/' + name);",
+        "const old = require('./old.js');",
+        "import { createRequire } from 'node:module';",
+        "eval('1 + 1');",
+        "const made = new Function('return 1');",
+        'const here = import.meta.url;',
+        'import broken from;',
+        'const from = 1;',
+        'from',
+        "'./a-string-after-the-statement-ended.js';",
+      ].join('\n')
+    ),
+    ['computed-import @1', 'computed-import @2', 'computed-import @3', 'require @4', 'createRequire @5', 'eval @6', 'Function @7', 'import-meta @8', 'unread-import @9']
+  );
+  assert.deepStrictEqual(forms("object.require('x'); object.eval('y'); const text = 'require(\"z\")'; // eval('w')"), [], 'a method of that name, a string and a comment load nothing');
+  assert.deepStrictEqual(seen("import broken from;\nconst from = 1;\nfrom\n'./a-string-after-the-statement-ended.js';"), [], 'an import statement ends at its semicolon');
+  importsOf('const built = import(name);\nrequire(name);').opaque.forEach((entry) => assert.ok(entry.spelling && entry.fix, `${entry.form} says what was written and what to write instead`));
+  assert.deepStrictEqual(importsOf(''), { imports: [], opaque: [] });
 });
 
 test('parseJsdoc reads summary, nested-brace types, optional params, returns, examples and complexity', () => {
@@ -403,6 +497,25 @@ test('dev bundle: writes the selection and nothing else; exit code 0; refuses wi
     assert.throws(() => runOnFixtureKit('bundle', ['coin']), /say where to write the script: add --out <file>, e\.g\. node tools\/dev\.js bundle coin --out web\/kit\.js/);
     assert.throws(() => runOnFixtureKit('bundle', ['coin', '--out']), /add --out <file>/, '--out with no file is still missing');
     assert.throws(() => runOnFixtureKit('bundle', ['--out', outFile]), /name at least one kit file/);
+    // --types writes the declarations beside the script. TypeScript is development tooling: borrowed with
+    // CLIKIT_TYPESCRIPT when it is not installed here, and when there is none the refusal names the fix.
+    const typesFile = path.join(outFolder, 'nested', 'kit.d.ts');
+    let hasTypescript = true;
+    try {
+      require(process.env.CLIKIT_TYPESCRIPT || 'typescript');
+    } catch {
+      hasTypescript = false;
+    }
+    if (hasTypescript) {
+      const typed = runOnFixtureKit('bundle', ['coin', '--out', outFile, '--types']);
+      assert.strictEqual(typed.code, 0);
+      assert.match(typed.printed[1], /^bundle: .*kit\.d\.ts \(\d+\.\d kB\) declares core, coin$/);
+      assert.match(fs.readFileSync(typesFile, 'utf8'), /export declare const Kit: \{[\s\S]*"coin"/, 'the declarations name what the selection holds');
+    } else {
+      assert.throws(() => runOnFixtureKit('bundle', ['coin', '--out', outFile, '--types']), /--types needs the typescript package: run `npm install` in the project root, or set CLIKIT_TYPESCRIPT/);
+      assert.ok(!fs.existsSync(typesFile), 'nothing is written when the declarations cannot be made');
+    }
+    assert.throws(() => runOnFixtureKit('bundle', ['coin', '--out', path.join(outFolder, 'kit.mjs'), '--types']), /--types writes <name>\.d\.ts beside <name>\.js: give --out a file ending in \.js/);
   } finally {
     fs.rmSync(outFolder, { recursive: true, force: true });
   }
