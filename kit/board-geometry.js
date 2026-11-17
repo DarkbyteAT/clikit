@@ -4,7 +4,9 @@
  * Owns:  the cell under a point and snapping a point to the grid; where pieces are drawn (large ones, and several
  *        on one cell) and which piece is under a point; distance along a ruler or a walked path in a table's own
  *        units and rule; the cells an area template covers (cone, circle, line, square); which marks a point
- *        touches and which of them a person may erase; the door under a point; which pieces a person may move.
+ *        touches and which of them a person may erase; the door under a point; which pieces a person may move;
+ *        the outline of any set of cells (closed loops along its outer edge and round its holes), a loop moved
+ *        into its set, and where the label chips of several such sets go so that none covers another.
  * Does not own: what is allowed in a game (a caller passes capabilities as plain data and decides what to do
  *        with an answer), sight and routes (kit/sight.js), the camera (kit/board-camera.js), input or drawing.
  *        Rulers are straight: nothing here bends round a wall, because a wall a viewer has not seen must not
@@ -132,6 +134,11 @@
   const RIM_SLACK = 1e-9;
   /** Height of a line of mark text in cells, and the width of one of its characters: enough to hit-test a note. */
   const TEXT_LINE_HEIGHT = 0.5, TEXT_CHARACTER_WIDTH = 0.26;
+
+  /** The four ways an outline runs, in the order a walk with the set on its right turns through them: east, south, west, north (y grows downwards). */
+  const HEADINGS = [{ x: 1, y: 0 }, { x: 0, y: 1 }, { x: -1, y: 0 }, { x: 0, y: -1 }];
+  /** At a corner an outline turns right if it can, else goes straight on, else turns left: as steps through HEADINGS. */
+  const TURNS = [1, 0, HEADINGS.length - 1];
 
   /** @param {string} message @returns {never} */
   function fail(message) {
@@ -462,6 +469,128 @@
     );
   };
 
+  /**
+   * The outline of a set of cells: closed loops along its outer edge and round each hole in it, with no line
+   * between two cells of the set. Any set will do (what a creature sees, a hazard, claimed ground): it need not
+   * be in one piece, nor convex, nor a shape with a name.
+   *
+   * Each loop lists only the grid corners where the line turns, and runs with the set on its right: clockwise
+   * round the outside (y grows downwards) and the other way round a hole, so filling the loops by the non-zero
+   * rule leaves the holes open. Two cells that touch only at a corner are outlined apart (two loops); two holes
+   * that touch only at a corner share one loop that passes through the corner twice. A loop starts at its
+   * topmost corner, the leftmost of those; loops come in the order the cells were given.
+   * @param {Cell[]} cells  whole-numbered cells in any order; a cell given twice counts once
+   * @returns {Point[][]} one array of corners a loop; the last corner joins the first
+   * @complexity O(n) time and space, n = cells: each cell is looked up a constant number of times by a number
+   *   key, and each edge of the outline is walked once. Measured in DECISIONS.md, "Regions on the board".
+   * @example Kit.boardGeometry.outline([{ x: 2, y: 3 }]) // [[{ x: 2, y: 3 }, { x: 3, y: 3 }, { x: 3, y: 4 }, { x: 2, y: 4 }]]
+   */
+  const outline = (cells) => {
+    if (!cells.length) return [];
+    const left = cells.reduce((least, cell) => Math.min(least, cell.x), Infinity), top = cells.reduce((least, cell) => Math.min(least, cell.y), Infinity);
+    const right = cells.reduce((most, cell) => Math.max(most, cell.x), -Infinity);
+    // A corner's key: its row times the corners a row can hold (one more than the cells, and one spare so the
+    // column left of the first never lands on a cell of the row before).
+    const span = right - left + 2;
+    const keyOf = (x, y) => (y - top) * span + (x - left);
+    const inSet = new Set(cells.map((cell) => keyOf(cell.x, cell.y)));
+    const has = (x, y) => inSet.has(keyOf(x, y));
+    // Every side of a cell that faces out of the set is an edge of the outline. It is kept by the corner it
+    // leaves from, as one bit a heading: the top of a cell runs east from its top left corner, and so round.
+    const leaving = new Map();
+    const lay = (x, y, heading) => leaving.set(keyOf(x, y), (leaving.get(keyOf(x, y)) || 0) | (1 << heading));
+    inSet.forEach((key) => {
+      const x = left + (key % span), y = top + Math.floor(key / span);
+      if (!has(x, y - 1)) lay(x, y, 0);
+      if (!has(x + 1, y)) lay(x + 1, y, 1);
+      if (!has(x, y + 1)) lay(x + 1, y + 1, 2);
+      if (!has(x - 1, y)) lay(x, y + 1, HEADINGS.length - 1);
+    });
+    const walked = new Set();
+    const edgeKey = (corner, heading) => corner * HEADINGS.length + heading;
+    /** The loop an edge is part of: follow it, turning right first at each corner, until it comes round. */
+    const loopFrom = (firstCorner, firstHeading) => {
+      const corners = [], headings = [];
+      let x = left + (firstCorner % span), y = top + Math.floor(firstCorner / span), heading = firstHeading;
+      do {
+        walked.add(edgeKey(keyOf(x, y), heading));
+        corners.push({ x, y });
+        headings.push(heading);
+        x += HEADINGS[heading].x;
+        y += HEADINGS[heading].y;
+        const there = leaving.get(keyOf(x, y)) || 0, arrived = heading;
+        // Where two cells of the set touch only at this corner two edges leave it: the right turn is the one
+        // that stays with the cell this edge belongs to, so each cell keeps a loop of its own.
+        heading = TURNS.map((turn) => (arrived + turn) % HEADINGS.length).find((candidate) => there & (1 << candidate));
+      } while (!walked.has(edgeKey(keyOf(x, y), heading)));
+      // Only the corners where the line turns: the edge before each is on another heading.
+      const turns = corners.filter((_corner, index) => headings[index] !== headings[(index + headings.length - 1) % headings.length]);
+      const first = turns.reduce((best, corner, index) => (corner.y < turns[best].y || (corner.y === turns[best].y && corner.x < turns[best].x) ? index : best), 0);
+      return [...turns.slice(first), ...turns.slice(0, first)];
+    };
+    const loops = [];
+    leaving.forEach((headings, corner) => {
+      HEADINGS.forEach((_heading, heading) => {
+        if (headings & (1 << heading) && !walked.has(edgeKey(corner, heading))) loops.push(loopFrom(corner, heading));
+      });
+    });
+    return loops;
+  };
+
+  /**
+   * A loop of `outline` moved into its own set by some distance: each corner goes that far in from both edges
+   * that meet at it. Two sets that share an edge can then each draw a line just inside their own side of it,
+   * and both lines are seen.
+   * @param {Point[]} loop      one loop of outline(): corners only, the set on the right of the way it runs
+   * @param {number} distance   in cells; under half a cell, or a passage one cell wide closes on itself
+   * @returns {Point[]} as many corners, in the same order
+   * @complexity O(corners)
+   * @example Kit.boardGeometry.inset([{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 2, y: 1 }, { x: 0, y: 1 }], 0.25)[0] // { x: 0.25, y: 0.25 }
+   */
+  const inset = (loop, distance) =>
+    loop.map((corner, index) => {
+      const before = loop[(index + loop.length - 1) % loop.length], after = loop[(index + 1) % loop.length];
+      const arriving = { x: Math.sign(corner.x - before.x), y: Math.sign(corner.y - before.y) }, departing = { x: Math.sign(after.x - corner.x), y: Math.sign(after.y - corner.y) };
+      // With y growing downwards, the right of a heading (x, y) is (-y, x): that is where the set lies.
+      return { x: corner.x - distance * (arriving.y + departing.y), y: corner.y + distance * (arriving.x + departing.x) };
+    });
+
+  /**
+   * Where the label chip of each of several outlined sets goes. A chip rides its set's edge: it is centred on
+   * the first of the set's anchors that lies in the opening and where its box, kept inside the opening, meets
+   * nothing blocked (a piece, a name) and no chip placed before it. When every such place meets something the
+   * first one is taken all the same; a set with no anchor in the opening gets no chip (its edge is out of view).
+   * All lengths are in one unit of the caller's choosing: a painter hands in pixels.
+   * @param {Array<{id: string, anchors: Point[], width: number, height: number}>} chips  in the order they claim
+   *   room; each with its anchors best first, and the size of its box
+   * @param {Object} [options]
+   * @param {Array<{x0: number, y0: number, x1: number, y1: number}>} [options.blocked]  boxes no chip should cover
+   * @param {{x0: number, y0: number, x1: number, y1: number}} [options.opening]  the box chips are kept inside; default: unbounded
+   * @param {number} [options.margin=0]  kept clear between a chip and the opening's edge
+   * @returns {Array<{id: string, x: number, y: number, isClear: boolean}>} the top left corner of each chip
+   *   that has a place, in the order given; isClear is false for one that had to cover something
+   * @complexity O(chips x anchors x (blocked + chips)) at worst; a chip whose first anchor is free costs O(blocked + chips)
+   * @example Kit.boardGeometry.chipPlaces([{ id: 'a', anchors: [{ x: 50, y: 20 }], width: 40, height: 10 }])[0] // { id: 'a', x: 30, y: 15, isClear: true }
+   */
+  const chipPlaces = (chips, { blocked = [], opening = { x0: -Infinity, y0: -Infinity, x1: Infinity, y1: Infinity }, margin = 0 } = {}) => {
+    const kept = (middle, length, from, to) => Kit.math.clamp(middle - length / 2, from + margin, Math.max(from + margin, to - margin - length));
+    const taken = [], placed = [];
+    chips.forEach((chip) => {
+      const boxAt = (anchor) => {
+        const x = kept(anchor.x, chip.width, opening.x0, opening.x1), y = kept(anchor.y, chip.height, opening.y0, opening.y1);
+        return { x0: x, y0: y, x1: x + chip.width, y1: y + chip.height };
+      };
+      const inView = chip.anchors.filter((anchor) => anchor.x >= opening.x0 && anchor.x <= opening.x1 && anchor.y >= opening.y0 && anchor.y <= opening.y1);
+      if (!inView.length) return;
+      const isFree = (box) => ![...blocked, ...taken].some((other) => boxesMeet(box, other));
+      const clear = inView.map(boxAt).find(isFree);
+      const box = clear || boxAt(inView[0]);
+      taken.push(box);
+      placed.push({ id: chip.id, x: box.x0, y: box.y0, isClear: !!clear });
+    });
+    return placed;
+  };
+
   /** The four corners of the box two points span, as a closed polyline. @param {Point[]} points @returns {Point[]} */
   const boxOutline = ([first, second]) => [first, { x: second.x, y: first.y }, second, { x: first.x, y: second.y }, first];
 
@@ -572,6 +701,6 @@
   Kit.boardGeometry = {
     DEFAULT_SCALE, DEFAULT_CELL_PIXELS, SNAPS, STACK_SLOTS, PIECE_FILL, NAME_PLACES, NAME_BOX, CONE_OPENING, TEMPLATE_SHAPES,
     isRow, cellAt, centreOf, snap, sizeOf, footprint, stackSlots, placedPieces, nameBox, namePlaces, nameAt, pieceAt, mayMove, scaleOf, rulerDistance, pathDistance, pathExtended,
-    templateCells, markDistance, marksAt, erasable, isOpenDoor, doorAt, brushCells, rounded,
+    templateCells, markDistance, marksAt, erasable, isOpenDoor, doorAt, brushCells, rounded, outline, inset, chipPlaces,
   };
 })();
