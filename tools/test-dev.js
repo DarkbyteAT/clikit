@@ -914,6 +914,36 @@ test('declarations of the component library: every component the kit documents r
   assert.ok(!/"(Button|Tabs)": any/.test(declared), 'control: the two that were once any are not');
 });
 
+test('the board\'s contract: every prop, event and layer kit/BOARD.md names is one the board reads, and it names every one the board reads', () => {
+  const kitFile = (name) => fs.readFileSync(path.join(__dirname, '..', 'kit', name), 'utf8');
+  const contract = kitFile('BOARD.md'), component = kitFile('ui/board.js'), picture = kitFile('board-picture.js');
+  /** The body of a block of the contract or the code that opens with `opening` and ends at the first line that is only `closing`. */
+  const blockOf = (text, opening, closing) => {
+    const from = text.indexOf(opening);
+    assert.ok(from >= 0, `${opening} is there to be read`);
+    return text.slice(from + opening.length, text.indexOf(closing, from));
+  };
+  const quoted = (text) => [...text.matchAll(/'([\w-]+)'/g)].map((match) => match[1]);
+  const sorted = (names) => [...new Set(names)].sort();
+  // What the component reads: its data props, a callback for each intent, and the two that are neither.
+  const dataProps = quoted(blockOf(component, 'const DATA_PROPS = [', '];'));
+  const handlers = blockOf(component, 'const INTENT_HANDLERS = {', '};');
+  const intents = [...handlers.matchAll(/(\w+): '(on\w+)'/g)].map((match) => ({ type: match[1], handler: match[2] }));
+  assert.ok(dataProps.length > 30 && intents.length > 10, 'control: the code was read: ' + dataProps.length + ' data props, ' + intents.length + ' intents');
+  // What the contract names: the members of its BoardProps and BoardEventHandlers types, the BoardIntent types, the LayerName union.
+  const members = (block) => [...block.matchAll(/^ {2}(\w+)\??[:(]/gm)].map((match) => match[1]);
+  const named = members(blockOf(contract, 'type BoardProps = {', '\n} & BoardEventHandlers;'));
+  const namedHandlers = members(blockOf(contract, 'type BoardEventHandlers = {', '\n};'));
+  assert.deepStrictEqual(sorted(named), sorted([...dataProps, 'onReady', 'onIntent']), 'BoardProps in kit/BOARD.md and DATA_PROPS in kit/ui/board.js name the same props');
+  assert.deepStrictEqual(sorted(namedHandlers), sorted(intents.map((intent) => intent.handler)), 'BoardEventHandlers and INTENT_HANDLERS name the same callbacks');
+  assert.deepStrictEqual(sorted(quoted(blockOf(contract, 'type BoardIntent = { type:', '}'))), sorted(intents.map((intent) => intent.type)), 'BoardIntent and INTENT_HANDLERS name the same events');
+  assert.deepStrictEqual(quoted(blockOf(contract, 'type LayerName =', ';')), quoted(blockOf(picture, 'const LAYERS = [', '];')), 'LayerName and Kit.boardPicture.LAYERS name the same layers in the same order');
+  assert.deepStrictEqual(sorted(quoted(blockOf(contract, "hatch: 'none'", ';'))), sorted(Object.keys({ rising: 1, falling: 1, level: 1, upright: 1 })), 'control: a union of the contract is read whole');
+  // Each data prop is read where the component says it is: a name in the list that nothing reads would be a promise kept by nobody.
+  const unread = dataProps.filter((name) => !new RegExp('props\\.' + name + '\\b|plain\\.' + name + '\\b|\\b' + name + ':').test(component.replace(/const DATA_PROPS = \[[^\]]*\];/, '')));
+  assert.deepStrictEqual(unread, [], 'every data prop is read somewhere in kit/ui/board.js');
+});
+
 test('declarations of the component library: a ref made empty takes an element, and a ref said to hold an element may be emptied again', () => {
   let typescript = null;
   try {

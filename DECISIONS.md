@@ -2111,5 +2111,56 @@ never run the lint or the types, and debt built up unseen.
   tool it was handed, so a player's rail handed the fog brush showed the fog's options while the board
   treated the tool as the plain one. Both now use `Kit.boardGestures.toolOf`.
 - **Revisit if.** A phone drops frames on the largest board (then paint `under` to a cached canvas larger than
-  the view and pan it), a product needs objects the kit does not draw (then `PROPS` becomes a prop), or pieces
-  number in the thousands (then pieces out of view stop being elements).
+  the view and pan it), or pieces number in the thousands (then pieces out of view stop being elements).
+
+## Regions on the board: any set of cells, outlined inside its own edge, on a canvas of its own, never cut by light
+
+- **The need.** A game master asks at once for a view of the cells each player can see, several at a time, told
+  apart by more than colour, at a desk and on a phone. As a kit piece it is neutral: a page hands the board
+  named sets of cells (`regions`), whatever they mean.
+- **Any cells, one outline.** `Kit.boardGeometry.outline(cells)` walks the edges between a cell of the set and a
+  cell outside it and returns closed loops of turn corners: clockwise round the outside, anticlockwise round a
+  hole, a loop for each island, and two cells that touch at a corner are never joined. It is O(cells): each
+  cell is looked up four times in a number-keyed set and each edge is walked once.
+- **The line is drawn inside the edge, deeper for each later region.** Sight regions nest and share edges (one
+  hero's sight inside the party's). A line on the edge itself would be drawn over by the next region's. Each
+  region's line is moved into its own set by a few pixels times its place in the list
+  (`Kit.boardGeometry.inset`), so every line shows where edges are shared, and each line lies on its own cells.
+- **Told apart by pattern as well as colour.** Six default looks. The colours are the Okabe and Ito set, chosen
+  because it is published for the common kinds of colour blindness, as tokens `--board-region-1` to `-6`. I
+  checked them rather than trust the name: simulated protanopia, deuteranopia and tritanopia (Machado 2009,
+  full severity), distance in CIELAB. The least distance between any two is 33 for normal sight, 21 protan, 17
+  deutan, 16 tritan; tuned variants did no better, so the published set stays. Six pairs come nearer than 25
+  for some viewer, and each of those differs in both line (solid, dashed, dotted, dash-dot) and hatching (rising,
+  falling, level, upright, none). `tools/test-kit.js` holds both numbers, so a changed token or look that
+  breaks them fails. A simulation is not a trial with people: said in kit/BOARD.md.
+- **Hatching is pinned to the board and shifted by place.** The tiles are laid from the board's corner, so the
+  pattern does not swim when the view pans, and each later region's tile is moved a third of a gap, so two
+  regions with one hatching still show two sets of lines. The hatching is the stroke's colour.
+- **A canvas of its own.** The light canvas is blended `screen` and the pieces are elements, so the regions
+  have a fourth canvas between them, with normal blending. It has no pixels while no region is handed in: a
+  player's board, which is never handed one, pays nothing.
+- **Never cut by light.** Reach, paths, targets and templates are dropped on cells the viewer has not seen.
+  A region is not: showing a game master what a hero sees on ground dark for her is the purpose. So the board
+  draws what it is handed and the page decides who is handed a region; the kit's screen hands them to the game
+  master's seat only, held by a browser check on the other seats' DOM and canvas.
+- **Labels.** A chip rides the middle of a straight run of the region's edge, topmost first, at the first place
+  where it meets no piece, no name and no earlier chip (`Kit.boardGeometry.chipPlaces`), kept inside the room
+  the insets leave. It carries a swatch of the look, so the words are tied to the pattern.
+- **Cost** (headless Chromium, software rendering, 1440 by 900, machine under load). Largest board, three
+  overlapping regions of 4,330, 5,944 and 3,222 cells: the three outlines 3.3 ms, worked out once for each
+  array of cells and kept; first paint 45 ms (with the hatching tiles); 0.5 to 0.7 ms a paint while panning.
+  The sample scene with three regions at twice the pixel density: 3.5 ms a paint. In node, 8,192 cells in one
+  block 6 ms, and as a chequerboard (8,192 loops) 19 ms.
+- **What the first page met, fixed in the same lane.** A product's rows are laid over the kit's tables in one
+  place (`Kit.boardPicture.tablesFor`): `pieceStates || PIECE_STATES` had replaced the table, so a page with
+  one row of its own lost the turn halo. A foe is told by shape (`foe` state: barbs round the disc). A piece's
+  `barLabel` is spoken. `showFiguresFrom` says from which cell size names carry figures. A page hands object
+  painters of its own (`objectPainters`); hay and a trough joined the kit's. A reach is drawn more strongly and
+  takes a `strength`. The board and its rail take the one-class restyle rule.
+- **Not done: a texture for ground beyond the map.** A map picture that runs past the map is covered by the
+  same dark as unseen ground (tested, and the claim that it would show was wrong). Giving the surround a
+  texture means drawing it over that dark outside the map's rectangle, which shows a player the map's extent.
+  That is a product decision; today `--board-void` colours it.
+- **Revisit if.** Regions number in the dozens (then chips need a legend instead), a page needs a region drawn
+  under the fog (then a region names its layer), or the simulated distances prove wrong in a trial with people.
