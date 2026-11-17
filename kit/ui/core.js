@@ -25,6 +25,7 @@
  * @layer presentation
  * @needs core ui
  * @page reads the component libraries off window as it loads, and puts the shared stylesheet in the document
+ * @libraries preact preactHooks htm preactSignals
  */
 (() => {
   const STYLE_ID = 'kit-ui-css';

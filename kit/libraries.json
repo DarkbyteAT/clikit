@@ -1,0 +1,7 @@
+[
+  { "global": "preact", "file": "vendor/ui/preact.umd.min.js", "needs": [], "says": "Preact: components rendered to the page" },
+  { "global": "preactHooks", "file": "vendor/ui/hooks.umd.js", "needs": ["preact"], "says": "Preact's hooks: state and effects inside a component" },
+  { "global": "htm", "file": "vendor/ui/htm.umd.js", "needs": [], "says": "htm: HTML-like templates with no build step" },
+  { "global": "preactSignalsCore", "file": "vendor/ui/signals-core.min.js", "needs": [], "says": "signals: reactive values, without a renderer" },
+  { "global": "preactSignals", "file": "vendor/ui/signals.min.js", "needs": ["preact", "preactHooks", "preactSignalsCore"], "says": "signals bound to Preact: a template updates where a signal is read" }
+]

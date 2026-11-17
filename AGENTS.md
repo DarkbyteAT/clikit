@@ -168,7 +168,8 @@ The same rules for every document and comment in the repository.
 - `DECISIONS.md` — why we chose what we chose, with the alternatives.
 - `METRICS.md` — cost, time and quality per piece of work, and the friction log.
 - `kit/API.md` — generated reference (`make docs`); never edit it by hand.
-- `vendor/` — local copies of third-party libraries for tests.
+- `vendor/` — local copies of third-party libraries. `vendor/ui` goes to importers with the kit
+  (`kit/libraries.json` lists its scripts); the rest is for tests.
 
 ## Contributing
 
