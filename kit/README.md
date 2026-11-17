@@ -270,6 +270,7 @@ Kit.dice.roll('4d6kh3', Kit.rng(7)).total;
 | See what a selection loads, in order | `node tools/dev.js order dice` (prints core, rng, dice) |
 | Write a selection as one script | `node tools/dev.js bundle <name...> --out <file>` (`make bundle`) |
 | Write its type declarations beside it | add `--types`: `<file>.js` gets `<file>.d.ts` |
+| See which third-party scripts a page loads before a selection, in order | `node tools/dev.js libraries ui/button` (one path per line; nothing for a selection that reads none) |
 | Check the graph | `node tools/dev.js modules` (`make modules`) |
 | Test all of the above, in Node and in a page | `bun tools/test-modules.js` |
 
