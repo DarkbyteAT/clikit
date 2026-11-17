@@ -1833,10 +1833,19 @@ machine at load 20 to 40, so only the ratios mean anything.
   element of each component (a caller's own container between two components would stop passing its text style
   down); on the element a tree of the kit starts at. Chosen: the last, `Kit.theme.baseTextCss(selectors)`, at no
   specificity: `color: var(--ink); font-family: var(--body)` on what `Kit.ui.mount` renders into (`.ui-host`)
-  and on the outermost element of a view. In the demo every host sits in `#hud` or `#modal`, which say the same,
-  so nothing there changes; a page that wants another colour sets `--ink`, or a rule on `.ui-host`. A component
-  rendered into a page's own tree without `mount` still inherits the page's text.
+  and on the outermost element of a view. In the demo every host sits in `body`, `#hud` or `#modal`, which say
+  the same, so nothing there changes; a page that wants another colour sets `--ink`, or a rule on `.ui-host`. A
+  component rendered into a page's own tree without `mount` still inherits the page's text.
+- **Cost.** A mounted view and a view of `kit/views.js` no longer take the colour and the face of text from the
+  element they are put into: a caller that coloured a container to colour the components inside it now sets
+  `--ink` and `--body` there (tokens still inherit), or a rule on `.ui-host`.
 - **Left to the page, on purpose.** The size of inherited text (the demo's is 15px; a component sets the size
-  of nearly all its text itself), the page background, text selection, the tap highlight, and loading the web
-  fonts the default faces name first (a network request is the page's to make; every stack ends in a system
-  face).
+  of nearly all its text itself), the page background, the colour scheme (the demo declares `color-scheme: dark`;
+  a skin may be light, so the kit cannot choose one, and the browser draws a scroll bar and the empty part of a
+  slider's track by it), text selection, the tap highlight, and loading the web fonts the default faces name
+  first (a network request is the page's to make; every stack ends in a system face).
+- **Left in the demo page, on purpose.** The rules for the classes of the legacy HUD (`kit/ui.js`: `.stat`,
+  `.action`, `.choice`, `.modal-card` ...), of `kit/fx.js` (`.floater`), `kit/input.js` (`#stick`) and the menu
+  of `kit/shell.js` (`.card`). Those files look up elements only `index.html` has (`#stats`, `#actions`,
+  `#modal`, `#floaters`, `#stick`, `#cards`), so an importer cannot draw them without that markup, and the rules
+  belong beside it. Revisit if the legacy HUD is given a page of its own to draw into.

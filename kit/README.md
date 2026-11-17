@@ -211,7 +211,6 @@ stylesheet (`<style id="kit-ui-css">`, made when `ui/core.js` loads) brings what
 | A value for every `--ui-*` token | `Kit.ui.UI_TOKEN_DEFAULTS`, written the same way (`Kit.theme.defaultsCss(table)`) | the same: nothing the page has set |
 | `box-sizing: border-box` | `ui/core.js` | every element whose class starts with `ui-` |
 | The reset of a native button (font and colour inherited, no border, no grey box, pointer cursor, `touch-action: manipulation`) and the accent focus ring | `Kit.theme.buttonResetCss(selectors)`, called by `ui/core.js` | a `<button>` that is a component, or inside a component or anything `Kit.ui.mount` rendered. It has no specificity, so any rule of the page for its buttons wins; a button elsewhere on the page is never matched |
-
 | The colour and face of text a component leaves inherited: `color: var(--ink); font-family: var(--body)` | `Kit.theme.baseTextCss(selectors)`, called by `ui/core.js` | the element `Kit.ui.mount` renders into (`.ui-host`), at no specificity: it replaces what the host would inherit and loses to any rule for it |
 
 `views.js` installs the same token defaults, its own `--view-*` the same way, resets its own buttons and gives the
@@ -223,9 +222,14 @@ token `@needs` the file whose `..._TOKEN_DEFAULTS` table lists it, gives it a va
 What stays the page's: its background (the default look is light text on dark panels, so on a white page the
 few pieces with no surface of their own, such as a quiet button or a toggle's label, are light on white), the
 size of inherited text (the demo's is 15px), the text of a component rendered into the page's own tree without
-`Kit.ui.mount`, text selection and tap highlight, and loading the web fonts the default `--display` and `--body`
-name first (every stack ends in a system face;
+`Kit.ui.mount`, the colour scheme (the demo declares `color-scheme: dark`, and the browser draws a scroll bar and
+the empty part of a slider's track by it), text selection and tap highlight, and loading the web fonts the
+default `--display` and `--body` name first (every stack ends in a system face;
 `Kit.theme.loadFonts(['Chakra Petch:wght@500;700', 'IBM Plex Sans:wght@400;600'])` asks for them).
+
+The legacy HUD (`ui.js`), the floating numbers of `fx.js`, the stick of `input.js` and the menu of `shell.js`
+draw into elements only the demo page has (`#stats`, `#actions`, `#modal`, `#floaters`, `#stick`, `#cards`), so
+the rules for their classes stay beside that markup in `index.html` and are not part of what a component brings.
 
 ### Character creator (`Kit.creator`, the `creator` screen: "Character Maker")
 
