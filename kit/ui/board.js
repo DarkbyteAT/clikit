@@ -1,8 +1,9 @@
 /**
  * Kit ui board: a 2D tabletop board a page mounts. Plain data in, what the person did out.
  *
- * Owns:  `Kit.ui.Board`: the element (two canvases for ground and fog, a third for pools of light, and the
- *        pieces between them as real buttons a keyboard and a screen reader reach), its size and pixel density,
+ * Owns:  `Kit.ui.Board`: the element (two canvases for ground and fog, a third for pools of light, a fourth for
+ *        regions that has no pixels while no region is handed in, and the pieces above them as real buttons a
+ *        keyboard and a screen reader reach), its size and pixel density,
  *        the camera it shows, turning pointer, wheel and key events into rows for Kit.boardGestures, the short
  *        local previews (a dragged piece, a mark or a move until the page answers), following a ping that pulls
  *        views, and when to repaint.
@@ -20,21 +21,23 @@
   if (!Kit.ui.html) return;
   const { html, read, classes, css, useRef, useEffect, useSignal } = Kit.ui;
   const { toScreen, toBoard, fit, held, cellsInView, centredOn, between, isSame } = Kit.boardCamera;
-  const { isRow, sizeOf, scaleOf, mayMove, PIECE_FILL, NAME_BOX } = Kit.boardGeometry;
-  const { TERRAIN_LOOKS, PIECE_STATES, PIECE_EFFECTS, PIECE_EFFECT, FIGURES, PING, detailFor, overlayShapes, seenOverlays, pieceRows, effectRows, cellLabel, seenRange, lookGlows, lookOf, isSeen } = Kit.boardPicture;
+  const { isRow, sizeOf, scaleOf, mayMove, outline, PIECE_FILL, NAME_BOX } = Kit.boardGeometry;
+  const { TERRAIN_LOOKS, PIECE_STATES, PIECE_EFFECTS, PIECE_EFFECT, FIGURES, PING, detailFor, overlayShapes, seenOverlays, pieceRows, effectRows, regionRows, regionWords, cellLabel, seenRange, lookGlows, lookOf, isSeen } = Kit.boardPicture;
   const { TUNING, KEYS, initial, step, preview, isPressing, holds, toolOf } = Kit.boardGestures;
   const { BOARD_TOKEN_DEFAULTS, palette, paint, channelsOf } = Kit.boardDraw;
 
   /** The props that are data (each may be a signal). The `on...` props are callbacks and are passed as they are. */
-  const DATA_PROPS = ['board', 'light', 'scale', 'art', 'showGrid', 'pieces', 'selected', 'overlays', 'marks', 'rulers', 'pings', 'cursors', 'glows', 'effects', 'effectLooks', 'ambient', 'palette', 'figures', 'fitTo', 'namePlaces', 'tool', 'can', 'viewer', 'camera', 'insets', 'label', 'terrainLooks', 'pieceStates', 'layers', 'zoomLimits', 'class'];
+  const DATA_PROPS = ['board', 'light', 'scale', 'art', 'showGrid', 'pieces', 'selected', 'overlays', 'marks', 'rulers', 'pings', 'cursors', 'glows', 'effects', 'effectLooks', 'regions', 'regionLooks', 'ambient', 'palette', 'figures', 'fitTo', 'namePlaces', 'tool', 'can', 'viewer', 'camera', 'insets', 'label', 'terrainLooks', 'pieceStates', 'layers', 'zoomLimits', 'class'];
   /** The callback each intent of Kit.boardGestures is delivered to, beside `onIntent` which gets them all. */
   const INTENT_HANDLERS = {
     pieceMoved: 'onPieceMoved', pieceChosen: 'onPieceChosen', pieceHovered: 'onPieceHovered', cellChosen: 'onCellChosen', cellFocused: 'onCellFocused',
     doorToggled: 'onDoorToggled', rulerChanged: 'onRulerChanged', rulerEnded: 'onRulerEnded', pinged: 'onPinged', markAdded: 'onMarkAdded',
     marksErased: 'onMarksErased', templatePlaced: 'onTemplatePlaced', fogPainted: 'onFogPainted', cameraChanged: 'onCameraChanged', pointerMoved: 'onPointerMoved',
   };
-  /** Which named layers each canvas holds, lowest first. The pieces are elements between `light` and `over`. */
-  const CANVAS_LAYERS = { under: ['ground', 'art', 'grid', 'walls', 'overlays', 'fog', 'marks'], light: ['light'], over: ['pieces', 'effects'] };
+  /** Which named layers each canvas holds, lowest first. The pieces are elements between `regions` and `over`. */
+  const CANVAS_LAYERS = { under: ['ground', 'art', 'grid', 'walls', 'overlays', 'fog', 'marks'], light: ['light'], regions: ['regions'], over: ['pieces', 'effects'] };
+  /** The canvas that has pixels only while a page hands regions in: most boards (every player's) never do. */
+  const REGIONS_CANVAS = 'regions';
   const EVERY_CANVAS = Object.keys(CANVAS_LAYERS);
   /**
    * The canvases a change of each data prop repaints. A prop with no row repaints none (the pieces are
@@ -45,7 +48,8 @@
   const PROP_CANVASES = {
     board: EVERY_CANVAS, light: EVERY_CANVAS, layers: EVERY_CANVAS, palette: EVERY_CANVAS, terrainLooks: ['under', 'light'], art: ['under'], showGrid: ['under'], overlays: ['under'], marks: ['under'],
     // A piece's aura is painted under it; the dark between pools of light is part of the fog, which also trims the pools.
-    pieces: ['under'], pieceStates: ['under'], glows: ['under', 'light'], ambient: ['under', 'light'],
+    // A region's label chip keeps clear of the pieces, so it is placed again when they move.
+    pieces: ['under', REGIONS_CANVAS], pieceStates: ['under'], glows: ['under', 'light'], ambient: ['under', 'light'], regions: [REGIONS_CANVAS], regionLooks: [REGIONS_CANVAS],
     scale: ['under', 'over'], tool: ['under', 'over'], rulers: ['over'], pings: ['over'], cursors: ['over'], effects: ['over'], effectLooks: ['over'],
   };
   /** Names are placed again each time a cell grows or shrinks by this many CSS pixels: a label's size against the cells changes with the zoom. */
@@ -225,7 +229,7 @@
       /** @type {Object|null} */ shown: null,
       /** @type {HTMLElement|null} */ root: null,
       /** @type {Object<string, CanvasRenderingContext2D>} */ contexts: {},
-      dirty: { under: true, light: true, over: true },
+      dirty: { under: true, light: true, regions: true, over: true },
       frameId: 0,
       /** @type {*} */ pressTimer: 0,
       pressFrame: 0,
@@ -238,6 +242,8 @@
       /** @type {Map<string, number>} */ effectTimes: new Map(),
       /** @type {{key: Array<*>, rows: Array<Object>}|null} */ rows: null,
       /** @type {{key: Array<*>, value: Object}|null} */ seenOverlays: null,
+      /** @type {{key: Array<*>, rows: Array<Object>}|null} */ regionRows: null,
+      /** The outline of each set of cells handed in as a region, kept for as long as the page keeps the array. @type {WeakMap<Array<Object>, Array<Array<{x: number, y: number}>>>} */ outlines: new WeakMap(),
       /** Has this board put the page's "nothing can be selected" class on, for a pointer that is down on it? */
       holdsSelection: false,
       /** The cell size names are placed for, in steps of NAME_STEP_PIXELS; 0 while names are not shown. */
@@ -257,7 +263,7 @@
       isKeyboard: false,
       /** @type {string|null} */ hoverId: null,
       keys: { under: '', over: '' },
-      stats: { underMs: 0, lightMs: 0, overMs: 0, paints: 0 },
+      stats: { underMs: 0, lightMs: 0, regionsMs: 0, overMs: 0, paints: 0 },
       /** @type {Array<function(): void>} */ disposers: [],
     };
 
@@ -312,6 +318,28 @@
     const namesOf = () => {
       const picksNames = !!local.props.tool && local.props.tool.picksNames === true;
       return picksNames ? rows().filter((row) => row.nameBox).map((row) => ({ id: row.id, ...row.nameBox })) : [];
+    };
+
+    /** A region's outline: worked out once for each array of cells, so a region that did not change costs nothing when another does. */
+    const outlineOf = (cells) => {
+      if (!local.outlines.has(cells)) local.outlines.set(cells, outline(cells));
+      return local.outlines.get(cells);
+    };
+    /** The rows of the region layer, worked out once for each list of regions and table of looks handed in. */
+    const regionsOf = () => {
+      const key = [local.props.regions, local.props.regionLooks];
+      if (local.regionRows && local.regionRows.key.every((part, index) => part === key[index])) return local.regionRows.rows;
+      local.regionRows = { key, rows: regionRows(local.props.regions, { looks: local.props.regionLooks || {}, outlineOf }) };
+      return local.regionRows.rows;
+    };
+    /** What a region's label chip keeps clear of, as boxes in cells: each piece's disc and its name. Nothing while no region is handed in. */
+    const regionBlocks = () => {
+      if (!regionsOf().length) return [];
+      return rows().flatMap((row) => {
+        const reach = (row.span * PIECE_FILL) / 2;
+        const disc = { x0: row.x - reach, y0: row.y - reach, x1: row.x + reach, y1: row.y + reach };
+        return row.nameBox ? [disc, row.nameBox] : [disc];
+      });
     };
 
     /** What Kit.boardGestures reads: the board as it stands. */
@@ -423,7 +451,7 @@
         local.hiddenMarkIds = [...local.hiddenMarkIds, ...intent.ids];
         holdPending();
       },
-      cellFocused: (intent) => say(cellLabel(boardOf(), local.props.light, local.props.pieces || [], intent)),
+      cellFocused: (intent) => say(cellLabel(boardOf(), local.props.light, local.props.pieces || [], intent) + regionWords(local.props.regions, intent)),
       pieceHovered: (intent) => {
         local.hoverId = intent.id;
         rerender();
@@ -575,16 +603,27 @@
       document.documentElement.classList.toggle(NO_SELECT_CLASS, boardsPressed > 0);
     };
 
+    /**
+     * Give each canvas its pixels: the element's size at the screen's density. The regions canvas has none
+     * while no region is handed in, so a board that never shows one does not hold a fourth screen of pixels.
+     */
+    const sizeCanvases = () => {
+      Object.keys(local.contexts).forEach((name) => {
+        const isUsed = name !== REGIONS_CANVAS || regionsOf().length > 0, canvas = local.contexts[name].canvas;
+        const wide = isUsed ? Math.round(local.viewport.width * local.pixelRatio) : 0, high = isUsed ? Math.round(local.viewport.height * local.pixelRatio) : 0;
+        if (canvas.width === wide && canvas.height === high) return;
+        canvas.width = wide;
+        canvas.height = high;
+      });
+    };
+
     /** Size the canvases to the element, at the screen's pixel density; fit the board the first time. */
     const measure = () => {
       const width = local.root.clientWidth, height = local.root.clientHeight;
       if (!width || !height) return;
       local.pixelRatio = Math.min(MOST_PIXEL_RATIO, window.devicePixelRatio || 1);
       local.viewport = { width, height, insets: local.props.insets || {} };
-      Object.values(local.contexts).forEach((context) => {
-        context.canvas.width = Math.round(width * local.pixelRatio);
-        context.canvas.height = Math.round(height * local.pixelRatio);
-      });
+      sizeCanvases();
       if (!local.camera && boardOf()) {
         local.camera = held(local.props.camera || fitted(), boardOf(), local.props.zoomLimits);
         local.isFitted = !local.props.camera;
@@ -674,6 +713,8 @@
         rulers: local.props.rulers,
         pings: pingsOf(),
         pieceEffects: effectRows(effectsOf(), rows(), now, { looks: local.props.effectLooks || PIECE_EFFECTS, isStill: local.isStill }),
+        regions: regionsOf(),
+        regionBlocks: regionBlocks(),
         cursors: local.props.cursors,
         cursorCell: local.isKeyboard && local.shown ? local.shown.cursor : null,
         dragSize: drag ? sizeOf((local.props.pieces || []).find((piece) => piece.id === drag.id) || {}) : 1,
@@ -801,6 +842,8 @@
       }
       moveView(previous, next, { insets: changed('insets'), fit: changed('zoomLimits') || changed('fitTo') });
       if (changed('class') || changed('palette')) readTheme();
+      // The first region handed in gives its canvas pixels; the last taken away gives them back. Nothing is done when no size changes.
+      sizeCanvases();
       if (changed('tool') && local.camera) {
         // A tool put down mid-stroke leaves nothing half done.
         local.gesture = step(local.gesture, { type: 'cancel', pointerId: -1 }, contextOf()).state;
@@ -927,6 +970,11 @@
    * @param {number} [props.ambient]          0..1, default 1: how bright ground is that no pool of props.glows reaches (a scene lit by its own torches)
    * @param {Array<Object>} [props.marks]     drawings; also props.rulers (other people's), props.pings, props.cursors, props.glows, props.art
    * @param {Array<Object>} [props.effects]   passing effects on pieces: { id, pieceId, kind?, text?, colour?, at? }; kind is a row of props.effectLooks (default Kit.boardPicture.PIECE_EFFECTS: hit, miss, heal, note); at absent: the moment the board first saw the id
+   * @param {Array<{id: string, cells: Array<{x: number, y: number}>, look?: string, label?: string, colour?: string}>} [props.regions]  named sets of cells drawn over the ground, the fog and the dark and under the pieces, in this order:
+   *   who sees what, a hazard, claimed ground. Each is outlined along its own outer edge (holes too), tinted and hatched by its look, with its label on a chip at its edge. A region takes no press and changes no gesture.
+   *   The board draws every cell it is handed, seen by this viewer or not: hand a viewer only the regions they may see. `colour` (a CSS colour, a --board-* token or a key of props.palette) overrides the look's colours
+   * @param {Object<string, {stroke: string, line: 'solid'|'dashed'|'dotted'|'dash-dot', fill: string, fillOpacity: number, hatch: 'none'|'rising'|'falling'|'level'|'upright'}>} [props.regionLooks]  rows laid over
+   *   Kit.boardPicture.REGION_LOOKS (first to sixth: six that differ in colour and in pattern); a region with no `look`, or one with no row, takes the kit's look for its place in the list
    * @param {'seen'|'board'} [props.fitTo]    what "fit" shows: everything this viewer has seen (default), or the whole board. The first view is the fit, in the part the insets leave, and stays the fit (through a new size, new insets, new limits) until a hand or the page moves it
    * @param {Array<{id: string, x: number, y: number}>} [props.namePlaces]  where a piece's name may sit, in the order tried: rows of Kit.boardGeometry.NAME_PLACES ('below', 'above', 'right', 'left'), all four by default. A name takes the first place where it covers no other piece, object or name
    * @param {Object<string, string>} [props.palette]  the page's colours by key: every colour the board is handed (a piece's ring, a mark, a ruler, a ping, a cursor, a template, a glow, the tool's) may be a CSS colour or a key of this; an event carries back exactly what the tool carried
@@ -973,6 +1021,7 @@
     return html`<div ref=${element} class=${classes('ui-board', plain.class)} tabindex="0" role="application" aria-roledescription="game board" aria-label=${plain.label || 'Game board'} data-tool=${view.toolId()} data-hover=${hover} data-drawn=${drawn}>
       <canvas class="ui-board-canvas ui-board-under" aria-hidden="true"></canvas>
       <canvas class="ui-board-canvas ui-board-light" aria-hidden="true"></canvas>
+      <canvas class="ui-board-canvas ui-board-regions" aria-hidden="true"></canvas>
       <div class="ui-board-pieces">${pieces}</div>
       <canvas class="ui-board-canvas ui-board-over" aria-hidden="true"></canvas>
       <div class="ui-visually-hidden" aria-live="polite">${said}</div>

@@ -5,7 +5,8 @@
  *        them off an element as colours a canvas takes (`palette`), the textures of the ground (cobbles,
  *        flags, dressed blocks, planks, rubble, water: each drawn once as a tile and laid as a pattern), and
  *        one painter for each named layer a canvas holds: ground, art, grid, walls, overlays, fog,
- *        marks, light and effects (rulers, pings, cursors, the preview of the tool in hand, the keyboard cursor, the
+ *        marks, light, regions (named sets of cells: a tint, hatching, an outline just inside the set's edge and a
+ *        label chip) and effects (rulers, pings, cursors, the preview of the tool in hand, the keyboard cursor, the
  *        vignette).
  * Does not own: what is in the picture (kit/board-picture.js decides, and leaves unseen cells out), the pieces
  *        (kit/ui/board.js draws them as elements), the camera or input. A painter reads its frame and never
@@ -55,6 +56,15 @@
     '--board-piece': '#17110d', // the face of a piece with no picture
     '--board-piece-rim': '#0b0806', // the dark rim a piece sits in
     '--board-piece-ring': '#d6c8b0', // the ring of a piece with no colour of its own
+    // The colours of the six region looks (Kit.boardPicture.REGION_LOOKS): the Okabe and Ito set, published for
+    // being told apart by people with the common kinds of colour blindness. tools/test-kit.js simulates
+    // protanopia, deuteranopia and tritanopia over these six and fails if any two come closer than it allows.
+    '--board-region-1': '#56b4e9', // sky blue
+    '--board-region-2': '#e69f00', // orange
+    '--board-region-3': '#cc79a7', // reddish purple
+    '--board-region-4': '#009e73', // bluish green
+    '--board-region-5': '#f0e442', // yellow
+    '--board-region-6': '#d55e00', // vermillion
   };
 
   /** A full turn, in radians. */
@@ -1034,6 +1044,36 @@
 
   /** A millisecond, in seconds. */
   const SECONDS = 0.001;
+  /**
+   * How a region is drawn. Lengths are CSS pixels unless they say cells: a region's line, its hatching and its
+   * chip keep their weight whatever the zoom.
+   *   lineWidth, casing   the outline, and how much wider the dark line under it is, so it reads on any ground
+   *   depthStep, depths   each later region of the list draws its line this much further inside its own edge, so
+   *                       where two regions share an edge both lines are seen; after `depths` regions the depth starts again
+   *   mostDepth           the deepest a line goes, in cells: on a board zoomed far out the steps are not allowed to cross a cell
+   *   dashes              the outline's dashes by `line` (drawn with round ends: a dash of nearly nothing is a dot)
+   *   hatchGap, hatchWidth, hatchAlpha   between hatching lines, their weight, and how strongly they are drawn
+   *   hatchShift          how far each later region's hatching is moved, in gaps: two regions with one hatching still show both
+   *   chip...             the label chip: its type size, the room round its words, its swatch of the region's look, the gap after it, and how far it keeps from the opening's edge
+   */
+  const REGION = {
+    lineWidth: 2.5, casing: 2, casingAlpha: 0.6, depthStep: 4.5, depths: 4, mostDepth: 0.32,
+    dashes: { solid: [], dashed: [8, 6.5], dotted: [0.1, 6], 'dash-dot': [10, 6, 0.1, 6] },
+    hatchGap: 9, hatchWidth: 1.3, hatchAlpha: 0.6, hatchShift: 0.34,
+    chipFont: 11, chipPadX: 7, chipPadY: 4, chipSwatch: 11, chipGap: 5, chipMargin: 6, chipAlpha: 0.94, chipSwatchAlpha: 0.3,
+  };
+  /**
+   * How each hatching runs across its square tile: the ends of its lines, in tile lengths. A slanted hatching
+   * is laid three times so the tile joins at its corners.
+   * @type {Object<string, number[][]>}
+   */
+  const HATCHES = {
+    rising: [[-1, 1, 0, 0], [0, 1, 1, 0], [1, 1, 2, 0]],
+    falling: [[-1, 0, 0, 1], [0, 0, 1, 1], [1, 0, 2, 1]],
+    level: [[0, 0.5, 1, 0.5]],
+    upright: [[0.5, 0, 0.5, 1]],
+  };
+
   /** How a pool's colour fades from its middle to its rim: [share of the radius, opacity]. One colour throughout, so its rim does not grey. */
   const POOL_STOPS = [[0, POOL.coreAlpha], [POOL.coreAt, POOL.coreAlpha], [POOL.midAt, POOL.midAlpha], [1, 0]];
   /**
@@ -1058,6 +1098,170 @@
     context.globalAlpha = 1;
     context.globalCompositeOperation = 'destination-out';
     drawShade(context, frame, 'fog');
+  };
+
+  /** The hatching tiles made for each palette: a tile is drawn once for a hatching, a colour and a pixel density. */
+  const hatchesByPalette = new WeakMap();
+  /**
+   * A hatching as a pattern to fill with, or null for 'none' and for a hatching with no row.
+   * @param {CanvasRenderingContext2D} context
+   * @param {Object} frame
+   * @param {string} hatch      a row of HATCHES
+   * @param {string} colour     a colour a canvas takes
+   * @param {number} devicePixel  the size of one device pixel in the space the context is set to: the lines keep
+   *                              their weight and their gap whatever that space is
+   * @param {number} [order=0]  the region's place in the list: each later one's hatching is moved a little
+   * @returns {CanvasPattern|null}
+   */
+  const hatchOf = (context, frame, hatch, colour, devicePixel, order = 0) => {
+    if (!Kit.boardGeometry.isRow(HATCHES, hatch)) return null;
+    const made = hatchesByPalette.get(frame.palette) || {};
+    hatchesByPalette.set(frame.palette, made);
+    const key = hatch + ' ' + colour + ' ' + frame.pixelRatio;
+    if (!made[key]) {
+      // A slanted line crosses its tile cornerwise: the tile is larger by the square root of two, so slanted
+      // lines lie as far apart as level ones.
+      const side = Math.max(2, Math.round(REGION.hatchGap * frame.pixelRatio * (HATCHES[hatch].length > 1 ? Math.SQRT2 : 1)));
+      const tile = document.createElement('canvas');
+      tile.width = side;
+      tile.height = side;
+      const tileContext = tile.getContext('2d');
+      tileContext.strokeStyle = colour;
+      tileContext.globalAlpha = REGION.hatchAlpha;
+      tileContext.lineWidth = REGION.hatchWidth * frame.pixelRatio;
+      tileContext.beginPath();
+      HATCHES[hatch].forEach(([x0, y0, x1, y1]) => {
+        tileContext.moveTo(x0 * side, y0 * side);
+        tileContext.lineTo(x1 * side, y1 * side);
+      });
+      tileContext.stroke();
+      made[key] = { pattern: context.createPattern(tile, 'repeat'), side };
+    }
+    // The tile is pinned to the origin of the space it is laid in (the board's corner, for a region), so the
+    // hatching does not swim when the view is panned. A shift along both axes moves every kind of hatching.
+    const shift = (order % Math.round(1 / REGION.hatchShift)) * REGION.hatchShift * made[key].side;
+    made[key].pattern.setTransform(new DOMMatrix().scale(devicePixel).translate(shift, shift * HALF));
+    return made[key].pattern;
+  };
+
+  /** Lay closed loops of corners as one path. */
+  const traceLoops = (context, loops) => {
+    context.beginPath();
+    loops.forEach((loop) => {
+      loop.forEach((corner, index) => (index ? context.lineTo(corner.x, corner.y) : context.moveTo(corner.x, corner.y)));
+      context.closePath();
+    });
+  };
+
+  /**
+   * One region, in board space: a faint tint, its hatching, and its outline drawn just inside its own edge
+   * (deeper for each later region), over a dark line so it reads on lit stone and on the void alike.
+   * @param {CanvasRenderingContext2D} context
+   * @param {Object} frame
+   * @param {Object} row     a RegionRow of Kit.boardPicture.regionRows
+   * @param {number} pixel   one CSS pixel, in cells
+   */
+  const paintRegion = (context, frame, row, pixel) => {
+    const fill = colourOf(frame, row.look.fill, '--board-region-1'), stroke = colourOf(frame, row.look.stroke, '--board-region-1');
+    traceLoops(context, row.loops);
+    context.globalAlpha = Kit.math.clamp(row.look.fillOpacity || 0, 0, 1);
+    context.fillStyle = fill;
+    context.fill();
+    context.globalAlpha = 1;
+    const hatch = hatchOf(context, frame, row.look.hatch, fill, pixel / frame.pixelRatio, row.order);
+    if (hatch) {
+      context.fillStyle = hatch;
+      context.fill();
+    }
+    const depth = Math.min(REGION.mostDepth, ((REGION.lineWidth + REGION.casing) * HALF + (row.order % REGION.depths) * REGION.depthStep) * pixel);
+    traceLoops(context, row.loops.map((loop) => Kit.boardGeometry.inset(loop, depth)));
+    const dashes = Kit.boardGeometry.isRow(REGION.dashes, row.look.line) ? REGION.dashes[row.look.line] : REGION.dashes.solid;
+    context.setLineDash(dashes.map((length) => length * pixel));
+    context.lineCap = 'round';
+    context.lineJoin = 'round';
+    context.strokeStyle = frame.palette['--board-label'];
+    context.globalAlpha = REGION.casingAlpha;
+    context.lineWidth = (REGION.lineWidth + REGION.casing) * pixel;
+    context.stroke();
+    context.globalAlpha = 1;
+    context.strokeStyle = stroke;
+    context.lineWidth = REGION.lineWidth * pixel;
+    context.stroke();
+    context.setLineDash([]);
+  };
+
+  /**
+   * The label chips of the regions, in CSS pixels: each rides its region's edge where it covers no piece, no
+   * name and no other chip (Kit.boardGeometry.chipPlaces), inside the part of the board's box no panel covers.
+   * A chip carries a swatch of its region's look beside its words, so the words are tied to the pattern as
+   * well as to the colour.
+   */
+  const paintRegionChips = (context, frame, rows) => {
+    const labelled = rows.filter((row) => row.label);
+    if (!labelled.length) return;
+    context.font = '700 ' + REGION.chipFont + 'px ' + frame.fontFamily;
+    const height = REGION.chipFont + 2 * REGION.chipPadY;
+    const open = Kit.boardCamera.opening(frame.viewport);
+    const opening = { x0: open.x, y0: open.y, x1: open.x + open.width, y1: open.y + open.height };
+    // Only the anchors in view are worth turning into pixels: a large region has thousands.
+    const from = Kit.boardCamera.toBoard(frame.camera, frame.viewport, { x: opening.x0, y: opening.y0 }), to = Kit.boardCamera.toBoard(frame.camera, frame.viewport, { x: opening.x1, y: opening.y1 });
+    const isInView = (anchor) => anchor.x >= from.x && anchor.x <= to.x && anchor.y >= from.y && anchor.y <= to.y;
+    const chips = labelled.map((row) => ({
+      id: row.id,
+      anchors: row.anchors.filter(isInView).map((anchor) => screenOf(frame, anchor)),
+      width: 2 * REGION.chipPadX + REGION.chipSwatch + REGION.chipGap + context.measureText(row.label).width,
+      height,
+    }));
+    const blocked = (frame.regionBlocks || []).map((box) => {
+      const corner = screenOf(frame, { x: box.x0, y: box.y0 }), far = screenOf(frame, { x: box.x1, y: box.y1 });
+      return { x0: corner.x, y0: corner.y, x1: far.x, y1: far.y };
+    });
+    Kit.boardGeometry.chipPlaces(chips, { blocked, opening, margin: REGION.chipMargin }).forEach((place) => {
+      const row = labelled.find((candidate) => candidate.id === place.id), chip = chips.find((candidate) => candidate.id === place.id);
+      const stroke = colourOf(frame, row.look.stroke, '--board-region-1'), fill = colourOf(frame, row.look.fill, '--board-region-1');
+      context.globalAlpha = REGION.chipAlpha;
+      context.fillStyle = frame.palette['--board-label'];
+      context.beginPath();
+      context.roundRect(place.x, place.y, chip.width, height, height * HALF);
+      context.fill();
+      context.globalAlpha = 1;
+      context.strokeStyle = stroke;
+      context.lineWidth = 1.5;
+      context.stroke();
+      const swatchX = place.x + REGION.chipPadX, swatchY = place.y + (height - REGION.chipSwatch) * HALF;
+      context.beginPath();
+      context.rect(swatchX, swatchY, REGION.chipSwatch, REGION.chipSwatch);
+      context.globalAlpha = REGION.chipSwatchAlpha;
+      context.fillStyle = fill;
+      context.fill();
+      context.globalAlpha = 1;
+      const hatch = hatchOf(context, frame, row.look.hatch, fill, 1 / frame.pixelRatio);
+      if (hatch) {
+        context.fillStyle = hatch;
+        context.fill();
+      }
+      context.lineWidth = 1;
+      context.stroke();
+      context.fillStyle = frame.palette['--board-ink'];
+      context.textBaseline = 'middle';
+      context.textAlign = 'left';
+      context.fillText(row.label, swatchX + REGION.chipSwatch + REGION.chipGap, place.y + height * HALF + 1);
+    });
+  };
+
+  /**
+   * The regions layer: every region handed in, in order, then their label chips. Nothing here reads the light
+   * map: a region is drawn on every cell it names, seen by this viewer or not, over the fog and the dark. The
+   * page decides who is handed a region.
+   */
+  const paintRegions = (context, frame) => {
+    const rows = frame.regions || [];
+    if (!rows.length) return;
+    toBoardSpace(context, frame);
+    const pixel = 1 / frame.camera.zoom;
+    rows.forEach((row) => paintRegion(context, frame, row, pixel));
+    toScreenSpace(context, frame);
+    paintRegionChips(context, frame, rows);
   };
 
   /** The looks of a plate of text: a name on dark with a coloured edge, a distance on vellum. */
@@ -1225,7 +1429,7 @@
    * drawn by kit/ui/board.js between the layers before it and after it.
    * @type {Object<string, function(CanvasRenderingContext2D, Object): void>}
    */
-  const PAINTERS = { ground: paintGround, art: paintArt, grid: paintGrid, walls: paintWalls, overlays: paintOverlays, fog: paintFog, marks: paintMarks, light: paintLight, effects: paintEffects };
+  const PAINTERS = { ground: paintGround, art: paintArt, grid: paintGrid, walls: paintWalls, overlays: paintOverlays, fog: paintFog, marks: paintMarks, light: paintLight, regions: paintRegions, effects: paintEffects };
 
   /**
    * Paint some of a board's layers on one canvas context, in order, with the page's own layers after the
@@ -1256,5 +1460,5 @@
     });
   };
 
-  Kit.boardDraw = { BOARD_TOKEN_DEFAULTS, TEXTURES, PROPS, GROUND, EDGE, OVERLAY, INK, EFFECT, POOL, PAINTERS, palette, paint, channelsOf, cellNoise };
+  Kit.boardDraw = { BOARD_TOKEN_DEFAULTS, TEXTURES, PROPS, GROUND, EDGE, OVERLAY, INK, EFFECT, POOL, REGION, HATCHES, PAINTERS, palette, paint, channelsOf, cellNoise };
 })();
