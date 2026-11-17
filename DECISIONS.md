@@ -1565,3 +1565,95 @@ machine at load 20 to 40, so only the ratios mean anything.
   `"4d6kh0" keeps none of its 4 dice, so it would always total 0; fix: keep at least 1, or drop at most 3`. This
   changes a call that was broken: these parsed until now, and nothing in `kit/` or `games/` relied on it.
   `Kit.odds` refuses the same in a plan made by hand; `roll` trusts its plan.
+
+## `Kit.odds`: a chance is exactly 1 only when certain, and exactly 0 only when impossible
+
+- **Options.** Leave `chance` as it was (its sum was capped with `Math.min(1, ...)`, so a comparison that can
+  fail read as certain once what was left fell below about 1e-16: `chance('30d4', 'above', 30)` was exactly 1,
+  while `percent` promises never to print an uncertain thing as 100%). Return exact fractions (true, but every
+  chance in the file is a float and a view prints floats). Hold the sum by what is known apart from it.
+- **Chosen.** Hold it: `chance`, the cumulative rows of `summary` and `outcomes` count the totals that can
+  happen, and only when all of them (or none) meet the comparison is the answer 1 (or 0); otherwise it stays
+  between `Number.MIN_VALUE` and the largest float below 1. This changes results that were wrong: the values
+  that were exactly 1 without being certain are now just under it, and a total inside a range that never happens
+  (`1d6!` on 6) no longer counts toward certainty either way.
+
+## One group's face beside the total: `terms` in `Kit.dice`, `outcomes` in `Kit.odds`; `natural` unchanged
+
+- **Options.** Give `roll` an option naming the die size `natural` reads (still one face of one group, and an
+  option for one caller). Have `branch` hand its function the face as well (a distribution has no groups, so it
+  works for notation only). An odds call that takes a plan and a group number and splits by it (the kit would
+  then own "total = face + rest", signs included). Name what was already there and add the one missing piece.
+- **Chosen.** The last. A landed roll already keeps each term apart, so "what a group showed" is
+  `terms[i].subtotal`, for dice of any size; `Kit.dice.terms(plan)` gives each term as a plan of its own, and
+  `Kit.odds.outcomes(rolls, outcomeOf)` gives the chance of each outcome of a function that reads one value per
+  independent roll. A natural-20 rule is that function over `Kit.dice.terms(plan)`, and the same function reads
+  a landed roll; doubles and opposed rolls with ties fall out of the same call. `natural` keeps its meaning (the
+  kept face of the first d20 group) for existing callers. Cost: the product of the rolls' widths, held to
+  `LIMITS.WORK`; rolls a rule does not tell apart are added into one first.
+
+## `Kit.dice.roll`: a random source that gives a face the die does not have is refused
+
+- **Options.** Trust the source, as before (`{ int: () => 99 }` landed a 99 on a d20, and an index off a fudge
+  die gave a total of `NaN`). Clamp the value into range (hides a broken source and biases the ends). Refuse it.
+- **Chosen.** Refuse, naming what was given, the range asked for and the fix. This changes a call that was
+  broken: such a source used to roll. A source is now called as `rng.int(low, high)` on its object, so one whose
+  `int` reads its own fields works; nothing in `kit/`, `games/` or `tools/` passed a source out of range.
+
+## `Kit.odds.COMPARISONS` and `holds`: the comparisons are data an importer can list and reuse
+
+- **Options.** Keep the table private (an importer asked `chance(17, 'atLeast', 15) === 1` to compare two
+  numbers, and restated the five names in its own types). Export only the table. Export only `holds`.
+- **Chosen.** Both: the frozen table, so the names can be listed and a rule checked against them, and
+  `holds(value, comparison, target)` for a number that has already landed, with `chance`'s own error for a name
+  that is not a comparison.
+
+## Types for a bundle: generated from the docstrings by the type checker, never written by hand
+
+- **Options.** Run `tsc --declaration` on the bundle (measured: `Kit` comes out `any`, because the functions
+  live in closures and are attached to a global). Hand-written `.d.ts` files (a second home for every signature;
+  125 files). Our own docstring-to-TypeScript translator (the docstring type syntax is the type checker's own,
+  and a second reading of it would drift). Reduce each file to a stub of its docstrings over empty functions
+  and let `tsc` translate the stubs in memory.
+- **Chosen.** The stubs: `declarations(kit, names, typescript)` in `tools/dev/modules.js`, and
+  `bundle --types` on the command line. `typescript` is passed in, so the kit still runs with no dependency.
+  `Kit` is declared closed: a name outside the selection is an error; a name the kit defines without a
+  docstring is `any`. Each file's typedefs sit in a namespace of their own (`Types.dice.RollResult`), so two
+  files may use one type name.
+- **Evidence.** `tools/test-modules.js`: beside a bundle of dice and odds, seven misuses are type errors and
+  the right calls beside them are not, under `strict`; with an untyped `Kit` beside the same bundle none of the seven is
+  caught. The whole kit (125 files) gives a well-formed file in under a second; 52 type faults in it are
+  docstrings that name a type no typedef in their file declares (mostly `THREE.*`).
+- **Revisit if.** The kit's files become ES modules, which the type checker can read directly.
+
+## An importer's layer check: the kit reads the imports, the importer keeps the rules
+
+- **Options.** Point `checkKit` at ES modules (its rules are about `@layer` tags and uses of a global `Kit`;
+  none carries over). A `checkLayers(folder, table)` in the kit shaped on the first importer's table (which
+  folder is a layer, what its interface file is, what a test may load and where the bundle lives would each be an
+  option for one caller). Hand over only the tokenizer (every importer then writes the same statement reader,
+  and the first one written by pattern let seven spellings through). A reader of one module's imports.
+- **Chosen.** The reader: `importsOf(text)` in `tools/dev/source.js`, from tokens, giving every import with its
+  kind and line and every load with no path to read by form. `require('clikit')` hands it over with
+  `readSource` and `tokenize`. A layer check is then a rule over a list, and stays with the project whose
+  layers they are.
+- **Revisit if** a second importer writes the same rules: then they are generic and belong here.
+
+## What an importer needs: the `files` list of package.json, held by a test
+
+- **Options.** State the paths in `kit/README.md` only (prose nothing checks; the next `require` added to
+  `tools/dev/modules.js` makes it false). A constant exported from the module (readable only after the files
+  are already in place). The standard `files` field.
+- **Chosen.** `files`: `kit`, `tools/dev/modules.js`, `tools/dev/source.js`. `tools/test-modules.js` copies
+  exactly those paths and package.json elsewhere and loads a selection from the copy, so a new file the module
+  needs fails the test until it is listed.
+
+## The API reference reads members added to a name that already exists
+
+- **Options.** Leave `kitExports` reading only `Kit.name = { ... }` (every member added with
+  `Object.assign(Kit.name, { ... })` or `Kit.name = Object.assign(Kit.name || {}, { ... })` was missing from
+  `kit/API.md`, and would have been `any` in the declarations: all of `Kit.body`, `Kit.net.guarded`). Read them
+  in the declarations only (two readers of one fact).
+- **Chosen.** Teach `kitExports` those spellings and `Object.freeze({ ... })`. `kit/API.md` gains the entries,
+  and the code-standard lint, which reads the same list, now sees them: 409 warnings became 455, each a member
+  that was already undocumented.

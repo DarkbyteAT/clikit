@@ -5,7 +5,7 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 
 ## Modules
 
-- [core.js](#corejs) (29) - Kit core: the foundation every other kit file and every game builds on.
+- [core.js](#corejs) (31) - Kit core: the foundation every other kit file and every game builds on.
 - [rng.js](#rngjs) (1) - Kit rng: a seedable random source.
 - [model.js](#modeljs) (9) - Kit model: progression as small, pure, composable pieces.
 - [meta.js](#metajs) (2) - Kit meta: progression that outlives a single run, and synergies between the things a player collects.
@@ -18,18 +18,18 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [hash.js](#hashjs) (1) - Kit hash: a uniform spatial hash for "what is near this point?" among many moving things.
 - [music.js](#musicjs) (6) - Kit music: pitch maths for the synth.
 - [place.js](#placejs) (0) - Kit place: drag pieces from a tray onto a grid, move them, tap them, drag them off again.
-- [place-pointer.js](#place-pointerjs) (0) - Kit place-pointer: the pointer as a point on a board that is not the floor, for games that drag pieces with Kit.placement on an upright or t
-- [puzzle.js](#puzzlejs) (6) - Kit puzzle: the rule-free parts of a turn-based board puzzle.
+- [place-pointer.js](#place-pointerjs) (1) - Kit place-pointer: the pointer as a point on a board that is not the floor, for games that drag pieces with Kit.placement on an upright or t
+- [puzzle.js](#puzzlejs) (10) - Kit puzzle: the rule-free parts of a turn-based board puzzle.
 - [route.js](#routejs) (9) - Kit route: drawn routes and the things that travel along them.
 - [timer.js](#timerjs) (6) - Kit timer: countdowns as plain data.
 - [loot.js](#lootjs) (4) - Kit loot: randomness with structure.
 - [crowd.js](#crowdjs) (6) - Kit crowd: many things moving through a Kit.grid world at once.
 - [craft.js](#craftjs) (5) - Kit craft: the pure logic behind build-crafting screens.
 - [net.js](#netjs) (3) - Kit net: multiplayer as a shared key -> value state that every player sees, over any transport.
-- [net-trust.js](#net-trustjs) (0) - Kit net trust: small decorators that make a Kit.net transport safer to listen to.
-- [net-claude.js](#net-claudejs) (0) - Kit net-claude: a Kit.net transport for a page published as a claude.ai Artifact.
-- [dice.js](#dicejs) (6) - Kit dice: dice notation in, a structured roll out.
-- [odds.js](#oddsjs) (12) - Kit odds: how likely each total of a dice roll is, as plain data.
+- [net-trust.js](#net-trustjs) (6) - Kit net trust: small decorators that make a Kit.net transport safer to listen to.
+- [net-claude.js](#net-claudejs) (8) - Kit net-claude: a Kit.net transport for a page published as a claude.ai Artifact.
+- [dice.js](#dicejs) (7) - Kit dice: dice notation in, a structured roll out.
+- [odds.js](#oddsjs) (15) - Kit odds: how likely each total of a dice roll is, as plain data.
 - [sight.js](#sightjs) (10) - Kit sight: what can be seen from a cell, and how far apart cells are, on a Kit.grid.
 - [tabletop.js](#tabletopjs) (46) - Kit tabletop: the rules of a shared tabletop, as plain data over Kit.net keys.
 - [input.js](#inputjs) (1) - Kit input: one pointer abstraction for touch, mouse and keyboard.
@@ -39,23 +39,23 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [theme.js](#themejs) (6) - Kit theme: the customisation layer that lets each game's HUD look native to that game.
 - [ui.js](#uijs) (2) - Kit ui: the HUD, built from a few primitives.
 - [ui/logic.js](#uilogicjs) (9) - Kit ui logic: the decisions the components make, as pure functions.
-- [ui/core.js](#uicorejs) (0) - Kit ui core: the foundation every component in kit/ui/ stands on.
-- [ui/scroll.js](#uiscrolljs) (0) - Kit ui scroll: the scrollable pane.
+- [ui/core.js](#uicorejs) (9) - Kit ui core: the foundation every component in kit/ui/ stands on.
+- [ui/scroll.js](#uiscrolljs) (2) - Kit ui scroll: the scrollable pane.
 - [ui/button.js](#uibuttonjs) (0) - Kit ui button: the one pressable control.
-- [ui/layout.js](#uilayoutjs) (0) - Kit ui layout: arranging things, and saying there is nothing to arrange.
-- [ui/meter.js](#uimeterjs) (0) - Kit ui meter: numbers a player reads at a glance.
+- [ui/layout.js](#uilayoutjs) (4) - Kit ui layout: arranging things, and saying there is nothing to arrange.
+- [ui/meter.js](#uimeterjs) (4) - Kit ui meter: numbers a player reads at a glance.
 - [ui/tabs.js](#uitabsjs) (0) - Kit ui tabs: one of several views at a time.
-- [ui/collection.js](#uicollectionjs) (0) - Kit ui collection: things in a row, a column or a grid, and the surface each one sits on.
-- [ui/field.js](#uifieldjs) (0) - Kit ui field: the controls a person sets a value with.
-- [ui/dialog.js](#uidialogjs) (0) - Kit ui dialog: something that takes over until it is dealt with.
-- [ui/notice.js](#uinoticejs) (0) - Kit ui notice: telling the player something without stopping them.
-- [ui/popover.js](#uipopoverjs) (0) - Kit ui popover: a little more, on request, next to the thing it is about.
+- [ui/collection.js](#uicollectionjs) (3) - Kit ui collection: things in a row, a column or a grid, and the surface each one sits on.
+- [ui/field.js](#uifieldjs) (3) - Kit ui field: the controls a person sets a value with.
+- [ui/dialog.js](#uidialogjs) (4) - Kit ui dialog: something that takes over until it is dealt with.
+- [ui/notice.js](#uinoticejs) (3) - Kit ui notice: telling the player something without stopping them.
+- [ui/popover.js](#uipopoverjs) (2) - Kit ui popover: a little more, on request, next to the thing it is about.
 - [views.js](#viewsjs) (7) - Kit views: build-crafting screens generated from kit models.
 - [post.js](#postjs) (1) - Kit post: the post-processing chain.
 - [ballistics.js](#ballisticsjs) (5) - Kit ballistics: the maths of thrown things.
 - [loadout.js](#loadoutjs) (1) - Kit loadout: a fixed row of slots filled from a collection under a point budget.
 - [physics.js](#physicsjs) (1) - Kit physics: a thin wrapper over cannon.js (global CANNON).
-- [bodies.js](#bodiesjs) (0) - Kit bodies: the pieces Kit.physics (kit/physics.js) needs for built contraptions and 2D-in-3D games.
+- [bodies.js](#bodiesjs) (8) - Kit bodies: the pieces Kit.physics (kit/physics.js) needs for built contraptions and 2D-in-3D games.
 - [touch.js](#touchjs) (6) - Kit touch: the pure models behind finger-skill moments.
 - [pixel.js](#pixeljs) (9) - Kit pixel: pixel-paper sprites.
 - [dev.js](#devjs) (5) - Kit dev: what a developer sees that a player never does.
@@ -70,12 +70,12 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [rig.js](#rigjs) (11) - Kit rig: a hierarchy of joints as flat typed arrays, and the one pass that turns each joint's transform relative to its parent into a transf
 - [reach.js](#reachjs) (7) - Kit reach: inverse kinematics over a `Kit.rig` - "put the end of this limb there" solved for the joint rotations.
 - [dynamics.js](#dynamicsjs) (10) - Kit dynamics: the two small simulations behind secondary motion - a damped spring (a value that chases a target with weight: body bob, lean,
-- [body-plan.js](#body-planjs) (0) - Kit body plan: the skeleton of any kind of thing (a biped, a fish, a sword) compiled from data into flat typed arrays: a joint hierarchy, ty
-- [body-parts.js](#body-partsjs) (0) - Kit body parts: things that plug into sockets.
-- [body-surface.js](#body-surfacejs) (0) - Kit body surface: what is drawn ON a body's bones rather than as bones.
-- [body-recipe.js](#body-recipejs) (0) - Kit body recipe: an individual as three small things, `{ species, seed, overrides }`, and everything needed to turn that into a body and bac
-- [body-edit.js](#body-editjs) (0) - Kit body edit: everything a character editor needs from a catalogue, with no editor in it.
-- [body-store.js](#body-storejs) (0) - Kit body store: many body instances as columns - where each is, which way it faces, how far through its movement cycle it is, how much detai
+- [body-plan.js](#body-planjs) (38) - Kit body plan: the skeleton of any kind of thing (a biped, a fish, a sword) compiled from data into flat typed arrays: a joint hierarchy, ty
+- [body-parts.js](#body-partsjs) (6) - Kit body parts: things that plug into sockets.
+- [body-surface.js](#body-surfacejs) (10) - Kit body surface: what is drawn ON a body's bones rather than as bones.
+- [body-recipe.js](#body-recipejs) (3) - Kit body recipe: an individual as three small things, `{ species, seed, overrides }`, and everything needed to turn that into a body and bac
+- [body-edit.js](#body-editjs) (1) - Kit body edit: everything a character editor needs from a catalogue, with no editor in it.
+- [body-store.js](#body-storejs) (1) - Kit body store: many body instances as columns - where each is, which way it faces, how far through its movement cycle it is, how much detai
 - [body-face.js](#body-facejs) (0) - Kit body face: a face as relief, as data.
 - [body-hair.js](#body-hairjs) (0) - Kit body hair: hair as a small vocabulary of shapes, as data.
 - [body-samples.js](#body-samplesjs) (0) - Kit body samples: three deliberately different body plans (a biped, a quadruped, a fish), four parts (a one-bone sword with grip and gem soc
@@ -83,19 +83,19 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [body-debug.js](#body-debugjs) (0) - Kit body debug: a stick figure of any posed body plan on a 2D canvas, with its sockets marked.
 - [body-gallery.js](#body-galleryjs) (0) - Kit body gallery: the `bodies` screen (`Kit.play('bodies')`).
 - [look-settings.js](#look-settingsjs) (21) - Kit look settings: the look as data and small pure functions.
-- [look-toon.js](#look-toonjs) (0) - Kit look toon: the materials of the stylised look.
-- [look-ink.js](#look-inkjs) (0) - Kit look ink: the indexed pipeline.
-- [figure-shapes.js](#figure-shapesjs) (0) - Kit figure shapes: the surface of one bone, as plain arrays.
-- [figure-detail.js](#figure-detailjs) (0) - Kit figure detail: which level of detail a figure needs for how large it is drawn, chosen so that nobody has to pass one.
+- [look-toon.js](#look-toonjs) (4) - Kit look toon: the materials of the stylised look.
+- [look-ink.js](#look-inkjs) (3) - Kit look ink: the indexed pipeline.
+- [figure-shapes.js](#figure-shapesjs) (12) - Kit figure shapes: the surface of one bone, as plain arrays.
+- [figure-detail.js](#figure-detailjs) (3) - Kit figure detail: which level of detail a figure needs for how large it is drawn, chosen so that nobody has to pass one.
 - [look-view.js](#look-viewjs) (0) - Kit look view: the thin composition that draws a scene of dressed meshes in a chosen look.
 - [look-panel.js](#look-paneljs) (8) - Kit look panel: the controls of the stylised look as reusable pieces, so every screen that draws through a `Kit.look.view` offers the same p
 - [look-show.js](#look-showjs) (3) - Kit look show: the showcase screen of the stylised look (`Kit.play('look')`): two stand-in figures built from primitives, each with its own 
-- [figure-layout.js](#figure-layoutjs) (0) - Kit figure layout: what a renderer draws for one body bake, decided as plain data.
+- [figure-layout.js](#figure-layoutjs) (12) - Kit figure layout: what a renderer draws for one body bake, decided as plain data.
 - [sculpt.js](#sculptjs) (21) - Kit sculpt: smooth surfaces from simple solids.
 - [drape.js](#drapejs) (13) - Kit drape: cloth that hangs on a body, as plain geometry.
-- [sculpt-relief.js](#sculpt-reliefjs) (0) - Kit sculpt relief: one solid modelled out of another.
-- [figure-sculpt.js](#figure-sculptjs) (0) - Kit figure sculpt: a body bake as a few smooth, skinned surfaces instead of one rigid solid per bone.
-- [figure.js](#figurejs) (0) - Kit figure: a body bake plus a pose, drawn in 3D through Kit.look.
+- [sculpt-relief.js](#sculpt-reliefjs) (3) - Kit sculpt relief: one solid modelled out of another.
+- [figure-sculpt.js](#figure-sculptjs) (11) - Kit figure sculpt: a body bake as a few smooth, skinned surfaces instead of one rigid solid per bone.
+- [figure.js](#figurejs) (5) - Kit figure: a body bake plus a pose, drawn in 3D through Kit.look.
 - [figure-show.js](#figure-showjs) (0) - Kit figure show: the `figures` screen (`Kit.play('figures')`): the sample bodies of kit/body-samples.js (a human, a winged variant, a hound,
 - [motion.js](#motionjs) (29) - Kit motion: movement as small stages that compose.
 - [gait.js](#gaitjs) (23) - Kit gait: walking, trotting and running for a body with any number of legs, as `Kit.motion` stages.
@@ -103,21 +103,21 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [act.js](#actjs) (32) - Kit act: performances.
 - [act-moves.js](#act-movesjs) (1) - Kit act moves: the everyday repertoire, as data.
 - [act-sport.js](#act-sportjs) (1) - Kit act sport: the moves a ball game needs, as data.
-- [act-life.js](#act-lifejs) (0) - Kit act life: what a body does when it is doing nothing, as small `Kit.motion` stages to sequence with anything - a walk, a swim, a performa
+- [act-life.js](#act-lifejs) (13) - Kit act life: what a body does when it is doing nothing, as small `Kit.motion` stages to sequence with anything - a walk, a swim, a performa
 - [gait-gallery.js](#gait-galleryjs) (0) - Kit gait gallery: the `gaits` screen (`Kit.play('gaits')`).
 - [body-sheet.js](#body-sheetjs) (0) - Kit body sheet: the `wardrobe` screen (`Kit.play('wardrobe')`).
 - [body-portrait.js](#body-portraitjs) (4) - Kit body portrait: the `portrait` screen (`Kit.play('portrait')`), the evidence sheet for how wardrobe characters look.
 - [body-proof.js](#body-proofjs) (12) - Kit body proof: coverage sheets for judging the body system by eye.
 - [creator-rows.js](#creator-rowsjs) (0) - Kit creator rows: turns what `Kit.body.editor(...).schema(recipe)` says is editable into the rows a character creator shows, so no control i
-- [creator-session.js](#creator-sessionjs) (0) - Kit creator session: the state and every editing action of a character creator, with no interface in it.
-- [creator-slots.js](#creator-slotsjs) (0) - Kit creator slots: several named characters kept between visits, as plain data over any key-value store.
+- [creator-session.js](#creator-sessionjs) (8) - Kit creator session: the state and every editing action of a character creator, with no interface in it.
+- [creator-slots.js](#creator-slotsjs) (3) - Kit creator slots: several named characters kept between visits, as plain data over any key-value store.
 - [creator-camera.js](#creator-camerajs) (0) - Kit creator camera: where the stage camera looks and how it gets there, as plain numbers.
-- [creator-icons.js](#creator-iconsjs) (0) - Kit creator icons: a small set of line icons as data, and the component that draws one.
-- [creator-perform.js](#creator-performjs) (0) - Kit creator perform: what the character on the stage is doing, and the picker that chooses it.
-- [creator-controls.js](#creator-controlsjs) (0) - Kit creator controls: the interface generated from the rows of a schema.
-- [creator-stage.js](#creator-stagejs) (0) - Kit creator stage: the part of the screen the character stands in, as components.
-- [creator-panels.js](#creator-panelsjs) (0) - Kit creator panels: the parts of the creator that are not generated from the schema.
-- [creator-theme.js](#creator-themejs) (0) - Kit creator theme: the character creator's own look, as a theme for `Kit.register`.
+- [creator-icons.js](#creator-iconsjs) (2) - Kit creator icons: a small set of line icons as data, and the component that draws one.
+- [creator-perform.js](#creator-performjs) (2) - Kit creator perform: what the character on the stage is doing, and the picker that chooses it.
+- [creator-controls.js](#creator-controlsjs) (10) - Kit creator controls: the interface generated from the rows of a schema.
+- [creator-stage.js](#creator-stagejs) (5) - Kit creator stage: the part of the screen the character stands in, as components.
+- [creator-panels.js](#creator-panelsjs) (5) - Kit creator panels: the parts of the creator that are not generated from the schema.
+- [creator-theme.js](#creator-themejs) (1) - Kit creator theme: the character creator's own look, as a theme for `Kit.register`.
 - [creator.js](#creatorjs) (0) - Kit creator: the `creator` screen (`Kit.play('creator')`, "Character Maker" in the menu).
 - [flight.js](#flightjs) (8) - Kit flight: the flight of a spinning ball.
 - [slingshot.js](#slingshotjs) (3) - Kit slingshot: the pull-back-and-release aim gesture as numbers.
@@ -125,7 +125,7 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [seat.js](#seatjs) (5) - Kit seat: fixed camera seats as rules, and the promises a seat makes about its picture.
 - [pixel-grid.js](#pixel-gridjs) (5) - Kit pixel grid: how fine a pixel-look picture should be, as a rule.
 - [paint.js](#paintjs) (6) - Kit paint: flat scenery painted by hand in the tones of a palette, as data.
-- [paint-mesh.js](#paint-meshjs) (0) - Kit paint-mesh: a painted book as something a renderer can draw.
+- [paint-mesh.js](#paint-meshjs) (1) - Kit paint-mesh: a painted book as something a renderer can draw.
 - [stadium.js](#stadiumjs) (8) - Kit stadium: a sports ground dressed from data.
 - [ui/gallery.js](#uigalleryjs) (0) - Kit ui gallery: every component of kit/ui/ in every state, on one screen, under any skin.
 - [shell.js](#shelljs) (3) - Kit shell: the renderer, the frame loop, the game lifecycle and the menu.
@@ -543,6 +543,28 @@ this at its entry so the mistake is named where it was made, not three frames la
 
 ```js
 Kit.expectType('ui.stat(label)', label, 'string', "ui.stat('Coins', 0)");
+```
+
+### `Kit.SCREEN_KINDS`
+
+What a registered screen is. A `game` is something to play and a `maker` is a finished creative tool: both are
+listed on the menu. A `workbench` is a development view of one kit module (a gallery, a test sheet): it is
+registered so tools and tests can open it by id, and is never listed for players.
+
+### `Kit.listed({ workbench = typeof location !== 'undefined' && /[?&]workbench\b/.test(location.search) } = {})`
+
+The screens the menu shows a player, in menu order: everything except workbenches. Open the page with
+`?workbench` to list those too.
+
+- `[options]` *Object*
+- `[options.workbench]` *boolean* - also list workbench screens; defaults to whether the address asks for them
+
+**Returns** *GameDefinition[]* a new array, sorted by `order`
+
+**Complexity** O(n log n) time, O(n) space, n registered screens
+
+```js
+Kit.listed().map((screen) => screen.id) // ['miner', 'runner', ..., 'creator']
 ```
 
 ### `Kit.checkGame(definition, { games = Kit.games, skins = Kit.theme ? Object.keys(Kit.theme.SKINS) : null } = {})`
@@ -1855,6 +1877,18 @@ chime.noteName(5);                            // 'C5' (one octave above the root
 > @layer presentation
 > @needs core place
 
+### `Kit.placement.pointerOnPlane(camera, normalisedX, normalisedY, plane)`
+
+World point where the pointer ray meets a plane. Kit.input.ground() covers horizontal floors; this covers
+upright boards and tilted tables, with perspective or orthographic cameras.
+
+- `camera` *THREE.Camera* - the camera the scene is drawn with (ctx.camera).
+- `normalisedX` *number* - pointer x in -1..1 (input.pointer.nx or a drag event's nx).
+- `normalisedY` *number* - pointer y in -1..1, up positive (ny).
+- `plane` *THREE.Plane* - the surface, e.g. new THREE.Plane(new THREE.Vector3(0, 0, 1), 0) for the z = 0 wall.
+
+**Returns** *THREE.Vector3\|null* the hit point, or null when the ray is parallel to or points away from the plane.
+
 ## puzzle.js
 
 > Kit puzzle: the rule-free parts of a turn-based board puzzle. Pure, no THREE; runs in node (see tools/test-kit.js).
@@ -1966,6 +2000,61 @@ Generate-and-verify: propose puzzles until one is proven solvable and good enoug
 ```js
 Kit.search.generate({ propose: (attempt) => scramble(rng), solve: (board) => Kit.search.shortest(problemFor(board)),
     accept: (solution) => solution.moves.length >= 4 })
+```
+
+### `Kit.levels.rate(score, par, slack = DEFAULT_STAR_SLACK)`
+
+Stars earned by a lower-is-better score: one for finishing, plus one per slack threshold met.
+
+- `score` *number* - - what the player took
+- `par` *number* - - the target
+- `[slack]` *number[]* - - allowed excess over par per extra star
+
+**Returns** *number* 1 .. slack.length + 1
+
+```js
+Kit.levels.rate(6, 5) // 2
+```
+
+### `Kit.levels.starText(earned, outOf = DEFAULT_STAR_SLACK.length + 1)`
+
+Stars as text, e.g. two of three as one filled, one filled, one hollow star.
+
+- `earned` *number*
+- `[outOf]` *number*
+
+**Returns** *string*
+
+### `Kit.levels.select(ui, progress, { title = 'Levels', current, unit = 'moves', stars = starText, heading = () => undefined, before } = {})`
+
+Level-select sheet for a Kit.levels model: one row per level with its stars and best score; locked levels are disabled.
+
+- `ui` *object* - - a game's ctx.ui (uses ui.panel and ui.h only)
+- `progress` *object* - - a Kit.levels model
+- `[options]` *object*
+- `[options.title]` *string*
+- `[options.current]` *string* - - id of the level being played, marked in the list
+- `[options.unit]` *string* - - what the score counts, for the "Par 4 moves" line
+- `[options.stars]` *(earned: number, outOf: number, row: LevelRow) =\> (Node \| string)* - - how to show a level's stars; default starText. Return an element to draw them in the game's own style (hearts, gems, buds).
+- `[options.heading]` *(row: LevelRow) =\> (string \| undefined)* - - chapter name of a row; a heading is drawn wherever it changes
+- `[options.before]` *(body: HTMLElement, close: (value: \*) =\> void) =\> void* - - add your own rows above the list (other modes, a daily challenge); call close(value) to resolve the sheet with any value
+
+**Returns** *Promise\<string \| undefined\>* the chosen level id, or undefined when the sheet was closed
+
+```js
+Kit.levels.select(ctx.ui, progress, { title: 'Gardens', current: 'fork' }).then((id) => id && open(id));
+```
+
+### `Kit.levels.dayNumber(timestampMs)`
+
+Whole days since 1 January 1970 (UTC) for a timestamp: a seed that is the same for every player on the same day.
+
+- `timestampMs` *number* - - e.g. Date.now()
+
+**Returns** *number*
+
+```js
+const dailyRng = Kit.rng(Kit.levels.dayNumber(Date.now()));
 ```
 
 ### Types
@@ -2839,6 +2928,113 @@ same winner whatever order the messages arrive in.
 > @layer models
 > @needs core net
 
+### `Kit.net.isSaneEntry(entry, now = Date.now())`
+
+Could an honest peer have written this entry? The counter must be a whole, non-negative number no later than the
+horizon, and the writer id must be text (ids are compared to break ties, so a non-string would compare unpredictably).
+
+- `entry` *\** - untrusted: whatever arrived
+- `[now=Date.now()]` *number* - current time in milliseconds
+
+**Returns** *boolean*
+
+### `Kit.net.guarded(transport)`
+
+Wrap a transport so malformed messages and writes with impossible versions never reach the session.
+
+- `transport` *Object* - any Kit.net transport
+
+**Returns** *Object* a transport with the same members
+
+```js
+const net = Kit.net.session(Kit.net.guarded(hub.join('me')), { validate });
+```
+
+#### `Kit.net.guarded().onMessage(handler)`
+
+_Undocumented: add a JSDoc block in the source._
+
+### `Kit.net.withSender(transport, describe)`
+
+Wrap a transport so every sender it reports carries extra fields decided on this side, never by the sender.
+Used to mark who the game master is on transports that have no notion of roles (Kit.net.loopback).
+
+- `transport` *Object* - any Kit.net transport
+- `describe` *function(Object): Object* - (sender) -> fields to add, for example { admin: sender.by === 'gm' }
+
+**Returns** *Object* a transport with the same members
+
+#### `Kit.net.withSender().onMessage(handler)`
+
+_Undocumented: add a JSDoc block in the source._
+
+### `Kit.net.checked(net, validate, describeSelf)`
+
+Wrap a session so this participant's own writes are checked against the table's rule before they are made.
+A bare session applies local writes without asking, so a write everyone else refuses would leave this one
+screen showing something no one else sees. With this wrapper `set`, `patch` and `delete` return false and change
+nothing when the rule refuses them.
+
+- `net` *Object* - a Kit.net session
+- `[validate]` *function(string, \*, Object, Object=): boolean* - the same rule the session was given; omit to allow all
+- `describeSelf` *function(): Object* - this participant as a sender: { peer, by, admin }
+
+**Returns** *Object* the session's members, with checked `set` / `patch` / `delete` and `mayWrite(key, value)`
+
+```js
+const mine = Kit.net.checked(net, rules, () => ({ peer: net.id, by: 'ana', admin: false }));
+mine.set('map/0', '....') || showRefusal();
+```
+
+#### `Kit.net.checked().mayWrite(key, value)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.net.checked().set(key, value)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.net.checked().patch(key, fields)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.net.checked().delete(key)`
+
+_Undocumented: add a JSDoc block in the source._
+
+### `Kit.net.remember(hub, storage, name = 'table')`
+
+Keep a loopback hub's durable store in a key-value storage (Kit.store(name), a game's ctx.save). Call it before
+anyone joins the hub: what was saved earlier is loaded into the hub, so every session that joins reads it.
+The hub must have been made with `{ store: true }`.
+
+- `hub` *Object* - from Kit.net.loopback({ store: true })
+- `storage` *{get: function(string, \*): \*, set: function(string, \*): \*}*
+- `[name='table']` *string* - the storage key to keep the entries under
+
+**Returns** *{flush: function(): void, forget: function(): void}* flush() writes the hub's current entries; forget() empties both the hub's store and the storage
+
+**Complexity** flush is O(keys) time and writes every entry, so call it on a timer or after a pause, not per change.
+
+```js
+const hub = Kit.net.loopback({ store: true });
+const memory = Kit.net.remember(hub, ctx.save, 'campaign');
+const net = Kit.net.session(hub.join('me'));
+ctx.every(2, memory.flush);
+```
+
+#### `Kit.net.remember().flush()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.net.remember().forget()`
+
+_Undocumented: add a JSDoc block in the source._
+
+### `Kit.net.CLOCK_SKEW_MS`
+
+How far past the local clock a version counter may be, in milliseconds. Covers badly set device clocks.
+
 ### Types
 
 - **Entry** - what a session stores per key
@@ -2900,6 +3096,74 @@ same winner whatever order the messages arrive in.
 > @layer compositions
 > @needs core net net-trust
 
+### `Kit.net.claude.capabilities`
+
+The capabilities this page must be published with. Anything looser lets players write game-master data;
+anything stricter stops players from playing.
+
+### `Kit.net.claude.LIMITS`
+
+Platform budgets this transport is built around.
+
+### `Kit.net.claude.TOPICS`
+
+Room topics. Only OPEN is declared in the capabilities; an undeclared topic stays admin-only, which is the point.
+
+### `Kit.net.claude.PATHS`
+
+Document store layout: where game-master entries and each player's own entries live.
+
+### `Kit.net.claude.documentIdOf(key)`
+
+Turn a session key into a legal document id. The store allows letters, digits and a few marks in a path segment,
+so "/" becomes ":" and any other character becomes "~" plus its four-digit hex code. The mapping is one-to-one
+(":" and "~" in a key are themselves escaped) and the "k" prefix keeps ids from being "." or "..".
+
+- `key` *string* - for example "token/t1"
+
+**Returns** *string\|null* for example "ktoken:t1", or null when the id would be too long for the store
+
+### `Kit.net.claude.tableNameOf(table)`
+
+Make any text a legal table name (it is used as a room name and as a path segment): lower case letters, digits,
+"_", "." and "-", starting with a letter or digit. Runs of anything else become one "-".
+
+- `table` *string*
+
+**Returns** *string*
+
+```js
+Kit.net.claude.tableNameOf('Friday Game!') // "friday-game"
+```
+
+### `Kit.net.claude.utf8Length(text)`
+
+UTF-8 byte length of a string, without needing TextEncoder.
+
+- `text` *string*
+
+**Returns** *number*
+
+### `Kit.net.claude.coalescingWriter({ delayMs, write, onError })`
+
+Writes "the latest body per id", never two at once for the same id (the store slows down on overlapping writes to
+one document) and never more often than every `delayMs` per id (a burst of changes becomes one write).
+
+- `options` *Object*
+- `options.delayMs` *number*
+- `options.write` *function(string, Object): Promise\<void\>* - performs one write
+- `options.onError` *function(\*, string, Object): void* - called with (error, id, body) when a write rejects
+
+**Returns** *{put: function(string, Object): void, cancel: function(): void}*
+
+#### `Kit.net.claude.coalescingWriter().put(id, body)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.net.claude.coalescingWriter().cancel()`
+
+_Undocumented: add a JSDoc block in the source._
+
 ### Types
 
 - **ConnectionState**
@@ -2922,8 +3186,8 @@ same winner whatever order the messages arrive in.
 
 > Kit dice: dice notation in, a structured roll out. Pure: no DOM, no THREE, no hidden randomness (the caller passes the rng).
 >
-> Owns:  parsing notation into a plan, rolling a plan with a Kit.rng, the lowest and highest total a plan can roll, and a
->        one-line text form of a result.
+> Owns:  parsing notation into a plan, rolling a plan with a Kit.rng, a plan's terms as plans of their own, the lowest
+>        and highest total a plan can roll, and a one-line text form of a result.
 > Does not own: drawing dice, announcing rolls to other players (send the notation and the rng seed; every screen re-rolls it and
 >               gets the same dice, so a total can never disagree with the dice shown), or any game system's meaning of a result.
 >
@@ -2938,6 +3202,12 @@ same winner whatever order the messages arrive in.
 > Refused, because the text would show something the dice do not do: a group that keeps none of its dice ("4d6kh0",
 > "4d6dl4": it would always total 0) and exploding fudge dice ("4dF!": a fudge die has no top face to roll again on).
 > Parsing is the gate: `roll` and `range` trust the plan they are given, so build plans with `parse`.
+>
+> What one group showed. A roll is the sum of its terms, and a landed roll keeps each apart: `result.terms[i].subtotal`
+> is what the i-th term came to, for dice of any size ("d20 adv+5": terms[0].subtotal is the d20's kept face;
+> "2d6+3": the sum of the two dice). `terms(plan)[i]` is that term as a plan of its own, so the same group can be
+> rolled alone or handed to Kit.odds: a rule that reads one group beside the total (a natural 20 always hits) is
+> one function of the subtotals, used on a landed roll and in `Kit.odds.outcomes(Kit.dice.terms(plan), rule)`.
 >
 > @layer models
 > @needs core rng
@@ -2971,6 +3241,23 @@ Roll a notation or a parsed plan. The same plan and the same rng seed always giv
 ```js
 const roll = Kit.dice.roll('4d6kh3', Kit.rng(7));
 roll.total; roll.dice.map((die) => die.value);
+```
+
+### `Kit.dice.terms(notationOrPlan)`
+
+The terms of a plan, each as a plan of its own with its sign, in notation order. A plan is the sum of them:
+rolling them one after another from one rng gives the same dice as rolling the plan, and `roll(plan).terms[i].subtotal`
+is a roll of `terms(plan)[i]`. This is how one group is named without reading a plan's insides: roll it alone,
+ask Kit.odds about it, or hand the whole list to `Kit.odds.outcomes` with a rule that reads one group beside the rest.
+
+- `notationOrPlan` *string\|RollPlan*
+
+**Returns** *RollPlan[]* new plans; the plan passed in is left as it is
+
+**Complexity** O(terms) time and space, at most LIMITS.TERMS.
+
+```js
+Kit.dice.terms('d20 adv+5-d4').map((plan) => plan.text) // ["2d20kh1", "5", "-1d4"]
 ```
 
 ### `Kit.dice.range(notationOrPlan)`
@@ -3048,29 +3335,37 @@ a roll must stay cheap to compute and small enough to show.
   - `sign` *1\|-1*
   - `text` *string* - the term's own notation ("4d6kh3" or "3")
   - `dice` *Die[]* - every die rolled, in roll order (empty for a flat number)
-  - `subtotal` *number* - signed contribution to the total
+  - `subtotal` *number* - signed contribution to the total: what this group showed (the sum of its kept dice; for a group that keeps one die, its face), negative when the term is subtracted
 - **RollResult**
   - `text` *string* - canonical notation
   - `total` *number*
   - `terms` *RolledTerm[]*
   - `dice` *Die[]* - every die of every term, flattened for display
-  - `natural` *number\|null* - the kept face of the first d20 group when exactly one of its dice is kept (a check), else null
+  - `natural` *number\|null* - the kept face of the first d20 group when exactly one of its dice is kept (a check), else null. The d20 case of `terms[i].subtotal`, which says what any group of any die size showed
 
 ## odds.js
 
 > Kit odds: how likely each total of a dice roll is, as plain data. Pure: no DOM, no THREE, no randomness.
 >
 > Owns:  the exact distribution of anything Kit.dice.parse accepts, distributions as values that combine (add, negate,
->        highest, lowest, branch), the chance of a total meeting a comparison, and the numbers a view needs to show
->        odds to a person (mean, summary rows, a percentage as text).
-> Does not own: rolling (Kit.dice), drawing a chart, or any game system's meaning of a result. A rule such as
->        "a natural 20 always hits" is written by the caller with `branch`; a check is `chance(Kit.dice.check(5), 'atLeast', 15)`.
+>        highest, lowest, branch), the chance of a total meeting a comparison (and the comparisons themselves, as a
+>        table and as `holds` for a landed total), the chance of each outcome of a rule that reads several independent
+>        rolls at once (`outcomes`), and the numbers a view needs to show odds to a person (mean, summary rows, a
+>        percentage as text).
+> Does not own: rolling (Kit.dice), drawing a chart, or any game system's meaning of a result. A check is
+>        `chance(Kit.dice.check(5), 'atLeast', 15)`. A rule the kit does not know is the caller's function: of the
+>        total, with `branch`; of one group's face beside the rest ("a natural 20 always hits"), with
+>        `outcomes(Kit.dice.terms('d20+5'), (face, bonus) => ...)`, where the same function also reads a landed roll.
 >
 > A Distribution is { min, max, chances }: chances[i] is the probability of the total min + i, and they sum to 1.
 > Every call takes a "source" wherever it takes a distribution: a Distribution, dice notation, a parsed plan, or a whole
 > number (a roll that always gives that number). So pieces not written for each other combine:
 >   Kit.odds.chance(Kit.odds.add('d20 adv', 5, 'd4'), 'atLeast', 15)   an attack roll plus a bonus die against a target
 >   Kit.odds.chance('d20+3', 'above', 'd20+1')                         one roll against another
+>
+> Certainty. A chance of exactly 1 means certain and exactly 0 means impossible, in `chance`, `outcomes` and the
+> rows of `summary`: anything that can fail is held under 1 and anything that can happen over 0, however small
+> what is left, so a view can tell "never" from "almost never" (`percent` then prints ">99.99%" or "<0.01%").
 >
 > Exactness. The distribution is that of Kit.dice.roll itself, not of an idealised die. Exploding dice have no upper
 > bound in principle; the roller stops after Kit.dice.LIMITS.EXPLOSIONS extra dice per group, and that stop is part of
@@ -3180,10 +3475,11 @@ Kit.odds.branch('d20', (face) => (face >= 11 ? '2d6' : 0))
 ### `Kit.odds.chance(source, comparison, target)`
 
 The chance that a roll meets a comparison against a target. The target may itself be a roll.
-An impossible comparison is exactly 0 and a certain one exactly 1, so a view can tell "never" from "almost never".
+An impossible comparison is exactly 0 and a certain one exactly 1, and nothing else is: a comparison that can
+fail is under 1 and one that can hold is over 0, so a view can tell "never" from "almost never".
 
 - `source` *Source*
-- `comparison` *'atLeast'\|'atMost'\|'exactly'\|'above'\|'below'*
+- `comparison` *'atLeast'\|'atMost'\|'exactly'\|'above'\|'below'* - one of the names in `COMPARISONS`
 - `target` *number\|Source* - a number (it need not be whole), or an independent roll to compare with
 
 **Returns** *number* probability, 0..1
@@ -3196,6 +3492,43 @@ Kit.odds.chance('d20 adv+5', 'atLeast', 15)  // 0.7975
 
 ```js
 Kit.odds.chance('d20+3', 'above', 'd20+1')   // one roll beating another
+```
+
+### `Kit.odds.holds(value, comparison, target)`
+
+Whether one landed number meets a comparison against a target: the question `chance` asks of every total, asked
+of a total that has already been rolled.
+
+- `value` *number* - a landed total, or one die's face
+- `comparison` *'atLeast'\|'atMost'\|'exactly'\|'above'\|'below'* - one of the names in `COMPARISONS`
+- `target` *number* - it need not be whole
+
+**Returns** *boolean*
+
+```js
+Kit.odds.holds(17, 'atLeast', 15)  // true
+```
+
+### `Kit.odds.outcomes(sources, outcomeOf)`
+
+The chance of each outcome of a rule that reads several independent rolls at once. `outcomeOf` is handed one
+value from each roll and names the outcome; every combination is walked and its chance added to that name.
+This is how a rule that a total alone cannot express is asked about: one group's face beside the rest (a
+natural 20 hits whatever the total), doubles, an opposed roll with its ties. With `Kit.dice.terms(plan)` as the
+rolls, the values are what `Kit.dice.roll(plan).terms` came to, so the same function names the outcome of a landed roll.
+
+- `sources` *Source[]* - one or more independent rolls, such as `Kit.dice.terms('d20 adv+5+d4')`
+- `outcomeOf` *function(...number): (string\|number\|boolean)* - one value per roll, in order -> the outcome's name
+
+**Returns** *Object\<string, number\>* outcome name -> probability (0..1); frozen. The chances sum to 1; an outcome no combination gives is absent; exactly 1 only when every combination gives it
+
+**Complexity** O(product of the rolls' widths) calls of `outcomeOf` and time, O(rolls + outcomes) space. The product grows with every roll the rule is handed, so rolls it does not tell apart are added into one first (`[face, Kit.odds.add(...rest)]`); a product over LIMITS.WORK throws.
+
+```js
+// A natural 20 hits and a natural 1 misses; otherwise the total is held against armour 15:
+const attack = (face, ...rest) => (face === 20 ? 'hit' : face === 1 ? 'miss' : face + rest.reduce((sum, value) => sum + value, 0) >= 15 ? 'hit' : 'miss');
+Kit.odds.outcomes(Kit.dice.terms('d20+5'), attack)                               // { miss: 0.45, hit: 0.55 }
+attack(...Kit.dice.roll('d20+5', rng).terms.map((term) => term.subtotal))        // the same rule on a landed roll
 ```
 
 ### `Kit.odds.mean(source)`
@@ -3215,7 +3548,8 @@ Kit.odds.mean('4d6kh3')  // 12.2446...
 ### `Kit.odds.summary(source)`
 
 Everything a view needs to print the odds of a roll, without knowing dice: the range, the centre, and one row per
-total with its chance and the chance of that total or more, or or less.
+total with its chance and the chance of that total or more, or or less. A cumulative chance is exactly 1 only
+in the two rows where it is certain (the lowest total or more, the highest or less).
 
 - `source` *Source*
 
@@ -3244,6 +3578,11 @@ Kit.odds.percent(0.7975)   // "79.75%"
 ```js
 Kit.odds.percent(6 ** -8)  // "<0.01%"
 ```
+
+### `Kit.odds.COMPARISONS`
+
+The ways a total can be held against a target, by name: the comparisons `chance` and `holds` accept. Frozen
+plain data, so a caller can list the names (`Object.keys`) or check one it was handed.
 
 ### `Kit.odds.LIMITS`
 
@@ -5033,6 +5372,81 @@ Pure geometry: boxes in, a position out.
 > @layer presentation
 > @needs core ui
 
+### `Kit.ui.html`
+
+The template tag: HTML-like markup in, Preact nodes out. Values are escaped (text is never parsed as HTML);
+`<${Component} prop=${value} />` renders a component; a signal in a text or attribute position stays live.
+
+```js
+html`<button class="ui-button" onClick=${save}>Save ${count}</button>`
+```
+
+### `Kit.ui.isSignal(value)`
+
+Is this a signal (or computed)?
+
+### `Kit.ui.read(value)`
+
+The current value of a prop that may be a plain value or a signal. Reading a signal inside a component
+subscribes that component, so it re-renders when the signal changes.
+
+- `value` *\**
+
+**Returns** *\**
+
+### `Kit.ui.bind(model, select)`
+
+A signal that follows a Kit model: it recomputes whenever the model announces a change.
+
+- `model` *{on: function(function(): void): \*}* - anything with `on(listener)` (Kit.wallet, Kit.upgrades, Kit.goals, Kit.inventory ...)
+- `select` *function(Object): \** - what to read from the model; runs once now and once per change
+
+**Returns** *Object* a read-only signal of `select(model)`
+
+```js
+const coins = Kit.ui.bind(wallet, (wallet) => wallet.get()); html`<${Stat} label="Coins" value=${coins} />`
+```
+
+### `Kit.ui.classes(...parts)`
+
+Space-separated class names from strings and `{ name: condition }` maps; falsy entries are dropped.
+
+```js
+classes('ui-button', { 'is-busy': busy }, props.class) // 'ui-button is-busy primary'
+```
+
+### `Kit.ui.uid(prefix = 'ui')`
+
+A page-unique element id, for wiring labels, tabs and popovers to what they describe.
+
+### `Kit.ui.css(rules)`
+
+Adds a component's rules to the library stylesheet. Called once per component file at load.
+
+- `rules` *string* - plain CSS; read colours, type and shape from the theme tokens so every skin restyles it
+
+### `Kit.ui.mount(view, parent)`
+
+Renders a view into the page and returns a handle to remove it. The view gets its own host element (laid out
+as if it were not there), so several mounts can share one parent.
+
+- `view` *\** - a template (`html\`...\``)
+- `parent` *Element* - where the host is appended
+
+**Returns** *{el: HTMLElement, dispose: function(): void}* `el` is the host; `dispose` unmounts the view and removes it
+
+```js
+const gauge = Kit.ui.mount(html`<${Meter} value=${heat} />`, document.getElementById('hud-layer')); gauge.dispose();
+```
+
+#### `Kit.ui.mount().dispose()`
+
+_Undocumented: add a JSDoc block in the source._
+
+### `Kit.ui.UI_TOKEN_DEFAULTS`
+
+Tokens only the component library reads. A game overrides them like any theme token (`theme.tokens`).
+
 ## ui/scroll.js
 
 > Kit ui scroll: the scrollable pane.
@@ -5048,6 +5462,34 @@ Pure geometry: boxes in, a position out.
 >
 > @layer presentation
 > @needs core ui ui/core
+
+### `Kit.ui.ScrollPane({ axis, snap, fade, safe, label, fill = false, id, class: className, children })`
+
+A scrollable pane. Give it a height to scroll within: `fill` makes it take the rest of a flex column; otherwise
+set a height or max-height from your own class.
+
+- `props` *ScrollOptions & {fill?: boolean, id?: string, class?: string, children?: \*}*
+
+```js
+html`<${ScrollPane} fill label="Backpack">${items.map((item) => html`<${Card} title=${item.name} />`)}<//>`
+html`<${ScrollPane} axis="x" snap="center">${pages}<//>`   // a swipeable row that settles on a page
+```
+
+### `Kit.ui.scrollable(element, { axis = 'y', snap = false, fade = true, safe = false, label } = {})`
+
+Turns an element into a scroll pane: adds the class and attributes, keeps the fade edges current while it
+scrolls, resizes or its content changes.
+
+- `element` *HTMLElement*
+- `[options]` *ScrollOptions*
+
+**Returns** *function(): void* dispose: stops watching (the element keeps scrolling natively)
+
+**Complexity** O(1) per scroll frame: one measurement, coalesced to at most one per animation frame
+
+```js
+const stop = Kit.ui.scrollable(listElement, { snap: 'start', label: 'Recipes' });
+```
 
 ### Types
 
@@ -5081,6 +5523,41 @@ Pure geometry: boxes in, a position out.
 > @layer presentation
 > @needs core ui ui/core
 
+### `Kit.ui.Stack({ rowAt, align, gap, class: className, children })`
+
+A vertical stack with even gaps. With `rowAt` it lays its children in a row once its container is that wide.
+
+- `props` *{rowAt?: 'narrow'\|'medium'\|'wide', align?: string, gap?: string, class?: string, children?: \*}* - `align` is a CSS align-items value; `gap` is a CSS length (default: the --ui-gap token)
+
+```js
+html`<${Stack} rowAt="medium"><${Stat} label="Depth" value=${depth} /><${Meter} label="Air" value=${air} /><//>`
+```
+
+### `Kit.ui.Cluster({ justify, align = 'center', gap, class: className, children })`
+
+A row that wraps onto more lines when it runs out of width: tags, filters, a row of buttons.
+
+- `props` *{justify?: string, align?: string, gap?: string, class?: string, children?: \*}*
+
+```js
+html`<${Cluster} justify="space-between"><${Button}>Back<//><${Button} variant="primary">Next<//><//>`
+```
+
+### `Kit.ui.Empty({ title, text, children })`
+
+What a list shows when it has nothing in it: what would be here, and the way to get the first one.
+
+- `props` *{title: string, text?: string, children?: \*}* - children are the action(s), usually one Button
+
+```js
+html`<${Empty} title="No fish yet" text="Cast from the pier to catch your first."><${Button} onClick=${goFish}>Go fishing<//><//>`
+```
+
+### `Kit.ui.ROW_BREAKPOINTS`
+
+Container widths at which a Stack turns into a row. Container queries cannot read custom properties, so the
+breakpoints are a small named set.
+
 ## ui/meter.js
 
 > Kit ui meter: numbers a player reads at a glance.
@@ -5095,6 +5572,48 @@ Pure geometry: boxes in, a position out.
 >
 > @layer presentation
 > @needs core ui ui/logic ui/core
+
+### `Kit.ui.Meter({ value, label, color, tone, class: className })`
+
+A level between empty and full.
+
+- `props` *{value: number\|Object, label?: string, color?: string\|Object, tone?: 'good'\|'warn'\|'bad', class?: string}* - `value` is a fraction 0..1 (clamped); `color` is a CSS colour for the fill; `tone` picks a semantic colour instead
+
+```js
+html`<${Meter} label="Heat" value=${heat} tone="warn" />`
+```
+
+### `Kit.ui.Progress({ value, label, color, class: className })`
+
+Progress toward an end. Leave `value` out while the end is unknown and it shows a moving "working" stripe.
+
+- `props` *{value?: number\|Object, label?: string, color?: string\|Object, class?: string}* - `value` is a fraction 0..1
+
+```js
+html`<${Progress} label="Level 2" value=${xpFraction} />`   html`<${Progress} label="Joining table" />`
+```
+
+### `Kit.ui.Stat({ label, value, format = (raw) => (typeof raw === 'number' ? Kit.fmt(raw) : raw), class: className })`
+
+A labelled value. Numbers are shortened with Kit.fmt ("1.23K") unless you pass `format`.
+
+- `props` *{label: string, value: \*, format?: function(\*): string, class?: string}*
+
+```js
+html`<${Stat} label="Coins" value=${Kit.ui.bind(wallet, (wallet) => wallet.get())} />`
+```
+
+### `Kit.ui.Pips({ label, filled, total, class: className })`
+
+A count drawn as a row of tokens: lives, ammo, charges.
+
+- `props` *{label: string, filled: number\|Object, total: number\|Object, class?: string}*
+
+**Complexity** O(total) elements; a change re-renders this row only
+
+```js
+html`<${Pips} label="Lives" filled=${lives} total=${3} />`
+```
 
 ## ui/tabs.js
 
@@ -5127,6 +5646,51 @@ Pure geometry: boxes in, a position out.
 > @layer presentation
 > @needs core sfx ui ui/logic ui/core
 
+### `Kit.ui.Card({ title, text, tag, mark, color, onClick, disabled, sound = 'tap', id, class: className, children })`
+
+A surface for one thing: a game, an item, an upgrade. With `onClick` it is a button; without, an article.
+
+- `props` *Object*
+- `props.title` *string*
+- `[props.text]` *string* - one or two lines under the title
+- `[props.tag]` *string* - a small accent line (a hook, a rarity, a price)
+- `[props.mark]` *string\|number* - a short leading badge (a number, an initial)
+- `[props.color]` *string* - CSS colour of the mark and the tag (default: the accent token)
+- `[props.onClick]` *function(MouseEvent): void*
+- `[props.disabled]` *boolean*
+- `[props.sound='tap']` *?string* - Kit.sfx name played on a press
+- `[props.id]` *string*
+- `[props.class]` *string* - extra CSS classes
+- `[props.children]` *\** - extra content inside the card
+
+```js
+html`<${Card} mark="3" title="Deep Vein" text="Break ore, pick a shaft" tag="Relics change the rules" onClick=${play} />`
+```
+
+### `Kit.ui.List(props)`
+
+A vertical list with selection.
+
+- `props` *CollectionProps*
+
+**Complexity** O(items) elements; a selection change re-renders the list once
+
+```js
+html`<${List} label="Bait" items=${baits} selected=${chosenBait} render=${(bait) => html`${bait.name} <small>${bait.count}</small>`} />`
+```
+
+### `Kit.ui.Grid(props)`
+
+A grid with selection; columns are as many as fit at `minWidth` each.
+
+- `props` *CollectionProps & {minWidth?: string}* - `minWidth` is a CSS length (default 96px)
+
+**Complexity** O(items) elements; a selection change re-renders the grid once
+
+```js
+html`<${Grid} label="Seeds" multiple items=${seeds} selected=${picked} minWidth="72px" />`
+```
+
 ### Types
 
 - **CollectionProps**
@@ -5154,6 +5718,57 @@ Pure geometry: boxes in, a position out.
 > @layer presentation
 > @needs core sfx ui ui/core
 
+### `Kit.ui.TextField({ label, value, onInput, type = 'text', placeholder, hint, error, maxLength, hideLabel = false, id, class: className })`
+
+A labelled text input.
+
+- `props` *Object*
+- `props.label` *string* - always given; `hideLabel` keeps it for screen readers only
+- `[props.value]` *string\|Object* - the text, plain or a signal
+- `[props.onInput]` *function(string): void* - called with the text on every edit
+- `[props.type='text']` *'text'\|'search'\|'number'*
+- `[props.placeholder]` *string*
+- `[props.hint]` *string* - a line of help under the field
+- `[props.error]` *string\|Object* - a problem to show instead of the hint (marks the field invalid)
+- `[props.maxLength]` *number*
+- `[props.hideLabel=false]` *boolean* - keep the label for screen readers only
+- `[props.id]` *string*
+- `[props.class]` *string* - extra CSS classes
+
+```js
+html`<${TextField} label="Find a game" type="search" value=${query} placeholder="Search" hideLabel />`
+```
+
+### `Kit.ui.Toggle({ label, checked, onChange, disabled, id, class: className })`
+
+An on / off switch (a checkbox announced as a switch).
+
+- `props` *{label: string, checked?: boolean\|Object, onChange?: function(boolean): void, disabled?: boolean, id?: string, class?: string}*
+
+```js
+html`<${Toggle} label="Screen shake" checked=${shakeEnabled} />`
+```
+
+### `Kit.ui.Slider({ label, value, min = 0, max = 1, step = 0.01, onInput, format, disabled, id, class: className })`
+
+A number picked from a range. Arrow keys step it; a finger drags it.
+
+- `props` *Object*
+- `props.label` *string*
+- `props.value` *number\|Object* - plain or a signal
+- `[props.min=0]` *number*
+- `[props.max=1]` *number*
+- `[props.step=0.01]` *number*
+- `[props.onInput]` *function(number): void* - called with the number as it moves
+- `[props.format]` *function(number): string* - how the value is written beside the label (default: a percentage of the range)
+- `[props.disabled]` *boolean*
+- `[props.id]` *string*
+- `[props.class]` *string* - extra CSS classes
+
+```js
+html`<${Slider} label="Music" value=${musicVolume} />`
+```
+
 ## ui/dialog.js
 
 > Kit ui dialog: something that takes over until it is dealt with.
@@ -5170,6 +5785,55 @@ Pure geometry: boxes in, a position out.
 > @layer presentation
 > @needs core ui ui/core ui/scroll ui/button
 
+### `Kit.ui.Dialog({ open, title, onClose, dismissable = true, variant = 'dialog', class: className, children, actions })`
+
+A modal dialog.
+
+- `props` *Object*
+- `props.open` *boolean\|Object* - whether it is showing: a signal you own (it is set false when the dialog closes), or a plain boolean
+- `props.title` *string*
+- `[props.onClose]` *(value?: any) =\> void* - called with the value passed to `close(value)`, or undefined when dismissed
+- `[props.dismissable=true]` *boolean* - may Escape, the backdrop and the corner button close it? Pass false when an answer is required
+- `[props.variant='dialog']` *'dialog'\|'sheet'*
+- `[props.class]` *string* - extra CSS classes
+- `[props.children]` *\*\|((close: (value?: any) =\> void) =\> any)* - the body: a template, or a function of `close`
+- `[props.actions]` *\*\|((close: (value?: any) =\> void) =\> any)* - the button row under the body, same shapes
+
+```js
+const isOpen = signal(false);
+html`<${Dialog} open=${isOpen} title="Sell all fish?" actions=${(close) => html`<${Button} variant="primary" onClick=${() => close('sell')}>Sell<//>`}>You keep the rare ones.<//>`
+```
+
+### `Kit.ui.Sheet(props)`
+
+A dialog that rises from the bottom edge and spans the width: the phone-friendly home for long or tall
+content (an inventory, settings, a shop). Same props as Dialog.
+
+```js
+html`<${Sheet} open=${isBagOpen} title="Backpack">${bagView}<//>`
+```
+
+### `Kit.ui.openDialog({ title, body, actions, variant, dismissable })`
+
+Shows a dialog right now and resolves when it closes. No component needed.
+
+- `spec` *Object*
+- `spec.title` *string*
+- `[spec.body]` *\*\|((close: (value?: any) =\> void) =\> any)* - a template or a function of `close`
+- `[spec.actions]` *\*\|((close: (value?: any) =\> void) =\> any)*
+- `[spec.variant='dialog']` *'dialog'\|'sheet'*
+- `[spec.dismissable=true]` *boolean*
+
+**Returns** *Promise\<\*\>* the value passed to `close(value)`; undefined when dismissed
+
+```js
+const answer = await Kit.ui.openDialog({ title: 'Leave the table?', actions: (close) => html`<${Button} onClick=${() => close('leave')}>Leave<//>` });
+```
+
+### `Kit.ui.closeDialogs()`
+
+Closes every dialog opened through openDialog (the HUD's dispose() calls this when a game ends).
+
 ## ui/notice.js
 
 > Kit ui notice: telling the player something without stopping them.
@@ -5183,6 +5847,35 @@ Pure geometry: boxes in, a position out.
 > @layer presentation
 > @needs core ui ui/logic ui/core ui/button
 
+### `Kit.ui.notify(text, { tone, ms = DEFAULT_TOAST_MS } = {})`
+
+Shows a toast: a short message that leaves by itself. Bursts queue (three on screen at a time).
+
+- `text` *string*
+- `[options]` *{tone?: 'good'\|'warn'\|'bad', ms?: number}* - `ms`: how long it stays once shown, milliseconds
+
+**Returns** *function(): void* dismiss it early (also works while it is still waiting)
+
+```js
+Kit.ui.notify('Saved'); Kit.ui.notify('Out of bait', { tone: 'warn' });
+```
+
+### `Kit.ui.announce({ title, text, tone, action })`
+
+Shows a banner across the top that stays until dismissed. One at a time; later ones follow in order.
+
+- `spec` *{title: string, text?: string, tone?: 'good'\|'warn'\|'bad', action?: {label: string, onClick: function(): void}}*
+
+**Returns** *function(): void* dismiss it
+
+```js
+Kit.ui.announce({ title: 'Table closed', text: 'The host left.', action: { label: 'Rejoin', onClick: rejoin } });
+```
+
+### `Kit.ui.clearNotices()`
+
+Drops every toast and banner, shown or waiting (the HUD's dispose() calls this when a game ends).
+
 ## ui/popover.js
 
 > Kit ui popover: a little more, on request, next to the thing it is about.
@@ -5194,6 +5887,27 @@ Pure geometry: boxes in, a position out.
 >
 > @layer presentation
 > @needs core ui ui/logic ui/core
+
+### `Kit.ui.Popover({ label, children, class: className })`
+
+A button with a floating panel.
+
+- `props` *{label: string, children?: \*, variant?: string, class?: string}* - `label` is the button's text; children are the panel's content
+
+```js
+html`<${Popover} label="Drop rates"><p>Common 70%, rare 25%, epic 5%</p><//>`
+```
+
+### `Kit.ui.Tooltip({ text, focusable = false, children })`
+
+A short description attached to something. Shown on hover and on keyboard focus; on touch, press the target.
+Wrap something focusable (a Button, a Card with onClick), or pass `focusable` to give plain content a tab stop.
+
+- `props` *{text: string, focusable?: boolean, children?: \*}*
+
+```js
+html`<${Tooltip} text="Doubles ore for 10 s"><${Button}>Surge<//><//>`
+```
 
 ## views.js
 
@@ -5787,6 +6501,145 @@ phys.contact('ball', 'bumper', { restitution: 0.85 });   // balls spring off pad
 >
 > @layer presentation
 > @needs core physics
+
+### `Kit.physics.compound(phys, mesh, shapes, { at = [0, 0, 0], angle = 0, axis = 'z', spin = 0 } = {})`
+
+Add an immovable body built from several colliders, optionally rotated, optionally spinning. Ramps, funnels,
+paddles, pegs: anything a dynamic body should bounce off but never push.
+
+- `phys` *Object* - the object returned by Kit.physics().
+- `mesh` *THREE.Object3D\|null* - kept in sync with the body (position and rotation), or null for an invisible collider.
+- `shapes` *CompoundShape[]* - the colliders.
+- `[options]` *Object*
+- `[options.at=[0,0,0]` *number[]* - ] world position [x, y, z] of the body origin.
+- `[options.angle=0]` *number* - rotation in radians about `axis`.
+- `[options.axis='z']` *'x'\|'y'\|'z'* - the turn axis for `angle`, `spin` and each shape's own angle.
+- `[options.spin=0]` *number* - radians per second about `axis`. Non-zero makes the body kinematic: it turns for ever and shoves dynamic bodies, but nothing can slow it.
+
+**Returns** *CANNON.Body*
+
+```js
+// A funnel: two planks leaning toward each other, tilted as a whole by 10 degrees.
+Kit.physics.compound(phys, funnelMesh, [
+  { box: [1, 0.2, 0.5], at: [-0.6, 0, 0], angle: -0.7 },
+  { box: [1, 0.2, 0.5], at: [0.6, 0, 0], angle: 0.7 },
+], { at: [0, 4, 0], angle: 0.17 });
+```
+
+### `Kit.physics.stepRules(phys, rules)`
+
+Enforce rules on a set of bodies after every physics step (a frame may run several steps, so doing this from the
+game's update would let a body break the rule in between). Bodies that have left the world are forgotten.
+
+- `phys` *Object* - the object returned by Kit.physics().
+- `rules` *Array\<(body: CANNON.Body) =\> void\>* - for example [Kit.physics.keepInPlane('z'), Kit.physics.limitSpeed(14)].
+
+**Returns** *{ add: (body: CANNON.Body) =\> CANNON.Body, remove: (body: CANNON.Body) =\> void, size: () =\> number }*
+
+**Complexity** O(bodies x rules) per physics step; O(bodies) memory.
+
+#### `Kit.physics.stepRules().add(body)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.physics.stepRules().remove(body)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.physics.stepRules().size()`
+
+_Undocumented: add a JSDoc block in the source._
+
+### `Kit.physics.keepInPlane(axis = 'z')`
+
+A step rule that pins a body to the plane it was in when the rule first saw it: no drift along `axis`, and
+rotation only about `axis`. cannon.js 0.6.2 has no linearFactor / angularFactor, so this is how a 3D world plays 2D.
+
+- `[axis='z']` *'x'\|'y'\|'z'* - the plane's normal.
+
+**Returns** *(body: CANNON.Body) =\> void*
+
+### `Kit.physics.limitSpeed(maxSpeed)`
+
+A step rule that caps linear speed. Keeping a body's travel per step below the thickness of the thinnest
+collider it can meet is what stops it tunnelling: at 60 Hz, maxSpeed must be under 60 x that thickness.
+
+- `maxSpeed` *number* - world units per second.
+
+**Returns** *(body: CANNON.Body) =\> void*
+
+### `Kit.physics.layers(names)`
+
+Named collision layers. A body collides with another only when each one's layer is in the other's `collidesWith`.
+
+- `names` *string[]* - up to 31 layer names.
+
+**Returns** *{ bit: (name: string) =\> number, mask: (names: string[]) =\> number, assign: (body: CANNON.Body, layer: string, collidesWith: string[]) =\> CANNON.Body }*
+
+```js
+const layers = Kit.physics.layers(['marble', 'part']);
+layers.assign(marbleBody, 'marble', ['part']);   // marbles pass through each other
+layers.assign(rampBody, 'part', ['marble']);
+```
+
+#### `Kit.physics.layers().bit(name)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.physics.layers().mask(layerNames)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.physics.layers().assign(body, layer, collidesWith)`
+
+_Undocumented: add a JSDoc block in the source._
+
+### `Kit.physics.sensor(body)`
+
+Turn a body into a sensor: it still raises `collide` events (phys.onHit) when something enters it, but applies
+no force. Trigger zones, portals, boost pads, goal lines.
+
+- `body` *CANNON.Body*
+
+**Returns** *CANNON.Body* the same body.
+
+### `Kit.physics.retire(phys, body)`
+
+Remove a body safely from anywhere, including inside a phys.onHit handler or a step rule. cannon.js walks its
+body list with a cached length during a step, so removing mid-step (even from its postStep event) crashes it.
+The body stops colliding at once; it leaves the world, and its mesh pairing, in a microtask, which runs as soon as
+the current frame's code has returned and therefore never inside a step.
+
+- `phys` *Object* - the object returned by Kit.physics().
+- `body` *CANNON.Body*
+
+**Returns** *Promise\<void\>* resolves once the body is out of the world (tests await it; games can ignore it).
+
+### `Kit.physics.surfaces(phys, rows)`
+
+Named surfaces: give bodies of different kinds (glass, steel, rubber balls) their own bounce and grip against the
+scenery, instead of the one world-wide default. Bodies with no surface keep the world default.
+
+- `phys` *Object* - the object returned by Kit.physics().
+- `rows` *Object\<string, SurfaceRow\>* - one row per kind of moving thing.
+
+**Returns** *{ scenery: (body: CANNON.Body) =\> CANNON.Body, assign: (body: CANNON.Body, name: string) =\> CANNON.Body }* `scenery(body)` marks what the named things bounce off (floors, ramps, pegs); `assign(body, name)` gives a body its surface.
+
+**Complexity** O(rows) contact materials created once; each contact then costs one table lookup inside cannon.
+
+```js
+const surfaces = Kit.physics.surfaces(phys, { rubber: { friction: 0.6, restitution: 0.8 }, steel: { friction: 0.2, restitution: 0.1 } });
+surfaces.scenery(floorBody);
+surfaces.assign(ballBody, 'rubber');
+```
+
+#### `Kit.physics.surfaces().scenery(body)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.physics.surfaces().assign(body, name)`
+
+_Undocumented: add a JSDoc block in the source._
 
 ### Types
 
@@ -7813,6 +8666,525 @@ Kit.reach.follow(plan.parent, pose, world, tailBones, tail.positions);   // poin
 > @layer compositions
 > @needs core flags rig
 
+### `Kit.body.CAPABILITY_ROWS`
+
+What a plan can offer a consumer, name -> row, in bit order. A row with a `role` is derived: the plan has
+it when any bone carries that role, and its count is the number of chains (`count: 'chains'`: two legs) or
+of bones (`count: 'bones'`: five tail segments). A row without a role is declared by the plan's own
+`capabilities` list. Adding a capability means adding a row (32 at most).
+
+### `Kit.body.ROLE_GROUPS`
+
+The part of the body a role belongs to, for grouping dials and sockets in an editor: the first row whose
+role a bone carries wins, so a hand is 'arms' and a head is 'head'. Anything else is 'body'.
+
+### `Kit.body.CHANNELS`
+
+Dial channels: what one dial does to a bone it affects. `pitch` turns the bone about its x axis by
+(value - default) x amount degrees (a posture dial); the others multiply.
+
+### `Kit.body.JOINTS`
+
+Joint types, name -> row: how a bone may turn relative to its rest rotation. `limits` are the default range
+of each of the bone's own axes in degrees, [x, y, z] as [min, max] pairs; a bone may narrow or replace them
+with its own `limits`. Inverse kinematics clamps to them and a ragdoll builds its constraints from them.
+X is pitch (forward and back), Y is twist about an upright bone, Z is roll (sideways).
+
+### `Kit.body.SHAPES`
+
+What a bone looks like, for renderers, kind -> the fields a shape of that kind must give. Shapes live in the
+bone's own space, so the bone's scale (the dials) deforms them for free. A bone that states no shape is a
+capsule along its long axis, `girth` thick. Numbers are metres.
+  capsule: nothing more (length and girth come from the bone)
+  sphere:  radius
+  box:     size [x, y, z]
+  lathe:   profile [[radius, along], ...] spun about the long axis (a hat, a bottle, a torso)
+  extrude: outline [[across, along], ...] in the plane of the long axis, and depth, its thickness (a blade, a fin)
+  none:    nothing is drawn (a mount, a ground point)
+Any shape may add `at` [x, y, z], an offset in the bone's space, and `scale` [x, y, z], a stretch about `at`
+(an egg-shaped head is a sphere with a scale). A capsule may add `radius` (default girth / 2) and `taper`
+(the far end's radius over the near end's, default 1). A lathe's `along` and an extrude's run along the bone's
+positive long axis (a skirt that hangs down states negative heights); an extrude's `across` is
+`Kit.figure.ACROSS_AXIS` of the long axis (x for a bone along y, y otherwise) unless the shape states `across`,
+and its depth is the remaining axis. These are the conventions of the figure renderer (kit/figure-shapes.js). Dials may change any number in a shape (`shapesWithDials`).
+
+### `Kit.body.PHYSICAL_DEFAULTS`
+
+Physical defaults. Density is that of water, which flesh is close to; a bone's rest mass is the mass of a
+cylinder of its length and girth unless the bone states a `mass`. Stiffness is the squared natural
+frequency (1/s^2) a spring driving the joint towards its target should use, damping is the damping ratio
+(1 = critical: fastest settle without overshoot).
+
+### `Kit.body.SOFT_KINDS`
+
+Kinds of soft bone, name -> the spring hints (and, for a hanging panel, the joint limits) a bone that says
+`soft: '<kind>'` gets unless it states its own. A soft bone's stiffness is under the loose threshold of
+`Kit.motion.loose`, so it is simulated: it trails, swings and settles without anyone tuning it. Limits are
+degrees about the bone's own axes, as `PlanBone.limits`.
+
+### `Kit.body.roleMask(names)`
+
+Turns role names into a bitmask.
+
+- `names` *string[]* - role names from `Kit.body.ROLES.names`
+
+**Returns** *number* unsigned 32-bit mask
+
+**Complexity** O(names)
+
+```js
+Kit.body.roleMask(['leg', 'left']) // matches the bones of the left legs
+```
+
+### `Kit.body.capabilityNames(mask)`
+
+The names set in a capability mask, in table order.
+
+- `mask` *number*
+
+**Returns** *string[]*
+
+**Complexity** O(capabilities)
+
+```js
+Kit.body.capabilityNames(plan.capabilities) // ['legs', 'arms', 'spine', 'head', 'hands']
+```
+
+### `Kit.body.groupOf(mask)`
+
+The editor group of a role mask: which part of the body a bone, and so a socket or a dial on it, belongs to.
+
+- `mask` *number* - a bone's roles
+
+**Returns** *string* 'head', 'arms', 'legs', 'wings', 'tail', 'fins' or 'body'
+
+**Complexity** O(groups)
+
+```js
+Kit.body.groupOf(plan.roles[plan.boneIndex('handLeft')]) // 'arms'
+```
+
+### `Kit.body.socketType(name)`
+
+The numeric id of a socket type, so "does this part fit this socket" is one integer compare. Ids are handed
+out in order of first use and are only meaningful inside this page load: never save one, save the name.
+
+- `name` *string* - a socket type, e.g. 'grip', 'headTop', 'gem'
+
+**Returns** *number* a positive whole number, the same for the same name
+
+**Complexity** O(types seen) time on first use of a name, O(types) after (a short list search)
+
+```js
+Kit.body.socketType('grip') === Kit.body.socketType('grip') // true
+```
+
+### `Kit.body.socketTypeName(typeId)`
+
+The name of a socket type id, for error messages and debug views.
+
+- `typeId` *number* - an id from `Kit.body.socketType`
+
+**Returns** *string* the name, or '(unknown)' for an id never handed out
+
+```js
+Kit.body.socketTypeName(plan.socketType[0]) // 'grip'
+```
+
+### `Kit.body.plan(spec)`
+
+Compiles a body plan from data into flat typed arrays in parent-first order. The result is what every other
+`Kit.body` function takes; treat its arrays as read-only (a pose is where things change).
+
+- `spec` *BodyPlanSpec*
+
+**Returns** *BodyPlan*
+
+**Complexity** O(bones + sockets) time and space, once per plan
+
+```js
+const sword = Kit.body.plan({
+  id: 'sword',
+  bones: [{ name: 'blade', tail: [0, 0.9, 0], roles: ['root', 'prop'] }],
+  sockets: [{ name: 'gem', bone: 'blade', type: 'gem', at: [0, -0.05, 0] }],
+});
+sword.boneCount // 1
+```
+
+### `Kit.body.requirement(spec)`
+
+Compiles what a consumer (a gait, a pose set, a renderer) needs from a plan. Build it once, at load.
+
+- `spec` *{needs?: string[], atLeast?: Object\<string, number\>}* - capabilities the plan must have, and the smallest count that will do for some of them ({ legs: 4 })
+
+**Returns** *Object* a `FlagRequirement` of kit/flags.js
+
+**Complexity** O(names)
+
+```js
+const WALK_NEEDS = Kit.body.requirement({ needs: ['legs'], atLeast: { legs: 2 } });
+```
+
+### `Kit.body.fits(bodyPlan, needed)`
+
+Does the plan meet the requirement? One AND and compare, then one compare per counted capability.
+
+- `bodyPlan` *BodyPlan*
+- `needed` *Object* - from `Kit.body.requirement`
+
+**Returns** *boolean*
+
+**Complexity** O(1) for the mask, O(counted capabilities) for the counts (usually none or one); no allocation
+
+```js
+if (Kit.body.fits(plan, WALK_NEEDS)) startWalking();
+```
+
+### `Kit.body.missing(bodyPlan, needed)`
+
+Says what a plan lacks for a requirement, in words fit for an error message.
+
+- `bodyPlan` *BodyPlan*
+- `needed` *Object* - from `Kit.body.requirement`
+
+**Returns** *string[]* empty when the plan fits; otherwise entries such as 'legs' or 'legs (has 2, needs 4)'
+
+**Complexity** O(capabilities)
+
+```js
+Kit.body.missing(fishPlan, WALK_NEEDS) // ['legs']
+```
+
+### `Kit.body.requireFit(bodyPlan, needed, consumer)`
+
+Throws unless the plan meets the requirement; the error names the consumer, the plan and what is missing.
+
+- `bodyPlan` *BodyPlan*
+- `needed` *Object* - from `Kit.body.requirement`
+- `consumer` *string* - who is asking, e.g. 'the walk gait'
+
+**Returns** *BodyPlan* the plan, so the call can wrap an argument
+
+**Complexity** O(1) when it fits, O(capabilities) to build the message when it does not
+
+```js
+Kit.body.requireFit(plan, WALK_NEEDS, 'the walk gait');
+```
+
+### `Kit.body.bonesWithRoles(bodyPlan, mask)`
+
+The bones that carry every role in a mask, in plan order.
+
+- `bodyPlan` *BodyPlan*
+- `mask` *number* - from `Kit.body.roleMask`
+
+**Returns** *number[]* bone indices
+
+**Complexity** O(bones) time; allocates the list, so call it at setup, not per frame
+
+```js
+const feet = Kit.body.bonesWithRoles(plan, Kit.body.roleMask(['foot']));
+```
+
+### `Kit.body.chains(bodyPlan, mask)`
+
+The limbs that carry every role in a mask, each as its bones from the body outwards. A chain starts at a
+matching bone whose parent does not match and follows, at each step, the first matching child.
+
+- `bodyPlan` *BodyPlan*
+- `mask` *number* - from `Kit.body.roleMask`
+
+**Returns** *number[][]* one list of bone indices per chain, in plan order
+
+**Complexity** O(bones) time and space; call it at setup, not per frame
+
+```js
+const legs = Kit.body.chains(plan, Kit.body.roleMask(['leg']));   // biped: [[hip, knee, foot], [hip, knee, foot]]
+```
+
+### `Kit.body.createPose(bodyPlan)`
+
+Allocates a pose (a `JointTransforms` of kit/rig.js) for a plan, filled with its rest pose. Use one as the
+local pose a gait writes, another as the world result; allocate both at setup and reuse them every frame.
+
+- `bodyPlan` *BodyPlan*
+
+**Returns** *Object* a `JointTransforms`
+
+**Complexity** O(bones) time and space
+
+```js
+const pose = Kit.body.createPose(plan), world = Kit.body.createPose(plan);
+```
+
+### `Kit.body.copyRest(bodyPlan, out)`
+
+Resets a pose to the plan's rest pose, without allocating.
+
+- `bodyPlan` *BodyPlan*
+- `out` *Object* - a `JointTransforms` of kit/rig.js
+
+**Returns** *Object* `out`
+
+**Complexity** O(bones) time, no allocation
+
+```js
+Kit.body.copyRest(plan, pose);
+```
+
+### `Kit.body.worldTransforms(bodyPlan, pose, out, originX = 0, originY = 0, originZ = 0, heading = 0, firstBone = 0, endBone = bodyPlan.boneCount)`
+
+Forward kinematics for a plan: `Kit.rig.worldTransforms` over `plan.parent`. One pass, no recursion, no allocation.
+
+- `bodyPlan` *BodyPlan*
+- `pose` *Object* - the local pose (from `createPose`, a baked rest pose, or a gait)
+- `out` *Object* - receives the world transforms; must not be `pose`
+- `[originX=0]` *number* - where the body stands, world metres
+- `[originY=0]` *number*
+- `[originZ=0]` *number*
+- `[heading=0]` *number* - radians about +Y; 0 faces +Z
+- `[firstBone=0]` *number* - refresh only the bones from this index...
+- `[endBone=plan.boneCount]` *number* - ...up to but not including this one: `(bone, plan.subtreeEnd[bone])` refreshes exactly what moved when one bone changed
+
+**Returns** *Object* `out`
+
+**Complexity** O(bones in the range) time, no allocation
+
+```js
+Kit.body.worldTransforms(plan, pose, world, x, 0, z, heading);
+world.translation[3 * plan.boneIndex('head') + 1]   // the head's height
+```
+
+### `Kit.body.socketPosition(bodyPlan, world, socket, out, outAt = 0)`
+
+The world position of a socket, from world transforms already computed.
+
+- `bodyPlan` *BodyPlan*
+- `world` *Object* - the `out` of `worldTransforms`
+- `socket` *number* - socket index (`plan.socketIndex(name)`)
+- `out` *Float32Array\|number[]* - receives x, y, z
+- `[outAt=0]` *number* - index in `out` to write at
+
+**Returns** *Float32Array\|number[]* `out`
+
+**Complexity** O(1), no allocation
+
+```js
+Kit.body.socketPosition(plan, world, plan.socketIndex('handRight'), point);
+```
+
+### `Kit.body.tailPosition(bodyPlan, world, bone, out, outAt = 0)`
+
+The world position of a bone's far end (its `tail`), from world transforms already computed. A bone without
+a tail returns its joint position.
+
+- `bodyPlan` *BodyPlan*
+- `world` *Object* - the `out` of `worldTransforms`
+- `bone` *number* - bone index
+- `out` *Float32Array\|number[]* - receives x, y, z
+- `[outAt=0]` *number* - index in `out` to write at
+
+**Returns** *Float32Array\|number[]* `out`
+
+**Complexity** O(1), no allocation
+
+```js
+Kit.body.tailPosition(plan, world, plan.boneIndex('head'), point);
+```
+
+### `Kit.body.lowestY(bodyPlan, world)`
+
+The height of the lowest point of a posed body (joints and bone ends), so a consumer can stand it on the
+ground: dials change leg length, and a pose that bends the knees changes it again.
+
+- `bodyPlan` *BodyPlan*
+- `world` *Object* - the `out` of `worldTransforms`
+
+**Returns** *number* the smallest world Y, metres
+
+**Complexity** O(bones) time, no allocation
+
+```js
+const lift = -Kit.body.lowestY(plan, world);   // add to the instance's Y and run worldTransforms again
+```
+
+### `Kit.body.bendDirection(bodyPlan, middle, out)`
+
+Which way a limb's middle joint (a knee, an elbow) pokes out when it bends inside its limits: the direction a
+two-bone solve should be hinted towards. Hinge sign conventions are per plan (a knee here turns 0 to 150
+degrees about X, an elbow -150 to 0), so nothing but this knows that one folds forwards and the other back.
+It is worked out by turning the joint to the middle of its limits and seeing where its child goes: the
+joint itself pokes out the opposite way.
+
+- `bodyPlan` *BodyPlan*
+- `middle` *number* - index of the middle bone (the shin, the forearm); its first child is the limb's end
+- `out` *Float32Array\|number[]* - receives a unit direction x, y, z in the plan's own space at rest (+Z is the way the body faces), or zeros when the joint has no child or its limits are centred (a ball joint that may bend either way)
+
+**Returns** *Float32Array\|number[]* `out`
+
+**Complexity** O(bones) time (one forward pass over the rest pose) and space; call it at setup, not per frame
+
+```js
+Kit.body.bendDirection(biped, biped.boneIndex('shinLeft'), direction) // [0, 0, 1]: knees point forward
+```
+
+### `Kit.body.bendAgrees(bodyPlan, middle, hintX, hintY, hintZ)`
+
+Does a bend hint agree with the way a middle joint's limits let it bend? A solve hinted the wrong way asks
+a knee to fold backwards, which the limits then refuse, leaving the foot short of its target.
+
+- `bodyPlan` *BodyPlan*
+- `middle` *number* - index of the middle bone
+- `hintX` *number* - the direction the solve will be hinted towards, in the plan's own space at rest
+- `hintY` *number*
+- `hintZ` *number*
+
+**Returns** *boolean* true when the hint is on the joint's bending side, or the joint has no preferred side
+
+**Complexity** O(bones); call it at setup, not per frame
+
+```js
+if (!Kit.body.bendAgrees(plan, shin, 0, 0, -1)) throw new Error('this knee cannot bend backwards');
+```
+
+### `Kit.body.boneLength(bodyPlan, world, bone)`
+
+A bone's length in a posed body: its rest length stretched by the scale along its long axis.
+
+- `bodyPlan` *BodyPlan*
+- `world` *Object* - the `out` of `worldTransforms`
+- `bone` *number* - bone index
+
+**Returns** *number* metres
+
+**Complexity** O(1)
+
+```js
+const thigh = Kit.body.boneLength(plan, world, plan.boneIndex('thighLeft'));
+```
+
+### `Kit.body.boneMasses(bodyPlan, world, out)`
+
+The mass of every bone of a proportioned body. Mass follows volume: a bone's rest mass times its scale on
+all three axes, so a body twice the size weighs eight times as much and a longer leg weighs proportionally more.
+
+- `bodyPlan` *BodyPlan*
+- `world` *Object* - the `out` of `worldTransforms` (its `scale` already includes inherited size)
+- `out` *Float32Array\|number[]* - receives one mass per bone, kilograms
+
+**Returns** *number* the total mass, kilograms
+
+**Complexity** O(bones) time, no allocation
+
+```js
+const total = Kit.body.boneMasses(bake.plan, world, masses);   // once per bake: masses do not change with the pose
+```
+
+### `Kit.body.centerOfMass(bodyPlan, world, masses, out)`
+
+The centre of mass of a posed body: each bone's mass placed at the middle of the bone. Locomotion keeps it
+over the feet; a ragdoll uses it to place impulses.
+
+- `bodyPlan` *BodyPlan*
+- `world` *Object* - the `out` of `worldTransforms`
+- `masses` *ArrayLike\<number\>* - one per bone, from `boneMasses`
+- `out` *Float32Array\|number[]* - receives x, y, z in world metres (the root's position when the body has no mass)
+
+**Returns** *Float32Array\|number[]* `out`
+
+**Complexity** O(bones) time, no allocation
+
+```js
+Kit.body.centerOfMass(plan, world, masses, point);
+```
+
+### `Kit.body.dials(bodyPlan, rows)`
+
+Compiles a dial table against a plan: every "these roles, this channel" becomes a flat list of (dial, bone,
+channel, amount) operations, so applying dials is one pass with no lookups.
+
+- `bodyPlan` *BodyPlan*
+- `rows` *DialRow[]*
+
+**Returns** *DialSet*
+
+**Complexity** O(dials x effects x bones) time once; O(operations) space
+
+```js
+const dials = Kit.body.dials(plan, [
+  { id: 'legLength', min: 0.8, max: 1.3, affects: [{ roles: ['leg'], channel: 'length' }] },
+  { id: 'headSize', min: 0.9, max: 1.4, affects: [{ roles: ['head'], channel: 'size' }] },
+]);
+```
+
+### `Kit.body.applyDials(bodyPlan, dialSet, values, out)`
+
+Writes the plan's rest pose, reshaped by dial values, into a pose. Do this once per distinct individual (a
+bake), keep the result, and start every frame's pose from it with `Kit.rig.copy`.
+
+- `bodyPlan` *BodyPlan* - the plan the dial set was compiled against
+- `dialSet` *DialSet*
+- `values` *ArrayLike\<number\>* - one value per dial, in dial order; values outside a dial's range are clamped
+- `out` *Object* - a `JointTransforms`; receives the proportioned rest pose
+
+**Returns** *Object* `out`
+
+**Complexity** O(bones + operations) time, no allocation
+
+```js
+const rest = Kit.body.applyDials(plan, dials, [1.2, 1], Kit.body.createPose(plan));   // long legs
+```
+
+### `Kit.body.shapesWithDials(bodyPlan, dialSet, values)`
+
+Every bone's shape with the shape dials applied: what a renderer draws for an individual. Bones no dial
+touches share the plan's own shape row; touched ones get a fresh copy, so the plan is never written.
+
+- `bodyPlan` *BodyPlan* - the plan the dial set was compiled against
+- `dialSet` *DialSet*
+- `values` *ArrayLike\<number\>* - one per dial, clamped to each dial's range
+
+**Returns** *ReadonlyArray\<?Object\>* one per bone: a shape row, or null for the default capsule
+
+**Complexity** O(bones) when a shape op exists (plus the copies of touched shapes), O(1) and no allocation when none does
+
+```js
+const shapes = Kit.body.shapesWithDials(plan, dialSet, values);
+shapes[plan.boneIndex('head')].profile[2][0]   // the jaw radius this individual has
+```
+
+### `Kit.body.sidedDials(rows)`
+
+Splits every `sided` dial row into a left and a right row, '<id>@left' and '<id>@right': role effects gain the
+side's role, feature effects gain `side`. Other rows pass through unchanged. Compile the result with `dials`.
+
+- `rows` *Object[]* - `DialRow`s
+
+**Returns** *Object[]* `DialRow`s; sided rows carry `base`, `side` and `twin`
+
+**Complexity** O(rows x effects)
+
+```js
+Kit.body.sidedDials([{ id: 'earSize', sided: true, min: 0.8, max: 1.3, affects: [{ feature: 'ear', param: 'size' }] }]).map((row) => row.id) // ['earSize@left', 'earSize@right']
+```
+
+### `Kit.body.SIDE_SEPARATOR`
+
+Joins a sided dial's id and its side: 'eyeSize@left'.
+
+### `Kit.body.PARAM_MODES`
+
+How a shape or feature dial changes the number it drives: `scale` multiplies it by 1 + (value - 1) x amount,
+as the bone channels do; `offset` adds (value - default) x amount (a tilt in degrees, a shift in metres).
+
+### `Kit.body.parseParamPath(text)`
+
+'profile.2.0' -> ['profile', 2, 0]: array steps become numbers so a copy can tell lists from objects.
+
+### `Kit.body.numberAtPath(value, path)`
+
+The value at a parsed path, or undefined when a step is missing.
+
 ### Types
 
 - **BoneSpec**
@@ -7941,6 +9313,83 @@ Kit.reach.follow(plan.parent, pose, world, tailBones, tail.positions);   // poin
 > @layer compositions
 > @needs core body-plan
 
+### `Kit.body.part(spec)`
+
+Compiles a part. The part alone is a valid body plan (`part.plan`), which is what makes props free: anything
+that can pose or draw a plan can pose or draw a dropped sword.
+
+- `spec` *PartSpec*
+
+**Returns** *Part*
+
+**Complexity** O(bones + sockets) time and space, once per part
+
+```js
+const sword = Kit.body.part({
+  id: 'sword', fits: ['grip'], anchor: 'grip',
+  bones: [{ name: 'blade', tail: [0, 0.9, 0], roles: ['root'] }],
+  sockets: [{ name: 'grip', bone: 'blade', type: 'grip', at: [0, 0.1, 0] }, { name: 'gem', bone: 'blade', type: 'gem' }],
+});
+```
+
+### `Kit.body.canAttach(bodyPlan, socketName, candidate)`
+
+Can this part go in this socket of this plan? The type check alone: one integer compare per type the part fits.
+
+- `bodyPlan` *Object* - a `BodyPlan`
+- `socketName` *string* - a socket of the plan (a nested one is 'handRight/gem')
+- `candidate` *Part*
+
+**Returns** *boolean* false too when the socket is already filled
+
+**Complexity** O(types the part fits)
+
+```js
+Kit.body.canAttach(bipedPlan, 'handRight', hat) // false: a hat fits 'headTop', the hand is a 'grip'
+```
+
+### `Kit.body.openSockets(bodyPlan)`
+
+The sockets of a plan that nothing is attached to.
+
+- `bodyPlan` *Object* - a `BodyPlan`
+
+**Returns** *string[]* socket names, in plan order
+
+**Complexity** O(sockets)
+
+```js
+Kit.body.openSockets(armedBiped) // ['headTop', 'handLeft', 'back', 'handRight/gem']
+```
+
+### `Kit.body.assemble(bodyPlan, fills, parts)`
+
+Attaches parts to sockets and returns the result as a new body plan: the host's bones, then for each filled
+socket a mount bone and the part's bones (named '<socket>/<bone>'), plus the part's own sockets (named
+'<socket>/<name>') ready for further parts. Because the result is an ordinary plan, kinematics, dials,
+capabilities and renderers need no special case for props: wings from a part give the plan `wings`.
+
+- `bodyPlan` *Object* - the host `BodyPlan` (itself possibly assembled: attaching is incremental)
+- `fills` *Object\<string, ?string\>* - socket name -> part id; null or undefined leaves a socket empty. A nested socket is addressed by its path, and its parent must be filled in the same call or before.
+- `parts` *Object\<string, Part\>* - compiled parts by id
+
+**Returns** *Object* a new `BodyPlan` whose `filled` records what sits where; the host itself when `fills` fills nothing
+
+**Complexity** O(host bones + part bones + sockets) time and space; do it once per distinct outfit and keep the plan
+
+```js
+const armed = Kit.body.assemble(bipedPlan, { handRight: 'sword', 'handRight/gem': 'ruby' }, parts);
+armed.boneIndex('handRight/blade');   // the sword's bone, posed and drawn like any other
+```
+
+### `Kit.body.MOUNT_BONE`
+
+Name (after the socket path) of the bone inserted at a filled socket; a part's own bones hang from it.
+
+### `Kit.body.HOST_BONE`
+
+In a part's features and regions, the bone of the socket the part sits in: eyes go on whatever head holds them.
+
 ### Types
 
 - **PartSpec**
@@ -7983,6 +9432,139 @@ Kit.reach.follow(plan.parent, pose, world, tailBones, tail.positions);   // poin
 > @layer compositions
 > @needs core surface region body-plan
 > @optional figure-shapes figure-layout sculpt sculpt-relief
+
+### `Kit.body.anchoredSpec(spec, anchors, where = 'anchoredSpec')`
+
+A feature spec with its anchor worked in: the anchor's angles plus the feature's own steps, the anchor's
+spacing and bone where the feature states none. A feature without an anchor is returned as it is.
+
+- `spec` *FeatureSpec*
+- `anchors` *Object\<string, AnchorSpec\>* - the plan's
+- `[where]` *string* - who is asking, for the message
+
+**Returns** *FeatureSpec*
+
+**Complexity** O(1)
+
+```js
+Kit.body.anchoredSpec({ id: 'nose', anchor: 'nose', elevation: 2 }, { nose: { bone: 'head', elevation: -13 } }).elevation // -11
+```
+
+### `Kit.body.isReliefMark(piece, boneRamp)`
+
+Is a feature's solid a relief mark of its bone: painted as the bone is (or pressed into it), so modelled out
+of the bone's surface instead of lying on it as a solid of its own?
+
+- `piece` *{ramp?: number, carve?: boolean}* - a feature's solid piece (`solidPiece`); `ramp` undefined means the bone's own
+- `boneRamp` *number* - the ramp the bone is drawn with
+
+**Returns** *boolean*
+
+**Complexity** O(1)
+
+```js
+Kit.body.isReliefMark({ ramp: 2 }, 2) // true: a skin nose on a skin head
+```
+
+### `Kit.body.checkSurface(spec, where = `checkSurface("${spec.id}")`)`
+
+Checks the features and regions of a plan or part spec without placing them: ids, frames and their
+layers, solids, paints and predicates. A catalogue calls it for every plan and part at load, so a mistake in
+a content table is named before anything is rolled. Bone names are checked when a plan is laid out.
+
+- `spec` *{id: string, features?: FeatureSpec[], regions?: RegionSpec[]}* - a plan or part spec
+- `[where]` *string* - who is asking, for the message (default the spec's id)
+
+**Returns** *void*
+
+**Complexity** O(features x frame layers + region nodes)
+
+```js
+Kit.body.checkSurface({ id: 'eyesRound', features: [eye] });
+```
+
+### `Kit.body.surfaceLayout(plan)`
+
+Checks and indexes a plan's features and regions: every name resolved to a bone index, every region
+predicate compiled, every bone's region layers in stacking order. Cached per plan, so an outfit pays once.
+
+- `plan` *Object* - a `BodyPlan` (bare or assembled)
+
+**Returns** *{features: Array\<{spec: FeatureSpec, bone: number}\>, regionsByBone: Array\<Array\<{spec: RegionSpec, test: Function, key: string}\>\>, frames: Array\<{end: number[], axis: number, girth: number}\>, featureBones: number[], featureDials: function(Object): number[], placed: Map\<string, ReadonlyArray\<Object\>\>}* `key` says what a region's predicate is (equal keys bake to equal maps); `featureBones`, `featureDials` and `placed` are what the placed-feature cache of `surfaceOf` is keyed and kept by
+
+**Complexity** O(features + regions x bones) once per plan; O(1) after
+
+```js
+Kit.body.surfaceLayout(catalog.plans.humanoid).features.length
+```
+
+### `Kit.body.surfaceOf(plan, shapes, dialSet, values, channels, ramps)`
+
+One individual's surface: every feature copy placed on its dialled bone shape, every bone's painted layers
+with channels resolved to the individual's ramps, and `regionAt` to ask which ramp paints a point.
+
+- `plan` *Object* - the assembled `BodyPlan` of the bake
+- `shapes` *ReadonlyArray\<?Object\>* - per bone, from `Kit.body.shapesWithDials`
+- `dialSet` *Object* - the `DialSet` compiled against `plan` (its `featureOps` are applied here)
+- `values` *ArrayLike\<number\>* - the individual's dial values
+- `channels` *ReadonlyArray\<string\>* - the species' colour channel ids, in the order of the bake's `ramps`
+- `ramps` *ReadonlyArray\<{shades: string[]}\>* - the individual's ramp per channel, for clamping shades
+
+**Returns** *{features: ReadonlyArray\<Object\>, regions: ReadonlyArray\<ReadonlyArray\<Object\>\>, regionAt: function(number, number, number, number, number, number): number}* `features` are `FeaturePlacement`s; each region row is { id, ramp, test, part } `regionAt(bone, along, angle, normalX, normalY, normalZ)` returns the index in `ramps` of the topmost region painting that point, or -1 when none does (the bone keeps its own paint, `bake.boneRamp`)
+
+**Complexity** O(feature copies x a placement, about 40 distance evaluations) + O(regions); about a hundred microseconds for a full face, once per bake
+
+```js
+const surface = Kit.body.surfaceOf(bake.plan, bake.shapes, dialSet, individual.dials, kind.colorIds, bake.ramps);
+surface.features.filter((feature) => feature.id === 'eye').length // 2
+```
+
+### `Kit.body.figureHooks(bake)`
+
+The renderer's hooks bound to one bake (the earlier form of `FIGURE_HOOKS`, kept for callers that hold it):
+`featuresOf` answers for the bake the renderer passes, or for this one when it passes none; `regionOf`
+answers which ramp paints a point of a bone given in bone space.
+
+- `bake` *Object* - from a catalogue's bakery
+
+**Returns** *{featuresOf: function(Object, number, ?Object=, Object=): ReadonlyArray\<Object\>, regionMapOf: function(Object, number, Object=): ?Object, regionOf: function(Object, number, number, number, number): ?number}*
+
+**Complexity** `regionOf` per call: O(regions on the bone) plus six distance evaluations for the normal
+
+```js
+const figure = Kit.figure.build(view, bake, { featuresOf: Kit.body.figureHooks(bake).featuresOf });
+```
+
+#### `Kit.body.figureHooks().featuresOf(plan, bone, shape, current = bake)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.body.figureHooks().regionMapOf(plan, bone, current = bake)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.body.figureHooks().regionOf(plan, bone, x, y, z)`
+
+_Undocumented: add a JSDoc block in the source._
+
+### `Kit.body.FIGURE_HOOKS`
+
+The two extension points of the figure renderer (kit/figure-layout.js) for the body system, for any bake:
+`featuresOf(plan, bone, shape, bake)` and `regionMapOf(plan, bone, bake)`. `Kit.figure.build` uses them by
+default for a bake that has a `surface`.
+
+### `Kit.body.FRAME_SETS`
+
+Named frame sets an animator steps through, set -> frame names in order. A feature lists the frames it has;
+`blink` and `talk` are the two a face needs. Adding a set means adding a row.
+
+### `Kit.body.FEATURE_PARAMS`
+
+The numbers of a feature that dials may drive, so a misspelt `param` is caught when the bake is laid out.
+
+### `Kit.body.FEATURE_DEFAULTS`
+
+Feature defaults: a 3 cm stamp straight ahead, flat on the surface, turned not at all.
 
 ### Types
 
@@ -8082,6 +9664,236 @@ Kit.reach.follow(plan.parent, pose, world, tailBones, tail.positions);   // poin
 >
 > @layer compositions
 > @needs core lineage flags seeded pack palette body-plan body-parts body-surface
+
+### `Kit.body.catalog({ plans, parts = {}, nodes, traits = {}, palettes: paletteTable = {} })`
+
+Builds a catalogue: compiles every plan and part, folds every node, and compiles each species, so a mistake
+anywhere in the tables is reported at load with the node, the field and the fix.
+
+- `spec` *CatalogSpec*
+
+**Returns** *Object* the catalogue: `resolve`, `describe`, `validate`, `clashes`, `reconcile`, `normalize`, `encode`, `decode`, `hash`, `table`, `bakery`, `socketsOf`, `species(id)` (a `SpeciesKind`), `speciesIds()`, `plans`, `parts`, `palettes` and `lineage`; each is documented on its own function below
+
+**Complexity** O(nodes x overrides + plans + parts + species x fields) time and space, once
+
+```js
+const catalog = Kit.body.catalog(Kit.body.samples.CATALOG);
+const individual = catalog.resolve({ species: 'elf', seed: 7 });
+const bytes = catalog.encode({ species: 'elf', seed: 7, overrides: { 'dial:height': 1.2 } });   // 11 bytes
+```
+
+#### `Kit.body.catalog().species(id)`
+
+The compiled species for an id.
+
+- `id` *string*
+
+**Returns** *SpeciesKind*
+
+**Complexity** O(1)
+
+```js
+catalog.species('elf').dialIds // ['height', 'legLength', ...]
+```
+
+#### `Kit.body.catalog().speciesIds()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.body.catalog().resolve(recipe)`
+
+Works out every field of a recipe: seed-derived values first, then the overrides on top. Dial overrides
+outside the species' range are clamped (see DECISIONS.md, "Kit.body: limits"); anything else that is wrong throws.
+
+- `recipe` *Recipe*
+
+**Returns** *Individual* a fresh individual; the same recipe always gives the same one
+
+**Complexity** O(fields of the species + overrides log overrides) time; allocates the individual (two small typed arrays and the fills object)
+
+```js
+catalog.resolve({ species: 'elf', seed: 7, overrides: { 'fill:handRight': 'sword' } }).fills // { handRight: 'sword' }
+```
+
+#### `Kit.body.catalog().describe(individual)`
+
+An individual in plain words, for editors, debug views and saves a person might read.
+
+- `individual` *Individual*
+
+**Returns** *{species: string, seed: number, dials: Object\<string, number\>, colors: Object\<string, string\>, fills: Object\<string, string\>}* `colors` gives each channel's ramp id
+
+**Complexity** O(fields)
+
+```js
+catalog.describe(individual).colors.skin // 'umber'
+```
+
+#### `Kit.body.catalog().socketsOf(individual)`
+
+Every socket an individual has right now, bare and nested, with what sits in it: what an editor lists and
+what "can I put this here?" is checked against.
+
+- `individual` *Individual*
+
+**Returns** *Array\<{path: string, type: string, part: ?string, required: boolean, label: ?string, bone: string, fits: string[]}\>* in canonical order (parents before children); `bone` is the socket's bone in its own plan or part, `fits` the ids of every catalogue part that fits the socket's type
+
+**Complexity** O(sockets x parts) time and space
+
+```js
+catalog.socketsOf(individual).filter((socket) => !socket.part).map((socket) => socket.path) // the empty ones
+```
+
+#### `Kit.body.catalog().validate(recipe)`
+
+Lists everything wrong with a recipe without throwing: the editor's and the save-loader's check.
+
+- `recipe` *Recipe*
+
+**Returns** *RecipeProblem[]* empty when the recipe is fine; an 'out-of-range' dial is listed although `resolve` would clamp it
+
+**Complexity** O(fields + overrides log overrides)
+
+```js
+catalog.validate({ species: 'carp', seed: 1, overrides: { 'fill:handRight': 'sword' } })[0].code // 'no-such-socket'
+```
+
+#### `Kit.body.catalog().clashes(individual)`
+
+Lists where an individual breaks its species' roll rules: two channels of a contrast rule that do not
+stand apart, harmony channels that fit no scheme, two parts in one room. A seed alone never produces a
+'contrast' or 'occupied' clash unless its palettes or fills leave no other choice, and gives up harmony
+only to keep contrast; overrides may clash freely, and this is how an editor can say so.
+
+- `individual` *Individual*
+
+**Returns** *RecipeProblem[]* codes 'contrast', 'harmony' and 'occupied'; empty when everything goes together
+
+**Complexity** O(contrast rules + filled sockets x rooms + schemes x harmony channels squared)
+
+```js
+catalog.clashes(catalog.resolve({ species: 'person', seed: 7 })) // []
+```
+
+#### `Kit.body.catalog().reconcile(recipe, kept = Object.keys(recipe.overrides || {}))`
+
+Makes the rolled colours of a recipe go with the ones that are kept: the colour channels named in `kept`
+(default: every overridden one) are held as they are, and every other channel is rolled again by the rules
+with those already decided, so a locked skin or shirt is harmonised and contrasted against like a rolled one.
+
+- `recipe` *Recipe*
+- `[kept]` *string[]* - field keys; only the 'color:' ones matter
+
+**Returns** *Object\<string, number\>* overrides ('color:<channel>' -> ramp index) for the channels that must change; empty when the roll already goes with what is kept, or the species has no colour rules
+
+**Complexity** O(fields + channels x ramps x rules)
+
+```js
+recipe.overrides = { ...recipe.overrides, ...catalog.reconcile(recipe) };
+```
+
+#### `Kit.body.catalog().normalize(recipe)`
+
+The canonical form of a recipe: overrides in one fixed order, dial values clamped and snapped to their
+steps, empty fills as null. Two recipes that mean the same thing normalise to the same JSON, and
+`decode(encode(recipe))` equals `normalize(recipe)`.
+
+- `recipe` *Recipe*
+
+**Returns** *Recipe* a new recipe; `overrides` is always present
+
+**Complexity** O(fields + overrides log overrides)
+
+```js
+catalog.normalize({ species: 'elf', seed: 7 }) // { species: 'elf', seed: 7, overrides: {} }
+```
+
+#### `Kit.body.catalog().encode(recipe)`
+
+Packs a recipe into bytes: 6 for a bare { species, seed } with a code below 128, plus 5 per dial or colour
+override and 8 per fill override.
+
+- `recipe` *Recipe*
+
+**Returns** *Uint8Array*
+
+**Complexity** O(fields + overrides log overrides) time, O(overrides) space
+
+```js
+catalog.encode({ species: 'human', seed: 12345 }).length // 6
+```
+
+#### `Kit.body.catalog().decode(bytes)`
+
+Unpacks bytes made by `encode` into a normalised recipe.
+
+- `bytes` *Uint8Array*
+
+**Returns** *Recipe* equal to `normalize` of the recipe that was encoded
+
+**Complexity** O(bytes) time, O(overrides) space
+
+```js
+catalog.decode(catalog.encode(recipe)) // deep-equals catalog.normalize(recipe)
+```
+
+#### `Kit.body.catalog().hash(individual)`
+
+A canonical hash of what an individual looks like: its species, dial steps, colours and fills, not its
+seed. Two recipes that resolve to the same look hash the same, so it keys the bake cache.
+
+- `individual` *Individual*
+
+**Returns** *number* a whole number below 2^53 (a `Kit.seeded.hasher` value): fine for a cache, not a security boundary
+
+**Complexity** O(fields) time, no allocation beyond the fill keys
+
+```js
+const key = catalog.hash(catalog.resolve(recipe));
+```
+
+#### `Kit.body.catalog().table(rows)`
+
+A weighted table of species that rolls recipes: the generator for crowds, herds and shoals. Rolls are
+counter-based too: recipe number `index` of a table seed never depends on the others, so they can be made
+in any order, lazily, or on another machine.
+
+- `rows` *Array\<{species: string, weight?: number}\>* - weight defaults to 1
+
+**Returns** *{roll: function(number, number=): Recipe}* `roll(seed, index = 0)` gives the recipe at that index
+
+**Complexity** `roll` is O(rows) time and allocates one small recipe; O(rows) space
+
+```js
+const villagers = catalog.table([{ species: 'human', weight: 5 }, { species: 'elf', weight: 1 }]);
+const crowd = Array.from({ length: 200 }, (_unused, index) => villagers.roll(worldSeed, index));
+```
+
+#### `Kit.body.catalog().bakery({ capacity = DEFAULT_BAKE_CAPACITY } = {})`
+
+A cache of bakes. A bake is the expensive, shareable half of an instance: the assembled plan (bare plan
+plus worn parts), the dial set compiled against it and the proportioned rest pose. Five hundred instances
+of twenty looks bake twenty times.
+
+- `[options]` *{capacity?: number}* - bakes kept before the oldest is dropped (default 512)
+
+**Returns** *{bake: function(Individual): Bake, bakeRecipe: function(Recipe): Bake, stats: function(): {bakes: number, hits: number, size: number, outfits: number}, skeletons: function(): number, clear: function(): void}* `bake` returns the cached bake for the individual's hash or builds it; `bakeRecipe` resolves first; `stats` counts bakes built, cache hits, bakes held and distinct outfits (assembled plans) held
+
+**Complexity** a hit is O(fields) (the hash); a miss is O(bones + dial operations), plus O(bones x dials) the first time an outfit is seen. Space O(capacity x bones).
+
+```js
+const bakery = catalog.bakery();
+const bake = bakery.bakeRecipe(recipe);
+Kit.rig.copy(bake.rest, pose);   // then pose it and call Kit.body.worldTransforms(bake.plan, pose, world)
+```
+
+### `Kit.body.rolls`
+
+The pure pieces of the roll rules, for tools and tests.
+
+### `Kit.body.DIAL_STEPS`
+
+A dial has this many steps between min and max, so its value fits one byte. 255 steps is finer than the eye.
 
 ### Types
 
@@ -8191,6 +10003,158 @@ Kit.reach.follow(plan.parent, pose, world, tailBones, tail.positions);   // poin
 > @layer compositions
 > @needs core rig body-plan body-parts body-recipe
 
+### `Kit.body.editor(catalog)`
+
+Makes the editing interface of a catalogue.
+
+- `catalog` *Object* - from `Kit.body.catalog`
+
+**Returns** *Object* `schema`, `setDial`, `setSocket`, `setColor`, `randomize`, `mirror`, `changes`; each is documented on its own function below
+
+**Complexity** O(1) to make; per-species dial tables are compiled on first use and kept
+
+```js
+const editor = Kit.body.editor(catalog);
+let recipe = { species: 'human', seed: 7 };
+editor.schema(recipe).dials.forEach((dial) => addSlider(dial.label, dial.min, dial.max, dial.step, dial.value,
+  (value) => { recipe = editor.setDial(recipe, dial.id, value); }));
+```
+
+#### `Kit.body.editor().schema(recipe)`
+
+Everything editable about a recipe, as data, in a stable order: dials in species order, colour channels in
+species order, sockets parents-first. Generate the editor's controls from this; nothing about a species
+needs to be written into the editor.
+
+- `recipe` *Object* - a `Recipe`; nested sockets are listed for what it currently wears
+
+**Returns** *{species: string, dials: DialControl[], colors: ColorControl[], sockets: SocketControl[], groups: Array\<{id: string, label: string, order: number, icon: ?string, hint: ?string}\>}* `groups` lists every group the controls use, sorted by the species' `groups` rows (then first use)
+
+**Complexity** O(dials + channels + sockets x parts) time and space; cheap enough to rebuild after every edit
+
+```js
+editor.schema({ species: 'human', seed: 7 }).sockets.map((socket) => socket.label) // ['Back', 'Hand left', ...]
+```
+
+#### `Kit.body.editor().setDial(recipe, dialId, value)`
+
+Sets a dial. The value is clamped to the dial's range and snapped to its steps, so it is safe to call
+with a raw slider value on every drag event. For a sided dial, the base id ('eyeSize') sets both sides
+(linked) and a side's own id ('eyeSize@left') sets that side alone (unlinked).
+
+- `recipe` *Object*
+- `dialId` *string*
+- `value` *number*
+
+**Returns** *Object* a new, normalised recipe; the input is not changed
+
+**Complexity** O(fields of the species + overrides log overrides): a few microseconds
+
+```js
+recipe = editor.setDial(recipe, 'legLength', 1.15);
+```
+
+#### `Kit.body.editor().setColor(recipe, channel, rampIndex)`
+
+Sets a colour channel to a ramp of its palette.
+
+- `recipe` *Object*
+- `channel` *string*
+- `rampIndex` *number* - index into the channel's `ramps` (see `schema`)
+
+**Returns** *Object* a new, normalised recipe
+
+**Complexity** as `setDial`
+
+```js
+recipe = editor.setColor(recipe, 'skin', 2);
+```
+
+#### `Kit.body.editor().setSocket(recipe, path, partId)`
+
+Puts a part in a socket, or empties it. What was attached to the old part's own sockets goes with it.
+
+- `recipe` *Object*
+- `path` *string* - a socket path from `schema` ('handRight', 'handRight/gem')
+- `partId` *?string* - a part id from the socket's `options`, or null to empty it
+
+**Returns** *Object* a new, normalised recipe
+
+**Complexity** as `setDial`
+
+```js
+recipe = editor.setSocket(recipe, 'handRight', 'sword');
+```
+
+#### `Kit.body.editor().randomize(recipe, seed, { locked = [] } = {})`
+
+Re-rolls a recipe from a new seed, keeping the fields that are locked exactly as they are now. Where the
+species has colour rules, the colours rolled afresh are made to go with the locked ones (`catalog.reconcile`):
+a locked skin is contrasted against and a locked shirt sets the outfit's scheme, as if they had been rolled.
+
+- `recipe` *Object*
+- `seed` *number* - the new seed (unsigned 32-bit)
+- `[options]` *{locked?: string[]}* - field keys to keep ('dial:height', 'color:skin', 'fill:handRight'); a locked nested socket is only kept while its parent socket still holds a part that has it
+
+**Returns** *Object* a new, normalised recipe: the new seed plus one override per locked field, and one per colour channel that had to change to go with a locked colour
+
+**Complexity** O(fields + locked log locked)
+
+```js
+recipe = editor.randomize(recipe, Date.now() >>> 0, { locked: ['color:skin', 'fill:headTop'] });
+```
+
+#### `Kit.body.editor().mirror(recipe, from = 'left')`
+
+Copies one side of the body onto the other: every sided dial and every sided socket (with what hangs from
+it) that has a counterpart, as listed by the `mirror` fields of `schema`, including sided sockets inside a
+part that sits in the middle (a charm on each wing). Afterwards the target side holds exactly the mirror of
+the source side: anything filled there without a counterpart is emptied.
+
+- `recipe` *Object*
+- `[from='left']` *('left'\|'right')* - the side to copy from
+
+**Returns** *Object* a new, normalised recipe; unchanged in meaning when the species has nothing sided
+
+**Complexity** O(dials + sockets x parts)
+
+```js
+recipe = editor.mirror(recipe, 'right');   // the left hand now holds what the right hand holds
+```
+
+#### `Kit.body.editor().link(recipe, baseId, from = 'left')`
+
+Links a sided pair again: the other side takes this side's value, so the two move together from now on.
+(Unlinking needs no call: set one side by its own id, 'eyeSize@left'.)
+
+- `recipe` *Object*
+- `baseId` *string* - the pair's id without a side ('eyeSize')
+- `[from='left']` *('left'\|'right')* - the side whose value both keep
+
+**Returns** *Object* a new, normalised recipe
+
+**Complexity** as `setDial`
+
+```js
+recipe = editor.link(recipe, 'eyeSize', 'right');
+```
+
+#### `Kit.body.editor().changes(previous, next)`
+
+What differs between two bakes, so a renderer can update in place instead of rebuilding: recolour for
+`colors`, re-pose for `bones`, rebuild the skeleton and meshes only when `rebuild` is true.
+
+- `previous` *Object* - a `Bake`
+- `next` *Object* - a `Bake`
+
+**Returns** *{rebuild: boolean, species: boolean, dials: string[], colors: string[], sockets: string[], bones: number[], shapes: number[], features: string[]}* `rebuild`: the assembled plan differs (another species or outfit), so bone indices do not carry over; `dials` / `colors`: ids whose value differs; `sockets`: paths whose part differs; `bones`: indices in `next.plan` whose rest transform differs (every bone when `rebuild` is true); `shapes`: indices whose shape row differs, so their mesh is rebuilt but the skeleton is not; `features`: ids of surface features whose placement, size or paint differs (re-stamp those)
+
+**Complexity** O(bones + fields) time; allocates the report
+
+```js
+const { rebuild, bones } = editor.changes(shown, bakery.bakeRecipe(recipe));
+```
+
 ### Types
 
 - **DialControl**
@@ -8253,6 +10217,27 @@ Kit.reach.follow(plan.parent, pose, world, tailBones, tail.positions);   // poin
 >
 > @layer compositions
 > @needs core columns
+
+### `Kit.body.store(capacity)`
+
+Makes a store for up to `capacity` body instances: a `Kit.columns` store with the columns `positionX`,
+`positionY`, `positionZ`, `heading`, `phase`, `detail` and `recipe`, plus the two methods below.
+
+- `capacity` *number* - a positive whole number
+
+**Returns** *Object* the `ColumnStore` of kit/columns.js with the body columns, where `spawn(recipe, x = 0, y = 0, z = 0, heading = 0)` claims and places a slot (returns -1 when full) and `assignDetail(eyeX, eyeY, eyeZ, distances)` sets each live slot's `detail` to the number of distances (ascending, metres) it is beyond
+
+**Complexity** `spawn` is O(1); `assignDetail` is O(liveEnd x distances); 32 bytes a slot; nothing allocates after creation
+
+```js
+const crowd = Kit.body.store(500);
+const slot = crowd.spawn(recipeIndex, x, 0, z, heading);
+for (let each = 0; each < crowd.liveEnd(); each++) {
+  if (!crowd.alive[each]) continue;
+  crowd.phase[each] = (crowd.phase[each] + dt) % 1;   // locomotion, renderers and game rules read the same columns
+}
+crowd.assignDetail(camera.x, camera.y, camera.z, [12, 30]);   // 0 near, 1 mid, 2 far
+```
 
 ## body-face.js
 
@@ -8696,6 +10681,87 @@ Kit.look.settings('pixel', { toneCount: 5 }).isIndexed // true
 > @layer presentation
 > @needs core palette look-settings
 
+### `Kit.look.shading({ atlas, output = 'display' })`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.look.shading().dress(mesh, part)`
+
+Puts a mesh in the look: replaces its material with a toon material and a hull material that both
+point at the part's ramp. Works on Mesh, SkinnedMesh and InstancedMesh.
+
+- `mesh` *THREE.Mesh*
+- `part` *LookPart*
+
+**Returns** *DressedMesh*
+
+**Complexity** O(vertices) the first time a geometry is dressed (welded normals), O(1) after
+
+#### `Kit.look.shading().undress(entry)`
+
+Takes a mesh out of the look and frees its two materials (the mesh keeps its geometry).
+
+- `entry` *DressedMesh* - what `dress` returned
+
+**Complexity** O(dressed meshes)
+
+#### `Kit.look.shading().follow(root)`
+
+Makes a dither anchor that follows a figure: pass it as `part.anchor` to each of the figure's parts.
+The view moves it to the figure's snapped screen position each frame, so with `ditherSpace: 'anchored'`
+the pattern travels with the figure instead of sliding over it.
+
+- `root` *THREE.Object3D* - the figure's root
+
+**Returns** *{value: THREE.Vector2, root: THREE.Object3D}*
+
+#### `Kit.look.shading().apply(settings, frame)`
+
+Applies settings to every dressed mesh.
+
+- `settings` *ReturnType\<typeof Kit.look.settings\>*
+- `frame` *LookFrame*
+
+**Complexity** O(1) for knob changes; O(dressed meshes) when the output kind or the hull visibility changes
+
+#### `Kit.look.shading().setLight(x, y, z)`
+
+Points the key light. The direction is in view space, so the light keeps its place on screen as the
+camera or the figure turns (the pixel-art convention: lit from the upper left).
+
+- `x` *number* - right
+- `y` *number* - up
+- `z` *number* - toward the viewer
+
+#### `Kit.look.shading().dispose()`
+
+Frees the palette texture and every material this look made. Geometries belong to their meshes.
+
+### `Kit.look.paletteTexture(atlas)`
+
+Wraps a palette atlas in a texture. Nearest filtering and no colour conversion, so a lookup returns the
+authored bytes; `sync` uploads again only when the atlas has been written since the last upload.
+
+- `atlas` *ReturnType\<typeof Kit.palette.atlas\>*
+
+**Returns** *{texture: THREE.Texture, sync: function(): void}*
+
+**Complexity** sync: O(1) when nothing changed, otherwise one upload of the whole table (8 x rows texels)
+
+#### `Kit.look.paletteTexture().sync()`
+
+_Undocumented: add a JSDoc block in the source._
+
+### `Kit.look.CLASS_STEP`
+
+Line classes pack into the tone byte of the index target above the tone: tone + CLASS_STEP x class.
+
+### `Kit.look.INDEXED_ROWS`
+
+The index target names a palette row in nine bits: the ramp byte, and the top bit of the tone byte for rows
+from `ROW_HIGH_STEP` up (tone 0..7 and class 0..15 leave that bit free). So the indexed path reaches this
+many rows of an atlas; `apply` refuses a look that dressed a higher row rather than draw it in the wrong colours.
+
 ### Types
 
 - **LookPart** - What a mesh is, to the look.
@@ -8754,6 +10820,53 @@ Kit.look.settings('pixel', { toneCount: 5 }).isIndexed // true
 > @layer presentation
 > @needs core palette look-settings look-toon
 
+### `Kit.look.inkPass(shading)`
+
+Creates the indexed pipeline for one look.
+
+- `shading` *{uniforms: Object}* - from `Kit.look.shading`: the pass reads its palette and depth range
+
+**Returns** *InkPass*
+
+**Complexity** draw: three render calls; the resolve costs five texture reads per texel of the small target, the upscale one read per screen pixel. Memory: two RGBA8 targets of (buffer / scale) texels, one with a depth buffer
+
+```js
+const ink = Kit.look.inkPass(shading);
+ink.resize(780, 1560, 8);                       // a 98 x 195 texel sprite canvas on a 2x phone
+ink.draw(renderer, lookScene, camera, settings);
+```
+
+#### `Kit.look.inkPass().resize(bufferWidth, bufferHeight, scale)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.look.inkPass().draw(renderer, scene, camera, settings)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.look.inkPass().size()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.look.inkPass().readTexels(renderer)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.look.inkPass().dispose()`
+
+_Undocumented: add a JSDoc block in the source._
+
+### `Kit.look.INK_DEPTH_STEP`
+
+Ink is drawn on the farther of two surfaces when the nearer one is in front by more than this, world units.
+
+### `Kit.look.INK_SCALE`
+
+A line is one texel whatever the size of the figure, so a small sprite can carry fewer of them. The depth
+steps are never less than this many texels of world size (a figure fifty texels tall keeps the line of an arm
+across its chest and loses the one between two fingers), and lines between line classes on one surface (a hem,
+a stripe) are drawn only while a texel is smaller than `classMostTexel` world units, about a figure 120 texels tall.
+
 ### Types
 
 - **InkPass**
@@ -8788,6 +10901,160 @@ Kit.look.settings('pixel', { toneCount: 5 }).isIndexed // true
 >
 > @layer models
 > @needs core
+
+### `Kit.figure.LEVELS`
+
+Segment counts by level of detail. A round surface gets `ceil(circumference / edge)` segments around,
+clamped to [minAround, maxAround], so a head is smoother than a finger at the same level; a hemisphere or
+a sphere's half gets a quarter of that in rings, at least `minRings`. Lengths are metres.
+  high:   a figure a few hundred pixels tall (the creator, a close-up)
+  medium: a figure on a game screen
+  low:    the pixel look's low-resolution target, or a crowd
+  far:    a figure a few dozen pixels tall (a crowd in the distance; kit/figure-detail.js chooses it)
+
+### `Kit.figure.LEVEL_BY_PIXELS`
+
+The level of detail a figure needs by how tall it is drawn, in target pixels: the coarsest level whose
+sculpting cell (kit/sculpt.js `DETAIL`: 28, 17 and 11 mm on a body about 1.1 m tall) still covers under
+about four pixels, so a silhouette never shows the grid. A close-up (a character maker, a portrait) is
+high; a figure in a game scene is medium or low. Rows in rising order; the last has no limit.
+
+### `Kit.figure.levelFor(pixels)`
+
+The level of detail for a figure drawn `pixels` tall.
+
+- `pixels` *number* - the figure's height on the target, in target pixels (a pixel look's texels)
+
+**Returns** *string* a key of `LEVELS`
+
+**Complexity** O(1)
+
+```js
+Kit.figure.levelFor(96) // 'low': a footballer on a phone pitch
+```
+
+### `Kit.figure.ACROSS_AXIS`
+
+The extrude convention: an outline's first coordinate ("across") lies along this axis of the bone, chosen
+from the bone's long axis; the thickness lies along the third axis. A fish's tail fin (long axis z) stands
+upright, and a sword along z is held edge-up with its flat to the sides. A shape may state `across` itself.
+
+### `Kit.figure.BUILDERS`
+
+Builders by shape kind. `none` has none: nothing is drawn.
+
+### `Kit.figure.segmentsFor(level, radius)`
+
+Segments around a round surface of a given radius at a level of detail.
+
+- `level` *string* - a key of `LEVELS`
+- `radius` *number* - metres
+
+**Returns** *{around: number, rings: number}* `rings` is for a quarter turn (a hemisphere)
+
+**Complexity** O(1)
+
+```js
+Kit.figure.segmentsFor('high', 0.12) // { around: 24, rings: 6 }
+```
+
+### `Kit.figure.smoothProfile(points, steps)`
+
+A curve through the points of a profile (a uniform Catmull-Rom spline: it passes through every authored
+point, so dials that move a point still move the surface there), sampled `steps` times per run.
+
+- `points` *number[][]* - [[radius, height], ...]
+- `steps` *number* - samples per run between two authored points; 1 returns the points themselves
+
+**Returns** *number[][]* radii clamped at 0 (the curve may not cross the axis)
+
+**Complexity** O(points x steps)
+
+```js
+Kit.figure.smoothProfile([[0, 0], [0.1, 0.1], [0, 0.2]], 4).length // 9
+```
+
+### `Kit.figure.triangulate(points)`
+
+Triangulates a simple polygon (convex or not, no holes) by ear clipping.
+
+- `points` *number[][]* - [[x, y], ...] in either winding
+
+**Returns** *number[]* indices into `points`, 3 per triangle, counter-clockwise
+
+**Complexity** O(points^2) time; outlines are a handful of points
+
+```js
+Kit.figure.triangulate([[0, 0], [1, 0], [1, 1], [0, 1]]) // two triangles
+```
+
+### `Kit.figure.describeShapes(plan, bone, rules = {})`
+
+The canonical shape descriptors of a bone: its `shape` row with every default filled in, or the default
+capsules (see `describeCapsules`: one per link to a continuing child). The rules say which bones draw
+nothing (`isHidden`: a part's mount), which children do not continue a bone's surface (`skipChild`: a
+sword's mount on a hand) and which children are in the bone's region (`isSameRegion`, for tapering).
+
+- `plan` *Object* - a `BodyPlan`
+- `bone` *number* - bone index
+- `[rules]` *{isHidden?: function(number): boolean, skipChild?: function(number, number): boolean, isSameRegion?: function(number, number): boolean, shapes?: ReadonlyArray\<?Object\>}* - `shapes`: per bone, the rows to describe instead of `plan.shapes` (a bake's dialled shapes)
+
+**Returns** *BoneSurface[]* empty for a `none` shape or a hidden bone
+
+**Complexity** O(bones in the subtree) for default capsules (to find the children), else O(shape size)
+
+```js
+Kit.figure.describeShapes(plan, plan.boneIndex('thighLeft'))[0].shape // { kind: 'capsule', end: [0, -0.45, 0], radius: 0.05, endRadius: 0.04, at: [0, 0, 0] } with a capsule shin in the same region
+```
+
+### `Kit.figure.shapeKey(shape, level = DEFAULT_LEVEL)`
+
+The cache key of a shape at a level of detail: equal exactly when the two would build the same surface
+(numbers compared to a tenth of a millimetre).
+
+- `shape` *ShapeDescriptor*
+- `[level='high']` *string*
+
+**Returns** *string*
+
+**Complexity** O(shape size)
+
+```js
+Kit.figure.shapeKey({ kind: 'sphere', radius: 0.12, at: [0, 0.11, 0] }) // 'sphere|high|0.12|0,0.11,0'
+```
+
+### `Kit.figure.buildShape(shape, level = DEFAULT_LEVEL)`
+
+Builds a shape's surface.
+
+- `shape` *ShapeDescriptor*
+- `[level='high']` *string* - a key of `LEVELS`
+
+**Returns** *ShapeArrays*
+
+**Complexity** O(vertices): about around x (2 x rings + 2) for round shapes, 24 for a box, the outline points of every layer for stamps
+
+```js
+const { positions, normals, indices } = Kit.figure.buildShape({ kind: 'sphere', radius: 0.1, at: [0, 0, 0] }, 'medium');
+```
+
+### `Kit.figure.writeBoneMatrix(world, bone, out, outAt = 0)`
+
+Writes a bone's world transform (position, rotation, three-axis scale; kit/rig.js) as a column-major 4 x 4
+matrix, the layout of THREE.Matrix4.elements and of an InstancedMesh's matrix buffer.
+
+- `world` *{translation: Float32Array, rotation: Float32Array, scale: Float32Array}* - the `out` of `Kit.body.worldTransforms`
+- `bone` *number* - bone index
+- `out` *Float32Array\|number[]* - receives 16 numbers
+- `[outAt=0]` *number* - index in `out` of the first one
+
+**Returns** *Float32Array\|number[]* `out`
+
+**Complexity** O(1), no allocation
+
+```js
+Kit.figure.writeBoneMatrix(world, bone, mesh.matrix.elements);
+```
 
 ### Types
 
@@ -8844,6 +11111,49 @@ Kit.look.settings('pixel', { toneCount: 5 }).isIndexed // true
 >
 > @layer models
 > @needs core figure-shapes
+
+### `Kit.figure.DETAIL_BANDS`
+
+The level by how tall a figure is drawn, in rising order; the last has no limit. `far` and then the rows of
+`Kit.figure.LEVEL_BY_PIXELS`, which stay the one statement of where low, medium and high meet.
+
+### `Kit.figure.detailFor(pixels, shown, least)`
+
+The level of detail to show a figure at.
+
+- `pixels` *number* - the figure's height on the target, in target pixels (a pixel look's texels)
+- `[shown]` *string* - the level it is shown at now; without it, the band the height falls in
+- `[least]` *string* - the coarsest level it may be given, however small it is drawn: `far` is made for a crowd (a face of a few pixels, hair as a cap), so a character the player looks at asks for 'low' or better
+
+**Returns** *string* a level of `DETAIL_BANDS`: `shown` while the height is inside its band or within `HYSTERESIS` of it, else the band the height falls in; never coarser than `least`
+
+**Complexity** O(bands)
+
+```js
+Kit.figure.detailFor(96) // 'low': a footballer on a phone pitch
+```
+
+```js
+Kit.figure.detailFor(160, 'low') // 'low' still: 150 is the edge, and 160 is within 16% of it
+```
+
+```js
+Kit.figure.detailFor(40, undefined, 'low') // 'low': a keeper seen from the spot is small, and still a character
+```
+
+### `Kit.figure.pixelsTall({ height, targetHeight, viewHeight, depth, fieldOfView })`
+
+How tall something is drawn, in pixels of the target.
+
+- `view` *{height: number, targetHeight: number, viewHeight?: number, depth?: number, fieldOfView?: number}* - `height`: its height in the world, metres; `targetHeight`: the target's height in pixels (a pixel look's rows). Then either `viewHeight`: the world height an orthographic camera shows, or `depth` (metres in front of a perspective camera) with `fieldOfView` (its vertical angle, radians)
+
+**Returns** *number* pixels; Infinity for something at or behind a perspective camera
+
+**Complexity** O(1)
+
+```js
+Kit.figure.pixelsTall({ height: 1.1, targetHeight: 180, viewHeight: 2.2 }) // 90
+```
 
 ## look-view.js
 
@@ -9059,6 +11369,170 @@ The world rectangle that must fit in the free part of the screen, world units.
 > @layer compositions
 > @needs core body-plan body-parts figure-shapes
 > @optional body-surface
+
+### `Kit.figure.INK_GROUPS`
+
+Ink groups of the body's regions. Screen-space ink draws a line where two groups meet, so the segments of
+one limb share a group (no seam at the elbow) while an arm in front of the chest is outlined. Group 0 is
+never outlined (eyes, glows). Parts (a hat, a sword) get a group from `PART_GROUPS` by their socket path.
+
+### `Kit.figure.PART_GROUPS`
+
+Parts take a group in [first, first + count) from a hash of their key, so the group of a hat never depends on what else is worn.
+
+### `Kit.figure.SHINY_CHANNELS`
+
+Paint channels drawn with the look's glint (they mirror the light); a bone that inherits its paint inherits this too.
+
+### `Kit.figure.resolveRamps(plan, boneRamp)`
+
+Gives every bone a ramp. A bone that names no paint channel (`bake.boneRamp` -1: a quadruped's legs, a
+part's mount, wings) is painted like its nearest painted ancestor, so a limb takes its body's colour and a
+ruby takes its sword's. A body with no painted bone at all falls back to ramp 0.
+
+- `plan` *Object* - a `BodyPlan`
+- `boneRamp` *Int16Array\|number[]* - per bone: a ramp index or -1
+
+**Returns** *Int16Array* per bone: a ramp index, never -1
+
+**Complexity** O(bones): parents come before children, so one forward pass
+
+```js
+Kit.figure.resolveRamps(bake.plan, bake.boneRamp)
+```
+
+### `Kit.figure.resolveChannels(plan)`
+
+The paint channel each bone is drawn with, inherited exactly like its ramp (`resolveRamps`), so a ruby on a
+sword is metal too.
+
+- `plan` *Object* - a `BodyPlan`
+
+**Returns** *Array\<?string\>* per bone: a channel name, or null when no ancestor is painted
+
+**Complexity** O(bones)
+
+```js
+Kit.figure.resolveChannels(plan)[plan.boneIndex('handRight/blade')] // 'metal'
+```
+
+### `Kit.figure.inkKeyOf(plan, bone)`
+
+The ink key of a bone: which region of the body it is drawn as one outlined piece with. Body bones go by
+editor group (kit/body-plan.js `groupOf`) plus end and side, so each limb is its own region; a part's bones
+go by the top socket they hang from plus side ('part:back-left' for one wing).
+
+- `plan` *Object* - a `BodyPlan`
+- `bone` *number*
+
+**Returns** *string*
+
+**Complexity** O(roles)
+
+```js
+Kit.figure.inkKeyOf(plan, plan.boneIndex('forearmLeft')) // 'arms-left'
+```
+
+### `Kit.figure.inkGroupOf(key)`
+
+The ink group number of an ink key.
+
+- `key` *string* - from `inkKeyOf`, or 'glow'
+
+**Returns** *number* 0..255
+
+**Complexity** O(key length)
+
+```js
+Kit.figure.inkGroupOf('arms-left') // 3
+```
+
+### `Kit.figure.layout(bake, options = {})`
+
+Lays out a bake as pieces.
+
+- `bake` *{plan: Object, boneRamp: Int16Array, ramps: ReadonlyArray\<Object\>, shapes?: ReadonlyArray\<?Object\>}* - from a bakery (kit/body-recipe.js); a part alone works too: `{ plan: part.plan, boneRamp: new Int16Array(n).fill(-1), ramps: [ramp] }`
+- `[options]` *{level?: string, featuresOf?: ?function(Object, number, ?Object, Object): FeaturePiece[], regionMapOf?: ?function(Object, number, Object): ?RegionMapOnBone, regionOf?: RegionLookup}* - `level`: a key of `Kit.figure.LEVELS` (default 'high'). `featuresOf` and `regionMapOf` are the two extension points described by `FeaturePiece` and `RegionMapOnBone`; left out, a bake with a `surface` gets the body system's (`Kit.body.FIGURE_HOOKS`); pass null to draw the bare bones.
+
+**Returns** *FigureLayout*
+
+**Complexity** O(bones x subtree) to find capsule ends (at most O(bones^2), a few hundred steps for a body), plus O(shape size) per piece
+
+```js
+const layout = Kit.figure.layout(bakery.bakeRecipe({ species: 'human', seed: 1 }));
+```
+
+### `Kit.figure.planUpdate(previous, next, changes)`
+
+Plans the smallest update from one layout to the next, given what `editor.changes` reported. A dial drag
+keeps every piece (shapes live in bone space, so the new rest pose re-shapes them through the matrices); a
+colour change keeps every piece and rewrites palette rows; a socket change adds or removes exactly the
+part's pieces; a species change rebuilds what no longer matches.
+
+- `previous` *FigureLayout*
+- `next` *FigureLayout*
+- `[changes]` *{colors?: string[], bones?: number[], rebuild?: boolean}* - from `editor.changes(previousBake, nextBake)`; without it every colour is rewritten and the body is measured again
+
+**Returns** *FigureUpdate*
+
+**Complexity** O(pieces) time and space
+
+```js
+const update = Kit.figure.planUpdate(shownLayout, Kit.figure.layout(nextBake), editor.changes(shownBake, nextBake));
+```
+
+### `Kit.figure.measureRest(figureLayout, world, positionsOf)`
+
+Measures the body's surfaces at rest, props left out.
+
+- `figureLayout` *FigureLayout*
+- `world` *{translation: Float32Array, rotation: Float32Array, scale: Float32Array}* - the rest pose's world transforms (`Kit.body.worldTransforms(plan, bake.rest, world)`)
+- `positionsOf` *function(FigurePiece): Float32Array* - the bone-space positions of a piece's surface (`Kit.figure.buildShape(piece.shape, level).positions`, or a cached geometry's position array)
+
+**Returns** *RestMeasure*
+
+**Complexity** O(vertices of the pieces), no allocation per vertex; once per bake, not per frame
+
+```js
+const { lowestY } = Kit.figure.measureRest(layout, restWorld, (piece) => cache.positions(piece));
+```
+
+### `Kit.figure.measureSwept(figureLayout, world, positionsOf, includes = () => true)`
+
+Measures chosen pieces of a figure as it is posed, worn things included: the ball that holds them and the
+cylinder they sweep when the figure turns about its own axis. `measureRest` grounds and centres a body by
+its own surfaces; this is for framing what is seen (a head with its ears, a body with its wings and hat).
+
+- `figureLayout` *FigureLayout*
+- `world` *{translation: Float32Array, rotation: Float32Array, scale: Float32Array}* - the pose's world transforms (a figure's `world`)
+- `positionsOf` *function(Object): Float32Array* - a piece's surface points in its bone's space
+- `[includes]` *function(Object): boolean* - which pieces count (default all)
+
+**Returns** *?SweptMeasure* null when no piece counts
+
+**Complexity** O(vertices of the pieces that count), two passes
+
+```js
+const head = Kit.figure.measureSwept(figure.layout, figure.world, cache.positions, (piece) => piece.bone === headBone);
+```
+
+### `Kit.figure.fitView(measured, aspect, options = {})`
+
+Fits a window round a measured body standing on the ground, for a screen area of a given aspect. Fitted to
+the body alone (`measureRest` leaves props out), so putting on a hat or picking up a sword never rescales
+the view; it rescales only when the body itself changes (a height dial).
+
+- `measured` *RestMeasure* - with the figure grounded (`lowestY` 0) or not: the window sits on `lowestY`
+- `aspect` *number* - width / height of the screen area
+- `[options]` *{margin?: number, headroom?: number}* - `margin`: share of the body's size added on every side (default 0.12); `headroom`: extra share above, for a hat (default 0.2)
+
+**Returns** *ViewWindow*
+
+**Complexity** O(1)
+
+```js
+const window = Kit.figure.fitView(figure.measured, width / height);
+```
 
 ### Types
 
@@ -9809,6 +12283,49 @@ Kit.drape.ride(skin, cloak.positions, cloakBone, bodyUnder.distance, { clings: 0
 > @layer models
 > @needs core sculpt
 
+### `Kit.sculpt.relief(base, marks)`
+
+A base solid with marks pressed on and in, as one solid. Marks are applied in order, each to the result of
+those before it, so two marks that overlap blend with each other as well as with the base. A mark is only
+measured where it can change the answer (nearer than the surface so far plus its fillet), so a face of a
+dozen marks costs a few extra distances near each and none elsewhere.
+
+- `base` *Object* - a `Solid`; its owner, group, fillet and anything else it carries are kept
+- `marks` *ReliefMark[]*
+
+**Returns** *Object* a `Solid`: the base's fields with `distance`, `min` and `max` of the whole, and `plain`, the base's own distance (what lies on the base, like cloth, may ask how far a mark stands off it)
+
+**Complexity** O(1) to make; each distance is the base's plus those of the marks whose bounds are within reach of the point
+
+```js
+const head = Kit.sculpt.relief(skull, [{ solid: nose, blend: 0.012 }, { solid: socket, blend: 0.01, carve: true }]);
+```
+
+#### `Kit.sculpt.relief().distance(x, y, z)`
+
+Hot path (once per grid node near the base): an index loop over the marks, no allocation.
+
+### `Kit.sculpt.smoothMax(first, second, radius)`
+
+The larger of two distances, rounded where they meet: the counterpart of `Kit.sculpt.smoothMin`, for what is
+left of one solid when another is taken out of it (`smoothMax(base, -cutter, radius)`).
+
+- `first` *number*
+- `second` *number*
+- `radius` *number* - metres; 0 is a plain maximum (a crisp edge)
+
+**Returns** *number* never more than `radius / 4` above the larger
+
+**Complexity** O(1)
+
+```js
+Kit.sculpt.smoothMax(-0.01, -0.01, 0.04) // 0: the rim of a dent is rounded off
+```
+
+### `Kit.sculpt.RELIEF`
+
+Tunables, metres.
+
 ### Types
 
 - **ReliefMark**
@@ -9838,6 +12355,197 @@ Kit.drape.ride(skin, cloak.positions, cloakBone, bodyUnder.distance, { clings: 0
 > @layer compositions
 > @needs core surface rig body-plan figure-shapes figure-layout sculpt drape sculpt-relief
 > @optional body-surface
+
+### `Kit.figure.SCULPT`
+
+Tunables, metres unless noted.
+
+### `Kit.figure.paintedOn(canvas, keep, mayHold)`
+
+Paint on a layer: the layer's surface parted where a predicate holds (stripes, a trim, a tattoo) into a
+painted sheet and the rest, both made of the layer's own triangles. A sheet meshed on its own and laid
+over the surface is faceted differently from it and crosses it in ragged bands, shades by normals of its
+own, takes skin weights of its own, and costs its triangles twice; the two parts here share every vertex
+on the cut, its normal and its skin, so they shade as one surface, never part in a pose, and add only the
+triangles the cut itself makes.
+
+The pattern's edge is found exactly: the predicate is asked at every vertex; an edge whose ends differ is
+crossed once, at a point placed by bisection; an edge whose ends agree is asked at its middle too, and split
+there when the middle differs (a stripe narrower than a triangle is still seen, at any level of detail). A
+crossing or a split is decided per edge, so the two triangles on it agree and neither part has cracks.
+Each part has its own copy of the vertices on the cut, bit for bit the same: `joinLayers` makes them one
+again, so a mesh made lighter afterwards moves the cut's vertices in both parts at once.
+
+- `canvas` *SculptLayer* - the layer painted on (a skin, or a raised garment)
+- `keep` *function(number, number, number): boolean* - is a point of the canvas painted? (in the canvas's space)
+- `mayHold` *function(number): boolean* - can the predicate hold on vertices owned by this bone? (it is not asked elsewhere)
+
+**Returns** *{painted: ?Object, rest: ?Object}* the painted sheet and what is left of the canvas (positions, normals, indices, owners, weights); either is null when empty
+
+**Complexity** O(vertices + triangles of the canvas), with about one predicate call per vertex and edge near the paint and 7 per crossing
+
+```js
+const { painted, rest } = Kit.figure.paintedOn(skin, (x, y, z) => Math.floor(y * 20) % 2 === 0, () => true);
+// hoops 5 cm wide: painted and rest together cover the skin exactly, and meet along level lines
+```
+
+### `Kit.figure.uncovered(layer, covers, mayHold, rings = COVER_RINGS)`
+
+What is left of a layer when something covers part of it: the triangles a viewer can still see, plus a
+margin of `rings` triangles under the cover's edge. What is covered is never seen, and drawing it costs its
+triangles for nothing. This is the rule for a cover that is not on the layer's own grid: a worn solid sunk
+in the body (`wornSteps`). A garment over the surface it was raised from is the same rule applied sooner,
+before anything is meshed (kit/sculpt.js `surface`, `cover` / `under`).
+
+- `layer` *SculptLayer*
+- `covers` *function(number, number, number): boolean* - is this point of the layer under the cover? (in the layer's space)
+- `mayHold` *function(number): boolean* - can `covers` hold on vertices owned by this bone? (it is not asked elsewhere)
+- `[rings]` *number* - triangles kept in from the cover's edge
+
+**Returns** *?Object* the mesh left (see `usedMesh`); the layer itself when nothing is covered; null when all of it is
+
+**Complexity** O(vertices) calls of `covers`, O(rings * triangles) besides
+
+```js
+const seen = Kit.figure.uncovered(hair, (x, y, z) => head.distance(x, y, z) < -0.016, () => true); // the half of a hair mass sunk in the head: gone, but for a band at the scalp
+```
+
+### `Kit.figure.restMatrices(bake, pose = bake.rest)`
+
+A bake's rest pose as one column-major 4 x 4 matrix per bone, in the bake's own space (no grounding).
+
+- `bake` *Object* - from a bakery
+- `[pose]` *Object* - local joint transforms to use instead of the bake's rest pose
+
+**Returns** *Float32Array* 16 per bone
+
+**Complexity** O(bones)
+
+```js
+const matrices = Kit.figure.restMatrices(bake); // bone b at matrices.subarray(b * 16, b * 16 + 16)
+```
+
+### `Kit.figure.limbsOf(bake)`
+
+The limbs of a body that sit to one side of it: runs of bones with one ink key whose joint is off the
+midline (arms, legs, wings; not a head or a tail).
+
+- `bake` *Object* - from a bakery
+
+**Returns** *Limb[]*
+
+**Complexity** O(bones x limb length)
+
+```js
+Kit.figure.limbsOf(bake).map((limb) => limb.key) // ['arms-left', 'arms-right', 'legs-left', 'legs-right']
+```
+
+### `Kit.figure.spreadPose(bake)`
+
+The pose a body is sculpted in: its rest pose with every limb swung away from the trunk, as a modeller
+stands a figure with its arms out before skinning it. At rest an arm hangs against the ribs and a blended
+surface would weld the two; apart, each limb is sculpted whole and joins the trunk only at its own joint,
+and the skin weights then bring it back down. A limb is a run of bones with one ink key
+(`Kit.figure.inkKeyOf`); one on the body's midline (a head, a tail) is left where it is.
+
+- `bake` *Object* - from a bakery
+
+**Returns** *Object* local joint transforms (a `JointTransforms` of kit/rig.js), a copy
+
+**Complexity** O(limbs x bones)
+
+```js
+const matrices = Kit.figure.restMatrices(bake, Kit.figure.spreadPose(bake));
+```
+
+### `Kit.figure.limbClearance(bake, limbs, trunkDistance)`
+
+How far each arm-like limb must open from the rest pose so that it is not buried in the trunk: the least
+angle at which the limb's joints stand clear of the trunk's surface by `clearShare` of their own
+thickness. A wide chest or a thick arm (any dial) then opens the arms by itself, instead of the rest pose
+being right for one build only. Legs are left alone: their feet are placed on the ground by the gait.
+
+- `bake` *Object*
+- `limbs` *Limb[]*
+- `trunkDistance` *function(number, number, number): number* - signed distance to the trunk, rest space
+
+**Returns** *{leads: Int16Array, turns: Float32Array, angles: number[]}* per opened limb: its lead bone, the quaternion to put in front of the lead's local rotation in any pose, and the angle it was opened by, radians
+
+**Complexity** O(limbs x steps x bones)
+
+```js
+const { leads, turns } = Kit.figure.limbClearance(bake, Kit.figure.limbsOf(bake), trunkDistance);
+```
+
+### `Kit.figure.sculptSignature(bake, figureLayout, detail = figureLayout.level, options = {})`
+
+What a bake's sculpted layers depend on, as text: the level of detail, every sculpted piece's shape, bone,
+paint slot and regions, and the rest pose. Colours are not in it, so recolouring a body keeps its layers.
+
+- `bake` *Object* - from a bakery
+- `figureLayout` *Object* - `Kit.figure.layout(bake)`
+- `[detail]` *string* - default the layout's level
+- `[options]` *{cull?: boolean, simplify?: boolean}* - as `sculptLayers`
+
+**Returns** *string*
+
+**Complexity** O(pieces + bones)
+
+```js
+Kit.figure.sculptSignature(bake, layout) === Kit.figure.sculptSignature(recoloured, Kit.figure.layout(recoloured)) // true
+```
+
+### `Kit.figure.sculptCache`
+
+The sculpted layers kept for reuse: equal bakes (a crowd of one look, a recoloured body, an undo) share one
+set of arrays. The most recently used are held: at most `SCULPT.kept` of them and `SCULPT.keptBytes` bytes,
+and always the last one made. What a figure still draws stays alive with the figure, kept here or not.
+
+### `Kit.figure.sculptLayers(bake, figureLayout, options = {})`
+
+Sculpts a bake. Equal bakes return the same layers (see `sculptCache`).
+
+- `bake` *Object* - from a bakery
+- `figureLayout` *Object* - `Kit.figure.layout(bake)`
+- `[options]` *{detail?: string, cull?: boolean, simplify?: boolean}* - `detail`: a key of `Kit.sculpt.DETAIL` (default: the layout's level); `cull: false` also meshes what a garment hides (every skin is then closed); `simplify: false` keeps every vertex the grid made. Both are for measuring and testing: a figure draws the default
+
+**Returns** *Sculpted*
+
+**Complexity** O(body surface area / cell^2) distance evaluations and vertices, once per distinct bake; O(pieces) for a bake seen before
+
+```js
+const { layers, replaced } = Kit.figure.sculptLayers(bake, Kit.figure.layout(bake));
+```
+
+### `Kit.figure.sculptTask(bake, figureLayout, options = {})`
+
+A sculpt that can be done a little at a time, so a first sculpt never holds a frame: `step(milliseconds)`
+works for about that long and says whether it is done, `finish()` does the rest at once, and `result` is
+the `Sculpted` once done (at once for a bake seen before). Its layers go to the same `sculptCache`.
+
+- `bake` *Object* - from a bakery
+- `figureLayout` *Object* - `Kit.figure.layout(bake)`
+- `[options]` *{detail?: string, cull?: boolean, simplify?: boolean, now?: function(): number}* - as `sculptLayers`; `now`: a clock in milliseconds (default `performance.now`)
+
+**Returns** *{step: function(number): boolean, finish: function(): Sculpted, isDone: function(): boolean, result: ?Sculpted, signature: string}*
+
+**Complexity** as `sculptLayers` in total; one `step` runs pieces of a few milliseconds until its time is used
+
+```js
+const task = Kit.figure.sculptTask(bake, layout); // each frame: if (task.step(6)) show(task.result);
+```
+
+#### `Kit.figure.sculptTask().step()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.figure.sculptTask().finish()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.figure.sculptTask().isDone()`
+
+_Undocumented: add a JSDoc block in the source._
 
 ### Types
 
@@ -9915,6 +12623,173 @@ Kit.drape.ride(skin, cloak.positions, cloakBone, bodyUnder.distance, { clings: 0
 >
 > @layer presentation
 > @needs core rig body-plan figure-shapes figure-layout figure-detail figure-sculpt
+
+### `Kit.figure.geometryCache()`
+
+A cache of piece geometries by shape key, so figures that share a shape share one geometry (one upload,
+one welded-normal pass by the look).
+
+**Returns** *GeometryCache*
+
+**Complexity** acquire: O(1) on a hit, O(vertices) on a miss
+
+```js
+const cache = Kit.figure.geometryCache(); const geometry = cache.acquire(piece);
+```
+
+#### `Kit.figure.geometryCache().acquire(piece)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.figure.geometryCache().release(key)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.figure.geometryCache().positions(piece)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.figure.geometryCache().stats()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.figure.geometryCache().dispose()`
+
+_Undocumented: add a JSDoc block in the source._
+
+### `Kit.figure.regionTextures()`
+
+A cache of region-map textures by map key, so every figure wearing the same garment on the same bone reads
+one small texture.
+
+**Returns** *RegionTextureCache*
+
+**Complexity** acquire: O(1) on a hit; a miss uploads width x height texels (8192 at the default size)
+
+```js
+const regions = Kit.figure.regionTextures(); view.shading.dress(mesh, { ramp, regions: regions.acquire(piece.regions) });
+```
+
+#### `Kit.figure.regionTextures().acquire(map)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.figure.regionTextures().release(key)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.figure.regionTextures().stats()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.figure.regionTextures().dispose()`
+
+_Undocumented: add a JSDoc block in the source._
+
+### `Kit.figure.loadRows(view, bake)`
+
+Loads a bake's colours into a view's atlas as a block of `RAMP_SLOTS` rows. A figure loads its own block;
+figures that should always wear the same colours (a crowd of one look) can share one by passing it as
+`options.rows`, and then a colour change of one recolours them all.
+
+- `view` *Object* - from `Kit.look.view`
+- `bake` *{ramps: ReadonlyArray\<Object\>}*
+
+**Returns** *Object* a `PaletteBlock` of kit/palette.js
+
+**Complexity** O(RAMP_SLOTS)
+
+```js
+const rows = Kit.figure.loadRows(view, bake); const guards = bakes.map((guard) => Kit.figure.build(view, guard, { rows }));
+```
+
+### `Kit.figure.build(view, bake, options = {})`
+
+Builds a figure in a view.
+
+- `view` *Object* - from `Kit.look.view`
+- `bake` *Object* - from a bakery (kit/body-recipe.js), or a part alone `{ plan, boneRamp, ramps }`
+- `[options]` *{level?: string, least?: string, pixels?: number, cache?: GeometryCache, rows?: Object, ground?: boolean, center?: boolean, sculpt?: boolean\|string, featuresOf?: ?Function, regionMapOf?: ?Function}* - `level` of detail (default 'high'), or 'auto': the view tells the figure how tall it is drawn each frame and the figure keeps the level that asks for (kit/figure-detail.js), starting at `pixels` (target pixels; default: low, which is quick to make) and changing without a hitch; `least`: the coarsest level an automatic figure is given, however small it is drawn ('low' for a character the player looks at: `far` is a crowd's level); `cache` shared between figures (default one per module); `rows`: a block from `loadRows` to share (default: the figure loads its own, and frees it on `dispose`); `ground`: stand the body's lowest point at rest on y = 0 (default true); `center`: turn about the middle of the footprint rather than the plan's origin (default true); `sculpt`: draw the body as blended, skinned surfaces with its garments as layers (kit/figure-sculpt.js; default true), false: one rigid piece per bone shape, as `crowd` draws; 'steps': sculpted, but never inside `build` or `setBake`: the rigid pieces (or the last surfaces, bent) are shown until `settle(milliseconds)`, called every frame, has done the work; `featuresOf` and `regionMapOf`: the two extension points of `Kit.figure.layout` (default: the body system's, so a bake with a face and clothes shows them; null draws the bare bones)
+
+**Returns** *Figure*
+
+**Complexity** O(pieces) meshes and materials; O(vertices) the first time a shape key is seen
+
+```js
+const figure = Kit.figure.build(view, bakery.bakeRecipe({ species: 'human', seed: 1 }));
+figure.rest(); figure.pose();   // per frame: write figure.local (a gait, IK), then figure.pose()
+```
+
+#### `Kit.figure.build().rest()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.figure.build().pose()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.figure.build().face(state)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.figure.build().setBake(next, changes, settleOptions = {})`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.figure.build().settle(milliseconds)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.figure.build().isSettled()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.figure.build().level()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.figure.build().resize(pixels, milliseconds = LEVEL_SLICE_MS)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.figure.build().frame(aspect, frameOptions)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.figure.build().counters()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.figure.build().dispose()`
+
+_Undocumented: add a JSDoc block in the source._
+
+### `Kit.figure.crowd(view, bake, count, options = {})`
+
+Many figures that share one bake, drawn with one instanced mesh per piece: the draw calls stay those of
+one figure whatever the count. Every member is coloured by the same rows (a crowd of one look; distinct
+looks are distinct bakes, so distinct crowds).
+
+- `view` *Object* - from `Kit.look.view`
+- `bake` *Object* - from a bakery
+- `count` *number* - members
+- `[options]` *{level?: string, cache?: GeometryCache, rows?: Object, sculpt?: boolean}* - `rows`: a block from `loadRows` to share; `sculpt: false`: the rigid pieces (also what a WebGL1 renderer gets). Sculpted, every member bends the same surfaces (sculpted once per bake, kept in the sculpt cache) by its own row of a bone texture
+
+**Returns** *Crowd*
+
+**Complexity** pose: O(count x (bones + pieces)) per frame, no allocation; draw calls O(pieces)
+
+```js
+const crowd = Kit.figure.crowd(view, bake, 200); crowd.places.set([x, 0, z, heading], 4 * index);
+```
+
+#### `Kit.figure.crowd().pose()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.figure.crowd().dispose()`
+
+_Undocumented: add a JSDoc block in the source._
 
 ### Types
 
@@ -11651,6 +14526,157 @@ moments, in seconds, are `Kit.act.marks(id).contact`; `Kit.act.play` can be aske
 > @layer compositions
 > @needs core seeded rig dynamics motion gait swim act act-moves
 
+### `Kit.act.BREATHE_DEFAULTS`
+
+Tunables of `breathe`.
+
+### `Kit.act.SWAY_DEFAULTS`
+
+Tunables of `sway`.
+
+### `Kit.act.FLUTTER_DEFAULTS`
+
+Tunables of `flutter`. Radians and seconds.
+
+### `Kit.act.flutter(options = {})`
+
+A stage that keeps wings alive: a slow rise and fall of the tips, a quick shake now and then (seeded), and a
+sweep back when the body runs. A body without wings is left alone; a performance that keys the `wings`
+channel plays over it.
+
+- `[options]` *Object* - see `Kit.act.FLUTTER_DEFAULTS`
+
+**Returns** *Object* a `Stage` of kit/motion.js; needs nothing
+
+**Complexity** O(wings) per frame; allocates a small record on an instance's first frame
+
+```js
+const alive = Kit.gait.walk({ before: [Kit.act.breathe(), Kit.act.flutter()] });
+```
+
+### `Kit.act.BLINK_DEFAULTS`
+
+Tunables of `blink`. Seconds.
+
+### `Kit.act.GAZE_DEFAULTS`
+
+Tunables of `gaze`.
+
+### `Kit.act.breathe(options = {})`
+
+A stage that breathes: the top of the spine swells and rises, the spine below it straightens a little as
+it fills, in a cycle whose length follows the body's size and whose rate rises with how hard it is moving.
+A body without a spine above its hips is left alone.
+
+- `[options]` *Object* - see `Kit.act.BREATHE_DEFAULTS`
+
+**Returns** *Object* a `Stage` of kit/motion.js; needs nothing
+
+**Complexity** O(spine bones) per frame; allocates a small record on an instance's first frame
+
+```js
+const alive = Kit.gait.walk({ before: [Kit.act.breathe(), Kit.act.sway()] });
+```
+
+### `Kit.act.sway(options = {})`
+
+A stage that lets a standing body's weight drift: the hips wander slowly from side to side on two waves
+with seeded phases, drop a little on the unweighted side, and the spine leans back the other way so the
+head stays over the feet. It fades out as the body starts to walk. Put it before the stage that solves the
+legs, which then keeps the feet where they are.
+
+- `[options]` *Object* - see `Kit.act.SWAY_DEFAULTS`
+
+**Returns** *Object* a `Stage`; needs nothing (a body without legs is left alone)
+
+**Complexity** O(spine bones) per frame; allocates a small record on an instance's first frame
+
+```js
+const alive = Kit.gait.walk({ before: [Kit.act.sway()] });
+```
+
+### `Kit.act.blink(options = {})`
+
+A stage that blinks: on a schedule drawn from the instance's seed it runs the face's blink frames (half,
+closed, half, open), now and then twice in a row. It writes `Kit.act.face(motion).blink`; a renderer shows
+it with `figure.face(Kit.act.face(motion))`. A performance may hold the eyes shut over it.
+
+- `[options]` *Object* - see `Kit.act.BLINK_DEFAULTS`
+
+**Returns** *Object* a `Stage`; needs nothing (a face without blink frames simply does not change)
+
+**Complexity** O(1) per step; allocates a small record on an instance's first frame
+
+```js
+const controller = Kit.motion.sequence(Kit.gait.walk(), Kit.act.blink());
+```
+
+### `Kit.act.gaze(options = {})`
+
+A stage that turns the head to look: at the point given by `Kit.act.lookAt`, else into the body's turn
+while it moves, else at a new idle direction every few seconds (seeded). The head rides two springs, so it
+lags, overshoots a touch and settles. It adds to whatever posed the head before it.
+
+- `[options]` *Object* - see `Kit.act.GAZE_DEFAULTS`
+
+**Returns** *Object* a `Stage`; needs nothing (a body without a head is left alone)
+
+**Complexity** O(1) per frame plus two springs' fixed steps; allocates the springs on an instance's first frame
+
+```js
+const controller = Kit.motion.sequence(Kit.gait.walk(), Kit.act.gaze());
+```
+
+### `Kit.act.lookAt(motion, x, y, z)`
+
+Gives an instance a point to look at; its `gaze` stage turns the head there, as far as a neck goes.
+
+- `motion` *Object* - a `MotionState` whose controller has a `Kit.act.gaze` (as `Kit.act.character` does)
+- `x` *number* - world metres
+- `y` *number*
+- `z` *number*
+
+**Returns** *void*
+
+**Complexity** O(1)
+
+```js
+Kit.act.lookAt(keeper, ball.x, ball.y, ball.z);   // every frame while the ball matters
+```
+
+### `Kit.act.lookAhead(motion)`
+
+Takes the point back: the head returns to looking where the body goes, and to its idle looks.
+
+- `motion` *Object* - a `MotionState`
+
+**Returns** *void*
+
+**Complexity** O(1)
+
+```js
+Kit.act.lookAhead(keeper);
+```
+
+### `Kit.act.character(options = {})`
+
+A whole character, ready made: a body with legs walks and runs (kit/gait.js) with breathing and a weight
+shift under it and, over it, a performer (`Kit.act.play`), a gaze and blinks, then tails, wings, hair and
+cloaks trailing; a body without legs swims (kit/swim.js) under the same performer, gaze and blinks. Standing still, it fidgets now and
+then. This is the controller the Character Maker uses and the one a game should start from.
+
+- `[options]` *{base?: string, fidgets?: string[], fidgetGap?: number[]}* - passed to `Kit.act.performer` (default fidgets: `Kit.act.FIDGETS`; pass [] for none)
+
+**Returns** *Object* a `Stage`; it needs nothing (each body does what it can)
+
+**Complexity** see `Kit.gait.walk` and `Kit.act.performer`
+
+```js
+const motion = Kit.act.cast(Kit.motion.state(bake, Kit.act.character()), recipe.seed);
+Kit.motion.advance(motion, dt, x, 0, z, heading);
+Kit.act.play(motion, 'wave');
+```
+
 ## gait-gallery.js
 
 > Kit gait gallery: the `gaits` screen (`Kit.play('gaits')`). Four bodies made by the body system - a biped, a
@@ -11993,6 +15019,205 @@ const { left, right, top } = Kit.body.proof.sweep(bake, 'dive', 0);
 > @layer compositions
 > @needs core space pack creator-rows
 
+### `Kit.creator.session({ catalog, editor, recipe: startingRecipe, name: startingName, now = Date.now, random = Math.random })`
+
+Makes a session.
+
+- `options` *{catalog: Object, editor: Object, recipe?: Object, name?: string, now?: function(): number, random?: function(): number}* - `recipe` the starting character (default: the first species, seed 1); `now` a clock in milliseconds and `random` a source in [0, 1), both injectable for tests
+
+**Returns** *CreatorSession*
+
+**Complexity** every action is O(controls) (a schema is rebuilt after an edit); memory O(history x overrides)
+
+```js
+const session = Kit.creator.session({ catalog, editor });
+session.setDial('height', 1.1); session.randomizeGroup('face'); session.undo();
+```
+
+#### `Kit.creator.session().recipe()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.session().baseline()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.session().schema()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.session().groups()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.session().setDial(setId, value)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.session().setColor(channel, rampIndex)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.session().setSocket(path, partId)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.session().resetDial(slider)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.session().toggleLock(keys)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.session().isLocked(key)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.session().areLocked(keys)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.session().toggleLink(base)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.session().randomizeAll()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.session().randomizeGroup(groupId)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.session().mirror(from = 'left')`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.session().setSpecies(speciesId)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.session().undo()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.session().redo()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.session().canUndo()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.session().canRedo()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.session().beginGesture()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.session().endGesture()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.session().name()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.session().setName(text)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.session().code()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.session().importCode(text)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.session().load(recipe, nextName)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.session().summary()`
+
+_Undocumented: add a JSDoc block in the source._
+
+### `Kit.creator.shareCode(catalog, recipe)`
+
+A recipe as a short text a person can copy.
+
+- `catalog` *Object* - from `Kit.body.catalog`
+- `recipe` *Object* - a recipe the catalogue accepts
+
+**Returns** *string* letters, digits, '-' and '_'
+
+**Complexity** O(fields)
+
+```js
+Kit.creator.shareCode(catalog, { species: 'person', seed: 7 }) // 'AQoHAAAA'
+```
+
+### `Kit.creator.parseShareCode(catalog, text)`
+
+Reads a pasted share code. Never throws: every failure comes back as a sentence a person can act on.
+
+- `catalog` *Object* - from `Kit.body.catalog`
+- `text` *string* - what was pasted (spaces, line breaks and quotes around it are ignored)
+
+**Returns** *{ok: true, recipe: Object}\|{ok: false, message: string}*
+
+**Complexity** O(characters)
+
+```js
+Kit.creator.parseShareCode(catalog, 'not a code!').message // 'The code has a character that does not belong, ...'
+```
+
+### `Kit.creator.switchSpecies(catalog, recipe, speciesId)`
+
+Changes a recipe's body type and keeps what still fits: every override the new species can hold stays (a
+dial outside the new range is clamped by the catalogue), every one it cannot is dropped and reported.
+
+- `catalog` *Object* - from `Kit.body.catalog`
+- `recipe` *Object*
+- `speciesId` *string* - one of `catalog.speciesIds()`
+
+**Returns** *{recipe: Object, kept: number, dropped: string[]}* `dropped` lists the field keys that did not carry over
+
+**Complexity** O(fields + overrides log overrides)
+
+```js
+Kit.creator.switchSpecies(catalog, recipe, 'lanky').recipe.species // 'lanky'
+```
+
+### `Kit.creator.suggestName(seed)`
+
+A given name and a family word, chosen by a seed (the same seed always gives the same name).
+
+- `seed` *number* - a whole number
+
+**Returns** *string*
+
+```js
+Kit.creator.suggestName(0) // 'Ansel Ashgrove'
+```
+
+### `Kit.creator.cleanName(text)`
+
+A name cut to the limit and trimmed; empty text stays empty.
+
+### `Kit.creator.MERGE_WINDOW_MS`
+
+Outside a gesture (a held arrow key, a wheel), edits to one control within this long of each other are one
+step of the undo history. A drag needs no window: it is one step from `beginGesture` to `endGesture`.
+
+### `Kit.creator.NAME_LIMIT`
+
+The longest name a character may have.
+
 ### Types
 
 - **CreatorSession**
@@ -12040,6 +15265,69 @@ const { left, right, top } = Kit.body.proof.sweep(bake, 'dive', 0);
 >
 > @layer compositions
 > @needs core creator-session
+
+### `Kit.creator.slots(store, { now = Date.now, most = MOST_SLOTS } = {})`
+
+The list of saved characters in a store.
+
+- `store` *{get: function(string, \*): \*, set: function(string, \*): \*}* - `ctx.save` or `Kit.store(name)`
+- `[options]` *{now?: function(): number, most?: number}* - `now` a clock in milliseconds (injectable for tests)
+
+**Returns** *SlotList*
+
+**Complexity** O(slots) per call
+
+```js
+const slots = Kit.creator.slots(ctx.save);
+const { slot } = slots.save('Mara Oak', session.code());
+```
+
+#### `Kit.creator.slots().list()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.slots().find(id)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.slots().isFull()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.slots().save(name, code)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.slots().update(id, code)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.slots().rename(id, name)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.slots().remove(id)`
+
+_Undocumented: add a JSDoc block in the source._
+
+### `Kit.creator.chipColors(editor, recipe)`
+
+Colours standing in for a character: the middle tone of a few of its colour channels.
+
+- `editor` *Object* - from `Kit.body.editor`
+- `recipe` *Object*
+
+**Returns** *string[]* CSS colours, at most four
+
+**Complexity** O(controls)
+
+```js
+Kit.creator.chipColors(editor, recipe) // ['#c2a996', '#3b2a1a', '#6c8ebf', '#444']
+```
+
+### `Kit.creator.MOST_SLOTS`
+
+The most characters kept.
 
 ### Types
 
@@ -12103,6 +15391,22 @@ const { left, right, top } = Kit.body.proof.sweep(bake, 'dive', 0);
 > @layer presentation
 > @needs core ui ui/core
 
+### `Kit.creator.ICONS`
+
+Icon name -> path data (several subpaths in one string). Strokes only, drawn with round ends.
+
+### `Kit.creator.Icon({ name, size = 22 })`
+
+A line icon that takes its colour from the text around it.
+
+- `props` *{name: ?string, size?: number}* - `name` a key of `ICONS` (an unknown or missing name draws a dot); `size` in CSS pixels (default 22)
+
+**Returns** *Object* a vnode
+
+```js
+html`<${Icon} name="dice" />`
+```
+
 ## creator-perform.js
 
 > Kit creator perform: what the character on the stage is doing, and the picker that chooses it. The character
@@ -12121,6 +15425,43 @@ const { left, right, top } = Kit.body.proof.sweep(bake, 'dive', 0);
 > @layer adapters
 > @needs core ui ui/logic ui/core ui/collection motion gait act act-life creator-icons
 > @optional act-moves
+
+### `Kit.creator.performanceChoices(bake)`
+
+The rows of the picker for a body: idle, walk, run, then the repertoire (the small fidgets idling plays on
+its own are left out).
+
+- `bake` *{plan: Object, rest?: Object}*
+
+**Returns** *PerformanceChoice[]*
+
+**Complexity** O(performances * roles)
+
+```js
+Kit.creator.performanceChoices(bake).filter((choice) => !choice.refusal).map((choice) => choice.id)
+```
+
+### `Kit.creator.stagePlayer()`
+
+The motion behind a stage that stays on one character: it idles, and is steered towards a chosen row.
+
+**Returns** *{advance: function(number, Object, string): string, motion: function(): ?Object}* `advance(dt, bake, wanted)` steps the motion for `bake` (made again when the bake changes) and returns the row now showing: `wanted`, or 'idle' once a one-shot has finished or when the body cannot do it. `motion()` is the state (its `pose` is what to draw; `Kit.act.keepInPlace` keeps it on the spot).
+
+**Complexity** advance: one `Kit.motion.advance`; a new motion state per new bake
+
+```js
+const player = Kit.creator.stagePlayer();
+choice.value = player.advance(dt, bake, choice.value);
+Kit.rig.copy(player.motion().pose, figure.local);
+```
+
+#### `Kit.creator.stagePlayer().advance(dt, bake, wanted)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.stagePlayer().motion()`
+
+_Undocumented: add a JSDoc block in the source._
 
 ### Types
 
@@ -12151,6 +15492,128 @@ const { left, right, top } = Kit.body.proof.sweep(bake, 'dive', 0);
 >
 > @layer adapters
 > @needs core ui ui/logic ui/core ui/scroll ui/button ui/layout ui/tabs ui/collection ui/field creator-rows creator-icons
+
+### `Kit.creator.controlHost({ session, onEdit = () => {}, onInput = () => {} })`
+
+Connects a session to the views.
+
+- `options` *{session: Object, onEdit?: function(): void, onInput?: function(): void}* - `onEdit` runs after every change that reached the session; `onInput` when a slider value is queued (a screen uses it to time input to figure)
+
+**Returns** *ControlHost*
+
+**Complexity** sync is O(controls); the views re-render only for the signals that changed
+
+```js
+const host = Kit.creator.controlHost({ session, onEdit: () => (isDirty = true) });
+```
+
+#### `Kit.creator.controlHost().sync()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.controlHost().act(change)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.controlHost().value(key)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.controlHost().lock(key)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.controlHost().queueDial(setId, value)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.controlHost().beginGesture()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.controlHost().endGesture()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.controlHost().flush()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.controlHost().setColor(channel, rampIndex)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.controlHost().setSocket(path, partId)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.controlHost().resetSlider(_row, slider)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.controlHost().resetRow(row)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.controlHost().toggleLock(row)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.controlHost().toggleLink(row)`
+
+_Undocumented: add a JSDoc block in the source._
+
+### `Kit.creator.RowTools({ row, host, canReset = false })`
+
+The small buttons at the end of a row: reset (dials), link (sided dials) and lock. Each is 44 px square.
+
+- `props` *{row: Object, host: ControlHost, canReset?: boolean}*
+
+**Returns** *Object* a vnode
+
+### `Kit.creator.DialControl({ row, host })`
+
+A dial row: its slider (two while a sided pair is unlinked) and the row's tools beside the first.
+
+### `Kit.creator.ColorControl({ row, host })`
+
+A colour row: one swatch per ramp of the channel, each showing every tone the shader will use.
+
+### `Kit.creator.SocketControl({ row, host, fallbackIcon })`
+
+A socket row: a strip of what fits (None first when allowed); a nested socket is indented under its parent.
+
+### `Kit.creator.ChoiceStrip({ row, state, fallbackIcon, onPick })`
+
+A strip of option cards, one checked: arrow keys move and choose, Tab leaves it.
+
+- `props` *{row: Object, state: Object, fallbackIcon: ?string, onPick: function(?string): void}* - `state` is a signal of the checked id
+
+**Returns** *Object* a vnode
+
+### `Kit.creator.GroupPane({ group, host, onRandomize })`
+
+One group: a heading, "randomise this group", and its rows in a scrolling pane.
+
+- `props` *{group: Object, host: ControlHost, onRandomize: function(string): void}*
+
+**Returns** *Object* a vnode
+
+### `Kit.creator.ControlTabs({ host, selected, onSelect, onRandomize, setupView })`
+
+The tab strip and the open tab's panel: the Setup tab first, then one tab per group of the schema.
+
+- `props` *{host: ControlHost, selected: Object, onSelect: function(string): void, onRandomize: function(string): void, setupView: function(): Object}* - `selected` is a signal of the open tab's id; `setupView` builds the Setup tab's content
+
+**Returns** *Object* a vnode
+
+### `Kit.creator.ROW_VIEWS`
+
+Row kind -> its view. A kind the catalogue adds later needs a row here and nothing else.
+
+### `Kit.creator.SETUP_TAB`
+
+The tab that is not a group of the catalogue: body type, name, whole-character actions, saves, sharing and the look.
 
 ### Types
 
@@ -12187,6 +15650,51 @@ const { left, right, top } = Kit.body.proof.sweep(bake, 'dive', 0);
 > @layer adapters
 > @needs core ui ui/core ui/button look-settings creator-camera creator-icons creator-perform
 
+### `Kit.creator.StageGestures({ director, label })`
+
+The layer that turns drags and pinches into camera moves. It fills the stage and sits under the rails.
+
+- `props` *{director: Object, label: string}* - `director` from `Kit.creator.camera.director`
+
+**Returns** *Object* a vnode
+
+```js
+html`<${StageGestures} director=${director} label="Character preview" />`
+```
+
+### `Kit.creator.HoldButton({ held, label, icon, id, children })`
+
+A button that is "on" only while it is held (pointer or Space / Enter), for looking at the character before
+this session's edits. It lets go when the pointer leaves, is cancelled, or the button loses focus.
+
+- `props` *{held: Object, label: string, icon: string, id?: string, children?: \*}* - `held` a boolean signal this writes
+
+**Returns** *Object* a vnode
+
+### `Kit.creator.StageRails({ director, status, held, performance, choices, onUndo, onRedo })`
+
+The rails of tools beside the character.
+
+- `props` *{director: Object, status: Object, held: Object, performance: ?Object, choices: function(): Object[], onUndo: function(): void, onRedo: function(): void}* - `status` a signal of `{ canUndo, canRedo }`; `held` the compare signal; `performance` a signal of the chosen performance's id with `choices` reading its rows (kit/creator-perform.js), or null when the preview cannot move
+
+**Returns** *Object* a vnode
+
+### `Kit.creator.StageTitle({ status, held })`
+
+The character's name and body type at the top of the stage, and a "before" tag while comparing.
+
+- `props` *{status: Object, held: Object}* - `status` a signal of `{ name, speciesLabel, isChanged }`
+
+**Returns** *Object* a vnode
+
+### `Kit.creator.LookChips({ controls })`
+
+The quick look presets under the character: three buttons that reuse `Kit.look.panel`'s controls state.
+
+- `props` *{controls: Object}* - `controls` from `Kit.look.panel.lookControls(view)`
+
+**Returns** *Object* a vnode
+
 ## creator-panels.js
 
 > Kit creator panels: the parts of the creator that are not generated from the schema. The Setup tab (body
@@ -12204,6 +15712,38 @@ const { left, right, top } = Kit.body.proof.sweep(bake, 'dive', 0);
 > @layer adapters
 > @needs core ui ui/core ui/scroll ui/button ui/layout ui/field look-panel creator-session creator-icons creator-controls
 
+### `Kit.creator.SetupView({ app })`
+
+The Setup tab.
+
+- `props` *{app: Object}* - `app` carries `session`, `catalog`, `speciesSignal`, `nameSignal`, `look` (from `lookControls`) and `actions` (`setSpecies`, `setName`, `randomizeAll`, `mirror`, `openSaves`, `openShare`)
+
+**Returns** *Object* a vnode
+
+### `Kit.creator.SavesBody({ slots, describe, current, onOpen, close })`
+
+The saved characters, in a dialog.
+
+- `props` *{slots: Object, describe: function(Object): {chips: string[], speciesLabel: string, problem: ?string}, current: function(): {name: string, code: string}, onOpen: function(Object): void, close: function(): void}* - `slots` from `Kit.creator.slots`; `describe` turns a slot into chips and a body type (or the problem that stops it opening)
+
+**Returns** *Object* a vnode
+
+### `Kit.creator.ShareBody({ code, onImport, close })`
+
+The share dialog: the current character's code with a copy button, and a field to paste a code into.
+
+- `props` *{code: function(): string, onImport: function(string): {ok: boolean, message?: string}, close: function(): void}*
+
+**Returns** *Object* a vnode
+
+### `Kit.creator.SPECIES_NOTES`
+
+A line about each body type of the wardrobe, for its tooltip. A body type the table lacks simply has none.
+
+### `Kit.creator.speciesChoices(catalog)`
+
+The body types of a catalogue as picker choices.
+
 ## creator-theme.js
 
 > Kit creator theme: the character creator's own look, as a theme for `Kit.register`. Calm and tool-like, so the
@@ -12218,6 +15758,10 @@ const { left, right, top } = Kit.body.proof.sweep(bake, 'dive', 0);
 >
 > @layer presentation
 > @needs core
+
+### `Kit.creator.THEME`
+
+_Undocumented: add a JSDoc block in the source._
 
 ## creator.js
 
@@ -12930,6 +16474,17 @@ _Undocumented: add a JSDoc block in the source._
 >
 > @layer presentation
 > @needs core paint
+
+### `Kit.paint.geometry(painted)`
+
+A book as a geometry for the look's stamp path: positions, a normal (paint is never lit, but the look wants
+one), `stampPaint` and `stampCentre`.
+
+- `painted` *PaintBook*
+
+**Returns** *THREE.BufferGeometry* dress its mesh with `{ stamps: true, blockRow, inkGroup: 0 }`
+
+**Complexity** O(vertices)
 
 ## stadium.js
 
