@@ -2922,7 +2922,8 @@ same winner whatever order the messages arrive in.
 
 > Kit dice: dice notation in, a structured roll out. Pure: no DOM, no THREE, no hidden randomness (the caller passes the rng).
 >
-> Owns:  parsing notation into a plan, rolling a plan with a Kit.rng, the bounds of a plan, and a one-line text form of a result.
+> Owns:  parsing notation into a plan, rolling a plan with a Kit.rng, the lowest and highest total a plan can roll, and a
+>        one-line text form of a result.
 > Does not own: drawing dice, announcing rolls to other players (send the notation and the rng seed; every screen re-rolls it and
 >               gets the same dice, so a total can never disagree with the dice shown), or any game system's meaning of a result.
 >
@@ -2934,12 +2935,17 @@ same winner whatever order the messages arrive in.
 >   d20 adv    advantage: roll two, keep the highest  d20 dis    disadvantage: roll two, keep the lowest
 >   d%         a hundred-sided die                    4dF        fudge dice showing -1, 0 or +1
 >
+> Refused, because the text would show something the dice do not do: a group that keeps none of its dice ("4d6kh0",
+> "4d6dl4": it would always total 0) and exploding fudge dice ("4dF!": a fudge die has no top face to roll again on).
+> Parsing is the gate: `roll` and `range` trust the plan they are given, so build plans with `parse`.
+>
 > @layer models
 > @needs core rng
 
 ### `Kit.dice.parse(notation)`
 
-Parse dice notation into a plan. Throws an Error naming the problem when the text is not valid notation or asks for too much.
+Parse dice notation into a plan. Throws an Error naming the problem and the fix when the text is not valid notation, asks
+for too much, or would show something the dice do not do (a group that keeps no dice, exploding fudge dice).
 
 - `notation` *string* - for example "2d6+3", "4d6kh3", "d20 adv + 2"
 
@@ -2969,13 +2975,19 @@ roll.total; roll.dice.map((die) => die.value);
 
 ### `Kit.dice.range(notationOrPlan)`
 
-The smallest and largest total a plan can produce, ignoring explosions.
+The smallest and largest total `roll` can give for a plan: no roll falls outside it. An exploding group counts
+every bonus die the roller allows, so the max of "3d6!" is (3 + LIMITS.EXPLOSIONS) x 6, not 18; totals near it are
+possible and vanishingly unlikely (Kit.odds gives the chance of each).
 
 - `notationOrPlan` *string\|RollPlan*
 
 **Returns** *{min: number, max: number}*
 
 **Complexity** O(terms) time, O(1) space.
+
+```js
+Kit.dice.range('4d6kh3+2') // { min: 5, max: 20 }
+```
 
 ### `Kit.dice.describe(result)`
 
@@ -3062,7 +3074,8 @@ a roll must stay cheap to compute and small enough to show.
 >
 > Exactness. The distribution is that of Kit.dice.roll itself, not of an idealised die. Exploding dice have no upper
 > bound in principle; the roller stops after Kit.dice.LIMITS.EXPLOSIONS extra dice per group, and that stop is part of
-> what is computed, so the bound leaves no error against the roller: the highest total of NdS! is (N + EXPLOSIONS) x S.
+> what is computed, so the bound leaves no error against the roller: the highest total of NdS! is (N + EXPLOSIONS) x S,
+> the same number Kit.dice.range gives.
 > Against an uncapped exploding die the difference is the chance the cap is reached, at most
 > C(N + EXPLOSIONS - 1, EXPLOSIONS) x S^-EXPLOSIONS (about 1.6e-36 for 3d6!). What remains is float rounding, around 1e-15.
 >

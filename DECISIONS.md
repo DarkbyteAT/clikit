@@ -1533,3 +1533,35 @@ machine at load 20 to 40, so only the ratios mean anything.
   accept arm. 78 of 78 pure files load alone in Node and 125 of 125 in a headless page.
 - **Revisit if.** Two files add the same member (the check accepts either), or a shared name held under a local
   name is passed along instead of called (the check sees a member read through the local name, not a hand-off).
+
+## `Kit.dice`: exploding fudge dice (`4dF!`) are refused by the parser
+
+- **Options.** Leave it (the `!` stays in the text every screen shows and the roll never obeys it). Drop the `!`
+  quietly from the canonical text (the text and the roll agree, but the player who typed it is not told). Explode
+  on +1 (no table plays fudge dice that way, and it would move the mean of a roll that was 0 until now). Refuse it
+  in `parse`, naming the group and the fix.
+- **Chosen.** Refuse: `fudge dice cannot explode, so "4dF!" would roll as plain fudge dice; fix: write "4dF"`.
+  This changes a call that was broken: `parse('4dF!')` returned a plan until now, and no file in `kit/`, `games/`
+  or `tools/` used it outside the odds tests. `Kit.odds` refuses the same in a plan made by hand; `roll` trusts
+  its plan and rolls such a hand-made group as plain fudge dice, as before.
+
+## `Kit.dice.range`: the bounds include explosions, up to the roller's cap
+
+- **Options.** Leave `max` ignoring explosions and say so (a roll of `3d6!` can exceed a "max" of 18). Refuse an
+  exploding plan (a caller then needs a second path for a notation the roller accepts). Return `Infinity` (true of
+  an ideal die, false of this roller, and not a number a view can print). Count every bonus die `roll` allows.
+- **Chosen.** Count them: with no keep rule the highest total is (dice + `LIMITS.EXPLOSIONS`) x sides, and a
+  one-sided exploding die has that as its lowest total too; a keep rule bounds the dice that count as before.
+  This changes a call that was broken, and only for plans with `!`: `range('3d6!').max` was 18 and is 318, the
+  same `max` as `Kit.odds.of`. Nothing in `kit/` or `games/` calls `range`. `node tools/test-odds.js` holds
+  `range` to the lowest and highest total of an enumeration of the real roller for 36 plans.
+
+## `Kit.dice`: a group that keeps none of its dice (`4d6kh0`, `4d6dl4`) is refused by the parser
+
+- **Options.** Leave it (four dice are shown, all dropped, and the total is always 0: a typing slip that rolls).
+  Read it as "keep all" (changes what was rolled without saying so). Refuse it in `parse`, naming the group and
+  the fix.
+- **Chosen.** Refuse, for every spelling that keeps nothing (`kh0`, `k0`, `kl0`, and dropping every die):
+  `"4d6kh0" keeps none of its 4 dice, so it would always total 0; fix: keep at least 1, or drop at most 3`. This
+  changes a call that was broken: these parsed until now, and nothing in `kit/` or `games/` relied on it.
+  `Kit.odds` refuses the same in a plan made by hand; `roll` trusts its plan.

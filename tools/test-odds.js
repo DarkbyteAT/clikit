@@ -48,7 +48,7 @@ const NOTATION_FORMS = ['2d6+3', 'd20', '4d6kh3', '2d20kl1', '4d6dl1', '4d6dh1',
 /** Plans small enough to enumerate through the real roller, covering every form and their combinations. */
 const ENUMERABLE_PLANS = [
   '2d6', '2d6+3', 'd20', 'd20 adv', 'd20 dis+2', '2d20kl1-1', '4d6kh3', '4d6dl1', '4d6dh1', '3d4kl2', '3d4k2', '3d4d1',
-  '4d6kh0', '4d6kh4', '4dF', '2dF-1dF', '3dFkh1', '3dFkl2', '2dF!', 'd%', '2d4+1d6-2', '1d6-1d4', '-2d4+10', '7', '-3+2',
+  '4d6kh1', '4d6kh4', '4d6dl3', '4dF', '2dF-1dF', '3dFkh1', '3dFkl2', 'd%', '2d4+1d6-2', '1d6-1d4', '-2d4+10', '7', '-3+2',
   '1d2!', '2d3!', '3d2!', '1d6!+1d4', '-1d3!', '2d1!', '3d2!kh2', '2d3!kl1', '3d3!kh1', '2d2!kl2', '3d1!kh2',
 ];
 
@@ -198,10 +198,9 @@ test('every notation form in the dice header: a distribution over the right rang
   NOTATION_FORMS.forEach((notation) => {
     const plan = dice.parse(notation);
     const distribution = odds.of(notation);
-    const hasExplosion = plan.terms.some((term) => term.explodes);
     const range = dice.range(plan);
     assert.strictEqual(distribution.min, range.min, `${notation}: lowest total`);
-    if (!hasExplosion) assert.strictEqual(distribution.max, range.max, `${notation}: highest total`);
+    assert.strictEqual(distribution.max, range.max, `${notation}: highest total`);
     assert.strictEqual(distribution.chances.length, distribution.max - distribution.min + 1, `${notation}: one chance per total`);
     assert.ok(distribution.chances.every((chance) => chance >= 0 && chance <= 1), `${notation}: every chance is a probability`);
     assert.ok(distribution.chances[0] > 0 && distribution.chances[distribution.chances.length - 1] > 0, `${notation}: the ends are possible totals`);
@@ -216,6 +215,15 @@ test('the exact distribution equals an enumeration of the real roller, plan by p
     near(sumOf([...enumerated.values()]), 1, EXACT_TOLERANCE, `${notation}: the enumeration itself sums to 1`);
     assertMatchesMap(odds.of(notation), enumerated, notation);
   });
+});
+
+test('Kit.dice.range gives the lowest and highest total the roller reaches, explosions included', () => {
+  ENUMERABLE_PLANS.forEach((notation) => {
+    const totals = [...enumerateRolls(notation).keys()];
+    assert.deepStrictEqual({ ...dice.range(notation) }, { min: Math.min(...totals), max: Math.max(...totals) }, notation);
+  });
+  // The comparison can fail: the same roller, held to the range of the plan without its explosions.
+  assert.notDeepStrictEqual({ ...dice.range('2d3') }, { ...dice.range('2d3!') });
 });
 
 test('the enumeration can tell two plans apart (it is not agreeing with everything)', () => {
@@ -295,16 +303,26 @@ test('edges: an impossible target is exactly 0 and a certain one exactly 1', () 
   });
 });
 
-test('edges: a modifier only, a number, and a group that keeps no dice', () => {
+test('edges: a modifier only, a number, and the fewest dice a group may keep', () => {
   assert.deepStrictEqual([...odds.of('5').chances], [1]);
   assert.strictEqual(odds.of('5').min, 5);
   assert.strictEqual(odds.of('-3+2').min, -1);
   assert.strictEqual(odds.of(-4).max, -4);
   assert.strictEqual(odds.chance('5', 'exactly', 5), 1);
   assert.strictEqual(odds.mean('5'), 5);
-  // dice.js allows a keep rule that keeps nothing; the group then always adds 0.
-  assert.deepStrictEqual([...odds.of('4d6kh0').chances], [1]);
-  assert.strictEqual(odds.of('4d6dl4+2').min, 2);
+  assertSameDistribution(odds.of('4d6dl3+2'), odds.add(odds.highest('d6', 'd6', 'd6', 'd6'), 2), 'dropping all but one die keeps the highest');
+});
+
+test('what the parser refuses is refused here too, as text and as a plan made by hand', () => {
+  assertThrowsNaming(() => odds.of('4d6kh0'), /Kit\.dice: "4d6kh0" keeps none of its 4 dice/, 'a group that keeps nothing, as text');
+  assertThrowsNaming(() => odds.of('2dF!'), /Kit\.dice: fudge dice cannot explode/, 'exploding fudge dice, as text');
+  const handMade = (term) => ({ text: 'by hand', terms: [{ sign: 1, count: 4, sides: 6, isFudge: false, explodes: false, keep: null, ...term }] });
+  assertThrowsNaming(() => odds.of(handMade({ keep: { highest: true, count: 0 } })), /Kit\.odds\.of: term 1 of "by hand" keeps 0 of 4 dice.*fix: build the plan with Kit\.dice\.parse/, 'a group that keeps nothing, by hand');
+  assertThrowsNaming(() => odds.of(handMade({ sides: 3, isFudge: true, explodes: true })), /Kit\.odds\.of: term 1 of "by hand" asks fudge dice to explode.*fix: build the plan with Kit\.dice\.parse/, 'exploding fudge dice, by hand');
+  // Accept arm: the same hand-made shapes, within what the parser makes, are answered.
+  assertSameDistribution(odds.of(handMade({ keep: { highest: true, count: 1 } })), odds.of('4d6kh1'), 'a hand-made keep rule');
+  assertSameDistribution(odds.of(handMade({ sides: 3, isFudge: true })), odds.of('4dF'), 'hand-made fudge dice');
+  assertSameDistribution(odds.of(handMade({ explodes: true, count: 1, sides: 2 })), odds.of('1d2!'), 'a hand-made exploding group');
 });
 
 test('edges: zero dice is refused by the parser, and the refusal reaches the caller', () => {

@@ -1,6 +1,7 @@
 // Kit dice: dice notation in, a structured roll out. Pure: no DOM, no THREE, no hidden randomness (the caller passes the rng).
 //
-// Owns:  parsing notation into a plan, rolling a plan with a Kit.rng, the bounds of a plan, and a one-line text form of a result.
+// Owns:  parsing notation into a plan, rolling a plan with a Kit.rng, the lowest and highest total a plan can roll, and a
+//        one-line text form of a result.
 // Does not own: drawing dice, announcing rolls to other players (send the notation and the rng seed; every screen re-rolls it and
 //               gets the same dice, so a total can never disagree with the dice shown), or any game system's meaning of a result.
 //
@@ -11,6 +12,10 @@
 //   3d6!       exploding: a die showing its top face adds another die
 //   d20 adv    advantage: roll two, keep the highest  d20 dis    disadvantage: roll two, keep the lowest
 //   d%         a hundred-sided die                    4dF        fudge dice showing -1, 0 or +1
+//
+// Refused, because the text would show something the dice do not do: a group that keeps none of its dice ("4d6kh0",
+// "4d6dl4": it would always total 0) and exploding fudge dice ("4dF!": a fudge die has no top face to roll again on).
+// Parsing is the gate: `roll` and `range` trust the plan they are given, so build plans with `parse`.
 //
 // @layer models
 // @needs core rng
@@ -113,7 +118,14 @@
   const requireAtMost = (value, limit, what) => (value > limit ? fail(`${what} ${value} is over the limit of ${limit}`) : value);
 
   /**
-   * Build one dice term from the pieces the pattern captured.
+   * Build one dice term from the pieces the pattern captured. Throws when the group asks for too much, or for
+   * something its own text would misstate (no dice kept, or fudge dice that explode).
+   * @param {1|-1} sign
+   * @param {string} countText       digits, or "" for one die
+   * @param {string} sidesText       digits, "%" or "f"
+   * @param {string} explodeMark     "!" or ""
+   * @param {string} [keepSuffix]    one of the KEEP_RULES names
+   * @param {string} [keepAmountText] digits after the suffix
    * @returns {DiceTerm}
    */
   function buildDiceTerm(sign, countText, sidesText, explodeMark, keepSuffix, keepAmountText) {
@@ -124,21 +136,32 @@
     if (sides < 1) fail('a die needs at least one side');
     requireAtMost(count, LIMITS.DICE_PER_TERM, 'dice count');
     requireAtMost(sides, LIMITS.SIDES, 'die size');
+    // The group as the player wrote it, with the count filled in, for an error to quote.
+    const diceText = `${count}d${isFudge ? 'F' : sides}`;
+    const keepText = keepSuffix ? `${keepSuffix}${keepAmountText}` : '';
+    // A fudge die shows -1, 0 or +1 and none of them rolls again, so "4dF!" would show a "!" the dice never obey.
+    if (isFudge && explodeMark) fail(`fudge dice cannot explode, so "${diceText}!${keepText}" would roll as plain fudge dice; fix: write "${diceText}${keepText}"`);
     const keep = keepSuffix ? KEEP_RULES[keepSuffix](Number(keepAmountText), count) : null;
     if (keep && (keep.count < 0 || keep.count > count)) fail(`cannot keep or drop ${keepAmountText} of ${count} dice`);
+    if (keep && keep.count === 0) {
+      const fix = count === 1 ? `keep the die (write "${diceText}${explodeMark}")` : `keep at least 1, or drop at most ${count - 1}`;
+      fail(`"${diceText}${explodeMark}${keepText}" keeps none of its ${count} ${count === 1 ? 'die' : 'dice'}, so it would always total 0; fix: ${fix}`);
+    }
     return { sign, count, sides, isFudge, explodes: explodeMark === '!', keep };
   }
 
   /**
    * Apply "adv" or "dis" to the first group that is a single die with no keep rule: it becomes two dice keeping one.
+   * The terms passed in are left as they are.
    * @param {Array<DiceTerm|NumberTerm>} terms
    * @param {string} word  "adv" or "dis"
+   * @returns {Array<DiceTerm|NumberTerm>} the same terms, with that one group replaced
    */
   function applyAdvantage(terms, word) {
-    const target = terms.find((term) => isDiceTerm(term) && term.count === 1 && !term.keep);
-    if (!target) fail(`"${word}" needs a single die to apply to, such as d20`);
-    target.count = ADVANTAGE_DICE;
-    target.keep = { highest: word === 'adv', count: 1 };
+    const targetIndex = terms.findIndex((term) => isDiceTerm(term) && term.count === 1 && !term.keep);
+    if (targetIndex < 0) fail(`"${word}" needs a single die to apply to, such as d20`);
+    const withAdvantage = { ...terms[targetIndex], count: ADVANTAGE_DICE, keep: { highest: word === 'adv', count: 1 } };
+    return terms.map((term, index) => (index === targetIndex ? withAdvantage : term));
   }
 
   const diceTermText = (term) => {
@@ -151,7 +174,8 @@
   const planText = (terms) => terms.map((term, index) => (term.sign < 0 ? '-' : index ? '+' : '') + termText(term)).join('');
 
   /**
-   * Parse dice notation into a plan. Throws an Error naming the problem when the text is not valid notation or asks for too much.
+   * Parse dice notation into a plan. Throws an Error naming the problem and the fix when the text is not valid notation, asks
+   * for too much, or would show something the dice do not do (a group that keeps no dice, exploding fudge dice).
    * @param {string} notation  for example "2d6+3", "4d6kh3", "d20 adv + 2"
    * @returns {RollPlan}
    * @example Kit.dice.parse('d20 adv+2').text // "2d20kh1+2"
@@ -169,24 +193,24 @@
     const source = lowered.replace(ADVANTAGE_WORDS, ' ').replace(/\s*([+-])\s*/g, '$1').trim();
     if (!source) fail('notation is empty');
 
-    const terms = [];
+    const writtenTerms = [];
     let position = 0;
     while (position < source.length) {
       TERM_PATTERN.lastIndex = position;
       const match = TERM_PATTERN.exec(source);
       // Every term after the first needs an explicit sign: "2d6d8" is not two groups.
-      if (!match || (terms.length && !match[1])) fail(`cannot read "${source.slice(position)}" in "${notation}"`);
+      if (!match || (writtenTerms.length && !match[1])) fail(`cannot read "${source.slice(position)}" in "${notation}"`);
       const [whole, signText, countText, sidesText, explodeMark, keepSuffix, keepAmountText, numberText] = match;
       const sign = signText === '-' ? -1 : 1;
-      terms.push(
+      writtenTerms.push(
         numberText === undefined
           ? buildDiceTerm(sign, countText, sidesText, explodeMark, keepSuffix, keepAmountText)
           : { sign, value: requireAtMost(Number(numberText), LIMITS.MODIFIER, 'modifier') }
       );
-      requireAtMost(terms.length, LIMITS.TERMS, 'number of terms');
+      requireAtMost(writtenTerms.length, LIMITS.TERMS, 'number of terms');
       position += whole.length;
     }
-    if (advantageWords.length) applyAdvantage(terms, advantageWords[0]);
+    const terms = advantageWords.length ? applyAdvantage(writtenTerms, advantageWords[0]) : writtenTerms;
     return { text: planText(terms), terms };
   }
 
@@ -211,6 +235,7 @@
       isBonus,
     });
     const dice = Array.from({ length: term.count }, () => rollOne(false));
+    // `parse` refuses exploding fudge dice; a plan made by hand that asks for them rolls plain fudge dice.
     if (!term.explodes || term.isFudge) return dice;
     // Each top face (original or bonus) earns one more die; `index` walks the growing list so bonus dice can explode too.
     for (let index = 0, bonusCount = 0; index < dice.length && bonusCount < LIMITS.EXPLOSIONS; index++) {
@@ -277,17 +302,30 @@
     };
   }
 
-  /** Lowest and highest sum the kept dice of one group can show (explosions ignored: they have no upper bound). */
+  /**
+   * Lowest and highest sum the dice that count in one group can show, as `rollGroup` rolls it.
+   * @param {DiceTerm} term
+   * @returns {[number, number]}
+   */
   function groupBounds(term) {
-    const keptCount = term.keep ? term.keep.count : term.count;
     const [lowFace, highFace] = term.isFudge ? [FUDGE_FACES[0], FUDGE_FACES[FUDGE_FACES.length - 1]] : [1, term.sides];
-    return [keptCount * lowFace, keptCount * highFace];
+    // A keep rule fixes how many dice count, however many an explosion adds: at best all of them show the top face.
+    if (term.keep) return [term.keep.count * lowFace, term.keep.count * highFace];
+    const canExplode = term.explodes && !term.isFudge;
+    // At most, every die shows its top face and the group grows until the roller's cap stops it.
+    const mostDice = term.count + (canExplode ? LIMITS.EXPLOSIONS : 0);
+    // At least, no die explodes; but a one-sided die is always on its top face, so it always runs to the cap.
+    const fewestDice = canExplode && term.sides === 1 ? mostDice : term.count;
+    return [fewestDice * lowFace, mostDice * highFace];
   }
 
   /**
-   * The smallest and largest total a plan can produce, ignoring explosions.
+   * The smallest and largest total `roll` can give for a plan: no roll falls outside it. An exploding group counts
+   * every bonus die the roller allows, so the max of "3d6!" is (3 + LIMITS.EXPLOSIONS) x 6, not 18; totals near it are
+   * possible and vanishingly unlikely (Kit.odds gives the chance of each).
    * @param {string|RollPlan} notationOrPlan
    * @returns {{min: number, max: number}}
+   * @example Kit.dice.range('4d6kh3+2') // { min: 5, max: 20 }
    * @complexity O(terms) time, O(1) space.
    */
   function range(notationOrPlan) {

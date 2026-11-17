@@ -14,7 +14,8 @@
 //
 // Exactness. The distribution is that of Kit.dice.roll itself, not of an idealised die. Exploding dice have no upper
 // bound in principle; the roller stops after Kit.dice.LIMITS.EXPLOSIONS extra dice per group, and that stop is part of
-// what is computed, so the bound leaves no error against the roller: the highest total of NdS! is (N + EXPLOSIONS) x S.
+// what is computed, so the bound leaves no error against the roller: the highest total of NdS! is (N + EXPLOSIONS) x S,
+// the same number Kit.dice.range gives.
 // Against an uncapped exploding die the difference is the chance the cap is reached, at most
 // C(N + EXPLOSIONS - 1, EXPLOSIONS) x S^-EXPLOSIONS (about 1.6e-36 for 3d6!). What remains is float rounding, around 1e-15.
 //
@@ -366,7 +367,9 @@
     if (term.count > DICE_LIMITS.DICE_PER_TERM) refuse(`has ${term.count} dice, over Kit.dice.LIMITS.DICE_PER_TERM (${DICE_LIMITS.DICE_PER_TERM})`);
     if (!isWholeNumber(term.sides) || term.sides < 1) refuse(`has dice of ${term.sides} sides, which is not a whole number of 1 or more`);
     if (term.sides > DICE_LIMITS.SIDES) refuse(`has dice of ${term.sides} sides, over Kit.dice.LIMITS.SIDES (${DICE_LIMITS.SIDES})`);
-    if (term.keep && (!isWholeNumber(term.keep.count) || term.keep.count < 0 || term.keep.count > term.count)) refuse(`keeps ${term.keep.count} of ${term.count} dice`);
+    // The parser refuses a group that keeps nothing and fudge dice that explode; so does a plan made by hand.
+    if (term.keep && (!isWholeNumber(term.keep.count) || term.keep.count < 1 || term.keep.count > term.count)) refuse(`keeps ${term.keep.count} of ${term.count} dice`);
+    if (term.isFudge && term.explodes) refuse('asks fudge dice to explode, which they cannot');
     return term;
   }
 
@@ -376,8 +379,7 @@
    */
   function termDistribution(term, context) {
     if (!isDiceTerm(term)) return point(term.sign * term.value);
-    // Kit.dice never explodes a fudge die, whatever the notation says.
-    const numbered = term.explodes && !term.isFudge ? sumOfExplodingGroup(term, context) : sumOfGroup(term.count, term.sides, term.keep || null, context);
+    const numbered = term.explodes ? sumOfExplodingGroup(term, context) : sumOfGroup(term.count, term.sides, term.keep || null, context);
     const keptCount = term.keep ? term.keep.count : term.count;
     // Fudge faces are the numbered faces 1..3 moved down to -1..1, once for each kept die.
     const unsigned = term.isFudge ? shifted(numbered, keptCount * (FUDGE_LOWEST_FACE - 1)) : numbered;

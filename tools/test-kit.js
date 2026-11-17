@@ -799,6 +799,31 @@ test('dice.parse normalises notation and names what is wrong with bad input', ()
   assert.throws(() => Kit.dice.parse('x'.repeat(200)), /longer than/);
   assert.throws(() => Kit.dice.parse(42), /must be text/);
 });
+test('dice.parse refuses notation that could not mean what it shows, naming the notation and the fix', () => {
+  // Fudge dice have no top face to roll again on, so "!" on them was never rolled.
+  assert.throws(() => Kit.dice.parse('4dF!'), /^Error: Kit\.dice: fudge dice cannot explode, so "4dF!" would roll as plain fudge dice; fix: write "4dF"$/);
+  assert.throws(() => Kit.dice.parse('2d6+dF!kh1'), /"1dF!kh1".*fix: write "1dFkh1"/, 'the group at fault is named, in the spelling the kit shows');
+  assert.strictEqual(Kit.dice.parse('4dF').text, '4dF', 'accept arm: fudge dice');
+  assert.strictEqual(Kit.dice.parse('3d6!').text, '3d6!', 'accept arm: exploding numbered dice');
+  // A group that keeps no dice always totals 0, however it is spelt.
+  assert.throws(() => Kit.dice.parse('4d6kh0'), /^Error: Kit\.dice: "4d6kh0" keeps none of its 4 dice, so it would always total 0; fix: keep at least 1, or drop at most 3$/);
+  for (const keepsNothing of ['4d6k0', '4d6kl0', '4d6dl4', '4d6d4', '4d6dh4', '2d6+4d6!kl0']) assert.throws(() => Kit.dice.parse(keepsNothing), /keeps none of its \d+ dice.*fix: keep at least 1/, keepsNothing);
+  assert.throws(() => Kit.dice.parse('d20dl1'), /"1d20dl1" keeps none of its 1 die, so it would always total 0; fix: keep the die \(write "1d20"\)$/, 'a single die has nothing to drop');
+  assert.throws(() => Kit.dice.parse('d6!kh0'), /fix: keep the die \(write "1d6!"\)$/);
+  for (const [keepsSome, text] of [['4d6kh1', '4d6kh1'], ['4d6dl3', '4d6kh1'], ['4d6kl4', '4d6kl4'], ['4d6dh0', '4d6kl4'], ['d20kh1', '1d20kh1']]) assert.strictEqual(Kit.dice.parse(keepsSome).text, text, `accept arm: ${keepsSome}`);
+});
+test('dice.parse makes a plan that rolling leaves unchanged, advantage included', () => {
+  for (const notation of ['d20 adv+2', 'd20 dis', '2d6+d8 adv', '4d6kh3-d4!']) {
+    const plan = Kit.dice.parse(notation), before = JSON.stringify(plan);
+    const first = Kit.dice.roll(plan, Kit.rng(5));
+    Kit.dice.range(plan); Kit.dice.describe(first);
+    assert.strictEqual(JSON.stringify(plan), before, `${notation}: the plan is the same after rolling`);
+    same(Kit.dice.roll(plan, Kit.rng(5)), JSON.parse(JSON.stringify(first)), `${notation}: and rolls the same again`);
+  }
+  // Advantage lands on the first single die and leaves every other group as written.
+  same(Kit.dice.parse('2d6+d8 adv').terms.map((term) => [term.count, term.sides, term.keep]), [[2, 6, null], [2, 8, { highest: true, count: 1 }]]);
+  assert.strictEqual(Kit.dice.parse('d20 adv').text, '2d20kh1'); assert.strictEqual(Kit.dice.parse('d20 dis+d4').text, '2d20kl1+1d4');
+});
 test('dice.roll lists every die, keeps the right ones and is repeatable from a seed', () => {
   const first = Kit.dice.roll('4d6kh3+2', Kit.rng(11)), second = Kit.dice.roll('4d6kh3+2', Kit.rng(11));
   same(first, JSON.parse(JSON.stringify(second)), 'same seed, same roll');
@@ -823,6 +848,14 @@ test('dice: explosions add flagged bonus dice and are capped; fudge dice and ran
   same({ ...Kit.dice.range('2d6+3') }, { min: 5, max: 15 });
   same({ ...Kit.dice.range('4d6kh3-d4') }, { min: -1, max: 17 }, 'a subtracted die lowers the minimum by its top face');
   same({ ...Kit.dice.range('4dF') }, { min: -4, max: 4 });
+  // No roll falls outside the range: an exploding group reaches its top face on every die, bonus dice included.
+  const mostBonusDice = Kit.dice.LIMITS.EXPLOSIONS;
+  same({ ...Kit.dice.range('3d6!') }, { min: 3, max: (3 + mostBonusDice) * 6 }, 'every die of an exploding group can show its top face');
+  assert.strictEqual(Kit.dice.roll('3d6!', scriptedRandom([TOP_FACE])).total, Kit.dice.range('3d6!').max, 'and the roller reaches exactly that');
+  same({ ...Kit.dice.range('10-2d4!') }, { min: 10 - (2 + mostBonusDice) * 4, max: 8 }, 'subtracted, the explosions lower the minimum');
+  same({ ...Kit.dice.range('3d6!kh2') }, { min: 2, max: 12 }, 'a keep rule bounds the dice that count, however many are rolled');
+  same({ ...Kit.dice.range('2d1!') }, { min: 2 + mostBonusDice, max: 2 + mostBonusDice }, 'a one-sided die always explodes');
+  same({ ...Kit.dice.range('3d6') }, { min: 3, max: 18 }, 'accept arm: without "!" the range is the dice as written');
   assert.strictEqual(Kit.dice.describe(Kit.dice.roll('2d6kh1-1', scriptedRandom([BOTTOM_FACE, TOP_FACE]))), '2d6kh1-1: [(1), 6] - 1 = 5');
   assert.strictEqual(Kit.dice.check(3, 'adv'), '2d20kh1+3'); assert.strictEqual(Kit.dice.check(-1), '1d20-1'); assert.strictEqual(Kit.dice.check(0, 'dis'), '2d20kl1');
 });
