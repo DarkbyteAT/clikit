@@ -875,6 +875,27 @@ test('dice.roll refuses a face the die does not have, naming the source and the 
   const stateful = { bias: 2, int(low) { return low + this.bias; } };
   assert.strictEqual(Kit.dice.roll('d20', stateful).total, 3, 'a source whose int reads its own fields');
 });
+test('dice.integersFrom reads any random source as whole numbers from low to high, and is what dice.roll draws from', () => {
+  const { integersFrom } = Kit.dice;
+  // Accept arms: a function of fractions reaches both ends, an object source is asked directly, a seeded generator repeats.
+  assert.strictEqual(integersFrom(scriptedRandom([TOP_FACE]))(1, 20), 20); assert.strictEqual(integersFrom(scriptedRandom([BOTTOM_FACE]))(3, 9), 3);
+  assert.strictEqual(integersFrom({ int: (low, high) => high })(1, 6), 6);
+  const facesOf = (result) => result.dice.map((die) => die.value).join();
+  const drawSeeded = integersFrom(Kit.rng(5));
+  assert.strictEqual([drawSeeded(1, 20), drawSeeded(1, 20), drawSeeded(1, 20), drawSeeded(1, 20)].join(), facesOf(Kit.dice.roll('4d20', Kit.rng(5))), 'the roller draws exactly these numbers');
+  assert.ok(new Set(facesOf(Kit.dice.roll('4d20', Kit.rng(5))).split(',')).size > 1, 'and the comparison is of faces that differ');
+  // What it is for: a source built on it that hears each face, handed back to the roller as an ordinary source.
+  const heard = [], drawHonest = integersFrom(Kit.rng(4));
+  const hearing = { int: (low, high) => { const value = drawHonest(low, high); heard.push(value); return value; } };
+  assert.strictEqual(facesOf(Kit.dice.roll('2d8', hearing)), heard.join(), 'a wrapped source rolls what it heard');
+  assert.strictEqual(heard.join(), facesOf(Kit.dice.roll('2d8', Kit.rng(4))), 'and hears what the bare generator would have rolled');
+  // Refusals name the call to blame, the cause and the fix; the name is the caller's when it gives one.
+  assert.throws(() => integersFrom(() => 1)(1, 6), /^Error: Kit\.dice\.integersFrom: the random source gave 7 where a whole number from 1 to 6 was asked for.*fix: pass a Kit\.rng/);
+  assert.throws(() => integersFrom({ int: () => 2.5 }, 'Play.bentRoll')(1, 6), /^Error: Play\.bentRoll: the random source gave 2\.5 where/);
+  for (const notASource of [null, undefined, {}, { int: 6 }, 'seed', 7]) assert.throws(() => integersFrom(notASource), /^Error: Kit\.dice\.integersFrom: there is no random source to draw from.*fix: pass a Kit\.rng/, String(notASource));
+  assert.throws(() => Kit.dice.roll('d20', null), /^Error: Kit\.dice\.roll: there is no random source to draw from/, 'the roller names itself');
+  assert.strictEqual(Kit.dice.roll('d20').dice.length, 1, 'accept arm: leaving the source out still rolls from a fresh generator');
+});
 
 const WALL = '#';
 const isWall = (cell) => cell === WALL;

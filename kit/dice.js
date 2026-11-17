@@ -1,7 +1,8 @@
 // Kit dice: dice notation in, a structured roll out. Pure: no DOM, no THREE, no hidden randomness (the caller passes the rng).
 //
 // Owns:  parsing notation into a plan, rolling a plan with a Kit.rng, a plan's terms as plans of their own, the lowest
-//        and highest total a plan can roll, and a one-line text form of a result.
+//        and highest total a plan can roll, a one-line text form of a result, and reading any random source as whole
+//        numbers the way the roller does (`integersFrom`), for sources built on top of one.
 // Does not own: drawing dice, announcing rolls to other players (send the notation and the rng seed; every screen re-rolls it and
 //               gets the same dice, so a total can never disagree with the dice shown), or any game system's meaning of a result.
 //
@@ -222,22 +223,35 @@
     return { text: planText(terms), terms };
   }
 
+  /** The sources `integersFrom` reads, as an error's fix says them. */
+  const RANDOM_SOURCE_FIX = 'fix: pass a Kit.rng, an object whose int(low, high) stays from low to high, or a function that returns a number from 0 up to but not including 1';
+
   /**
-   * Turn any random source into "whole number from low to high inclusive", and hold it to that: a source that
+   * Read any random source as "a whole number from low to high, both included", and hold it to that: a source that
    * answers outside what it was asked for (a fixed 99, a fraction of 1 or more) would land a face the die does
-   * not have, which every screen would then show as an ordinary roll.
-   * @param {{int: function(number, number): number}|function(): number} rng  a Kit.rng, or a function returning [0, 1)
-   * @returns {function(number, number): number}
-   * @throws when the source gives anything but a whole number from low to high
+   * not have, which every screen would then show as an ordinary roll. `roll` draws every face through this, so a
+   * source built on it (one that records each face, replays them, or bends one) rolls exactly as the roller does:
+   * wrap the function it returns as `{ int }` and hand that to `roll`.
+   * @param {{int: function(number, number): number}|function(): number} rng  a Kit.rng, any object with `int(low, high)`, or a function returning a fraction in [0, 1)
+   * @param {string} [askedBy='Kit.dice.integersFrom']  the call an error names, for a piece that draws on behalf of its own caller
+   * @returns {function(number, number): number} (low, high) -> a whole number from low to high
+   * @throws when `rng` is neither kind of source, and, on a draw, when the source gives anything but a whole number from low to high
+   * @example
+   * const draw = Kit.dice.integersFrom(Kit.rng(7));
+   * const heard = [];
+   * Kit.dice.roll('2d6', { int: (low, high) => heard[heard.push(draw(low, high)) - 1] }); // heard now holds both faces
+   * @complexity O(1) time and space per draw.
    */
-  function integerSource(rng) {
-    const draw = typeof rng === 'function' ? (low, high) => low + Math.floor(rng() * (high - low + 1)) : (low, high) => rng.int(low, high);
+  function integersFrom(rng, askedBy = 'Kit.dice.integersFrom') {
+    const isFractionSource = typeof rng === 'function';
+    const isIntegerSource = !isFractionSource && rng !== null && typeof rng === 'object' && typeof rng.int === 'function';
+    if (!isFractionSource && !isIntegerSource) throw new Error(`${askedBy}: there is no random source to draw from (got ${rng === null ? 'null' : typeof rng}); ${RANDOM_SOURCE_FIX}`);
+    // The count of whole numbers from low to high is high - low + 1, so a fraction reaches both ends.
+    const draw = isFractionSource ? (low, high) => low + Math.floor(rng() * (high - low + 1)) : (low, high) => rng.int(low, high);
     return (low, high) => {
       const value = draw(low, high);
       if (Number.isInteger(value) && value >= low && value <= high) return value;
-      throw new Error(
-        `Kit.dice.roll: the random source gave ${value} where a whole number from ${low} to ${high} was asked for, so a die would show a face it does not have; fix: pass a Kit.rng, an object whose int(low, high) stays from low to high, or a function that returns a number from 0 up to but not including 1`
-      );
+      throw new Error(`${askedBy}: the random source gave ${value} where a whole number from ${low} to ${high} was asked for, so a die would show a face it does not have; ${RANDOM_SOURCE_FIX}`);
     };
   }
 
@@ -304,7 +318,7 @@
    * @param {string|RollPlan} notationOrPlan
    * @param {{int: function(number, number): number}|function(): number} [rng]  defaults to a fresh, randomly seeded Kit.rng
    * @returns {RollResult}
-   * @throws when the random source gives a face the die does not have (anything but a whole number in the range asked for)
+   * @throws when `rng` is not a random source, or gives a face the die does not have (anything but a whole number in the range asked for)
    * @example
    * const roll = Kit.dice.roll('4d6kh3', Kit.rng(7));
    * roll.total; roll.dice.map((die) => die.value);
@@ -312,7 +326,7 @@
    */
   function roll(notationOrPlan, rng = Kit.rng()) {
     const plan = typeof notationOrPlan === 'string' ? parse(notationOrPlan) : notationOrPlan;
-    const rollInteger = integerSource(rng);
+    const rollInteger = integersFrom(rng, 'Kit.dice.roll');
     const terms = plan.terms.map((term) => rollTerm(term, rollInteger));
     return {
       text: plan.text,
@@ -405,5 +419,5 @@
     return whole ? `${die}${whole < 0 ? '-' : '+'}${Math.abs(whole)}` : die;
   }
 
-  Kit.dice = { parse, roll, terms, range, describe, check, LIMITS };
+  Kit.dice = { parse, roll, terms, range, describe, check, integersFrom, LIMITS };
 })();
