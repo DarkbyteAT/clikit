@@ -148,6 +148,7 @@
    * @param {SelectOption[]} options
    * @param {string} text what `event.target.value` holds
    * @returns {SelectOption|undefined} undefined when the text names no option
+   * @complexity O(options) time, O(1) space
    */
   const optionOfText = (options, text) => options.find((option) => String(option.id) === text);
 
@@ -171,17 +172,27 @@
   /** Units of size in words, smallest first. */
   const SIZE_UNITS = Object.freeze(['KB', 'MB', 'GB']);
 
-  /** A size in words: bytes below 1 KB, then KB, MB or GB with at most one decimal. */
+  /** Sizes are written to one decimal place: a tenth of a unit is as fine as a person reading "1.5 KB" cares for. */
+  const TENTHS = 10;
+
+  /**
+   * A size in words: bytes below 1 KB, then KB, MB or GB with at most one decimal.
+   * @param {number} bytes a whole number of bytes, 0 or more
+   * @returns {string} `0 bytes`, `1 byte`, `1.5 KB`, `5 MB`
+   * @complexity O(1) time and space (at most two unit steps)
+   * @example bytesInWords(1536) // '1.5 KB'
+   */
   const bytesInWords = (bytes) => {
     if (bytes < BYTES_PER_KB) return countOf(bytes, 'byte');
+    const roundedToTenth = (amount) => Math.round(amount * TENTHS) / TENTHS;
     let amount = bytes / BYTES_PER_KB;
     let unitIndex = 0;
     // Round first, then step up, so 1048575 bytes reads "1 MB" and never "1024 KB".
-    while (Math.round(amount * 10) / 10 >= BYTES_PER_KB && unitIndex < SIZE_UNITS.length - 1) {
+    while (roundedToTenth(amount) >= BYTES_PER_KB && unitIndex < SIZE_UNITS.length - 1) {
       amount /= BYTES_PER_KB;
       unitIndex += 1;
     }
-    return `${Math.round(amount * 10) / 10} ${SIZE_UNITS[unitIndex]}`;
+    return `${roundedToTenth(amount)} ${SIZE_UNITS[unitIndex]}`;
   };
 
   /** An extension with its dot (`.txt`, `.tar.gz`), lower case. */
@@ -195,6 +206,7 @@
    *   writes them, comma separated (`.txt, application/json, image/*`)
    * @returns {{accept: string[], maxBytes: number, read: 'text'|'bytes'}} `accept` as trimmed lower-case kinds; empty takes any file
    * @throws when a kind is not an extension, media type or family, or a limit is out of range; each message names the prop and the fix
+   * @complexity O(kinds) time and space
    * @example fileRules({ accept: '.txt, .md' }).accept // ['.txt', '.md']
    */
   const fileRules = ({ accept, maxBytes, read } = {}) => {
@@ -218,6 +230,7 @@
    * @param {string[]} kinds from `fileRules`; empty takes every file
    * @param {{name: string, type?: string}} file `type` may be '' where the system does not know it
    * @returns {boolean}
+   * @complexity O(kinds) time, O(1) space
    * @example acceptsFile(['.txt'], { name: 'Notes.TXT', type: '' }) // true
    */
   const acceptsFile = (kinds, { name, type = '' }) => {

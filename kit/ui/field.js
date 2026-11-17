@@ -102,6 +102,7 @@
    * @param {string} [props.id]
    * @param {string} [props.class] extra CSS classes
    * @throws when `rows` or `maxLength` is out of range, naming the prop and the fix
+   * @complexity O(text length) time and space per edit (line ends are normalised and the limit applied to the whole text)
    * @example html`<${TextArea} label="Paste a statblock" rows=${10} value=${statblockText} hint="One line per row of the block" />`
    */
   const TextArea = ({ label, value, onInput, rows, placeholder, hint, error, maxLength, hideLabel = false, disabled, id, class: className }) => {
@@ -152,7 +153,7 @@
    * on a phone is the system's, and screen readers and the keyboard already know it).
    * @param {Object} props
    * @param {string} props.label always given; `hideLabel` keeps it for screen readers only
-   * @param {Types.ui_form_logic.SelectOption[]} props.options at least one `{ id, label, disabled? }`; ids are unique
+   * @param {{id: string|number, label: string, disabled?: boolean}[]} props.options at least one `{ id, label, disabled? }`; ids are unique
    * @param {string|number|Object} [props.value] the chosen option's id, plain or a signal; leave it out for no choice yet
    * @param {function(string|number): void} [props.onChange] called with the chosen option's id, as you gave it (a number stays a number)
    * @param {string} [props.placeholder='Choose one'] what is shown while nothing is chosen
@@ -206,8 +207,8 @@
    * and nothing is handed over.
    * @param {Object} props
    * @param {string} props.label always given
-   * @param {function(Types.ui_form_logic.TakenFile): void} props.onFile called once with `{ name, type, size, text, bytes }` when a file has been read; `text` keeps the file's own line ends
-   * @param {function(Types.ui_form_logic.FileRefusal): void} [props.onRefuse] called with `{ reason, name, message }` when the file is refused, if you want to react as well as show it
+   * @param {function({name: string, type: string, size: number, text: ?string, bytes: Uint8Array}): void} props.onFile called once with `{ name, type, size, text, bytes }` when a file has been read; `text` keeps the file's own line ends
+   * @param {function({reason: 'kind'|'size'|'not-text'|'unreadable', name: string, message: string}): void} [props.onRefuse] called with `{ reason, name, message }` when the file is refused, if you want to react as well as show it
    * @param {string} [props.accept] kinds taken, as an `<input accept>` writes them: `.txt, application/json, image/*`; any file when left out
    * @param {number} [props.maxBytes=5242880] the largest file taken, in bytes (1 to 268435456)
    * @param {'text'|'bytes'} [props.read='text'] `bytes` takes a file that is not text (`text` is then null)

@@ -23,6 +23,8 @@ const { touchDrag, explainDrag, MENU_SCROLLER } = require('./touch-scroll');
 const MIN_HIT_PX = 44;
 /** Real milliseconds for a click's effects (a re-render, a dialog opening) to land on a loaded machine. */
 const SETTLE_MS = 250;
+/** How many moves the sideways finger drag of the two-way pane is sent as: enough that the browser sees a drag, not a jump. */
+const SIDEWAYS_DRAG_STEPS = 8;
 
 const args = process.argv.slice(2);
 const shotsDir = args.includes('--shots') ? path.resolve(args[args.indexOf('--shots') + 1]) : null;
@@ -297,8 +299,8 @@ async function main() {
   const finger = await page.context().newCDPSession(page);
   const touchAt = (type, x) => finger.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: sideways.y }] });
   await touchAt('touchStart', sideways.x);
-  for (let step = 1; step <= 8; step++) {
-    await touchAt('touchMove', sideways.x - (sideways.travel * step) / 8);
+  for (let step = 1; step <= SIDEWAYS_DRAG_STEPS; step++) {
+    await touchAt('touchMove', sideways.x - (sideways.travel * step) / SIDEWAYS_DRAG_STEPS);
     await page.waitForTimeout(16);
   }
   await touchAt('touchEnd', 0);
