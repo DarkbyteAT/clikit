@@ -1752,26 +1752,51 @@ machine at load 20 to 40, so only the ratios mean anything.
   working). The count alone, left to the caller to compare (enough, but every product repeats the comparison at
   every call). The count, and the same calls bound to it by a factory, as `Kit.tabletop.configured` binds a board
   size.
-- **Chosen.** The last. `cost(rolls)` gives `{ of, add, outcomes }` in steps (one chance worked out, the unit of
-  `LIMITS.WORK`), from sizes alone: each count follows the loops of the function it prices, a roll still to be
-  worked out is counted at its full range, so the count is never under what is done. `configured({ mostSteps })`
+- **Chosen.** The last. `cost(rolls)` gives `{ of, add, highest, outcomes }` in steps (one chance worked out, the
+  unit of `LIMITS.WORK`), from sizes alone: each count follows the loops of the function it prices, a roll still
+  to be worked out is counted at its full range, so the count is never under what is done. `configured({ mostSteps })`
   returns every name of `Kit.odds` with each call that works rolls out held to that count: answered as `Kit.odds`
   answers, or refused before a step is taken. `branch` learns its outcomes one at a time, so it counts as they
   arrive and stops at the first too many. `mostSteps` is a whole number from 1; named but not a number it is
   refused, so a bound nobody set cannot read as one. Calls on `Kit.odds` itself are unchanged, `LIMITS.WORK`
   included.
-- **By name.** A refusal is an `Error` whose message names the call and `mostSteps`. The kit has no error
-  classes; a product that would sooner decide than catch asks `cost`.
+- **What the count covers (audit).** The first count priced only the chances worked out, and a call inside a
+  bound of a million could still take seconds. Three kinds of work were added, each from sizes alone. `highest`
+  and `lowest` hold every roll against the best so far: `20d1000` beside ten thousand numbers was 219,810 steps
+  and took 5.2 s (now 800,499,910; `cost(...).highest`, four chances read at each total). `outcomes` copies the
+  values fixed so far at every level of its walk: `d100`, `d100` and a thousand numbers was 121,200 steps and
+  took 16 s (now 5,025,241,500; the order of the rolls matters). Reading a roll is a hundred steps (0.4 to 2.6
+  microseconds measured): ten thousand numbers to add were 19,999 steps (now 1,019,999). Rejected: one constant
+  factor on the old count (the under-count had no ceiling: it grew with the number of rolls); refusing long lists
+  by a limit of their own (a second bound to set and explain, and `outcomes` of twenty coins is fine); pricing a
+  made roll again each time it is read (`add` of two sums would pay for them twice).
+- **By name.** A refusal is an `Error` whose message names the call and `mostSteps`, and which carries
+  `overMostSteps: { call, steps, mostSteps }`, frozen plain data; no other error of the kit has that field, so a
+  product tells the refusal apart without reading words that may be reworded. Rejected: matching the message
+  (what the first version left a product to do); an error class (the kit has none, and `instanceof` fails across
+  the realms the kit is loaded into by tools and pages); a `code` string (a second vocabulary to keep in step
+  with the call names); a predicate `isOverMostSteps(error)` (one more public name for one field read). A product
+  that would sooner decide than catch asks `cost`.
 - **Also fixed.** `highest` and `lowest` walked every total between two rolls far apart (`highest('d6', 1e9)`:
   2.5 s; with 1e15, no end). The chances under the answer are now summed from the one roll that has them: same
   answers to the bit (3,042 pairs against the commit before), 0.1 ms.
 - **Evidence.** `node tools/test-odds.js`: the count equals a walk of the same loops for 55 plans, and is at
-  least the sums and rule calls the real calls make; each of 12 call shapes is answered at exactly its count and
-  refused one step under; a refused call calls no rule, and five refusals of calls that took 0.2 to 19.8 s take
-  0.4 ms together. Asking `cost` takes 0.003 to 0.1 ms; a step measured 4 to 13 ns across plain, kept and
-  exploding dice, sums and combinations. 68 changes to the new code, each made alone in an export, each turn a
-  test red. Not held: the count of one group against a count made inside the kit's own loops (it is held to a
-  second walk of them written in the test, and to the timings).
+  least the sums, comparisons, levels and rule calls the real calls make; each of 12 call shapes is answered at
+  exactly its count and refused one step under; a refused call calls no rule, and five refusals of calls that
+  took 0.2 to 19.8 s take 0.4 ms together. Asking `cost` takes 0.003 ms for a roll a table writes and 2.1 ms for
+  the slowest notation found (eight terms of `99d9!k98`). The audit held the count three more ways, outside the
+  kit's tests: against loop counters put into a copy of the kit (871 plans and 75 calls of `add`, `highest`,
+  `lowest`, `outcomes` and `chance`: never under; a refused call took no step); against the clock over 71 calls
+  (a step is 1 to 23 ns for large rolls); and by the slowest call each of 33 shapes allows inside a million steps:
+  at most 23 ms for one roll of notation, 32 to 104 ms for lists of hundreds or thousands of tiny rolls. 57 changes to the code of the bound,
+  each made alone in an export, each turned a test red or ran past a limit the unbroken copy finishes well inside.
+  Unbounded calls answer byte for byte what they did before the bound (4,844 lines of results and seeded rolls).
+- **Not counted, measured.** Small groups spend their time setting up, so a counted step costs up to 82 ns there
+  (`100d2!`: 5,301 steps, 0.43 ms). A roll already made counts nothing when a call reads it again (`summary` of
+  one a thousand totals wide: 69 microseconds), and a roll made under a bound is no wider than that bound. Each
+  chance passed in from outside and each term of a plan made by hand count one step and take 0.1 to 0.2
+  microseconds (a million of either inside the bound: 0.1 to 0.3 s); neither comes from notation, where the
+  parser stops at twelve terms. A refusal reads every roll it is handed first, about a microsecond each.
 - **Revisit if.** Exact odds for large keep rules are wanted quickly: summing the dice above a threshold one die
   at a time, instead of afresh for each count, makes `sumOfHighest` O(sides^2 x keep^2) with the same answers
   (about nine times faster at `kh28`), and `keepSteps` must then follow it. Or a product needs one budget across

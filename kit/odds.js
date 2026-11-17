@@ -1049,7 +1049,7 @@
    * Kit.odds.cost(['d20 adv', 5, 'd4']).add            // 465: nothing to refuse
    * Kit.odds.cost(new Array(9).fill('20d100')).add     // 141,409,718: most of a second, so refuse it or roll samples instead
    * Kit.odds.cost(['100d1000kh28']).of                 // 2,012,403,756, where LIMITS.WORK lets the plan through
-   * Kit.odds.cost(['d1000', ...manyNumbers]).highest   // 1,000 more for each number: every one is held against the whole roll
+   * Kit.odds.cost(['d1000', ...manyNumbers]).highest   // 4,105 more for each number: every one is held against the whole roll
    * @complexity O(rolls + terms x (dice + EXPLOSIONS) x keep) time, O(rolls) space: a few microseconds for a
    *   roll a table writes, and 2.1 ms measured for the slowest notation found that the parser accepts (eight terms
    *   of 99d9!k98). Chances passed in from outside are read once, O(width).
