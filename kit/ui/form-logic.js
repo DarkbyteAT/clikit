@@ -241,9 +241,17 @@
   /** Builds a refusal. */
   const refusal = (reason, name, message) => ({ reason, name, message });
 
-  /** The refusal for a file over the size limit, given the size it really has. */
-  const tooLarge = (name, size, rules) =>
-    refusal('size', name, `"${name}" is ${bytesInWords(size)}, and this field takes files up to ${bytesInWords(rules.maxBytes)}. Choose a smaller file.`);
+  /**
+   * The refusal for a file over the size limit, given the size it really has. Sizes are written in rounded
+   * words; when the file and the limit round to the same words ("20 KB" and "20 KB") both are given in bytes, so
+   * the sentence never says a file is too large for a limit it appears to equal.
+   */
+  const tooLarge = (name, size, rules) => {
+    const sizeWords = bytesInWords(size);
+    const limitWords = bytesInWords(rules.maxBytes);
+    const isAmbiguous = sizeWords === limitWords;
+    return refusal('size', name, `"${name}" is ${isAmbiguous ? countOf(size, 'byte') : sizeWords}, and this field takes files up to ${isAmbiguous ? countOf(rules.maxBytes, 'byte') : limitWords}. Choose a smaller file.`);
+  };
 
   /**
    * Judges a chosen file by what the system says of it, before a byte is read: its kind, then its stated size.

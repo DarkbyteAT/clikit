@@ -3888,6 +3888,9 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     const wrongKind = fileRefusal({ name: 'a.png', size: 5, type: 'image/png' }, rules);
     assert.deepStrictEqual(JSON.parse(JSON.stringify(wrongKind)), { reason: 'kind', name: 'a.png', message: '"a.png" is not a kind of file this field takes (.txt). Choose a file of one of those kinds.' });
     assert.strictEqual(fileRefusal({ name: 'a.png', size: 101, type: 'image/png' }, rules).reason, 'kind', 'the kind is judged first: a smaller file of the wrong kind would still be refused');
+    const roundedAlike = fileRefusal({ name: 'b.txt', size: 20481, type: '' }, fileRules({ maxBytes: 20480 }));
+    assert.strictEqual(roundedAlike.message, '"b.txt" is 20481 bytes, and this field takes files up to 20480 bytes. Choose a smaller file.', 'sizes that round to the same words are both given in bytes');
+    assert.match(fileRefusal({ name: 'c.txt', size: 3000 }, fileRules({ maxBytes: 2048 })).message, /^"c\.txt" is 2\.9 KB, and this field takes files up to 2 KB\./, 'sizes that read differently stay in words');
   });
 
   const decodeUtf8 = (bytes) => new TextDecoder('utf-8', { fatal: true }).decode(bytes);
