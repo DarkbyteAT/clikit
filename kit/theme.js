@@ -1,10 +1,15 @@
 /**
  * Kit theme: the customisation layer that lets each game's HUD look native to that game.
  *
- * Owns: design tokens (CSS custom properties), skins (named starting points), font loading, per-game scoped CSS,
- *       and applying / clearing all of that when a game starts or exits.
- * Does not own: the HUD components themselves (kit/ui.js builds them and consults `theme.components` for overrides)
- *       or the base stylesheet (index.html, which reads every token listed in TOKEN_DEFAULTS).
+ * Owns: design tokens (CSS custom properties) and the default of each, put on the page for any stylesheet of the
+ *       kit that reads them (`installDefaults`); the reset of a native button, as CSS for whichever buttons a
+ *       stylesheet of the kit draws (`buttonResetCss`); the colour and face of text a component inherits, as CSS
+ *       for the elements the kit's own trees start at (`baseTextCss`); skins (named starting points), font
+ *       loading, per-game scoped CSS, and applying / clearing all of that when a game starts or exits.
+ * Does not own: the HUD components themselves (kit/ui.js builds them and consults `theme.components` for overrides),
+ *       the tokens one family of components reads alone (`--ui-*` in kit/ui/core.js, `--view-*` in kit/views.js),
+ *       or the demo page's stylesheet (index.html, whose own copy of these values paints the menu before any
+ *       script has run; tools/test-kit.js fails when a value there differs from TOKEN_DEFAULTS).
  *
  * A game opts in from its registration:
  *
@@ -28,8 +33,9 @@
  */
 (() => {
   /**
-   * Every token the base stylesheet reads, with the value used when neither the skin nor the game sets it.
-   * Colours are any CSS colour; sizes are CSS lengths.
+   * Every theme token a stylesheet of the kit reads, with the value used when neither the page, the skin nor the
+   * game sets it. Colours are any CSS colour; sizes are CSS lengths. `installDefaults` puts these on the page, and
+   * `node tools/dev.js tokens` fails when a kit file reads a token that no table like this one lists.
    * @type {Record<string, string>}
    */
   const TOKEN_DEFAULTS = {
@@ -42,6 +48,9 @@
     '--accent': '#ffc145', // primary button, highlights, prices
     '--accent-ink': '#1a1205', // text on top of --accent
     '--accent-edge': '#b27d10', // the darker lip under the primary button
+    // Written from --accent, so a skin or a page that changes the accent gets a wash to match without naming one.
+    '--accent-soft': 'color-mix(in srgb, var(--accent) 12%, transparent)', // a wash of the accent behind a chosen surface
+    '--hot': '#ff5d73', // danger and errors: the danger button, an invalid field, a "bad" meter or notice
     '--scrim': 'rgba(4, 6, 16, 0.62)', // dimmer behind modals
     '--radius': '10px', // small surfaces: stats, chips
     '--radius-lg': '14px', // large surfaces: cards, buttons
@@ -235,6 +244,18 @@
   const DEFAULT_SKIN = 'glass';
   const GOOGLE_FONTS_URL = 'https://fonts.googleapis.com/css2';
   const SCOPED_STYLE_ID = 'kit-theme-css';
+  const DEFAULTS_STYLE_ID = 'kit-theme-defaults';
+  /**
+   * What a native <button> needs undone before a component styles it: the browser's font, text colour, border and
+   * grey box. The pointer cursor says "this can be pressed"; `manipulation` stops a double tap from zooming.
+   */
+  const BUTTON_RESET = 'font: inherit; color: inherit; border: 0; background: none; cursor: pointer; touch-action: manipulation;';
+  /** The ring a button shows when the keyboard has focused it. */
+  const BUTTON_FOCUS_RING = 'outline: 2px solid var(--accent); outline-offset: 2px;';
+  // What a component's text is where the component sets none of its own (a card's lines, a field's note): the
+  // theme's ink in the theme's body face. Without it that text takes the page's, and a page that sets nothing
+  // draws black serif text on the kit's dark panels.
+  const BASE_TEXT = 'color: var(--ink); font-family: var(--body);';
   /** Font families already requested, so each stylesheet is added to the page once. */
   const requestedFonts = new Set();
 
@@ -255,6 +276,75 @@
       css: [skin.css, gameTheme.css].filter(Boolean).join('\n'),
       components: { ...skin.components, ...gameTheme.components },
     };
+  }
+
+  /**
+   * A table of token defaults as one CSS rule. The rule is `:where(:root)`, which has no specificity, so a value
+   * the page gives a token on `:root`, `html` or `body` wins wherever the page's stylesheet sits, before or after
+   * the kit's; a default only ever fills a gap. A file with tokens of its own (`--ui-*`, `--view-*`) writes its
+   * table through this, so every default of the kit yields to the page the same way.
+   * @param {Record<string, string>} [tokens=TOKEN_DEFAULTS]  token name (`--name`) -> CSS value
+   * @returns {string} CSS text; needs no page
+   * @complexity O(tokens in the table)
+   * @example Kit.theme.defaultsCss() // ':where(:root) { --display: "Chakra Petch", ...; --hot: #ff5d73; ... }'
+   * @example Kit.theme.defaultsCss({ '--shop-gap': '6px' }) // ':where(:root) { --shop-gap: 6px; }'
+   */
+  function defaultsCss(tokens = TOKEN_DEFAULTS) {
+    const declarations = Object.entries(tokens).map(([name, value]) => `${name}: ${value};`);
+    return `:where(:root) { ${declarations.join(' ')} }`;
+  }
+
+  /**
+   * Put the token defaults on the page, once: a stylesheet of the kit that reads theme tokens calls this as it
+   * installs its own rules (kit/ui/core.js, kit/views.js), so a page that sets no token still draws the kit's
+   * components in the default look. Calling it again does nothing.
+   * @returns {HTMLStyleElement} the one <style> element that holds the defaults
+   */
+  function installDefaults() {
+    const existing = document.getElementById(DEFAULTS_STYLE_ID);
+    if (existing) return /** @type {HTMLStyleElement} */ (existing);
+    const style = document.createElement('style');
+    style.id = DEFAULTS_STYLE_ID;
+    style.textContent = defaultsCss();
+    document.head.appendChild(style);
+    return style;
+  }
+
+  /**
+   * The reset of a native <button> and its focus ring, as CSS for the buttons a stylesheet of the kit draws. Both
+   * rules sit inside `:where()`, which has no specificity: they undo the browser's own look and lose to every
+   * other rule, so a component's rule or the page's (`button { ... }` is enough) wins wherever its stylesheet sits.
+   * @param {string[]} selectors  selectors of the buttons to reset; name only buttons the caller draws or holds,
+   *        never a bare `button`, so a page's own buttons keep the look the page gave them
+   * @returns {string} CSS text; needs no page
+   * @throws when no selector is given
+   * @complexity O(selectors)
+   * @example Kit.ui.css(Kit.theme.buttonResetCss(['button.shop-buy', '.shop-tabs button']));
+   */
+  function buttonResetCss(selectors) {
+    if (!Array.isArray(selectors) || !selectors.length || !selectors.every((selector) => typeof selector === 'string' && selector.trim())) {
+      throw new Error(`Kit.theme.buttonResetCss: expected a list of CSS selectors but got ${JSON.stringify(selectors)}. Fix: name the buttons to reset, e.g. Kit.theme.buttonResetCss(['button.shop-buy']).`);
+    }
+    const focused = selectors.map((selector) => `${selector}:focus-visible`);
+    return `:where(${selectors.join(', ')}) { ${BUTTON_RESET} }\n:where(${focused.join(', ')}) { ${BUTTON_FOCUS_RING} }`;
+  }
+
+  /**
+   * The colour and face of inherited text, as CSS for the elements a tree of the kit starts at (a mount's host, a
+   * view's outermost element). The rule sits inside `:where()`, which has no specificity: it replaces only what the
+   * element would have inherited from the page, and loses to any rule the page or a component gives that element.
+   * The size of text stays the page's.
+   * @param {string[]} selectors  selectors of the elements the kit's own trees start at; never an element of the page
+   * @returns {string} CSS text; needs no page
+   * @throws when no selector is given
+   * @complexity O(selectors)
+   * @example Kit.ui.css(Kit.theme.baseTextCss(['.shop-root'])); // ':where(.shop-root) { color: var(--ink); font-family: var(--body); }'
+   */
+  function baseTextCss(selectors) {
+    if (!Array.isArray(selectors) || !selectors.length || !selectors.every((selector) => typeof selector === 'string' && selector.trim())) {
+      throw new Error(`Kit.theme.baseTextCss: expected a list of CSS selectors but got ${JSON.stringify(selectors)}. Fix: name the elements your own trees start at, e.g. Kit.theme.baseTextCss(['.shop-root']).`);
+    }
+    return `:where(${selectors.join(', ')}) { ${BASE_TEXT} }`;
   }
 
   /**
@@ -311,5 +401,5 @@
     if (scoped) scoped.remove();
   }
 
-  Kit.theme = { SKINS, TOKEN_DEFAULTS, resolve, apply, clear, loadFonts };
+  Kit.theme = { SKINS, TOKEN_DEFAULTS, resolve, apply, clear, loadFonts, defaultsCss, installDefaults, buttonResetCss, baseTextCss };
 })();

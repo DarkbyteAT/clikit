@@ -3676,4 +3676,121 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     assert.ok(new Set(STAGE.WORLD_RAMPS).size === STAGE.WORLD_RAMPS.length, 'no ramp named twice');
   });
 }
+// ---- kit/theme.js: the token defaults and the button reset that a stylesheet of the kit puts on the page ----
+{
+  loadKitFile('kit/theme.js');
+  const { TOKEN_DEFAULTS, SKINS, defaultsCss, installDefaults, buttonResetCss, baseTextCss, resolve } = Kit.theme;
+  /** The declarations of a one-rule stylesheet, as `{ name: value }`. */
+  const declarationsOf = (rule) => Object.fromEntries([...rule.slice(rule.indexOf('{') + 1, rule.lastIndexOf('}')).matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map(([, name, value]) => [name, value.trim()]));
+  /** A page with a head that remembers what was appended: enough for `installDefaults`. */
+  const pageWithHead = () => {
+    const appended = [];
+    return { appended, getElementById: (id) => appended.find((element) => element.id === id) || null, createElement: (tagName) => ({ tagName, id: '', textContent: '' }), head: { appendChild: (element) => appended.push(element) } };
+  };
+
+  test('theme: the defaults rule gives every token of the table a value, in a selector with no specificity', () => {
+    const rule = defaultsCss();
+    assert.ok(rule.startsWith(':where(:root) {'), 'a value the page sets on :root, html or body has to win, whichever stylesheet comes first');
+    assert.deepStrictEqual(declarationsOf(rule), { ...TOKEN_DEFAULTS }, 'every default is in the rule, unchanged');
+    assert.strictEqual(TOKEN_DEFAULTS['--hot'], '#ff5d73', 'the danger colour the components read has a default');
+    assert.match(TOKEN_DEFAULTS['--accent-soft'], /var\(--accent\)/, 'the soft accent follows whatever the accent is');
+    assert.strictEqual(TOKEN_DEFAULTS['--accent'], '#ffc145', 'an existing default keeps its value');
+    assert.strictEqual(defaultsCss({ '--shop-gap': '6px' }), ':where(:root) { --shop-gap: 6px; }', 'any table of defaults is written the same way');
+  });
+
+  test('theme: installDefaults puts the defaults on the page once, however often it is called', () => {
+    const page = pageWithHead();
+    sandbox.document = page;
+    try {
+      const first = installDefaults();
+      const second = installDefaults();
+      assert.strictEqual(page.appended.length, 1, 'one <style>, not one per caller');
+      assert.strictEqual(first, second, 'the second call hands back the element the first made');
+      assert.strictEqual(first.tagName, 'style');
+      assert.strictEqual(first.textContent, defaultsCss());
+    } finally {
+      delete sandbox.document;
+    }
+  });
+
+  test('theme: buttonResetCss resets only the buttons it is given, at no specificity, and refuses to be given none', () => {
+    const css = buttonResetCss(['button.shop-buy', '.shop-tabs button']);
+    const [reset, ring] = css.split('\n');
+    assert.strictEqual(reset, ':where(button.shop-buy, .shop-tabs button) { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; touch-action: manipulation; }');
+    assert.strictEqual(ring, ':where(button.shop-buy:focus-visible, .shop-tabs button:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }');
+    assert.doesNotMatch(css.replace(/:where\([^)]*\)/g, ''), /button/, 'no selector stands outside :where(), so the page\'s own rule for a button always wins');
+    [undefined, [], [''], ['button.ok', 5], 'button'].forEach((bad) => assert.throws(() => buttonResetCss(bad), /^Error: Kit\.theme\.buttonResetCss: expected a list of CSS selectors but got .*Fix: name the buttons to reset/, `refuses ${JSON.stringify(bad)}`));
+  });
+
+  test('theme: baseTextCss gives the theme\'s ink and body face to the elements it is given, at no specificity, and refuses to be given none', () => {
+    assert.strictEqual(baseTextCss(['.shop-root', '.shop-sheet']), ':where(.shop-root, .shop-sheet) { color: var(--ink); font-family: var(--body); }');
+    assert.doesNotMatch(baseTextCss(['.shop-root']), /font-size|font:/, 'the size of text stays the page\'s');
+    [undefined, [], [''], ['.ok', 5], '.shop-root'].forEach((bad) => assert.throws(() => baseTextCss(bad), /^Error: Kit\.theme\.baseTextCss: expected a list of CSS selectors but got .*Fix: name the elements your own trees start at/, `refuses ${JSON.stringify(bad)}`));
+  });
+
+  test('theme: a resolved theme still lays the game over the skin over the defaults, the new tokens included', () => {
+    const plain = resolve();
+    assert.deepStrictEqual({ ...plain.tokens }, { ...TOKEN_DEFAULTS }, 'the default skin is the defaults');
+    const worn = resolve({ skin: 'paper', tokens: { '--hot': '#123456' } });
+    assert.strictEqual(worn.tokens['--accent'], SKINS.paper.tokens['--accent'], 'the skin beats the default');
+    assert.strictEqual(worn.tokens['--hot'], '#123456', 'the game beats both');
+    assert.strictEqual(worn.tokens['--accent-soft'], TOKEN_DEFAULTS['--accent-soft'], 'a token the skin leaves alone keeps its default');
+  });
+
+  test('components: loading them as classic scripts puts the token defaults and the button reset on the page, and no rule for a bare button', () => {
+    // A page of its own: a head that records what is appended, and stand-ins for the libraries kit/ui/core.js reads.
+    const appended = [];
+    const styleElementStub = () => ({ id: '', textContent: '', append(text) { this.textContent += text; } });
+    const inert = () => () => null;
+    const page = { console, document: { getElementById: (id) => appended.find((element) => element.id === id) || null, createElement: styleElementStub, head: { appendChild: (element) => appended.push(element) } } };
+    Object.assign(page, { preact: { h: inert(), render: inert() }, preactHooks: { useRef: inert(), useEffect: inert() }, htm: { bind: inert }, preactSignals: { signal: inert(), computed: inert(), effect: inert(), batch: inert(), useSignal: inert(), useComputed: inert() } });
+    page.window = page;
+    vm.createContext(page);
+    vm.runInContext('var Kit = { ui: {} };', page);
+    ['theme', 'ui/logic', 'ui/core', 'ui/button', 'ui/tabs'].forEach((name) => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', `${name}.js`), 'utf8'), page, { filename: `${name}.js` }));
+    assert.deepStrictEqual(appended.map((element) => element.id), ['kit-theme-defaults', 'kit-ui-css'], 'the theme defaults go on the page first, then the library stylesheet');
+    const [defaults, library] = appended.map((element) => element.textContent);
+    assert.strictEqual(defaults, defaultsCss(), 'every theme token the components read has its default on the page');
+    assert.ok(library.startsWith(defaultsCss({ ...page.Kit.ui.UI_TOKEN_DEFAULTS })), 'the --ui-* defaults yield to the page the same way');
+    assert.ok(library.includes(buttonResetCss(['button[class^="ui-"]', 'button[class*=" ui-"]', '[class^="ui-"] button', '[class*=" ui-"] button'])), 'the reset reaches a button that is a component and a button inside one');
+    assert.ok(library.includes(baseTextCss(['.ui-host'])), 'what mount renders into has the theme\'s ink and body face, so text a component leaves inherited is not the page\'s black serif');
+    assert.match(library, /\.ui-button \{/, 'control: the Button rules are in the same stylesheet');
+    assert.match(library, /\.ui-tablist \[role="tab"\] \{/, 'control: so are the Tabs rules');
+    // Every selector of every rule, one per comma; a bare button is `button` alone, with or without a pseudo-class.
+    const selectors = library.match(/[^{}]+(?=\{)/g).flatMap((list) => list.split(',')).map((selector) => selector.trim());
+    assert.ok(selectors.includes('.ui-button') && selectors.length > 20, 'control: the rules were read');
+    assert.deepStrictEqual(selectors.filter((selector) => /^button(:[^\s]*)?$/.test(selector)), [], 'no rule selects a bare button, so a page\'s own buttons are never restyled');
+  });
+
+  test('views: the first view drawn puts the token defaults, the reset of the views\' buttons and their base text on the page', () => {
+    // A page of its own again: the views build plain elements, so an element needs only what an empty list touches.
+    const appended = [];
+    const elementStub = () => ({ id: '', className: '', textContent: '', append() {} });
+    const page = { console, document: { getElementById: (id) => appended.find((element) => element.id === id) || null, createElement: elementStub, head: { appendChild: (element) => appended.push(element) } } };
+    page.window = page;
+    vm.createContext(page);
+    vm.runInContext('var Kit = {};', page);
+    ['theme', 'views'].forEach((name) => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', `${name}.js`), 'utf8'), page, { filename: `${name}.js` }));
+    assert.deepStrictEqual(appended, [], 'loading the file puts nothing on the page');
+    page.Kit.views.progressList(() => [], []);
+    page.Kit.views.progressList(() => [], []);
+    assert.deepStrictEqual(appended.map((element) => element.id), ['kit-theme-defaults', 'kit-views-css'], 'the theme defaults first, then the views\' stylesheet, once each');
+    const [defaults, views] = appended.map((element) => element.textContent);
+    assert.strictEqual(defaults, defaultsCss());
+    assert.ok(views.includes(defaultsCss({ '--view-good': '#7ddc8a', '--view-bad': '#ff7a85', '--view-node-height': '104px', '--view-reel-row': '52px', '--view-reel-ease': 'cubic-bezier(0.12, 0.72, 0.12, 1)' })), 'the --view-* defaults keep their values and yield to the page');
+    assert.ok(views.includes(buttonResetCss(['button[class^="kv-"]', 'button[class*=" kv-"]'])), 'the reset reaches the buttons the views draw, and only those');
+    const outermost = (start) => `${start}:not([class^="kv-"] *, [class*=" kv-"] *)`;
+    assert.ok(views.includes(baseTextCss([outermost('[class^="kv-"]'), outermost('[class*=" kv-"]')])), 'the outermost element of a view has the theme\'s ink and body face');
+    assert.match(views, /\.kv-entry \{/, 'control: the views\' own rules are in the same stylesheet');
+  });
+
+  test('demo page: every theme token index.html sets for its first paint has the kit\'s default value', () => {
+    const page = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+    const rootRule = /:root\s*\{[^}]*\}/.exec(page)[0];
+    const onPage = declarationsOf(rootRule.replace(/\/\*[\s\S]*?\*\//g, ''));
+    const shared = Object.keys(onPage).filter((name) => name in TOKEN_DEFAULTS);
+    assert.ok(shared.length >= 19 && shared.includes('--hot'), `the reader found the page's tokens (${shared.length} shared with the kit)`);
+    shared.forEach((name) => assert.strictEqual(onPage[name], TOKEN_DEFAULTS[name], `index.html sets ${name} to a value of its own; the kit's default (kit/theme.js TOKEN_DEFAULTS) is the one home of it`));
+  });
+}
 pending.then(() => console.log(`${n} tests passed`)).catch((e) => { console.error(e); process.exit(1); });

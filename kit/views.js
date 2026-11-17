@@ -13,7 +13,9 @@
 //               modal they sit in (ui.panel).
 //
 // Theming: every colour, font and radius comes from the theme tokens (kit/theme.js) or from the view tokens in
-// VIEW_TOKEN_DEFAULTS below, so a game restyles a view from `theme.tokens` and `theme.css` alone. The class names are a
+// VIEW_TOKEN_DEFAULTS below, so a game restyles a view from `theme.tokens` and `theme.css` alone. Installing the
+// views' stylesheet puts the theme's token defaults on the page first and resets the views' own native buttons,
+// so a view draws the same on a page that sets no rule of its own. The class names are a
 // stable contract for scoped CSS:
 //   .kv-tree  .kv-tree-heads  .kv-tree-lines line[data-active]  .kv-node[data-status][data-owned]  .kv-node-mark
 //   .kv-inventory  .kv-slot  .kv-item (its rarity colour is the CSS variable --c)  .kv-compare .is-better / .is-worse
@@ -21,7 +23,7 @@
 //   .kv-list  .kv-entry[data-done]  .kv-entry-bar (its fill is the CSS variable --progress, 0..1)
 //
 // @layer adapters
-// @needs core craft sfx
+// @needs core craft sfx theme
 (() => {
   const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
   const STYLE_ID = 'kit-views-css';
@@ -38,8 +40,19 @@
     '--view-reel-ease': 'cubic-bezier(0.12, 0.72, 0.12, 1)', // how the reel slows to a stop
   };
 
+  /** The native buttons the views draw (a tree node, an item's actions, the reel's take button). */
+  const VIEW_BUTTON_SELECTORS = ['button[class^="kv-"]', 'button[class*=" kv-"]'];
+
+  /**
+   * The outermost element of each view: one whose class starts with `kv-` and that sits inside no other such
+   * element. Written as a pattern, not a list of the views, so a view added later is covered without naming it.
+   */
+  const VIEW_ROOT_SELECTORS = ['[class^="kv-"]:not([class^="kv-"] *, [class*=" kv-"] *)', '[class*=" kv-"]:not([class^="kv-"] *, [class*=" kv-"] *)'];
+
   const STYLES = `
-    :root { ${Object.entries(VIEW_TOKEN_DEFAULTS).map(([name, value]) => `${name}: ${value};`).join(' ')} }
+    ${Kit.theme.defaultsCss(VIEW_TOKEN_DEFAULTS)}
+    ${Kit.theme.buttonResetCss(VIEW_BUTTON_SELECTORS)}
+    ${Kit.theme.baseTextCss(VIEW_ROOT_SELECTORS)}
     .kv-points { font: 700 14px var(--display); color: var(--accent); letter-spacing: var(--label-spacing); text-transform: var(--label-case); }
     .kv-tree { position: relative; }
     .kv-tree-heads, .kv-tree-grid { display: grid; grid-template-columns: repeat(var(--kv-columns), minmax(0, 1fr)); }
@@ -104,9 +117,10 @@
     .kv-entry[data-done="false"] b { color: var(--dim); }
   `;
 
-  /** Installs the views' stylesheet once per page. */
+  /** Installs the views' stylesheet once per page, after the theme's token defaults its rules read. */
   function ensureStyles() {
     if (document.getElementById(STYLE_ID)) return;
+    Kit.theme.installDefaults();
     const style = document.createElement('style');
     style.id = STYLE_ID;
     style.textContent = STYLES;

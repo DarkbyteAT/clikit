@@ -36,7 +36,7 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [fx.js](#fxjs) (1) - Kit fx: juice.
 - [sfx.js](#sfxjs) (6) - Kit sfx: a tiny WebAudio synth.
 - [make.js](#makejs) (1) - Kit make: scene-building helpers.
-- [theme.js](#themejs) (6) - Kit theme: the customisation layer that lets each game's HUD look native to that game.
+- [theme.js](#themejs) (10) - Kit theme: the customisation layer that lets each game's HUD look native to that game.
 - [ui.js](#uijs) (2) - Kit ui: the HUD, built from a few primitives.
 - [ui/logic.js](#uilogicjs) (9) - Kit ui logic: the decisions the components make, as pure functions.
 - [ui/core.js](#uicorejs) (9) - Kit ui core: the foundation every component in kit/ui/ stands on.
@@ -5293,10 +5293,15 @@ stars.scroll(-altitude * 0.25); stars.fade(look.stars);
 
 > Kit theme: the customisation layer that lets each game's HUD look native to that game.
 >
-> Owns: design tokens (CSS custom properties), skins (named starting points), font loading, per-game scoped CSS,
->       and applying / clearing all of that when a game starts or exits.
-> Does not own: the HUD components themselves (kit/ui.js builds them and consults `theme.components` for overrides)
->       or the base stylesheet (index.html, which reads every token listed in TOKEN_DEFAULTS).
+> Owns: design tokens (CSS custom properties) and the default of each, put on the page for any stylesheet of the
+>       kit that reads them (`installDefaults`); the reset of a native button, as CSS for whichever buttons a
+>       stylesheet of the kit draws (`buttonResetCss`); the colour and face of text a component inherits, as CSS
+>       for the elements the kit's own trees start at (`baseTextCss`); skins (named starting points), font
+>       loading, per-game scoped CSS, and applying / clearing all of that when a game starts or exits.
+> Does not own: the HUD components themselves (kit/ui.js builds them and consults `theme.components` for overrides),
+>       the tokens one family of components reads alone (`--ui-*` in kit/ui/core.js, `--view-*` in kit/views.js),
+>       or the demo page's stylesheet (index.html, whose own copy of these values paints the menu before any
+>       script has run; tools/test-kit.js fails when a value there differs from TOKEN_DEFAULTS).
 >
 > A game opts in from its registration:
 >
@@ -5325,8 +5330,9 @@ Add a skin by adding a row; nothing else needs to change.
 
 ### `Kit.theme.TOKEN_DEFAULTS`
 
-Every token the base stylesheet reads, with the value used when neither the skin nor the game sets it.
-Colours are any CSS colour; sizes are CSS lengths.
+Every theme token a stylesheet of the kit reads, with the value used when neither the page, the skin nor the
+game sets it. Colours are any CSS colour; sizes are CSS lengths. `installDefaults` puts these on the page, and
+`node tools/dev.js tokens` fails when a kit file reads a token that no table like this one lists.
 
 ### `Kit.theme.resolve(gameTheme = {})`
 
@@ -5356,6 +5362,68 @@ Ask the browser to load Google Fonts families that have not been requested yet.
 Google Fonts is the only font host the published page's security policy allows.
 
 - `families` *string[]* - css2-form family specs, e.g. 'Fredoka:wght@500;700'.
+
+### `Kit.theme.defaultsCss(tokens = TOKEN_DEFAULTS)`
+
+A table of token defaults as one CSS rule. The rule is `:where(:root)`, which has no specificity, so a value
+the page gives a token on `:root`, `html` or `body` wins wherever the page's stylesheet sits, before or after
+the kit's; a default only ever fills a gap. A file with tokens of its own (`--ui-*`, `--view-*`) writes its
+table through this, so every default of the kit yields to the page the same way.
+
+- `[tokens=TOKEN_DEFAULTS]` *Record\<string, string\>* - token name (`--name`) -> CSS value
+
+**Returns** *string* CSS text; needs no page
+
+**Complexity** O(tokens in the table)
+
+```js
+Kit.theme.defaultsCss() // ':where(:root) { --display: "Chakra Petch", ...; --hot: #ff5d73; ... }'
+```
+
+```js
+Kit.theme.defaultsCss({ '--shop-gap': '6px' }) // ':where(:root) { --shop-gap: 6px; }'
+```
+
+### `Kit.theme.installDefaults()`
+
+Put the token defaults on the page, once: a stylesheet of the kit that reads theme tokens calls this as it
+installs its own rules (kit/ui/core.js, kit/views.js), so a page that sets no token still draws the kit's
+components in the default look. Calling it again does nothing.
+
+**Returns** *HTMLStyleElement* the one <style> element that holds the defaults
+
+### `Kit.theme.buttonResetCss(selectors)`
+
+The reset of a native <button> and its focus ring, as CSS for the buttons a stylesheet of the kit draws. Both
+rules sit inside `:where()`, which has no specificity: they undo the browser's own look and lose to every
+other rule, so a component's rule or the page's (`button { ... }` is enough) wins wherever its stylesheet sits.
+
+- `selectors` *string[]* - selectors of the buttons to reset; name only buttons the caller draws or holds, never a bare `button`, so a page's own buttons keep the look the page gave them
+
+**Returns** *string* CSS text; needs no page
+
+**Complexity** O(selectors)
+
+```js
+Kit.ui.css(Kit.theme.buttonResetCss(['button.shop-buy', '.shop-tabs button']));
+```
+
+### `Kit.theme.baseTextCss(selectors)`
+
+The colour and face of inherited text, as CSS for the elements a tree of the kit starts at (a mount's host, a
+view's outermost element). The rule sits inside `:where()`, which has no specificity: it replaces only what the
+element would have inherited from the page, and loses to any rule the page or a component gives that element.
+The size of text stays the page's.
+
+- `selectors` *string[]* - selectors of the elements the kit's own trees start at; never an element of the page
+
+**Returns** *string* CSS text; needs no page
+
+**Complexity** O(selectors)
+
+```js
+Kit.ui.css(Kit.theme.baseTextCss(['.shop-root'])); // ':where(.shop-root) { color: var(--ink); font-family: var(--body); }'
+```
 
 ### Types
 
@@ -5748,10 +5816,13 @@ Pure geometry: boxes in, a position out.
 > Owns:  the template tag (`Kit.ui.html`, htm bound to Preact), reactive state (`signal`, `computed`, `effect`,
 >        `batch`, straight from @preact/signals; `useSignal`, `useComputed`, `useRef`, `useEffect` for component
 >        authors), `bind` (a Kit model in, a signal out), `mount` (a view into the
->        page, with a dispose handle), the one stylesheet the components share (`css`), and small helpers
->        (`read`, `classes`, `uid`).
-> Does not own: any component (one file per concern beside this one), the theme tokens (kit/theme.js) or the
->        legacy HUD calls (kit/ui.js, which now leans on these pieces).
+>        page, with a dispose handle), the one stylesheet the components share (`css`), the base rules every
+>        component stands on (the `--ui-*` tokens, box sizing, the reset of a native button, the text of a
+>        mounted view), and small helpers (`read`, `classes`, `uid`).
+> Does not own: any component (one file per concern beside this one), the theme tokens (kit/theme.js, whose
+>        defaults this file has put on the page before its own rules), the page's own text, background and
+>        buttons (a page's rule always beats a base rule here), or the legacy HUD calls (kit/ui.js, which now
+>        leans on these pieces).
 >
 > Why Preact + htm + signals: see "UI components" in DECISIONS.md. In short: templates with no build step, the
 > same component functions work under JSX later, and a signal read in a template updates only the text node or
@@ -5767,7 +5838,7 @@ Pure geometry: boxes in, a position out.
 > Needs the DOM; exercised by tools/test-ui.js (in a browser) and the component gallery (Kit.play('gallery')).
 >
 > @layer presentation
-> @needs core ui
+> @needs core theme ui
 > @page reads the component libraries off window as it loads, and puts the shared stylesheet in the document
 > @libraries preact preactHooks htm preactSignals
 
@@ -5820,7 +5891,10 @@ A page-unique element id, for wiring labels, tabs and popovers to what they desc
 
 ### `Kit.ui.css(rules)`
 
-Adds a component's rules to the library stylesheet. Called once per component file at load.
+Adds a component's rules to the library stylesheet. Called once per component file at load. The stylesheet
+already holds the token defaults and the base rules (a native button inside a component or a mounted view
+has no browser box, inherits its font and colour, and shows the accent focus ring), so a component states
+only what is its own.
 
 - `rules` *string* - plain CSS; read colours, type and shape from the theme tokens so every skin restyles it
 
@@ -6325,7 +6399,9 @@ html`<${Tooltip} text="Doubles ore for 10 s"><${Button}>Surge<//><//>`
 >               modal they sit in (ui.panel).
 >
 > Theming: every colour, font and radius comes from the theme tokens (kit/theme.js) or from the view tokens in
-> VIEW_TOKEN_DEFAULTS below, so a game restyles a view from `theme.tokens` and `theme.css` alone. The class names are a
+> VIEW_TOKEN_DEFAULTS below, so a game restyles a view from `theme.tokens` and `theme.css` alone. Installing the
+> views' stylesheet puts the theme's token defaults on the page first and resets the views' own native buttons,
+> so a view draws the same on a page that sets no rule of its own. The class names are a
 > stable contract for scoped CSS:
 >   .kv-tree  .kv-tree-heads  .kv-tree-lines line[data-active]  .kv-node[data-status][data-owned]  .kv-node-mark
 >   .kv-inventory  .kv-slot  .kv-item (its rarity colour is the CSS variable --c)  .kv-compare .is-better / .is-worse
@@ -6333,7 +6409,7 @@ html`<${Tooltip} text="Doubles ore for 10 s"><${Button}>Surge<//><//>`
 >   .kv-list  .kv-entry[data-done]  .kv-entry-bar (its fill is the CSS variable --progress, 0..1)
 >
 > @layer adapters
-> @needs core craft sfx
+> @needs core craft sfx theme
 
 ### `Kit.views.VIEW_TOKEN_DEFAULTS`
 

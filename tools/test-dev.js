@@ -29,6 +29,8 @@ const { judge } = require('./bench');
 const { parseArgs } = require('./dev');
 const { COMMANDS } = require('./dev');
 const { parseSize, parseDensity } = require('./dev/browser');
+const { readTokens, auditTokens, tokensWithoutDefault, summarizeTokens } = require('./dev/tokens');
+const { readKit } = require('./dev/modules');
 
 let passed = 0;
 const test = (name, run) => {
@@ -785,6 +787,67 @@ test('the dice odds tests run as a unit-test row of dev check and in make test',
   const dryRun = spawnSync('make', ['-n', 'test'], { cwd: path.join(__dirname, '..'), encoding: 'utf8' });
   assert.strictEqual(dryRun.status, 0, dryRun.stderr);
   assert.match(dryRun.stdout, /tools\/test-kit\.js && \S+ tools\/test-dev\.js && .*tools\/test-odds\.js/, 'make test runs the odds tests after the others');
+});
+
+/** A kit graph of made-up files, in the shape `readKit` returns: each is `[needs, source]`. */
+const tokenKit = (files) => ({
+  modules: Object.fromEntries(Object.entries(files).map(([name, [needs, source]]) => [name, { name, source, layer: 'presentation', needs, optional: [] }])),
+});
+const PALETTE_FILE = [[], "const PALETTE_TOKEN_DEFAULTS = { '--ink': '#fff', '--hot': 'red' };"];
+/** The findings of a made-up kit as `file:line token`. */
+const tokenFindings = (files) => tokensWithoutDefault(tokenKit(files)).map((finding) => `${finding.module}:${finding.line} ${finding.token}`);
+
+test('tokens: reads, values a file gives itself and default tables are read from strings and templates, never comments', () => {
+  const facts = readTokens(
+    [
+      '// a comment may say var(--ignored) freely',
+      "const SHAPE_TOKEN_DEFAULTS = { '--gap': '8px', plain: 1 };",
+      "const SKIN = { '--paper': 'white' };",
+      'css(`',
+      '  .a { color: var(--ink); gap: var(--gap); width: var( --cell , 96px); --mine: 1px; height: var(--mine); }',
+      '  .block--modifier:hover { color: var(--paper); }',
+      '`);',
+      "node.style.setProperty('--from-script', 3);",
+      'const inline = html`<i style=${`--inline: ${value}`}></i>`;',
+    ].join('\n'),
+  );
+  assert.deepStrictEqual(facts.reads.map((read) => `${read.token}@${read.line}${read.hasFallback ? '?' : ''}`), ['--ink@5', '--gap@5', '--cell@5?', '--mine@5', '--paper@6']);
+  assert.deepStrictEqual(facts.given.sort(), ['--from-script', '--gap', '--inline', '--mine', '--paper'], 'a class name that holds "--" gives nothing');
+  assert.deepStrictEqual(facts.defaults, { '--gap': 'SHAPE_TOKEN_DEFAULTS' }, 'only a table named ..._TOKEN_DEFAULTS holds defaults, and only its --keys');
+});
+
+test('tokens: a read is held by a fallback, by the file itself or by a table in a file it needs; anything else is a finding', () => {
+  const button = (needs, css) => [needs, `css(\`${css}\`);`];
+  // Accept arms: each way a read can have a value.
+  assert.deepStrictEqual(tokenFindings({ palette: PALETTE_FILE, button: button(['palette'], '.b { color: var(--hot); }') }), [], 'a table in a needed file');
+  assert.deepStrictEqual(tokenFindings({ palette: PALETTE_FILE, core: [['palette'], ''], button: button(['core'], '.b { color: var(--hot); }') }), [], 'a table reached through a need of a need');
+  assert.deepStrictEqual(tokenFindings({ button: button([], '.b { color: var(--hot, red); }') }), [], 'a fallback where it is read');
+  assert.deepStrictEqual(tokenFindings({ button: button([], '.b { --hot: red; color: var(--hot); }') }), [], 'a value the file gives itself');
+  // Refusals: the same read with nothing behind it.
+  assert.deepStrictEqual(tokenFindings({ button: button([], '.b {\n color: var(--hot); }') }), ['button:2 --hot'], 'no table anywhere');
+  assert.deepStrictEqual(tokenFindings({ palette: PALETTE_FILE, button: button([], '.b { color: var(--hot); }') }), ['button:1 --hot'], 'a table in a file that is not needed does not count');
+  assert.deepStrictEqual(tokenFindings({ palette: [[], "const PALETTE_TOKEN_DEFAULTS = { '--ink': '#fff' };"], button: button(['palette'], '.b { color: var(--hot); border-color: var(--ink); }') }), ['button:1 --hot'], 'a needed table that lacks the token');
+  const [unneeded] = tokensWithoutDefault(tokenKit({ palette: PALETTE_FILE, button: button([], '.b { color: var(--hot); }') }));
+  assert.match(unneeded.message, /its default is in kit\/palette\.js, which this file does not need.*Fix: add `palette` to this file's @needs/, 'the finding names the cause and the fix');
+  const [unlisted] = tokensWithoutDefault(tokenKit({ button: button([], '.b { color: var(--hot); }') }));
+  assert.match(unlisted.message, /no default table lists it\. Fix: add it to the TOKEN_DEFAULTS table of the layer that owns it, or read it as var\(--hot, <fallback>\)/);
+});
+
+test('tokens: every token a kit file reads has a value on a page that sets none of its own', () => {
+  const kit = readKit();
+  const rows = auditTokens(kit);
+  // The reader really read the kit: these are reads the kit is known to make, each held the way it should be.
+  const heldBy = (module, token) => [...new Set(rows.filter((row) => row.module === module && row.token === token).map((row) => `${row.heldBy}:${row.home || ''}`))].join(',');
+  assert.strictEqual(heldBy('ui/button', '--hot'), 'default:theme', 'the danger button reads --hot, which the theme table lists');
+  assert.strictEqual(heldBy('ui/tabs', '--accent'), 'default:theme');
+  assert.strictEqual(heldBy('ui/tabs', '--ui-hit'), 'default:ui/core');
+  assert.strictEqual(heldBy('views', '--view-good'), 'default:views');
+  assert.strictEqual(heldBy('views', '--display'), 'default:theme');
+  assert.strictEqual(heldBy('ui/collection', '--ui-card-color'), 'own:');
+  assert.strictEqual(heldBy('ui/collection', '--ui-cell'), 'fallback:');
+  assert.ok(summarizeTokens(rows).length > 30, 'the kit reads dozens of tokens; a reader that found few is broken');
+  const findings = tokensWithoutDefault(kit);
+  assert.deepStrictEqual(findings.map((finding) => `kit/${finding.module}.js:${finding.line} ${finding.message}`), [], 'node tools/dev.js tokens lists every token and where its value comes from');
 });
 
 console.log(`${passed} tests passed`);
