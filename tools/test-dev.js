@@ -914,6 +914,47 @@ test('declarations of the component library: every component the kit documents r
   assert.ok(!/"(Button|Tabs)": any/.test(declared), 'control: the two that were once any are not');
 });
 
+test('declarations of the component library: a ref made empty takes an element, and a ref said to hold an element may be emptied again', () => {
+  let typescript = null;
+  try {
+    typescript = require(process.env.CLIKIT_TYPESCRIPT || 'typescript');
+  } catch {
+    console.log('  SKIP declarations of useRef: TypeScript is not installed here (npm install, or set CLIKIT_TYPESCRIPT). NOT VERIFIED here.');
+    return;
+  }
+  const { declarations } = require('./dev/modules');
+  const declared = declarations(readKit(), ['ui/core'], typescript);
+  // What a page written in TypeScript does with a ref: the common case is a box made empty and filled with an element.
+  const PAGE = [
+    "import { Kit } from './kit';",
+    'const pane = Kit.ui.useRef(null);',
+    "pane.current = document.createElement('div');",
+    'const count = Kit.ui.useRef(3);',
+    'const held: number | null = count.current;',
+    // A box said to hold an element starts empty and is emptied when the element goes: null is part of what it holds.
+    'const row = Kit.ui.useRef<HTMLDivElement>(null);',
+    'row.current = null;',
+    'export { pane, held, row };',
+  ].join('\n');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'clikit-ref-'));
+  const problemsWith = (kitTypes) => {
+    fs.writeFileSync(path.join(directory, 'kit.d.ts'), kitTypes);
+    fs.writeFileSync(path.join(directory, 'page.ts'), PAGE);
+    const program = typescript.createProgram([path.join(directory, 'page.ts')], { strict: true, noEmit: true, skipLibCheck: true, types: [], lib: ['lib.es2019.d.ts', 'lib.dom.d.ts'] });
+    return typescript.getPreEmitDiagnostics(program).filter((problem) => problem.file && problem.file.fileName.endsWith('page.ts')).map((problem) => typescript.flattenDiagnosticMessageText(problem.messageText, ' '));
+  };
+  try {
+    assert.deepStrictEqual(problemsWith(declared), [], 'useRef(null).current takes an element');
+    // The signature this replaced read the type off the null it was handed, so nothing could be put in the box.
+    // The declaration is written over several lines: from its name to the end of the box it gives back.
+    const NOW = /ui\$useRef: <T = any>\(initial\?: NoInfer<T> \| null\) => \{\s*current: T \| null;\s*\}/, ONCE = 'ui$useRef: <T = any>(initial?: T | null) => { current: T; }';
+    assert.match(declared, NOW, 'control: the declarations carry the signature as kit/ui/core.js writes it');
+    assert.deepStrictEqual(problemsWith(declared.replace(NOW, ONCE)), ["Type 'HTMLDivElement' is not assignable to type 'null'.", "Type 'null' is not assignable to type 'HTMLDivElement'."], 'control: with the signature it replaced, a box made empty holds only null, and a box said to hold an element cannot be emptied');
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('declarations of the component library: no member of Kit.ui that a bundle declares is typed any', () => {
   let typescript = null;
   try {

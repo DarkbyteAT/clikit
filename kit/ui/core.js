@@ -115,7 +115,10 @@
 
   /**
    * Inside a component: a box that keeps its `current` across renders and does not re-render when it changes.
-   * @type {<T = any>(initial?: T | null) => {current: T}}
+   * A box made empty (`useRef(null)`) holds whatever is put in it later, an element included: `null` says nothing
+   * of what it will hold, so the type is not read off it. A box said to hold something (`useRef<HTMLElement>(null)`
+   * in TypeScript) may be empty: its `current` is that or null.
+   * @type {<T = any>(initial?: NoInfer<T> | null) => {current: T | null}}
    * @example const pane = Kit.ui.useRef(null);
    */
   const useRef = libraries.preactHooks.useRef;
