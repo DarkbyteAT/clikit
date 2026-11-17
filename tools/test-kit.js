@@ -1002,6 +1002,9 @@ test('edges stop a line of sight that crosses them: a line grazing a wall end pa
   assert.strictEqual(wall.stopsSight(0, 2, 3, 2), false, 'accept arm: past its end');
   same([wall.stopsSight(1, 1, 2, 2), wall.stopsSight(1, 2, 2, 1)], [false, false], 'either diagonal through its free end grazes it and passes');
   same([wall.stopsSight(0, 2, 3, 0), wall.stopsSight(0, 3, 3, 0)], [true, false], 'a slanted line across its lower piece is stopped; the long diagonal that only touches its free end is not');
+  // A line from off the board is judged by the cells it really runs through: from (0, -2) to (3, 0) it crosses the
+  // line between columns 1 and 2 half a cell above row 0, so the wall's upper piece, in row 0, is not in its way.
+  same([wall.stopsSight(0, -2, 3, 0), wall.stopsSight(3, 0, 0, -2), wall.stopsSight(0, -1, 3, 1)], [false, false, true], 'a crossing above the board is not rounded down onto it; a line from off the board that does run through row 0 there is stopped');
   // A room corner: walls on the east and south of cell (0, 0) meet at the grid corner (1, 1).
   const room = Kit.edges([edge(0, 0, 'east'), edge(0, 0, 'south')]);
   assert.strictEqual(room.stopsSight(0, 0, 1, 1), true, 'nobody sees diagonally out of the corner of a room');
@@ -1491,6 +1494,203 @@ test('tabletop automations: harm clamps and marks "down", areas pick who is caug
   assert.ok(cleanScene(blank.get(KEYS.scene('vault'))) && isWalkable(blankBoard.get(1, 1)) && !isWalkable(blankBoard.get(0, 0)), 'a new scene is open floor inside a wall');
   const tiny = Kit.grid.parse(['#.#'], { '#': Kit.tabletop.TERRAIN['#'], '.': Kit.tabletop.TERRAIN['.'] });
   assert.strictEqual(partyTravel(tokensOf(table.net).map(([id, token]) => [id, { ...token, scene: 'cellars' }]), tiny, { entry: { x: 1, y: 0 } }, 'tiny').length, 1, 'a scene with one free cell takes one traveller; the rest stay put');
+});
+/** A plain copy of a value made inside the kit's sandbox, so two of them can be compared. */
+const plain = (value) => JSON.parse(JSON.stringify(value));
+const sceneOfSide = (side) => ({ name: 'S', width: side, height: side, fog: true, rule: 'alternating', unitsPerCell: 5, unitName: 'ft', entry: { x: 1, y: 1 } });
+test('tabletop.configured: the largest board is an option, 40 a side unless a table says otherwise, and everything measured in cells follows it', () => {
+  const { configured, LIMITS, cleanScene, cleanToken, cleanInk, cleanPing, cleanPresence } = Kit.tabletop;
+  assert.strictEqual(LIMITS.BOARD_MAX, 40); assert.ok(cleanScene(sceneOfSide(40))); assert.strictEqual(cleanScene(sceneOfSide(41)), null, 'the default is as it was');
+  const large = configured({ boardMax: 100 });
+  assert.ok(large.cleanScene(sceneOfSide(100))); assert.strictEqual(large.cleanScene(sceneOfSide(101)), null); assert.strictEqual(large.LIMITS.BOARD_MAX, 100);
+  assert.strictEqual(Kit.tabletop.LIMITS.BOARD_MAX, 40, 'configuring one table leaves the default table alone'); assert.strictEqual(cleanScene(sceneOfSide(41)), null);
+  const farToken = { scene: 'keep', name: 'Wren', color: '#d9902f', x: 99, y: 99, hp: 5, hpMax: 9, conditions: [], owner: null, kind: 'pc', hidden: false, sight: 8 };
+  const farInk = { color: '#000000', points: [0, 0, 99 * Kit.tabletop.INK_STEPS_PER_CELL, 99 * Kit.tabletop.INK_STEPS_PER_CELL] };
+  assert.ok(large.cleanToken(farToken) && large.cleanInk(farInk) && large.cleanPing({ x: 99.5, y: 3 }) && large.cleanPresence({ cursor: [99, 3] }).cursor, 'a piece, a stroke, a ping and a pointer may be anywhere on the larger board');
+  assert.ok(!cleanToken(farToken) && !cleanInk(farInk) && !cleanPing({ x: 99.5, y: 3 }) && !cleanPresence({ cursor: [99, 3] }).cursor, 'and nowhere off the default one');
+  assert.strictEqual(large.cleanToken({ ...farToken, x: 100 }), null, 'the larger board has an edge too');
+  same([{ ...farToken, x: 39, y: 3 }, { ...farToken, x: 40, y: 3 }].map(cleanToken).map(Boolean), [true, false], 'a cleaner handed straight to Array.map, which passes an index where a table\'s limits go, is the default table');
+  const small = configured({ boardMax: 20 });
+  assert.ok(small.cleanScene(sceneOfSide(20))); assert.strictEqual(small.cleanScene(sceneOfSide(21)), null, 'a table may also ask for less');
+  assert.strictEqual(configured().LIMITS.BOARD_MAX, 40); assert.strictEqual(configured({}).cleanScene(sceneOfSide(41)), null, 'no option: the default');
+  assert.ok(configured({ boardMax: LIMITS.BOARD_CEILING }).cleanScene(sceneOfSide(LIMITS.BOARD_CEILING)), 'accept arm: the ceiling itself');
+  assert.strictEqual(large.configured({ boardMax: 50 }).LIMITS.BOARD_MAX, 50, 'a configured table configures another from the same defaults');
+  assert.throws(() => configured({ boardMax: LIMITS.BOARD_CEILING + 1 }), new RegExp(`^Error: Kit\\.tabletop\\.configured: boardMax is ${LIMITS.BOARD_CEILING + 1}; fix: give a whole number of cells from ${LIMITS.BOARD_MIN} to ${LIMITS.BOARD_CEILING} \\(the default is 40\\)$`));
+  for (const notASide of [LIMITS.BOARD_MIN - 1, 50.5, '100', null, Number.NaN]) assert.throws(() => configured({ boardMax: notASide }), /Kit\.tabletop\.configured: boardMax is .*fix: give a whole number of cells/, String(notASide));
+  assert.throws(() => configured({ boardmax: 100 }), /^Error: Kit\.tabletop\.configured: unknown option "boardmax"; fix: the options are: boardMax$/);
+});
+test('tabletop: at the ceiling a map row, an edge row, a legend row and an ink chunk each still fit one message of the tightest transport', () => {
+  const { LIMITS, KEYS } = Kit.tabletop, side = LIMITS.BOARD_CEILING, table = Kit.tabletop.configured({ boardMax: side });
+  // A session refuses a value too large for its transport, so writing through one held to the hosted room's budget is the check.
+  const tight = { ...Kit.net.loopback().join('gm'), maxBytes: Kit.net.claude.LIMITS.SESSION_MAX_BYTES };
+  const session = Kit.net.session(tight, { validate: () => true }), longestSceneId = 's'.repeat(24), lastRow = side - 1;
+  assert.throws(() => session.set(KEYS.mapRow(longestSceneId, lastRow), '#'.repeat(4000)), /too large for this transport/, 'the check can fail: an over-long row is refused');
+  session.set(KEYS.mapRow(longestSceneId, lastRow), '#'.repeat(side));
+  const fullEdgeRow = { north: '#'.repeat(side), west: '#'.repeat(side + 1) };
+  assert.ok(table.cleanEdgeRow(fullEdgeRow)); session.set(KEYS.edgeRow(longestSceneId, side), fullEdgeRow);
+  const wordiestTerrain = { id: 'i'.repeat(LIMITS.TERRAIN_NAME_LENGTH), label: 'l'.repeat(LIMITS.TERRAIN_NAME_LENGTH), blocksSight: false, blocksMove: false, moveCost: 0.123456789012345, isDoor: true };
+  assert.ok(Kit.tabletop.cleanTerrain({ ...wordiestTerrain, moveCost: LIMITS.MOVE_COST_MIN })); session.set(KEYS.terrain(longestSceneId, '￿'), wordiestTerrain);
+  const farthestInk = { color: '#000000', points: Array(2 * LIMITS.INK_POINTS_PER_CHUNK).fill(-side * Kit.tabletop.INK_STEPS_PER_CELL) };
+  assert.ok(table.cleanInk(farthestInk)); session.set(KEYS.ink('u'.repeat(LIMITS.OWNER_ID_LENGTH), longestSceneId, '123456', 99), farthestInk);
+  session.set(KEYS.edgeDoor(longestSceneId, side, side, 'north'), 1);
+  assert.strictEqual(session.keys('').length, 5, 'all five were taken');
+});
+test('tabletop terrain is data: the seven built-in kinds by default, and any kind a scene supplies', () => {
+  const { KEYS, TERRAIN, OPEN_DOOR, boardOf, cleanTerrain, moveCostOf, isWalkable, blocksSight, blankSceneEntries, LIMITS } = Kit.tabletop;
+  const entries = new Map(blankSceneEntries('vault', 'The Vault')), read = (key) => entries.get(key);
+  assert.ok(boardOf(read, 'vault').get(0, 0) === TERRAIN['#'] && boardOf(read, 'vault').get(1, 1) === TERRAIN['.'], 'with no legend a cell is the built-in row itself');
+  const mud = { id: 'mud', label: 'Deep mud', blocksSight: false, blocksMove: false, moveCost: 3 };
+  entries.set(KEYS.terrain('vault', 'm'), mud); entries.set(KEYS.mapRow('vault', 1), '#m' + '.'.repeat(13) + '#');
+  same(boardOf(read, 'vault').get(1, 1), mud, "the scene's own kind"); assert.strictEqual(moveCostOf(boardOf(read, 'vault').get(1, 1)), 3);
+  entries.set(KEYS.mapRow('vault', 2), '#?' + '.'.repeat(13) + '#');
+  assert.strictEqual(boardOf(read, 'vault').get(1, 2), TERRAIN['#'], 'a character neither the scene nor the kit knows is still solid');
+  // A scene may give a built-in character another meaning, for itself alone.
+  entries.set(KEYS.terrain('vault', '~'), { id: 'ice', label: 'Ice', blocksSight: false, blocksMove: false, moveCost: 1.5 }); entries.set(KEYS.mapRow('vault', 3), '#~' + '.'.repeat(13) + '#');
+  assert.strictEqual(boardOf(read, 'vault').get(1, 3).id, 'ice');
+  blankSceneEntries('hall', 'The Hall').forEach(([key, value]) => entries.set(key, value)); entries.set(KEYS.mapRow('hall', 3), '#~m' + '.'.repeat(12) + '#');
+  same([boardOf(read, 'hall').get(1, 3).id, boardOf(read, 'hall').get(2, 3).id], ['rough', 'wall'], "another scene keeps the kit's rough ground, and does not know the vault's mud");
+  // Doors: a kind of the scene's own opens like the built-in one, and keeps its own cost underfoot.
+  entries.set(KEYS.terrain('vault', 'G'), { id: 'gate', label: 'Gate', blocksSight: false, blocksMove: true, moveCost: 2, isDoor: true });
+  entries.set(KEYS.mapRow('vault', 4), '#G+' + '.'.repeat(12) + '#');
+  same([isWalkable(boardOf(read, 'vault').get(1, 4)), boardOf(read, 'vault').get(1, 4).isDoor, boardOf(read, 'vault').get(2, 4) === TERRAIN['+']], [false, true, true], 'shut');
+  entries.set(KEYS.door('vault', 1, 4), 1); entries.set(KEYS.door('vault', 2, 4), 1);
+  same(boardOf(read, 'vault').get(1, 4), { ...plain(OPEN_DOOR), moveCost: 2 }, 'open: it stops nothing and still costs 2 to step through');
+  assert.strictEqual(boardOf(read, 'vault').get(2, 4), OPEN_DOOR, 'the built-in door opens to the same row as before');
+  // A legend row that fails cleaning is not used.
+  entries.set(KEYS.terrain('vault', '.'), { id: 'lava' }); assert.strictEqual(boardOf(read, 'vault').get(5, 5), TERRAIN['.']);
+  assert.ok(Object.values(TERRAIN).every((terrain) => cleanTerrain(terrain)), 'accept arm: every built-in row is a valid row'); same(cleanTerrain({ ...mud, isDoor: false, colour: 'brown' }), mud, 'only the known fields are carried');
+  const flaws = [{ id: '' }, { id: 7 }, { id: 'i'.repeat(LIMITS.TERRAIN_NAME_LENGTH + 1) }, { label: 'l'.repeat(LIMITS.TERRAIN_NAME_LENGTH + 1) }, { label: undefined }, { blocksSight: 1 }, { blocksMove: 'no' }, { moveCost: 0 }, { moveCost: -1 }, { moveCost: LIMITS.MOVE_COST_MIN / 2 }, { moveCost: LIMITS.MOVE_COST_MAX + 1 }, { moveCost: Infinity }, { moveCost: '2' }, { isDoor: 'yes' }];
+  flaws.forEach((flaw) => assert.strictEqual(cleanTerrain({ ...mud, ...flaw }), null, JSON.stringify(flaw)));
+  [null, 'mud', [mud]].forEach((notTerrain) => assert.strictEqual(cleanTerrain(notTerrain), null));
+  same([cleanTerrain({ ...mud, moveCost: LIMITS.MOVE_COST_MIN }).moveCost, cleanTerrain({ ...mud, moveCost: LIMITS.MOVE_COST_MAX }).moveCost], [LIMITS.MOVE_COST_MIN, LIMITS.MOVE_COST_MAX], 'accept arm: both ends of the cost range');
+  // Only the game master writes a legend, and every screen then builds the same board.
+  const { gm, players: [ana], sync } = tableWith(['ana']);
+  ana.set(KEYS.terrain('cellars', '#'), { ...mud }); sync(); assert.strictEqual(gm.get(KEYS.terrain('cellars', '#')), undefined, 'a player cannot turn the walls to mud');
+  gm.set(KEYS.terrain('cellars', '~'), mud); sync(); assert.strictEqual(boardOf((key) => ana.get(key), 'cellars').get(2, 7).id, 'mud', 'the game master can change what a character means');
+});
+test('tabletop: walls and doors on cell boundaries travel as edge rows, and fog, routes and arrivals honour them', () => {
+  const { KEYS, TERRAIN, boardOf, visibleCells, walkRoute, arrivalCells, cleanEdgeRow, blankSceneEntries, LIMITS } = Kit.tabletop;
+  const entries = new Map(blankSceneEntries('vault', 'The Vault')), read = (key) => entries.get(key), SIDE = 16;
+  assert.strictEqual(boardOf(read, 'vault').edges, null, 'a scene with no edge rows has no edges');
+  // A thin wall down the west side of column 5, the whole height of the room (rows 1 to 14), with a door in it at row 7.
+  for (let row = 1; row <= 14; row++) entries.set(KEYS.edgeRow('vault', row), { north: '', west: '     ' + (row === 7 ? '+' : '#') });
+  const eye = { x: 2, y: 7, sight: 12 }, beyond = { x: 9, y: 7, sight: 12 };
+  const seesAcross = (board) => [visibleCells(board, [eye])[beyond.y * SIDE + beyond.x], visibleCells(board, [beyond])[eye.y * SIDE + eye.x]];
+  const shut = boardOf(read, 'vault');
+  assert.strictEqual(shut.edges.rows.length, 14); same(shut.edges.at(5, 7, 'west'), { x: 5, y: 7, side: 'west', ...plain(TERRAIN['+']) }, 'an edge is its place and the terrain that stands on it');
+  const litShut = visibleCells(shut, [eye]);
+  assert.ok(litShut[7 * SIDE + 4] === 1 && litShut[7 * SIDE + 5] === 0 && litShut[3 * SIDE + 8] === 0, 'this side of the wall is seen, the far side is not');
+  same(seesAcross(shut), [0, 0], 'neither side sees the other through the shut door');
+  assert.strictEqual(walkRoute(shut, { x: 4, y: 7 }, { x: 5, y: 7 }), null, 'and there is no way round a wall that spans the room');
+  same(arrivalCells(shut, { x: 1, y: 1 }, [], 500).filter((cell) => cell.x >= 5).length, 0, 'a party arriving on one side is not stood on the other');
+  // Open the door: the key names the edge as board.edges.rows does.
+  entries.set(KEYS.edgeDoor('vault', 5, 7, 'west'), 1);
+  const open = boardOf(read, 'vault');
+  same([open.edges.at(5, 7, 'west').id, open.edges.at(5, 6, 'west').id], ['door-open', 'wall']); same(seesAcross(open), [1, 1], 'through the open door each sees the other');
+  same(walkRoute(open, { x: 4, y: 7 }, { x: 5, y: 7 }), [{ x: 4, y: 7 }, { x: 5, y: 7 }]);
+  same(walkRoute(open, { x: 4, y: 6 }, { x: 5, y: 6 }), [{ x: 4, y: 6 }, { x: 4, y: 7 }, { x: 5, y: 7 }, { x: 5, y: 6 }], 'a piece beside the wall goes round through the door, with no diagonal past the door posts');
+  assert.ok(arrivalCells(open, { x: 1, y: 1 }, [], 500).some((cell) => cell.x >= 5), 'and arrivals spill through it');
+  // walkRoute takes the scene's distance rule and a cost cap, as Kit.measure.route does.
+  same([walkRoute(open, { x: 1, y: 1 }, { x: 2, y: 2 }, { rule: 'equal', maxCost: 1 }) !== null, walkRoute(open, { x: 1, y: 1 }, { x: 2, y: 2 }, { maxCost: 1 }) !== null], [true, false]);
+  // Walls on the rim of the board, and characters past the end of it, change nothing.
+  const before = plain(visibleCells(open, [eye])), cellsBefore = arrivalCells(open, { x: 1, y: 1 }, [], 500).length;
+  entries.set(KEYS.edgeRow('vault', 0), { north: '#'.repeat(SIDE) + '####', west: '#' }); entries.set(KEYS.edgeRow('vault', SIDE), { north: '#'.repeat(SIDE), west: '####' });
+  entries.set(KEYS.edgeRow('vault', 3), { north: '', west: '     #' + ' '.repeat(10) + '#' + '#' });
+  const rimmed = boardOf(read, 'vault');
+  assert.strictEqual(rimmed.edges.rows.length, 14 + 1 + 2 * SIDE + 1, 'the rim rows are edges: one on the west rim, the north and south rims, one on the east rim; what lies past the board is dropped');
+  same(visibleCells(rimmed, [eye]), before); assert.strictEqual(arrivalCells(rimmed, { x: 1, y: 1 }, [], 500).length, cellsBefore);
+  // A space is nothing; a character the legend does not know is solid; a kind of the scene's own stands on an edge like any other.
+  entries.set(KEYS.terrain('vault', 'W'), { id: 'window', label: 'Window', blocksSight: false, blocksMove: true, moveCost: 1 });
+  entries.set(KEYS.edgeRow('vault', 10), { north: ' ?W', west: '' });
+  const glazed = boardOf(read, 'vault');
+  same([glazed.edges.at(0, 10, 'north'), glazed.edges.at(1, 10, 'north').id, glazed.edges.at(2, 10, 'north').id], [null, 'wall', 'window']);
+  same([glazed.edges.stopsSight(2, 9, 2, 10), glazed.edges.stopsStep(2, 9, 2, 10), glazed.edges.stopsSight(1, 9, 1, 10)], [false, true, true], 'the window is seen through and not walked through');
+  // What an edge row may be.
+  same(cleanEdgeRow({ north: ' #', west: '', junk: 1 }), { north: ' #', west: '' }); assert.ok(cleanEdgeRow({ north: '', west: '' }), 'accept arm: an empty row');
+  assert.ok(cleanEdgeRow({ north: '#'.repeat(LIMITS.BOARD_MAX), west: '#'.repeat(LIMITS.BOARD_MAX + 1) }), 'accept arm: a full row, rim included');
+  [{ north: '#' }, { west: '#' }, { north: 1, west: '' }, { north: '', west: ['#'] }, { north: '#'.repeat(LIMITS.BOARD_MAX + 2), west: '' }, { north: '', west: '#'.repeat(LIMITS.BOARD_MAX + 2) }, null, '##', ['', '']].forEach((flaw) => assert.strictEqual(cleanEdgeRow(flaw), null, JSON.stringify(flaw)));
+  entries.set(KEYS.edgeRow('vault', 10), { north: '####' }); assert.strictEqual(boardOf(read, 'vault').edges.at(1, 10, 'north'), undefined, 'a row that fails cleaning adds no edges');
+});
+test('tabletop rules: a player opens an edge door from either cell it separates, and never writes edge rows or a legend', () => {
+  const { KEYS, boardOf } = Kit.tabletop;
+  const { gm, players: [ana, ben], sync } = tableWith(['ana', 'ben'], { wren: 'ana', ash: 'ben' });
+  // Wren stands at (2, 16) and Ash at (4, 15). A door on the north side of Wren's cell, a wall on its west side.
+  gm.set(KEYS.edgeRow('cellars', 16), { north: '  +', west: '  #' }); sync();
+  const doorKey = KEYS.edgeDoor('cellars', 2, 16, 'north');
+  ben.set(doorKey, 1); sync(); assert.strictEqual(gm.get(doorKey), undefined, 'a player whose piece is on neither side cannot open it');
+  ana.set(doorKey, 2); sync(); assert.strictEqual(gm.get(doorKey), undefined, 'only "open" or absent are door states');
+  ana.set(doorKey, 1); sync(); assert.strictEqual(gm.get(doorKey), 1, 'standing on one of its two cells, she opens it');
+  assert.strictEqual(boardOf((key) => ben.get(key), 'cellars').edges.stopsStep(2, 16, 2, 15), false, 'and the board everyone builds lets pieces through');
+  ben.delete(doorKey); sync(); assert.strictEqual(gm.get(doorKey), 1, 'nor can he shut it from where he stands');
+  gm.set(KEYS.token('ash'), { ...tokenAt(gm, 'ash'), x: 2, y: 15 }); sync();
+  ben.delete(doorKey); sync(); assert.strictEqual(gm.get(doorKey), undefined, 'from the cell on its other side, he can');
+  ana.set(KEYS.edgeDoor('cellars', 2, 16, 'west'), 1); sync(); assert.strictEqual(gm.get(KEYS.edgeDoor('cellars', 2, 16, 'west')), undefined, 'a wall is not a door, even for the piece beside it');
+  ana.set(KEYS.edgeDoor('cellars', 3, 16, 'north'), 1); sync(); assert.strictEqual(gm.get(KEYS.edgeDoor('cellars', 3, 16, 'north')), undefined, 'nor is a boundary with nothing on it');
+  ana.set(KEYS.edgeRow('cellars', 16), { north: '', west: '' }); ana.set(KEYS.edgeRow('cellars', 3), { north: '####', west: '' }); sync();
+  same([gm.get(KEYS.edgeRow('cellars', 16)), gm.get(KEYS.edgeRow('cellars', 3))], [{ north: '  +', west: '  #' }, null], 'players neither remove nor add walls');
+  assert.throws(() => KEYS.edgeDoor('cellars', 2, 16, 'south'), /^Error: Kit\.tabletop\.KEYS\.edgeDoor: side is "south"; fix: name the edge as board\.edges\.rows does, by its "north" or "west" side$/);
+  // Accept arm for the cell doors that were there before: nothing about them has changed.
+  gm.set(KEYS.token('wren'), { ...tokenAt(gm, 'wren'), x: 3, y: 13 }); sync(); ana.set(KEYS.door('cellars', 3, 12), 1); sync(); assert.strictEqual(gm.get(KEYS.door('cellars', 3, 12)), 1);
+});
+test('tabletop.boardEntries: a board made elsewhere goes onto the table through scene, legend, map and edge keys, and comes back the same', () => {
+  const { KEYS, TERRAIN, boardOf, boardEntries, cleanScene, cleanTerrain, cleanEdgeRow, configured, splitKey, seat, LIMITS } = Kit.tabletop;
+  // Cells as a map reader hands them over: the kit's terrain fields, `isDoor` on every one, names of its own.
+  const cellOf = (id, label, facts) => ({ id, label, blocksSight: false, blocksMove: false, moveCost: 1, isDoor: false, ...facts });
+  const OPEN = cellOf('open', 'Open ground'), WALL_CELL = cellOf('wall', 'Wall', { blocksSight: true, blocksMove: true }), DOOR_CELL = cellOf('door', 'Door', { blocksSight: true, blocksMove: true, isDoor: true });
+  const CURTAIN = cellOf('curtain', 'Curtain', { blocksSight: true }), SCREE = cellOf('rough', 'Rough ground', { moveCost: 2 });
+  const WIDTH = 60, HEIGHT = 50;
+  const cellAt = (x, y) => (x === 0 || y === 0 || x === WIDTH - 1 || y === HEIGHT - 1 ? WALL_CELL : x === 20 ? (y === 25 ? DOOR_CELL : WALL_CELL) : x === 30 && y % 5 === 0 ? CURTAIN : (x + y) % 11 === 0 ? SCREE : OPEN);
+  const made = Kit.grid(WIDTH, HEIGHT, { fill: cellAt });
+  const madeEdges = [...Array.from({ length: 12 }, (unused, index) => ({ x: 40, y: 10 + index, side: 'east', ...(index === 6 ? DOOR_CELL : WALL_CELL) })), { x: 45, y: HEIGHT - 1, side: 'south', ...WALL_CELL }, { x: WIDTH - 1, y: 7, side: 'east', ...CURTAIN }];
+  const settings = { name: 'The Keep', fog: true, rule: 'equal', unitsPerCell: 5, unitName: 'ft', entry: { x: 2, y: 2 } };
+  assert.throws(() => boardEntries('keep', settings, made, madeEdges), /^Error: Kit\.tabletop\.boardEntries: the board is 60 by 50 cells and this table takes boards from 4 to 40 a side; fix: build the table with Kit\.tabletop\.configured\(\{ boardMax: 60 \}\) \(at most 128\)$/, 'the default table says how to take a board this size');
+  const table = configured({ boardMax: 64 }), entries = table.boardEntries('keep', settings, made, madeEdges), stored = new Map(entries), read = (key) => stored.get(key);
+  // What travels: one scene, a legend row for each kind the kit does not already have, one key per board row, one per row that holds an edge.
+  const countOf = (kind) => entries.filter(([key]) => splitKey(key).kind === kind).length;
+  same([countOf('scene'), countOf('terrain'), countOf('map'), countOf('edge'), entries.length], [1, 3, HEIGHT, 12 + 1 + 1, 1 + 3 + HEIGHT + 14], 'walls and doors use the built-in characters; open ground, curtain and scree need a legend row each');
+  assert.ok(table.cleanScene(read(KEYS.scene('keep'))) && entries.every(([key, value]) => splitKey(key).kind !== 'terrain' || cleanTerrain(value)) && entries.every(([key, value]) => splitKey(key).kind !== 'edge' || table.cleanEdgeRow(value)), 'every value passes its own cleaning');
+  assert.ok(entries.every(([key, value]) => splitKey(key).kind !== 'map' || (typeof value === 'string' && value.length === WIDTH && JSON.stringify(value).length === WIDTH + 2)), 'a map row is one character a cell, and none that costs two on the wire');
+  const back = table.boardOf(read, 'keep');
+  same([back.w, back.h], [WIDTH, HEIGHT]);
+  made.each((cell, x, y) => assert.deepStrictEqual(plain(back.get(x, y)), plain(cleanTerrain(cell)), `cell (${x}, ${y})`));
+  assert.ok(back.get(0, 0) === TERRAIN['#'] && back.get(20, 25) === TERRAIN['+'], 'a cell that says what a built-in kind says is that kind');
+  same(back.edges.rows.map((row) => [row.x, row.y, row.side, row.id]).sort(), plain(Kit.edges(madeEdges).rows.map((row) => [row.x, row.y, row.side, row.id]).sort()), 'the same edges, on the same boundaries, rim included');
+  same([back.edges.at(40, 16, 'east').isDoor, back.edges.at(40, 15, 'east').blocksMove, back.edges.at(WIDTH - 1, 7, 'east').blocksSight, back.edges.at(WIDTH - 1, 7, 'east').blocksMove], [true, true, true, false]);
+  // Over a real table: the game master writes every entry, a player's screen builds the same board from what it hears.
+  const hub = Kit.net.loopback(), stamped = (id) => Kit.net.withSender(hub.join(id), (sender) => ({ admin: sender.by === 'gm' }));
+  const gm = table.seat(stamped('gm'), { by: 'gm', isGm: () => true }), ana = table.seat(stamped('ana'), { by: 'ana', isGm: () => false });
+  entries.forEach(([key, value]) => assert.strictEqual(gm.put(key, value), true, key)); drain(gm.net, ana.net);
+  const heard = table.boardOf(ana.read, 'keep');
+  same(heard.snapshot(), plain(back.snapshot()), 'every cell arrives'); same(heard.edges.rows, plain(back.edges.rows), 'and every edge');
+  assert.strictEqual(boardOf(ana.read, 'keep'), null, 'a screen on the default table does not take a scene this large');
+  // The rules of the configured table let a player move a piece where the default table has no board.
+  const farPiece = { scene: 'keep', name: 'Wren', color: '#d9902f', x: 45, y: 30, hp: 5, hpMax: 9, conditions: [], owner: 'ana', kind: 'pc', hidden: false, sight: 8 };
+  gm.put(KEYS.token('wren'), farPiece); drain(gm.net, ana.net);
+  same([ana.put(KEYS.token('wren'), { ...farPiece, x: 46 }), ana.put(KEYS.token('wren'), { ...farPiece, x: 20, y: 24 })], [true, false], 'onto open ground 46 cells along, and not into a wall');
+  drain(gm.net, ana.net); assert.strictEqual(gm.read(KEYS.token('wren')).x, 46, 'and the game master\'s screen, on the same table, takes the move');
+  // Replacing a scene: what it had is cleared first, or the old walls would stand on the new board.
+  const writeWithoutEdges = () => table.boardEntries('keep', settings, made).forEach(([key, value]) => gm.put(key, value));
+  writeWithoutEdges(); drain(gm.net, ana.net);
+  assert.strictEqual(table.boardOf(ana.read, 'keep').edges.rows.length, 14, 'written over the old scene, the new board keeps the old edge rows');
+  const boardKeysOf = (net) => KEYS.boardPrefixes('keep').flatMap((prefix) => net.keys(prefix));
+  gm.put(KEYS.door('keep', 20, 25), 1); assert.strictEqual(boardKeysOf(gm.net).length, 3 + HEIGHT + 14 + 1, 'the prefixes list the legend, map rows, edge rows and doors of the scene');
+  boardKeysOf(gm.net).forEach((key) => gm.put(key, undefined)); writeWithoutEdges(); drain(gm.net, ana.net);
+  same([table.boardOf(ana.read, 'keep').edges, boardKeysOf(ana.net).length], [null, 3 + HEIGHT], 'cleared and written again: only the new board');
+  // The largest board a table can be configured for goes the same way.
+  const ceiling = LIMITS.BOARD_CEILING, widest = configured({ boardMax: ceiling });
+  const vast = widest.boardEntries('vast', settings, Kit.grid(ceiling, ceiling, { fill: (x, y) => ((x * 7 + y * 3) % 5 === 0 ? SCREE : OPEN) }), [{ x: ceiling - 1, y: ceiling - 1, side: 'south', ...WALL_CELL }]);
+  const vastStored = new Map(vast), vastBoard = widest.boardOf((key) => vastStored.get(key), 'vast');
+  same([vast.length, vastBoard.w, vastBoard.h, vastBoard.get(ceiling - 1, ceiling - 1).id, vastBoard.edges.rows.length], [1 + 2 + ceiling + 1, ceiling, ceiling, 'rough', 1]);
+  // Refusals, each naming the cause and the fix.
+  const tiny = (cell) => Kit.grid(4, 4, { fill: cell });
+  assert.throws(() => boardEntries('keep', settings, Kit.grid(4, 4, { fill: (x, y) => (x === 2 && y === 1 ? { id: 'fog' } : OPEN) })), /^Error: Kit\.tabletop\.boardEntries: the cell at \(2, 1\) is not terrain.*fix: give every cell \{ id, label, blocksSight, blocksMove, moveCost \}/);
+  assert.throws(() => boardEntries('Bad Id', settings, tiny(OPEN)), /Kit\.tabletop\.boardEntries: "Bad Id" is not a scene id; fix: use 1 to 24 lower case letters, digits or "-"/);
+  assert.throws(() => boardEntries('keep', { ...settings, rule: 'hexes' }, tiny(OPEN)), /Kit\.tabletop\.boardEntries: the scene's settings are not valid.*fix: give name, fog, rule .* unitsPerCell, unitName and an entry cell on the board/);
+  assert.throws(() => boardEntries('keep', settings, tiny(OPEN), [{ x: 4, y: 0, side: 'east', ...WALL_CELL }]), /Kit\.tabletop\.boardEntries: the edge on the west side of \(5, 0\) is off the 4 by 4 board; fix: name a side of a cell on the board/);
+  assert.throws(() => boardEntries('keep', settings, tiny(OPEN), [{ x: 1, y: 1, side: 'east', id: 'haze' }]), /Kit\.tabletop\.boardEntries: the edge on the west side of \(2, 1\) is not terrain/);
+  const tooManyKinds = Kit.grid(10, 10, { fill: (x, y) => cellOf('kind-' + (y * 10 + x), 'Kind') });
+  assert.throws(() => boardEntries('keep', settings, tooManyKinds), /Kit\.tabletop\.boardEntries: the board has 100 kinds of terrain that are not built in, and a scene's legend holds at most \d+; fix: give cells that play the same the same id and label/);
+  assert.ok(boardEntries('keep', settings, tiny(OPEN), [{ x: 3, y: 0, side: 'east', ...WALL_CELL }, { x: 0, y: 3, side: 'south', ...WALL_CELL }]).length > 0, 'accept arm: a small board, and edges on its rim');
 });
 // ---- end of tabletop kit tests ----
 // ---- crowd + craft (kit/crowd.js, kit/craft.js): crowd pathing, grid collision, view sync, build-crafting decisions ----

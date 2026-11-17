@@ -1,15 +1,23 @@
 // Kit tabletop: the rules of a shared tabletop, as plain data over Kit.net keys. Pure: no DOM, no THREE, no network of its own.
 //
 // Owns:  the key scheme below, the shape of every shared value (and cleaning untrusted ones), who may change what
-//        (the `validate` function for Kit.net.session), the board grid built from map rows, what a viewer can see
-//        (fog of war), turn order, ink stroke packing, roll and ping announcements, and a starter scene.
+//        (the `validate` function for Kit.net.session), the board grid built from map rows, a scene's own terrain
+//        and the walls and doors on its cell boundaries, what a viewer can see (fog of war), turn order, ink stroke
+//        packing, roll and ping announcements, a starter scene, and writing a board made elsewhere onto the table.
 // Does not own: drawing, input, sound, or which transport carries the keys (games/table.js and Kit.net do that).
 //
 // KEY SCHEME (every value is small JSON; "GM" = a sender the transport vouches for as admin)
 //   stage                    { scene: <sceneId> }: the scene everyone is looking at            GM
 //   scene/<sceneId>          Scene                                                              GM
 //   map/<sceneId>/<row>      string, one terrain character per cell of that row (see TERRAIN)   GM
+//   terrain/<sceneId>/<code> Terrain: what the character with that UTF-16 code means in this scene's rows,
+//                            instead of (or as well as) the built-in TERRAIN                    GM
+//   edge/<sceneId>/<row>     EdgeRow { north, west }: character x of each string is the terrain standing on the north
+//                            (or west) side of cell (x, row); a space is nothing. Row <height> and character <width>
+//                            are the board's south and east rims                                GM
 //   door/<sceneId>/<x>.<y>   1 while the door at that cell stands open (absent = closed)        GM, or a player with a token beside it
+//   door/<sceneId>/<x>.<y>.<north|west>   1 while the door on that side of that cell stands open   GM, or a player with a
+//                            token on one of the two cells the door separates
 //   token/<id>               Token (it names the scene it stands in)   GM adds, removes and moves between scenes; its owner
 //                            moves it and edits name, hp and conditions; any player may claim an unowned player character
 //   sheet/<id>               Sheet for token <id>                      GM, or the token's owner
@@ -24,6 +32,9 @@
 //     ruler: [x0, y0, x1, y1] | null, area: [shapeId, x, y, radius] | null }       board coordinates in cells
 // A campaign is simply the set of keys: any durable transport store (the hosted database, or a loopback hub kept in
 // browser storage with Kit.net.remember) persists and reloads it whole.
+// A BOARD OF ANY SIZE travels one key per row: a map row is one string and an edge row two, so at the largest side a
+// table can be configured for (LIMITS.BOARD_CEILING) each is a few hundred bytes of a message that may hold 4,000.
+// What grows with the board is the number of keys, and so the seconds a session's outbox takes to send them.
 //
 // @layer compositions
 // @needs core space net net-trust dice sight
@@ -82,7 +93,26 @@
   /** Bounds on every shared value. Values outside them are rejected, so one bad client cannot bloat or break a table. */
   const LIMITS = {
     BOARD_MIN: 4,
+    /** Largest board side, in cells, of a table built without options. Kit.tabletop.configured({ boardMax }) builds a table that takes more (or less). */
     BOARD_MAX: 40,
+    /**
+     * Largest board side a table can be configured for, in cells. Not a limit of any one message (see the note on
+     * boards above) but of what a table does with the whole board at once. A board is one key per row, plus one per
+     * row that holds edges, and a session sends 20 messages a second: 128 rows with edges on every one take about
+     * 13 seconds to share, 256 about 26. And every door that opens rebuilds the board: measured (DECISIONS.md), 0.8 ms
+     * at 128 a side and 1.8 ms with a wall on a tenth of its boundaries, against 3.1 and 7.9 ms at 256, which is
+     * half a frame for each door.
+     */
+    BOARD_CEILING: 128,
+    /** Longest id or label of a scene's own terrain, in characters. */
+    TERRAIN_NAME_LENGTH: 40,
+    /**
+     * Bounds on a terrain's move cost (the multiplier for stepping into a cell). Above nought, because a route search
+     * needs every step to cost something: at 0.25 a search told to give up beyond 12 cells looks 48 cells out, and
+     * nearer nought it would look across the whole board. At most 20, past which a cell is better marked as blocking.
+     */
+    MOVE_COST_MIN: 0.25,
+    MOVE_COST_MAX: 20,
     NAME_LENGTH: 24,
     SCENE_NAME_LENGTH: 40,
     UNIT_NAME_LENGTH: 6,
@@ -116,6 +146,13 @@
   const isSceneId = (value) => typeof value === 'string' && SCENE_ID_PATTERN.test(value);
   /** Defaults of a new sheet: a guard an unmodified d20 beats about half the time, and a 30 ft move on a 5 ft grid. */
   const SHEET_DEFAULTS = { guard: 10, speed: 6 };
+  /**
+   * The largest board side of a table, read from its limits. Anything that is not a table's limits (a caller passing
+   * a cleaner straight to Array.map hands it an index there) means the default table.
+   * @param {*} limits  LIMITS, or the LIMITS of a table from configured()
+   * @returns {number} cells
+   */
+  const boardMaxOf = (limits) => (limits && Number.isInteger(limits.BOARD_MAX) ? limits.BOARD_MAX : LIMITS.BOARD_MAX);
 
   // ---- cleaning untrusted values -----------------------------------------------------------------------------------
 
@@ -139,13 +176,15 @@
    */
   /**
    * @param {*} value untrusted
+   * @param {Object} [limits]  the LIMITS of the table asked, from configured(); default: a table 40 cells a side
    * @returns {Scene|null} a copy holding only the known fields, or null when any is missing or out of bounds
    */
-  function cleanScene(value) {
+  function cleanScene(value, limits = LIMITS) {
     if (!isPlainObject(value)) return null;
     const { name, width, height, fog, rule, unitsPerCell, unitName, entry } = value;
+    const boardMax = boardMaxOf(limits);
     const isValid =
-      isShortText(name, LIMITS.SCENE_NAME_LENGTH) && isWholeBetween(width, LIMITS.BOARD_MIN, LIMITS.BOARD_MAX) && isWholeBetween(height, LIMITS.BOARD_MIN, LIMITS.BOARD_MAX) &&
+      isShortText(name, LIMITS.SCENE_NAME_LENGTH) && isWholeBetween(width, LIMITS.BOARD_MIN, boardMax) && isWholeBetween(height, LIMITS.BOARD_MIN, boardMax) &&
       typeof fog === 'boolean' && Object.prototype.hasOwnProperty.call(Kit.measure.RULES, rule) && Number.isFinite(unitsPerCell) && unitsPerCell > 0 && isShortText(unitName, LIMITS.UNIT_NAME_LENGTH) &&
       isPlainObject(entry) && isWholeBetween(entry.x, 0, width - 1) && isWholeBetween(entry.y, 0, height - 1);
     return isValid ? { name, width, height, fog, rule, unitsPerCell, unitName, entry: { x: entry.x, y: entry.y } } : null;
@@ -156,6 +195,41 @@
    * @returns {{scene: string}|null} which scene the table is on
    */
   const cleanStage = (value) => (isPlainObject(value) && isSceneId(value.scene) ? { scene: value.scene } : null);
+
+  /**
+   * A kind of terrain a scene supplies for itself (the value of a terrain/<sceneId>/<code> key), checked.
+   * @param {*} value untrusted
+   * @returns {Terrain|null} a copy holding only the known fields (`isDoor` only when true), or null when a field is
+   *   missing or out of bounds: the id must be 1 to LIMITS.TERRAIN_NAME_LENGTH characters, the label at most that,
+   *   and the move cost from LIMITS.MOVE_COST_MIN to LIMITS.MOVE_COST_MAX
+   */
+  function cleanTerrain(value) {
+    if (!isPlainObject(value)) return null;
+    const { id, label, blocksSight, blocksMove, moveCost, isDoor } = value;
+    const isValid =
+      isShortText(id, LIMITS.TERRAIN_NAME_LENGTH) && id.length > 0 && isShortText(label, LIMITS.TERRAIN_NAME_LENGTH) && typeof blocksSight === 'boolean' && typeof blocksMove === 'boolean' &&
+      Number.isFinite(moveCost) && moveCost >= LIMITS.MOVE_COST_MIN && moveCost <= LIMITS.MOVE_COST_MAX && (isDoor === undefined || typeof isDoor === 'boolean');
+    if (!isValid) return null;
+    const terrain = { id, label, blocksSight, blocksMove, moveCost };
+    return isDoor === true ? { ...terrain, isDoor: true } : terrain;
+  }
+
+  /**
+   * @typedef {Object} EdgeRow   the walls and doors on the cell boundaries of one board row
+   * @property {string} north    character x is the terrain on the north side of cell (x, row); a space is nothing
+   * @property {string} west     character x is the terrain on the west side of cell (x, row); a space is nothing
+   */
+  /**
+   * @param {*} value untrusted
+   * @param {Object} [limits]  the LIMITS of the table asked, from configured(); default: a table 40 cells a side
+   * @returns {EdgeRow|null} a copy holding only the two strings, or null when either is missing or longer than a
+   *   board side plus one (the one more is the east rim)
+   */
+  function cleanEdgeRow(value, limits = LIMITS) {
+    if (!isPlainObject(value)) return null;
+    const longest = boardMaxOf(limits) + 1;
+    return isShortText(value.north, longest) && isShortText(value.west, longest) ? { north: value.north, west: value.west } : null;
+  }
 
   /**
    * @typedef {Object} Token
@@ -176,14 +250,16 @@
   const isConditionList = (value) => Array.isArray(value) && value.length <= CONDITION_IDS.length && value.every((id) => CONDITION_IDS.includes(id)) && new Set(value).size === value.length;
   /**
    * @param {*} value untrusted
+   * @param {Object} [limits]  the LIMITS of the table asked, from configured(); default: a table 40 cells a side
    * @returns {Token|null}
    */
-  function cleanToken(value) {
+  function cleanToken(value, limits = LIMITS) {
     if (!isPlainObject(value)) return null;
     const { scene, name, color, x, y, hp, hpMax, conditions, owner, kind, hidden, sight } = value;
+    const boardMax = boardMaxOf(limits);
     const isValid =
       isSceneId(scene) && isShortText(name, LIMITS.NAME_LENGTH) && typeof color === 'string' && COLOR_PATTERN.test(color) &&
-      isWholeBetween(x, 0, LIMITS.BOARD_MAX - 1) && isWholeBetween(y, 0, LIMITS.BOARD_MAX - 1) &&
+      isWholeBetween(x, 0, boardMax - 1) && isWholeBetween(y, 0, boardMax - 1) &&
       isWholeBetween(hpMax, 1, LIMITS.HIT_POINTS_MAX) && isWholeBetween(hp, 0, hpMax) && isConditionList(conditions) &&
       (owner === null || (isShortText(owner, LIMITS.OWNER_ID_LENGTH) && owner.length > 0)) && (kind === 'pc' || kind === 'npc') &&
       typeof hidden === 'boolean' && isWholeBetween(sight, 0, LIMITS.SIGHT_MAX);
@@ -255,13 +331,14 @@
    */
   /**
    * @param {*} value untrusted
+   * @param {Object} [limits]  the LIMITS of the table asked, from configured(); default: a table 40 cells a side
    * @returns {InkChunk|null}
    * @complexity O(points) time and space, at most LIMITS.INK_POINTS_PER_CHUNK.
    */
-  function cleanInk(value) {
+  function cleanInk(value, limits = LIMITS) {
     if (!isPlainObject(value) || typeof value.color !== 'string' || !COLOR_PATTERN.test(value.color) || !Array.isArray(value.points)) return null;
     const { points } = value;
-    const inkLimit = LIMITS.BOARD_MAX * INK_STEPS_PER_CELL;
+    const inkLimit = boardMaxOf(limits) * INK_STEPS_PER_CELL;
     const isValid = points.length >= 4 && points.length % 2 === 0 && points.length <= 2 * LIMITS.INK_POINTS_PER_CHUNK && points.every((step) => isWholeBetween(step, -inkLimit, inkLimit));
     return isValid ? { color: value.color, points: [...points] } : null;
   }
@@ -279,11 +356,14 @@
       return null; // notation another player sent that does not parse is simply not a roll
     }
   }
+  /** Is this a position along one axis of a board no larger than `boardMax`, in cells? Off the board by up to a board's width is allowed: a pointer may leave it. */
+  const isBoardNumber = (value, boardMax) => Number.isFinite(value) && Math.abs(value) <= boardMax;
   /**
    * @param {*} data untrusted event data
+   * @param {Object} [limits]  the LIMITS of the table asked, from configured(); default: a table 40 cells a side
    * @returns {{x: number, y: number}|null} board position in cells
    */
-  const cleanPing = (data) => (isPlainObject(data) && Number.isFinite(data.x) && Number.isFinite(data.y) && Math.abs(data.x) <= LIMITS.BOARD_MAX && Math.abs(data.y) <= LIMITS.BOARD_MAX ? { x: data.x, y: data.y } : null);
+  const cleanPing = (data, limits = LIMITS) => (isPlainObject(data) && isBoardNumber(data.x, boardMaxOf(limits)) && isBoardNumber(data.y, boardMaxOf(limits)) ? { x: data.x, y: data.y } : null);
 
   /**
    * @typedef {Object} Presence   what another player says about themselves right now; display only
@@ -295,27 +375,28 @@
    * @property {Array<{x: number, y: number}>|null} ruler      the two ends of their ruler
    * @property {{shape: string, x: number, y: number, radius: number}|null} area   the area template they are laying
    */
-  const isAreaList = (value) =>
-    Array.isArray(value) && value.length === 4 && Object.prototype.hasOwnProperty.call(Kit.measure.AREAS, value[0]) && isNumberList(value.slice(1, 3), 2) && Number.isFinite(value[3]) && value[3] >= 0 && value[3] <= LIMITS.AREA_RADIUS_MAX;
-  const isBoardNumber = (value) => Number.isFinite(value) && Math.abs(value) <= LIMITS.BOARD_MAX;
-  const isNumberList = (value, length) => Array.isArray(value) && value.length === length && value.every(isBoardNumber);
+  const isNumberList = (value, length, boardMax) => Array.isArray(value) && value.length === length && value.every((number) => isBoardNumber(number, boardMax));
+  const isAreaList = (value, boardMax) =>
+    Array.isArray(value) && value.length === 4 && Object.prototype.hasOwnProperty.call(Kit.measure.AREAS, value[0]) && isNumberList(value.slice(1, 3), 2, boardMax) && Number.isFinite(value[3]) && value[3] >= 0 && value[3] <= LIMITS.AREA_RADIUS_MAX;
   /**
    * Another player's presence object, cleaned field by field: a malformed field becomes null (or '') rather than
    * spoiling the rest, because presence is typed by other pages and arrives many times a second.
    * @param {*} presence untrusted
+   * @param {Object} [limits]  the LIMITS of the table asked, from configured(); default: a table 40 cells a side
    * @returns {Presence}
    */
-  function cleanPresence(presence) {
+  function cleanPresence(presence, limits = LIMITS) {
     const given = isPlainObject(presence) ? presence : {};
     const { cursor, drag, ruler, area } = given;
+    const boardMax = boardMaxOf(limits);
     return {
       name: isShortText(given.name, LIMITS.NAME_LENGTH) ? given.name : '',
       color: typeof given.color === 'string' && COLOR_PATTERN.test(given.color) ? given.color : null,
       scene: isSceneId(given.scene) ? given.scene : null,
-      cursor: isNumberList(cursor, 2) ? { x: cursor[0], y: cursor[1] } : null,
-      drag: Array.isArray(drag) && drag.length === 3 && isShortText(drag[0], LIMITS.OWNER_ID_LENGTH) && isNumberList(drag.slice(1), 2) ? { id: drag[0], x: drag[1], y: drag[2] } : null,
-      ruler: isNumberList(ruler, 4) ? [{ x: ruler[0], y: ruler[1] }, { x: ruler[2], y: ruler[3] }] : null,
-      area: isAreaList(area) ? { shape: area[0], x: area[1], y: area[2], radius: area[3] } : null,
+      cursor: isNumberList(cursor, 2, boardMax) ? { x: cursor[0], y: cursor[1] } : null,
+      drag: Array.isArray(drag) && drag.length === 3 && isShortText(drag[0], LIMITS.OWNER_ID_LENGTH) && isNumberList(drag.slice(1), 2, boardMax) ? { id: drag[0], x: drag[1], y: drag[2] } : null,
+      ruler: isNumberList(ruler, 4, boardMax) ? [{ x: ruler[0], y: ruler[1] }, { x: ruler[2], y: ruler[3] }] : null,
+      area: isAreaList(area, boardMax) ? { shape: area[0], x: area[1], y: area[2], radius: area[3] } : null,
     };
   }
 
@@ -336,6 +417,13 @@
 
   // ---- keys --------------------------------------------------------------------------------------------------------
 
+  /** The two sides by which an edge is stored and named in keys; the south and east sides of a cell are the north and west sides of the next. */
+  const STORED_SIDES = ['north', 'west'];
+  /** The cell on the far side of an edge from the cell that names it. */
+  const ACROSS = { north: { x: 0, y: -1 }, west: { x: -1, y: 0 } };
+  /** In an edge row, the character for a boundary with nothing on it. */
+  const NO_EDGE_CHARACTER = ' ';
+
   /** Builders for every key in the scheme, so no other code spells a key by hand. */
   const KEYS = {
     stage: 'stage',
@@ -343,6 +431,24 @@
     scene: (sceneId) => `scene/${sceneId}`,
     mapRow: (sceneId, row) => `map/${sceneId}/${row}`,
     door: (sceneId, x, y) => `door/${sceneId}/${x}.${y}`,
+    /** What one character means in one scene's map and edge rows. @param {string} sceneId @param {string} character  one UTF-16 unit */
+    terrain: (sceneId, character) => `terrain/${sceneId}/${character.charCodeAt(0)}`,
+    /** The walls and doors on the north and west sides of the cells of one row; row <height> holds the south rim. */
+    edgeRow: (sceneId, row) => `edge/${sceneId}/${row}`,
+    /**
+     * The open-or-shut state of a door on a cell boundary, named as board.edges.rows names it.
+     * @param {string} sceneId
+     * @param {number} x  column of the cell
+     * @param {number} y  row of the cell
+     * @param {'north'|'west'} side
+     * @throws when `side` is anything else
+     */
+    edgeDoor(sceneId, x, y, side) {
+      if (!STORED_SIDES.includes(side)) throw new Error(`Kit.tabletop.KEYS.edgeDoor: side is "${side}"; fix: name the edge as board.edges.rows does, by its "north" or "west" side`);
+      return `door/${sceneId}/${x}.${y}.${side}`;
+    },
+    /** The key prefixes under which one scene's board lives, for listing or clearing it: net.keys(prefix). */
+    boardPrefixes: (sceneId) => [`map/${sceneId}/`, `terrain/${sceneId}/`, `edge/${sceneId}/`, `door/${sceneId}/`],
     token: (id) => `token/${id}`,
     sheet: (id) => `sheet/${id}`,
     ink: (by, sceneId, strokeId, part) => `ink/${by}/${sceneId}/${strokeId}.${part}`,
@@ -366,23 +472,74 @@
   const activeSceneId = (read) => (cleanStage(read(KEYS.stage)) || { scene: null }).scene;
 
   /**
-   * The board of one scene as a Kit.grid of Terrain rows, built from the scene, its map rows and its open doors.
+   * What each character of one scene's rows means: the scene's own terrain row for it when it has a valid one, else
+   * the built-in TERRAIN row, else solid. Each character is looked up once, however many cells hold it.
+   * @param {Read} read
+   * @param {string} sceneId
+   * @returns {function(string=): Terrain} character -> terrain; no character (a cell past the end of a short row) is solid
+   */
+  function legendOf(read, sceneId) {
+    const known = new Map();
+    // A character the table does not know, or a cell past the end of a short row, is solid: never a hole to walk through.
+    const lookedUp = (character) => (character === undefined ? UNKNOWN_TERRAIN : cleanTerrain(read(KEYS.terrain(sceneId, character))) || TERRAIN[character] || UNKNOWN_TERRAIN);
+    // Hot path (once per cell of the board): one map read for a character already met.
+    return (character) => {
+      const met = known.get(character);
+      if (met !== undefined) return met;
+      const terrain = lookedUp(character);
+      known.set(character, terrain);
+      return terrain;
+    };
+  }
+  /** A door of this kind standing open: the built-in open door, at this kind's own cost underfoot. @param {Terrain} terrain @returns {Terrain} */
+  const openedDoor = (terrain) => (terrain.moveCost === OPEN_DOOR.moveCost ? OPEN_DOOR : { ...OPEN_DOOR, moveCost: terrain.moveCost });
+
+  /**
+   * The edges of one scene as rows for Kit.edges: each is its place and the terrain standing there, an open door
+   * where a door's key says so. Characters past the board's rims are dropped.
+   * @param {Read} read
+   * @param {string} sceneId
+   * @param {Scene} scene
+   * @param {function(string=): Terrain} terrainOf  from legendOf()
+   * @param {Object} limits
+   * @returns {Array<Object>} { x, y, side: 'north'|'west', ...Terrain }
+   * @complexity O(height + edge characters) time and space: one read a row, and nothing more for a row with no edges.
+   */
+  function edgeRowsOf(read, sceneId, scene, terrainOf, limits) {
+    const standingOn = (x, y, side, terrain) => ({ x, y, side, ...(terrain.isDoor && read(KEYS.edgeDoor(sceneId, x, y, side)) === 1 ? openedDoor(terrain) : terrain) });
+    const alongSide = (text, y, side, count) => text.slice(0, count).split('').flatMap((character, x) => (character === NO_EDGE_CHARACTER ? [] : [standingOn(x, y, side, terrainOf(character))]));
+    // Row <height> has only north sides (the south rim); character <width> of `west` is the east rim.
+    return Array.from({ length: scene.height + 1 }, (unused, y) => cleanEdgeRow(read(KEYS.edgeRow(sceneId, y)), limits)).flatMap((edgeRow, y) =>
+      edgeRow ? [...alongSide(edgeRow.north, y, 'north', scene.width), ...(y < scene.height ? alongSide(edgeRow.west, y, 'west', scene.width + 1) : [])] : []);
+  }
+
+  /**
+   * The board of one scene as a Kit.grid of Terrain rows, built from the scene, its map rows, its own terrain (if it
+   * supplies any) and its open doors. Walls and doors on cell boundaries come with it as `edges`.
    * @param {Read} read
    * @param {string|null} sceneId
-   * @returns {Object|null} a Kit.grid whose cells are Terrain objects, or null while that scene does not exist
-   * @complexity O(width x height) time and space; rebuilt only when a map, door or scene key changes.
+   * @param {Object} [limits]  the LIMITS of the table asked, from configured(); default: a table 40 cells a side
+   * @returns {Object|null} a Kit.grid whose cells are Terrain objects, with one more field, `edges`: a Kit.edges set
+   *   whose rows carry the terrain on each boundary, or null when the scene has none. Null while that scene does not
+   *   exist (or is larger than this table takes).
+   * @complexity O(width x height + edge characters) time and space; rebuilt only when a map, terrain, edge, door or
+   *   scene key changes. Measured (DECISIONS.md): 0.08 ms at 40 a side; at 128, 0.8 ms, or 1.8 ms with a wall on a
+   *   tenth of its boundaries.
    */
-  function boardOf(read, sceneId) {
-    const scene = sceneId ? cleanScene(read(KEYS.scene(sceneId))) : null;
+  function boardOf(read, sceneId, limits = LIMITS) {
+    const scene = sceneId ? cleanScene(read(KEYS.scene(sceneId)), limits) : null;
     if (!scene) return null;
     const rowText = (row) => (typeof read(KEYS.mapRow(sceneId, row)) === 'string' ? read(KEYS.mapRow(sceneId, row)) : '');
     const rows = Array.from({ length: scene.height }, (unused, row) => rowText(row));
-    // A character the table does not know, or a cell past the end of a short row, is solid: never a hole to walk through.
+    const terrainOf = legendOf(read, sceneId);
     const terrainAt = (x, y) => {
-      const terrain = TERRAIN[rows[y][x]] || UNKNOWN_TERRAIN;
-      return terrain.isDoor && read(KEYS.door(sceneId, x, y)) === 1 ? OPEN_DOOR : terrain;
+      const terrain = terrainOf(rows[y][x]);
+      return terrain.isDoor && read(KEYS.door(sceneId, x, y)) === 1 ? openedDoor(terrain) : terrain;
     };
-    return Kit.grid(scene.width, scene.height, { fill: terrainAt });
+    const board = Kit.grid(scene.width, scene.height, { fill: terrainAt });
+    const edgeRows = edgeRowsOf(read, sceneId, scene, terrainOf, limits);
+    board.edges = edgeRows.length ? Kit.edges(edgeRows) : null;
+    return board;
   }
   /** Does this terrain stop a line of sight? @param {Terrain} terrain @returns {boolean} */
   const blocksSight = (terrain) => terrain.blocksSight;
@@ -395,10 +552,11 @@
    * The tokens on the table, cleaned: [[id, Token], ...]. Tokens that fail cleaning are left out.
    * @param {Object} net          the session
    * @param {string} [sceneId]    only tokens standing in this scene; omit for every scene
+   * @param {Object} [limits]     the LIMITS of the table asked, from configured(); default: a table 40 cells a side
    * @complexity O(tokens) time per call.
    */
-  const tokensOf = (net, sceneId) =>
-    net.all('token/').map(([key, value]) => [splitKey(key).rest, cleanToken(value)]).filter(([, token]) => token && (sceneId === undefined || token.scene === sceneId));
+  const tokensOf = (net, sceneId, limits = LIMITS) =>
+    net.all('token/').map(([key, value]) => [splitKey(key).rest, cleanToken(value, limits)]).filter(([, token]) => token && (sceneId === undefined || token.scene === sceneId));
 
   // ---- who may change what -----------------------------------------------------------------------------------------
 
@@ -415,46 +573,54 @@
    * @property {*} previous           the value before; undefined when the key did not exist
    * @property {string} by            the player's user id, vouched for by the transport
    * @property {Read} read
+   * @property {Object} limits        the LIMITS of the table the rules are for
    */
   /**
    * What a player (not a GM) may write, by key kind. A kind with no row here is GM-only.
    * @type {Object<string, function(PlayerChange): boolean>}
    */
   const PLAYER_RULES = {
-    token({ value, previous, by, read }) {
-      const before = cleanToken(previous), after = cleanToken(value);
+    token({ value, previous, by, read, limits }) {
+      const before = cleanToken(previous, limits), after = cleanToken(value, limits);
       // Players never add or remove tokens, and may not attach fields the table does not know.
       if (!before || !after || !hasNoExtraFields(value, after)) return false;
       const isClaimingFreeSeat = before.kind === 'pc' && before.owner === null && after.owner === by && isChangedOnlyIn(before, after, ['owner']);
       if (isClaimingFreeSeat) return true;
       if (before.owner !== by || !isChangedOnlyIn(before, after, OWNER_EDITABLE_TOKEN_FIELDS)) return false;
-      const board = boardOf(read, after.scene);
+      const board = boardOf(read, after.scene, limits);
       const hasMoved = before.x !== after.x || before.y !== after.y;
       return !hasMoved || (!!board && board.inside(after.x, after.y) && isWalkable(board.get(after.x, after.y)));
     },
-    sheet({ rest, value, by, read }) {
-      const token = cleanToken(read(KEYS.token(rest))), sheet = cleanSheet(value);
+    sheet({ rest, value, by, read, limits }) {
+      const token = cleanToken(read(KEYS.token(rest)), limits), sheet = cleanSheet(value);
       return !!token && token.owner === by && !!sheet && hasNoExtraFields(value, sheet) && hasNoExtraFields(value.stats, sheet.stats);
     },
-    door({ rest, value, by, read }) {
-      const { kind: sceneId, rest: cellText } = splitKey(rest);
-      const [x, y] = cellText.split('.').map(Number);
-      const board = boardOf(read, sceneId);
-      const isDoorCell = !!board && board.inside(x, y) && !!board.get(x, y).isDoor;
+    door({ rest, value, by, read, limits }) {
+      const { kind: sceneId, rest: placeText } = splitKey(rest);
+      const [x, y] = placeText.split('.').map(Number);
+      const side = placeText.split('.')[2];
+      const board = boardOf(read, sceneId, limits);
       const isOpeningOrClosing = value === 1 || value === undefined;
-      const standsBeside = (token) => token.owner === by && token.scene === sceneId && isBeside(token, { x, y });
-      return isDoorCell && isOpeningOrClosing && read.tokens().some(([, token]) => standsBeside(token));
+      const hasOwnTokenWhere = (isPlace) => read.tokens().some(([, token]) => token.owner === by && token.scene === sceneId && isPlace(token));
+      if (STORED_SIDES.includes(side)) {
+        // A door on a cell boundary: named exactly as its key builder names it, and worked from either cell it separates.
+        const edge = !!board && !!board.edges && rest === splitKey(KEYS.edgeDoor(sceneId, x, y, side)).rest ? board.edges.at(x, y, side) : undefined;
+        const isOnEitherSide = (token) => (token.x === x && token.y === y) || (token.x === x + ACROSS[side].x && token.y === y + ACROSS[side].y);
+        return !!edge && !!edge.isDoor && isOpeningOrClosing && hasOwnTokenWhere(isOnEitherSide);
+      }
+      const isDoorCell = !!board && board.inside(x, y) && !!board.get(x, y).isDoor;
+      return isDoorCell && isOpeningOrClosing && hasOwnTokenWhere((token) => isBeside(token, { x, y }));
     },
-    turn({ value, previous, by, read }) {
+    turn({ value, previous, by, read, limits }) {
       const before = cleanTurn(previous);
       if (!before) return false;
-      const actingToken = cleanToken(read(KEYS.token(before.order[before.index])));
-      const isPresent = (id) => !!cleanToken(read(KEYS.token(id)));
+      const actingToken = cleanToken(read(KEYS.token(before.order[before.index])), limits);
+      const isPresent = (id) => !!cleanToken(read(KEYS.token(id)), limits);
       return !!actingToken && actingToken.owner === by && isSameJson(cleanTurn(value), nextTurn(before, isPresent));
     },
-    ink({ rest, value, by }) {
+    ink({ rest, value, by, limits }) {
       const isOwnStroke = rest.startsWith(by + '/');
-      return isOwnStroke && (value === undefined || (!!cleanInk(value) && hasNoExtraFields(value, cleanInk(value))));
+      return isOwnStroke && (value === undefined || (!!cleanInk(value, limits) && hasNoExtraFields(value, cleanInk(value, limits))));
     },
   };
 
@@ -462,21 +628,22 @@
    * The `validate` function for Kit.net.session: game masters may write anything; a player only what PLAYER_RULES
    * allow; a sender with no identity nothing. Every screen runs it on everything it hears, live or stored.
    * @param {Object} net  the session the rules read current state from
+   * @param {Object} [limits]  the LIMITS of the table asked, from configured(); default: a table 40 cells a side
    * @returns {function(string, *, Object, Object=): boolean} (key, value, sender, previousEntry) -> accept?
    * @example
    * let rules = () => false;                       // the session needs validate before the rules can read the session
    * const net = Kit.net.session(transport, { validate: (...change) => rules(...change) });
    * rules = Kit.tabletop.rulesFor(net);
    */
-  function rulesFor(net) {
-    const read = Object.assign((key) => net.get(key), { tokens: () => tokensOf(net) });
+  function rulesFor(net, limits = LIMITS) {
+    const read = Object.assign((key) => net.get(key), { tokens: () => tokensOf(net, undefined, limits) });
     return (key, value, sender, previousEntry) => {
       if (sender.admin === true) return true;
       if (typeof sender.by !== 'string' || !sender.by) return false;
       const { kind, rest } = splitKey(key);
       const rule = PLAYER_RULES[kind];
       const previous = previousEntry && !previousEntry.del ? previousEntry.v : undefined;
-      return !!rule && rule({ rest, value, previous, by: sender.by, read });
+      return !!rule && rule({ rest, value, previous, by: sender.by, read, limits });
     };
   }
 
@@ -493,15 +660,16 @@
    * write that everyone else refuses would leave this screen showing something no one else sees.)
    * @param {Object} transport   any Kit.net transport whose senders carry `by` and `admin`
    * @param {{by: string|null, isGm: function(): boolean}} identity   who this participant is, as the transport vouches
+   * @param {Object} [limits]    the LIMITS of the table asked, from configured(); default: a table 40 cells a side
    * @returns {Seat}
    * @example
    * const seat = Kit.tabletop.seat(hub.join('ana'), { by: 'ana', isGm: () => false });
    * seat.put(Kit.tabletop.KEYS.door(3, 5), 1) || showRefusal();
    */
-  function seat(transport, identity) {
+  function seat(transport, identity, limits = LIMITS) {
     let rules = () => false; // the session needs `validate` before the rules can read the session
     const net = Kit.net.session(transport, { validate: (...change) => rules(...change), rate: transport.rate });
-    rules = rulesFor(net);
+    rules = rulesFor(net, limits);
     const own = Kit.net.checked(net, rules, () => ({ peer: transport.id, by: identity.by, admin: identity.isGm() }));
     return { net, read: (key) => net.get(key), mayPut: own.mayWrite, put: (key, value) => (value === undefined ? own.delete(key) : own.set(key, value)) };
   }
@@ -527,14 +695,17 @@
     return own.length ? own : all.filter((token) => token.kind === 'pc');
   }
   /**
-   * Cells lit for a set of eyes: the union of each eye's field of view.
-   * @param {Object} board   from boardOf()
+   * Cells lit for a set of eyes: the union of each eye's field of view, stopped by cells that block sight and by
+   * the board's edges that do (a wall or shut door on a cell boundary).
+   * @param {Object} board   from boardOf(), or any Kit.grid of Terrain; its `edges`, if it has any, are honoured
    * @param {Token[]} eyes
    * @returns {Uint8Array} 1 = visible, index = y * board.w + x
    * @complexity O(eyes x sight^2) time, O(board cells) space: four characters seeing 8 cells is under a thousand
-   *   cell visits, recomputed only when a token, door or map key of the scene changes.
+   *   cell visits, recomputed only when a token, door or map key of the scene changes. On a board with edges each
+   *   lit cell also walks its line to the eye, O(sight) more (see Kit.sight.fov).
    */
-  const visibleCells = (board, eyes) => eyes.reduce((mask, eye) => Kit.sight.fov(board, eye.x, eye.y, { radius: eye.sight, blocks: blocksSight, into: mask }), new Uint8Array(board.w * board.h));
+  const visibleCells = (board, eyes) =>
+    eyes.reduce((mask, eye) => Kit.sight.fov(board, eye.x, eye.y, { radius: eye.sight, blocks: blocksSight, into: mask, edges: board.edges }), new Uint8Array(board.w * board.h));
   /**
    * Should this viewer be shown this token? GMs see all; players see their own, and others only when not hidden and
    * standing on a lit cell.
@@ -578,8 +749,28 @@
   function strollRoute(board, tokens, token, rng, reach) {
     const isTaken = (x, y) => tokens.some(([, other]) => other.x === x && other.y === y);
     const candidates = board.find((terrain, x, y) => isWalkable(terrain) && !isTaken(x, y) && Math.abs(x - token.x) <= reach && Math.abs(y - token.y) <= reach);
-    const routes = rng.shuffle(candidates).map((cell) => Kit.measure.route(board, token, cell, { passable: isWalkable, costOf: moveCostOf, maxCost: 2 * reach }));
+    const routes = rng.shuffle(candidates).map((cell) => walkRoute(board, token, cell, { maxCost: 2 * reach }));
     return routes.find((route) => route && route.length > 1) || null;
+  }
+
+  /**
+   * The cheapest way for a piece to walk from one cell to another on a board: through cells it can stand on, at each
+   * terrain's move cost, never across an edge that blocks movement (a wall or shut door on a cell boundary) and never
+   * diagonally past the end of one.
+   * @param {Object} board                    from boardOf(), or any Kit.grid of Terrain; its `edges`, if any, are honoured
+   * @param {{x: number, y: number}} from
+   * @param {{x: number, y: number}} to
+   * @param {Object} [options]
+   * @param {string} [options.rule='alternating']  the scene's distance rule (a key of Kit.measure.RULES): what a diagonal step costs
+   * @param {number} [options.maxCost]        give up beyond this cost, in cells of that rule; default: no bound
+   * @returns {Array<{x: number, y: number}>|null} cells from `from` to `to` inclusive, or null when there is no way
+   * @throws when `rule` is not a key of Kit.measure.RULES
+   * @example
+   * const route = Kit.tabletop.walkRoute(board, token, cell, { rule: scene.rule, maxCost: sheet.speed });
+   * @complexity That of Kit.measure.route: O(n log n) time, n = cells cheaper to reach than the destination (bounded by `maxCost`).
+   */
+  function walkRoute(board, from, to, { rule, maxCost } = {}) {
+    return Kit.measure.route(board, from, to, { passable: isWalkable, costOf: moveCostOf, rule, maxCost, edges: board.edges });
   }
 
   // ---- turn order --------------------------------------------------------------------------------------------------
@@ -750,6 +941,177 @@
     return sceneEntries(sceneId, { ...BLANK_SCENE.settings, name, entry: { x: 1, y: 1 } }, map);
   }
 
+  // ---- a board made elsewhere --------------------------------------------------------------------------------------
+
+  /** The printable ASCII characters other than the space: "!" (33) to "~" (126). */
+  const FIRST_PRINTABLE_CODE = 0x21, LAST_PRINTABLE_CODE = 0x7e;
+  /** The two of them JSON writes as two characters, which would make a row longer on the wire than on the board. */
+  const JSON_ESCAPED_CHARACTERS = ['"', '\\'];
+  /**
+   * The characters a scene's own kinds of terrain are given in its rows: printable, one byte each on the wire, and
+   * none that a built-in kind, an empty boundary or JSON's own escapes already use. Their number is how many kinds
+   * of its own one scene can hold.
+   */
+  const LEGEND_CHARACTERS = Array.from({ length: LAST_PRINTABLE_CODE - FIRST_PRINTABLE_CODE + 1 }, (unused, index) => String.fromCharCode(FIRST_PRINTABLE_CODE + index)).filter(
+    (character) => !TERRAIN[character] && !JSON_ESCAPED_CHARACTERS.includes(character),
+  );
+  /** Two terrains are one kind when every field a table plays by is the same. @param {Terrain} terrain @returns {string} */
+  const kindNameOf = (terrain) => JSON.stringify([terrain.id, terrain.label, terrain.blocksSight, terrain.blocksMove, terrain.moveCost, terrain.isDoor === true]);
+  const BUILT_IN_CHARACTER_BY_KIND = new Map(Object.entries(TERRAIN).map(([character, terrain]) => [kindNameOf(terrain), character]));
+
+  /** @param {string} message @returns {never} */
+  function failBoardEntries(message) {
+    throw new Error(`Kit.tabletop.boardEntries: ${message}`);
+  }
+  /** What to do about a board whose sides this table does not take, for the error. */
+  function boardSizeFix(longestSide, boardMax) {
+    if (longestSide > LIMITS.BOARD_CEILING) return `cut the map into scenes of at most ${LIMITS.BOARD_CEILING} cells a side`;
+    if (longestSide > boardMax) return `build the table with Kit.tabletop.configured({ boardMax: ${longestSide} }) (at most ${LIMITS.BOARD_CEILING})`;
+    return `pad the board to at least ${LIMITS.BOARD_MIN} cells a side`;
+  }
+  /** Is this stored edge (the north or west side of a cell) on a board of this size, rims included? */
+  const isEdgeOnBoard = (edge, width, height) => (edge.side === 'north' ? edge.x < width && edge.y <= height : edge.x <= width && edge.y < height);
+  /**
+   * One side's string of an edge row: the character of each edge at its column, spaces between.
+   * @param {Array<{x: number, character: string}>} [placed]  the edges on that side of that row; none when omitted
+   * @returns {string}
+   */
+  function edgeSideText(placed = []) {
+    const length = placed.reduce((longest, edge) => Math.max(longest, edge.x + 1), 0);
+    const byColumn = new Map(placed.map((edge) => [edge.x, edge.character]));
+    return Array.from({ length }, (unused, x) => byColumn.get(x) || NO_EDGE_CHARACTER).join('');
+  }
+  /**
+   * Edges gathered by the board row and side they stand on, in one pass.
+   * @param {Array<{x: number, y: number, side: string, character: string}>} placedEdges
+   * @returns {Map<number, {north: Array, west: Array}>} row -> the edges on each side of it
+   */
+  function edgesByRow(placedEdges) {
+    const byRow = new Map();
+    // Filled in place: the lists are this function's own until it returns them, and copying one per edge would be quadratic.
+    placedEdges.forEach((edge) => {
+      if (!byRow.has(edge.y)) byRow.set(edge.y, { north: [], west: [] });
+      byRow.get(edge.y)[edge.side].push(edge);
+    });
+    return byRow;
+  }
+
+  /**
+   * Every [key, value] that puts a board made elsewhere (read from a map file, say) onto the table as a scene, ready
+   * for a game master to write: the scene, a terrain row for each kind the kit does not already have, one map row per
+   * board row, and one edge row per row that holds walls or doors on cell boundaries. `boardOf` reads them back as
+   * the same board: a cell or edge that says what a built-in kind says comes back as that kind.
+   *
+   * It writes a scene whole and removes nothing. To replace a scene that is already on the table, first delete what
+   * it had: `KEYS.boardPrefixes(sceneId).flatMap((prefix) => net.keys(prefix))`.
+   * @param {string} sceneId       lower case letters, digits or "-", at most 24
+   * @param {Object} settings      the Scene fields other than width and height: name, fog, rule, unitsPerCell, unitName, entry
+   * @param {Object} board         a Kit.grid whose every cell is a Terrain (fields beyond Terrain's are not carried)
+   * @param {Array<Object>} [edges]  rows as Kit.edges takes them, each also carrying its Terrain fields:
+   *                               { x, y, side, id, label, blocksSight, blocksMove, moveCost, isDoor? }
+   * @param {Object} [limits]      the LIMITS of the table asked, from configured(); default: a table 40 cells a side
+   * @returns {Array<[string, *]>}
+   * @throws when the scene id or settings are not valid, the board is a size this table does not take, a cell or an
+   *   edge is not terrain, an edge is off the board, or the board has more kinds of terrain than a scene's legend
+   *   holds; each error names the fix
+   * @example
+   * const table = Kit.tabletop.configured({ boardMax: 96 });
+   * table.boardEntries('keep', { name: 'The Keep', fog: true, rule: 'equal', unitsPerCell: 5, unitName: 'ft', entry: { x: 2, y: 2 } }, grid, walls)
+   *   .forEach(([key, value]) => seat.put(key, value));
+   * @complexity O(width x height + edges) time and space, once per board written.
+   */
+  function boardEntries(sceneId, settings, board, edges = [], limits = LIMITS) {
+    if (!isSceneId(sceneId)) failBoardEntries(`"${sceneId}" is not a scene id; fix: use 1 to 24 lower case letters, digits or "-"`);
+    const boardMax = boardMaxOf(limits), { w: width, h: height } = board;
+    const isSideTaken = (side) => isWholeBetween(side, LIMITS.BOARD_MIN, boardMax);
+    if (!isSideTaken(width) || !isSideTaken(height)) failBoardEntries(`the board is ${width} by ${height} cells and this table takes boards from ${LIMITS.BOARD_MIN} to ${boardMax} a side; fix: ${boardSizeFix(Math.max(width, height), boardMax)}`);
+    const scene = cleanScene({ ...settings, width, height }, limits);
+    if (!scene) failBoardEntries(`the scene's settings are not valid (got ${JSON.stringify(settings)}); fix: give name, fog, rule (one of ${Object.keys(Kit.measure.RULES).join(', ')}), unitsPerCell, unitName and an entry cell on the board`);
+
+    const terrainOrFail = (value, place, shape) => cleanTerrain(value) || failBoardEntries(`${place} is not terrain (got ${JSON.stringify(value)}); fix: give every ${shape} with a move cost from ${LIMITS.MOVE_COST_MIN} to ${LIMITS.MOVE_COST_MAX}`);
+    const cellTerrains = Array.from({ length: width * height }, (unused, index) => {
+      const x = index % width, y = Math.floor(index / width);
+      return terrainOrFail(board.get(x, y), `the cell at (${x}, ${y})`, 'cell { id, label, blocksSight, blocksMove, moveCost }');
+    });
+    // Kit.edges names each boundary the stored way (north or west side) and keeps the later of two rows for one.
+    const storedEdges = Kit.edges(edges).rows;
+    const edgeTerrains = storedEdges.map((edge) => {
+      const place = `the edge on the ${edge.side} side of (${edge.x}, ${edge.y})`;
+      if (!isEdgeOnBoard(edge, width, height)) failBoardEntries(`${place} is off the ${width} by ${height} board; fix: name a side of a cell on the board`);
+      return terrainOrFail(edge, place, 'edge { x, y, side, id, label, blocksSight, blocksMove, moveCost }');
+    });
+
+    // The scene's own kinds, in the order first met, each given the next legend character.
+    const ownKinds = new Map([...cellTerrains, ...edgeTerrains].map((terrain) => [kindNameOf(terrain), terrain]).filter(([kindName]) => !BUILT_IN_CHARACTER_BY_KIND.has(kindName)));
+    if (ownKinds.size > LEGEND_CHARACTERS.length) failBoardEntries(`the board has ${ownKinds.size} kinds of terrain that are not built in, and a scene's legend holds at most ${LEGEND_CHARACTERS.length}; fix: give cells that play the same the same id and label`);
+    const characterByKind = new Map([...BUILT_IN_CHARACTER_BY_KIND, ...[...ownKinds.keys()].map((kindName, index) => [kindName, LEGEND_CHARACTERS[index]])]);
+    const characterOf = (terrain) => characterByKind.get(kindNameOf(terrain));
+
+    const legend = [...ownKinds.values()].map((terrain) => [KEYS.terrain(sceneId, characterOf(terrain)), terrain]);
+    const mapRows = Array.from({ length: height }, (unused, y) => [KEYS.mapRow(sceneId, y), cellTerrains.slice(y * width, (y + 1) * width).map(characterOf).join('')]);
+    const placedEdges = storedEdges.map((edge, index) => ({ x: edge.x, y: edge.y, side: edge.side, character: characterOf(edgeTerrains[index]) }));
+    const edgeRows = [...edgesByRow(placedEdges)].sort(([firstRow], [secondRow]) => firstRow - secondRow).map(([y, sides]) => [KEYS.edgeRow(sceneId, y), { north: edgeSideText(sides.north), west: edgeSideText(sides.west) }]);
+    return [[KEYS.scene(sceneId), scene], ...legend, ...mapRows, ...edgeRows];
+  }
+
+  // ---- a table with other bounds -----------------------------------------------------------------------------------
+
+  /** The options configured() takes. */
+  const TABLE_OPTIONS = ['boardMax'];
+  /**
+   * A tabletop with bounds of its own: every name of Kit.tabletop, with the ones that depend on a bound (the
+   * cleaners, boardOf, tokensOf, rulesFor, seat, boardEntries) holding to this table's, and `LIMITS` saying what
+   * they are. Kit.tabletop itself is `configured()` with no options, and is not changed by a call. Every screen at
+   * one table must be configured alike: a screen whose table takes smaller boards treats a larger scene as absent.
+   * @param {Object} [options]
+   * @param {number} [options.boardMax=40]  largest board side this table takes, in cells: a whole number from
+   *   LIMITS.BOARD_MIN to LIMITS.BOARD_CEILING (see there for why the ceiling)
+   * @returns {Object} the same names as Kit.tabletop
+   * @throws when an option is unknown or out of range
+   * @example
+   * const table = Kit.tabletop.configured({ boardMax: 96 });
+   * const seat = table.seat(transport, identity);
+   * const board = table.boardOf(seat.read, table.activeSceneId(seat.read));
+   * @complexity O(1): a fixed number of names, bound once.
+   */
+  function configured(options = {}) {
+    const fail = (message) => {
+      throw new Error(`Kit.tabletop.configured: ${message}`);
+    };
+    if (!isPlainObject(options)) fail(`options are ${options === null ? 'null' : typeof options}; fix: pass an object such as { boardMax: 96 }, or nothing for the default table`);
+    const unknownOption = Object.keys(options).find((name) => !TABLE_OPTIONS.includes(name));
+    if (unknownOption !== undefined) fail(`unknown option "${unknownOption}"; fix: the options are: ${TABLE_OPTIONS.join(', ')}`);
+    const boardMax = options.boardMax === undefined ? LIMITS.BOARD_MAX : options.boardMax;
+    if (!isWholeBetween(boardMax, LIMITS.BOARD_MIN, LIMITS.BOARD_CEILING)) fail(`boardMax is ${boardMax}; fix: give a whole number of cells from ${LIMITS.BOARD_MIN} to ${LIMITS.BOARD_CEILING} (the default is ${LIMITS.BOARD_MAX})`);
+    const limits = { ...LIMITS, BOARD_MAX: boardMax };
+    return {
+      ...Kit.tabletop,
+      LIMITS: limits,
+      /** Kit.tabletop.cleanScene for this table. @param {*} value untrusted @returns {Scene|null} */
+      cleanScene: (value) => cleanScene(value, limits),
+      /** Kit.tabletop.cleanToken for this table. @param {*} value untrusted @returns {Token|null} */
+      cleanToken: (value) => cleanToken(value, limits),
+      /** Kit.tabletop.cleanInk for this table. @param {*} value untrusted @returns {InkChunk|null} */
+      cleanInk: (value) => cleanInk(value, limits),
+      /** Kit.tabletop.cleanPing for this table. @param {*} data untrusted @returns {{x: number, y: number}|null} */
+      cleanPing: (data) => cleanPing(data, limits),
+      /** Kit.tabletop.cleanPresence for this table. @param {*} presence untrusted @returns {Presence} */
+      cleanPresence: (presence) => cleanPresence(presence, limits),
+      /** Kit.tabletop.cleanEdgeRow for this table. @param {*} value untrusted @returns {EdgeRow|null} */
+      cleanEdgeRow: (value) => cleanEdgeRow(value, limits),
+      /** Kit.tabletop.boardOf for this table. @param {Read} read @param {string|null} sceneId @returns {Object|null} */
+      boardOf: (read, sceneId) => boardOf(read, sceneId, limits),
+      /** Kit.tabletop.tokensOf for this table. @param {Object} net @param {string} [sceneId] @returns {Array<[string, Token]>} */
+      tokensOf: (net, sceneId) => tokensOf(net, sceneId, limits),
+      /** Kit.tabletop.rulesFor for this table. @param {Object} net @returns {function(string, *, Object, Object=): boolean} */
+      rulesFor: (net) => rulesFor(net, limits),
+      /** Kit.tabletop.seat for this table. @param {Object} transport @param {{by: string|null, isGm: function(): boolean}} identity @returns {Seat} */
+      seat: (transport, identity) => seat(transport, identity, limits),
+      /** Kit.tabletop.boardEntries for this table. @param {string} sceneId @param {Object} settings @param {Object} board @param {Array<Object>} [edges] @returns {Array<[string, *]>} */
+      boardEntries: (sceneId, settings, board, edges) => boardEntries(sceneId, settings, board, edges, limits),
+    };
+  }
+
   // ---- automations: travelling, areas, harm ------------------------------------------------------------------------
 
   /**
@@ -763,7 +1125,10 @@
    */
   function arrivalCells(board, entry, occupants, count) {
     const isFree = (cell) => isWalkable(board.get(cell.x, cell.y)) && !occupants.some(([, token]) => token.x === cell.x && token.y === cell.y);
-    return board.flood(entry.x, entry.y, isWalkable, true).filter(isFree).slice(0, count);
+    const { edges } = board;
+    // A party is stood where it could walk to: not on the far side of a wall or shut door on a cell boundary.
+    const canStepOnto = edges && edges.stopsAnyStep ? (terrain, x, y, fromX, fromY) => isWalkable(terrain) && !edges.stopsStep(fromX, fromY, x, y) : isWalkable;
+    return board.flood(entry.x, entry.y, canStepOnto, true).filter(isFree).slice(0, count);
   }
 
   /**
@@ -813,5 +1178,6 @@
     cleanScene, cleanStage, cleanToken, cleanSheet, cleanTurn, cleanInk, cleanRoll, cleanPing, cleanPresence, blankSheet, eventGate, splitKey,
     activeSceneId, boardOf, tokensOf, blocksSight, isWalkable, moveCostOf, rulesFor, seat, eyesOf, visibleCells, isTokenShown, lightLevels, strollRoute,
     rollTurnOrder, nextTurn, packStroke, unpackInk, starterEntries, blankSceneEntries, arrivalCells, partyTravel, tokensOn, harmed,
+    cleanTerrain, cleanEdgeRow, walkRoute, boardEntries, configured,
   };
 })();
