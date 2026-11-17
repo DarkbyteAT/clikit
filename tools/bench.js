@@ -34,6 +34,10 @@ const KIT_FILES = [
   'rng',
   'loot',
   'net',
+  'net-trust',
+  'dice',
+  'sight',
+  'tabletop',
   'blend',
   'lineage',
   'flags',
@@ -72,7 +76,7 @@ const TOLERANCE = 0.5;
 const MS_PER_SECOND = 1000;
 
 /** Sizes of the benchmark inputs, chosen to match what games actually build. */
-const SIZES = { gridSide: 32, wallChance: 0.2, linePoints: 200, statModifiers: 40, netKeys: 50, seed: 7 };
+const SIZES = { gridSide: 32, wallChance: 0.2, linePoints: 200, statModifiers: 40, netKeys: 50, seed: 7, sightRadius: 8, edgeChance: 0.1 };
 
 /** A samples human and its layout at a level of detail: what the sculpt benchmarks sculpt. */
 const sculptCase = (Kit, level) => {
@@ -139,6 +143,45 @@ const BENCHMARKS = {
     setup: (Kit) => {
       const { grid, isOpen } = buildGrid(Kit);
       return () => grid.flood(0, 0, isOpen);
+    },
+  },
+  'sight.fov': {
+    about: `field of view, radius ${SIZES.sightRadius}, from the middle of the same grid, cells only`,
+    cost: 'O(radius^2)',
+    setup: (Kit) => {
+      const { grid, isOpen } = buildGrid(Kit);
+      const { x, y } = middleOpenCell(grid, isOpen);
+      const options = { radius: SIZES.sightRadius, blocks: (cell) => !isOpen(cell) };
+      return () => Kit.sight.fov(grid, x, y, options);
+    },
+  },
+  'sight.fov.edges': {
+    about: `the same field of view with a thin wall on ${SIZES.edgeChance * 100}% of the cell boundaries`,
+    cost: 'O(radius^3)',
+    setup: (Kit) => {
+      const { grid, isOpen } = buildGrid(Kit);
+      const { x, y } = middleOpenCell(grid, isOpen);
+      const options = { radius: SIZES.sightRadius, blocks: (cell) => !isOpen(cell), edges: buildEdges(Kit, grid) };
+      return () => Kit.sight.fov(grid, x, y, options);
+    },
+  },
+  'measure.route': {
+    about: `cheapest walk corner to corner of the same grid, cells only`,
+    cost: 'O(cells log cells)',
+    setup: (Kit) => {
+      const { grid, isOpen } = buildGrid(Kit);
+      const last = SIZES.gridSide - 1;
+      return () => Kit.measure.route(grid, { x: 0, y: 0 }, { x: last, y: last }, { passable: isOpen });
+    },
+  },
+  'measure.route.edges': {
+    about: `the same walk past a thin wall on ${SIZES.edgeChance * 100}% of the cell boundaries`,
+    cost: 'O(cells log cells)',
+    setup: (Kit) => {
+      const { grid, isOpen } = buildGrid(Kit);
+      const last = SIZES.gridSide - 1;
+      const options = { passable: isOpen, edges: buildEdges(Kit, grid) };
+      return () => Kit.measure.route(grid, { x: 0, y: 0 }, { x: last, y: last }, options);
     },
   },
   'line.nearest': {
@@ -297,6 +340,21 @@ function buildGrid(Kit) {
   const isCorner = (x, y) => (x === 0 && y === 0) || (x === last && y === last);
   const grid = Kit.grid(SIZES.gridSide, SIZES.gridSide, { fill: (x, y) => (!isCorner(x, y) && random.chance(SIZES.wallChance) ? '#' : '.') });
   return { grid, isOpen: (cell) => cell !== '#' };
+}
+
+/** The open cell nearest the middle of a grid, for an eye to stand on. */
+function middleOpenCell(grid, isOpen) {
+  const middle = Math.floor(SIZES.gridSide / 2);
+  const distanceToMiddle = (cell) => Math.abs(cell.x - middle) + Math.abs(cell.y - middle);
+  return grid.find(isOpen).reduce((nearest, cell) => (distanceToMiddle(cell) < distanceToMiddle(nearest) ? cell : nearest));
+}
+
+/** A seeded scatter of thin walls over a grid's cell boundaries, as a Kit.edges set. */
+function buildEdges(Kit, grid) {
+  const random = Kit.rng(SIZES.seed + 1);
+  const sidesOf = () => ['north', 'west'].filter(() => random.chance(SIZES.edgeChance));
+  const rows = grid.find(() => true).flatMap(({ x, y }) => sidesOf().map((side) => ({ x, y, side, blocksSight: true, blocksMove: true })));
+  return Kit.edges(rows);
 }
 
 /**
