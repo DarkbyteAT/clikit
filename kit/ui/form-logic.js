@@ -104,7 +104,8 @@
   /**
    * One choice of a select.
    * @typedef {Object} SelectOption
-   * @property {string|number} id what `value` and `onChange` carry; unique among the options (compared as text)
+   * @property {string|number} id what `value` and `onChange` carry; unique among the options (compared as text) and never empty text: a native select
+   *   holds '' for "nothing chosen", so '' would be two meanings at once (leave `value` out for no choice; name a real choice 'none')
    * @property {string} label what the person reads
    * @property {boolean} [disabled] shown but not pickable
    */
@@ -117,8 +118,8 @@
    * @param {SelectOption[]} options
    * @param {string|number|null} [value] the chosen option's id; undefined or null means nothing is chosen
    * @returns {{options: SelectOption[], chosen: ?SelectOption}} `chosen` is null when nothing is
-   * @throws when the list is empty or malformed, two options share an id, or `value` names no option; each message
-   *   names the prop, what was given and the fix
+   * @throws when the list is empty or malformed, an option's id is missing or empty text, two options share an id, or
+   *   `value` names no option; each message names the prop, what was given and the fix
    * @complexity O(options) time and space
    * @example selectRules([{ id: 'a', label: 'A' }], 'a').chosen.label // 'A'
    */
@@ -127,6 +128,7 @@
       throw new Error(`Kit.ui.Select: \`options\` must be a list of at least one { id, label } but got ${Array.isArray(options) ? 'an empty list' : quoted(options)}. Pass e.g. options=[{ id: 'a', label: 'First' }].`);
     options.forEach((option, index) => {
       const place = `option ${index + 1} of \`options\``;
+      if (option && option.id === '') throw new Error(`Kit.ui.Select: ${place} has the empty text as its \`id\`, which a native select uses for "nothing chosen". Give it another id such as "none", and leave \`value\` out when nothing is chosen.`);
       if (!option || isMissingId(option.id)) throw new Error(`Kit.ui.Select: ${place} has no \`id\` (it is ${quoted(option && option.id)}). Give it one: a short text or a number, unique among the options.`);
       if (typeof option.label !== 'string' || option.label === '') throw new Error(`Kit.ui.Select: ${place} (id ${quoted(String(option.id))}) has no \`label\`. Give it one: the text a person reads.`);
     });
