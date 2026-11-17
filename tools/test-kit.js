@@ -3884,9 +3884,9 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     const rules = fileRules({ accept: '.txt', maxBytes: 100 });
     assert.strictEqual(fileRefusal({ name: 'a.txt', size: 100, type: 'text/plain' }, rules), null, 'at the limit, of a kind taken: accepted');
     const tooLarge = fileRefusal({ name: 'a.txt', size: 101, type: 'text/plain' }, rules);
-    assert.deepStrictEqual({ ...tooLarge }, { reason: 'size', name: 'a.txt', message: '"a.txt" is 101 bytes, and this field takes files up to 100 bytes. Choose a smaller file.' });
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(tooLarge)), { reason: 'size', name: 'a.txt', message: '"a.txt" is 101 bytes, and this field takes files up to 100 bytes. Choose a smaller file.' });
     const wrongKind = fileRefusal({ name: 'a.png', size: 5, type: 'image/png' }, rules);
-    assert.deepStrictEqual({ ...wrongKind }, { reason: 'kind', name: 'a.png', message: '"a.png" is not a kind of file this field takes (.txt). Choose a file of one of those kinds.' });
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(wrongKind)), { reason: 'kind', name: 'a.png', message: '"a.png" is not a kind of file this field takes (.txt). Choose a file of one of those kinds.' });
     assert.strictEqual(fileRefusal({ name: 'a.png', size: 101, type: 'image/png' }, rules).reason, 'kind', 'the kind is judged first: a smaller file of the wrong kind would still be refused');
   });
 
@@ -3911,7 +3911,7 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
   });
   atest('uiLogic file: each refusal names the file, the cause and the fix, and hands no file over', async () => {
     const notText = await takeFile(chosen('face.png', [137, 80, 78, 71, 255]), fileRules({}), decodeUtf8);
-    assert.deepStrictEqual({ ...notText }, { file: null, refusal: { reason: 'not-text', name: 'face.png', message: '"face.png" is not plain text (it does not read as UTF-8). Choose a text file.' } });
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(notText)), { file: null, refusal: { reason: 'not-text', name: 'face.png', message: '"face.png" is not plain text (it does not read as UTF-8). Choose a text file.' } });
     const large = chosen('big.txt', utf8('x'.repeat(11)));
     const tooLarge = await takeFile(large, fileRules({ maxBytes: 10 }), decodeUtf8);
     assert.deepStrictEqual({ file: tooLarge.file, reason: tooLarge.refusal.reason, reads: large.reads }, { file: null, reason: 'size', reads: 0 }, 'a file over the limit is refused before a byte is read');
@@ -3921,7 +3921,7 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     const wrongKind = await takeFile(chosen('notes.md', utf8('hi')), fileRules({ accept: '.txt' }), decodeUtf8);
     assert.deepStrictEqual({ file: wrongKind.file, reason: wrongKind.refusal.reason }, { file: null, reason: 'kind' });
     const gone = { name: 'gone.txt', type: '', size: 4, arrayBuffer: () => Promise.reject(new Error('NotFoundError')) };
-    assert.deepStrictEqual({ ...(await takeFile(gone, fileRules({}), decodeUtf8)) }, { file: null, refusal: { reason: 'unreadable', name: 'gone.txt', message: '"gone.txt" could not be read. Check the file is still where it was, then choose it again.' } });
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(await takeFile(gone, fileRules({}), decodeUtf8))), { file: null, refusal: { reason: 'unreadable', name: 'gone.txt', message: '"gone.txt" could not be read. Check the file is still where it was, then choose it again.' } });
     const broken = { name: 'broken.txt', type: '', size: 4, arrayBuffer: () => { throw new Error('no such method here'); } };
     assert.strictEqual((await takeFile(broken, fileRules({}), decodeUtf8)).refusal.reason, 'unreadable', 'a read that throws at once is a refusal too, never an exception');
   });

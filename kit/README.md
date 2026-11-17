@@ -12,7 +12,7 @@ run without a browser. [`layers.json`](layers.json) is the list the check reads,
 | Layer | Holds |
 |---|---|
 | `primitives` | `core`, `rng` |
-| `models` | the models and the generic subsystems below, the pure geometry (`figure-shapes`, `figure-detail`, `sculpt`, `sculpt-relief`, `drape`, `paint`) and `ui/logic` |
+| `models` | the models and the generic subsystems below, the pure geometry (`figure-shapes`, `figure-detail`, `sculpt`, `sculpt-relief`, `drape`, `paint`), `ui/logic` and `ui/form-logic` |
 | `compositions` | the compositions below, `Kit.body`, movement, `figure-layout`, `figure-sculpt`, `stadium`, `net-claude` and the creator's pure pieces (rows, session, slots, camera) |
 | `presentation` | input, drawing and sound, the look, `figure`, the component library, `creator-icons`, `creator-theme` |
 | `adapters` | `views`, `look-panel`, and the creator's controls, stage, panels and performance picker |
@@ -183,6 +183,7 @@ const pick = await ctx.ui.dialog({ title: 'Bait', variant: 'sheet', body: (close
 | File | Owns |
 |---|---|
 | `ui/logic.js` | pure. `Kit.uiLogic`: notice queue, roving focus, selection, row search, popover placement |
+| `ui/form-logic.js` | pure. `Kit.uiLogic` again: text area limits, select option checks, file kinds, sizes and refusals, reading a chosen file once |
 | `ui/core.js` | `Kit.ui.html`, `signal` / `computed` / `effect` / `batch`, `bind` (Kit model in, signal out), `mount`, `css`, the `--ui-*` tokens, the base rules (see *What the components bring to a page*) |
 | `ui/scroll.js` | `ScrollPane`, `scrollable(element)`: native scrolling, contained overscroll, snap, fade edges, keyboard, safe area |
 | `ui/button.js` | `Button`: variants; pressed, disabled and busy states |
@@ -476,7 +477,7 @@ look-view  look-panel  look-show  figure-layout  sculpt  drape  sculpt-relief  f
 figure-show  motion  gait  swim  act  act-moves  act-sport  act-life  gait-gallery  body-sheet  body-portrait
 body-proof  creator-rows  creator-session  creator-slots  creator-camera  creator-icons  creator-perform
 creator-controls  creator-stage  creator-panels  creator-theme  creator  flight  slingshot  netting  seat
-pixel-grid  paint  paint-mesh  stadium
+pixel-grid  paint  paint-mesh  stadium  ui/form-logic
 games/*.js
 ui/gallery
 games/*.js
