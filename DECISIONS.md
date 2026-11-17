@@ -1739,3 +1739,38 @@ machine at load 20 to 40, so only the ratios mean anything.
   player whose piece stands on either cell it separates. Only a game master writes legends and edge rows.
 - **`boardEntries`** is the writer for a board made elsewhere, so an importer spells no key and picks no
   character; `boardOf` reads it back the same, asserted cell by cell.
+
+## A bound on the work of exact odds: `Kit.odds.cost` counts first, `Kit.odds.configured({ mostSteps })` refuses
+
+- **Met.** A product showing the odds of a roll a player sent could be held for seconds by one short message,
+  all inside `Kit.dice.LIMITS`. Measured: nine rolls of `20d100` took 0.9 s to add and 2.7 s more in `outcomes`;
+  `100d1000kh28` 19.8 s; eight `100d1000!` 18.6 s and then a refusal. `LIMITS.WORK` bounds one stage, a call has
+  many, and its count for a keep rule leaves out a factor of about keep / 3.
+- **Options.** Tighten `LIMITS.WORK` and its keep count (refuses plans that are answered today). A `mostSteps`
+  option on each call (`add`, `highest` and `lowest` take any number of rolls and have nowhere to put it; a call
+  that forgets it is unbounded). A deadline on the clock (not pure, differs by machine, and cannot refuse before
+  working). The count alone, left to the caller to compare (enough, but every product repeats the comparison at
+  every call). The count, and the same calls bound to it by a factory, as `Kit.tabletop.configured` binds a board
+  size.
+- **Chosen.** The last. `cost(rolls)` gives `{ of, add, outcomes }` in steps (one chance worked out, the unit of
+  `LIMITS.WORK`), from sizes alone: each count follows the loops of the function it prices, a roll still to be
+  worked out is counted at its full range, so the count is never under what is done. `configured({ mostSteps })`
+  returns every name of `Kit.odds` with each call that works rolls out held to that count: answered as `Kit.odds`
+  answers, or refused before a step is taken. `branch` learns its outcomes one at a time, so it counts as they
+  arrive and stops at the first too many. `mostSteps` is a whole number from 1; named but not a number it is
+  refused, so a bound nobody set cannot read as one. Calls on `Kit.odds` itself are unchanged, `LIMITS.WORK`
+  included.
+- **By name.** A refusal is an `Error` whose message names the call and `mostSteps`. The kit has no error
+  classes; a product that would sooner decide than catch asks `cost`.
+- **Also fixed.** `highest` and `lowest` walked every total between two rolls far apart (`highest('d6', 1e9)`:
+  2.5 s; with 1e15, no end). The chances under the answer are now summed from the one roll that has them: same
+  answers to the bit (3,042 pairs against the commit before), 0.1 ms.
+- **Evidence.** `node tools/test-odds.js`: the count equals a walk of the same loops for 55 plans, and is at
+  least the sums and rule calls the real calls make; each of 12 call shapes is answered at exactly its count and
+  refused one step under; a refused call calls no rule and the five refusals above take under 1 ms together.
+  Asking `cost` takes 0.003 to 0.1 ms; a step measured 4 to 13 ns across plain, kept and exploding dice, sums
+  and combinations. 21 mutations of the new code, made in an export, each turn a test red.
+- **Revisit if.** Exact odds for large keep rules are wanted quickly: summing the dice above a threshold one die
+  at a time, instead of afresh for each count, makes `sumOfHighest` O(sides^2 x keep^2) with the same answers
+  (about nine times faster at `kh28`), and `keepSteps` must then follow it. Or a product needs one budget across
+  several calls: `cost` is the piece to build it from.

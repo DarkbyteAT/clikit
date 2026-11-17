@@ -29,7 +29,7 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [net-trust.js](#net-trustjs) (6) - Kit net trust: small decorators that make a Kit.net transport safer to listen to.
 - [net-claude.js](#net-claudejs) (8) - Kit net-claude: a Kit.net transport for a page published as a claude.ai Artifact.
 - [dice.js](#dicejs) (8) - Kit dice: dice notation in, a structured roll out.
-- [odds.js](#oddsjs) (15) - Kit odds: how likely each total of a dice roll is, as plain data.
+- [odds.js](#oddsjs) (17) - Kit odds: how likely each total of a dice roll is, as plain data.
 - [sight.js](#sightjs) (11) - Kit sight: what can be seen from a cell, and how far apart cells are, on a Kit.grid.
 - [tabletop.js](#tabletopjs) (51) - Kit tabletop: the rules of a shared tabletop, as plain data over Kit.net keys.
 - [input.js](#inputjs) (1) - Kit input: one pointer abstraction for touch, mouse and keyboard.
@@ -3372,8 +3372,9 @@ a roll must stay cheap to compute and small enough to show.
 > Owns:  the exact distribution of anything Kit.dice.parse accepts, distributions as values that combine (add, negate,
 >        highest, lowest, branch), the chance of a total meeting a comparison (and the comparisons themselves, as a
 >        table and as `holds` for a landed total), the chance of each outcome of a rule that reads several independent
->        rolls at once (`outcomes`), and the numbers a view needs to show odds to a person (mean, summary rows, a
->        percentage as text).
+>        rolls at once (`outcomes`), the numbers a view needs to show odds to a person (mean, summary rows, a
+>        percentage as text), and what a call would take before it is made (`cost`), with the same calls held to a
+>        bound for a product that answers rolls it did not write (`configured`).
 > Does not own: rolling (Kit.dice), drawing a chart, or any game system's meaning of a result. A check is
 >        `chance(Kit.dice.check(5), 'atLeast', 15)`. A rule the kit does not know is the caller's function: of the
 >        total, with `branch`; of one group's face beside the rest ("a natural 20 always hits"), with
@@ -3407,7 +3408,7 @@ The exact distribution of a roll: every total it can give and the chance of each
 
 **Returns** *Distribution*
 
-**Complexity** Time, with n dice of s sides in a group: O(n^2 s) for a plain group; O(s^2 k^2 + s k n) keeping k; O(n^3 s) exploding. Terms are then summed pairwise at O(width x width). Space is O(width of the result), at most TERMS x (DICE_PER_TERM + EXPLOSIONS) x SIDES totals. A stage over LIMITS.WORK steps throws.
+**Complexity** Time, with n dice of s sides in a group: O(n^2 s) for a plain group; O(s^2 k^3 + s k n) keeping k; O(n^3 s) exploding. Terms are then summed pairwise at O(width x width). Space is O(width of the result), at most TERMS x (DICE_PER_TERM + EXPLOSIONS) x SIDES totals. A stage over LIMITS.WORK steps throws; `cost([source]).of` is the whole count, before any of it is done.
 
 ```js
 Kit.odds.of('2d6')  // { min: 2, max: 12, chances: [1/36, 2/36, ... 1/36] }
@@ -3601,6 +3602,60 @@ Kit.odds.percent(0.7975)   // "79.75%"
 Kit.odds.percent(6 ** -8)  // "<0.01%"
 ```
 
+### `Kit.odds.cost(rolls)`
+
+How many steps calls on these rolls would take, found from their sizes without working any of them out: what a
+product asks before it answers a roll someone else wrote. A step is one chance worked out, the unit of
+LIMITS.WORK: 4 to 13 ns measured on a laptop, so a hundred million steps is about a second. A check inside
+Kit.dice.LIMITS can take seconds (nine rolls of 20d100: 0.9 s to add, 2.7 s more to walk with `outcomes`;
+100d1000kh28: 19.8 s), and the stage limit LIMITS.WORK does not stop those. The count is never under what the
+calls do: a roll still to be worked out is counted at its full range, which a total that cannot happen (1d6!
+never totals 6) makes a little wide.
+
+- `rolls` *Source[]* - one or more, as `outcomes` takes them
+
+**Returns** *Cost* frozen
+
+**Complexity** O(rolls + terms x (dice + EXPLOSIONS) x keep) time, O(rolls) space: microseconds for any notation the parser accepts. Chances passed in from outside are read once, O(width).
+
+```js
+Kit.odds.cost(['d20 adv', 5, 'd4']).add            // 165: nothing to refuse
+Kit.odds.cost(new Array(9).fill('20d100')).add     // 141,408,818: most of a second, so refuse it or roll samples instead
+Kit.odds.cost(['100d1000kh28']).of                 // 2,012,403,656, where LIMITS.WORK lets the plan through
+```
+
+### `Kit.odds.configured(options = {})`
+
+Kit.odds with a bound of its own: every name of Kit.odds, with each call that works rolls out (`of`, `add`,
+`negate`, `highest`, `lowest`, `branch`, `chance`, `outcomes`, `mean`, `summary`, `uniform`) refused by name
+before it starts when it would take more than `mostSteps`. The count is the one `cost` gives, so a call is
+answered exactly as Kit.odds answers it or not begun at all. This is for a product that shows the odds of a
+roll a player sent: one small message can otherwise hold it for seconds. Each call is held on its own, so a
+rule that makes five calls can take five times the bound. Kit.odds itself is `configured()` with no options,
+and is not changed by a call.
+
+- `[options]` *Object*
+- `[options.mostSteps]` *number* - the most steps one call may take: a whole number from 1 to Number.MAX_SAFE_INTEGER. A million is about a hundredth of a second, and the rolls a table writes by hand take far less (20d20kh10 is 39,057; `cost` says what a step is). Left out, calls are bounded only stage by stage, by LIMITS.WORK
+
+**Returns** *Odds* the same names as Kit.odds
+
+**Complexity** O(1): a fixed number of names, bound once. Each bounded call then costs one `cost` more than it did.
+
+```js
+const odds = Kit.odds.configured({ mostSteps: 1e6 });
+odds.chance('d20 adv+5', 'atLeast', 15)          // 0.7975, as Kit.odds gives
+odds.add(...new Array(9).fill('20d100'))         // throws "Kit.odds.add: this call would take about 1.4e+8 steps, over mostSteps (1000000); fix: ..."
+```
+
+#### `Kit.odds.configured().branch(source, outcomeOf)`
+
+Kit.odds.branch under this bound.
+
+- `source` *Source*
+- `outcomeOf` *function(number): Source*
+
+**Returns** *Distribution*
+
 ### `Kit.odds.COMPARISONS`
 
 The ways a total can be held against a target, by name: the comparisons `chance` and `holds` accept. Frozen
@@ -3635,6 +3690,31 @@ Upper bounds on what one call may cost. Notation arrives from other players, so 
 - **Context** - what an error should name
   - `caller` *string* - the Kit.odds function the caller used
   - `subject` *string* - what was being worked out ('"4d6kh3"')
+- **Cost** - the steps calls on a list of rolls would take, as `cost` counts them
+  - `of` *number* - working each roll out on its own: what `of` takes for each in turn, and with it `negate`, `mean`, `summary`, `highest`, `lowest` and `chance` against a number
+  - `add` *number* - that, then summing the rolls pairwise: what `add(...rolls)` takes, and `chance` of one roll against another
+  - `outcomes` *number* - that, then every combination of one value per roll: what `outcomes(rolls, rule)` takes with a rule that does little
+- **Measure** - what working one roll out would take
+  - `steps` *number* - to turn it into a distribution: 0 for one Kit.odds already made
+  - `width` *number* - how many totals wide that distribution is, at most
+- **Odds** - every name of Kit.odds, as `configured` hands them back.
+  - `of` *function(Source): Distribution*
+  - `uniform` *function(number, number): Distribution*
+  - `add` *function(...Source): Distribution*
+  - `negate` *function(Source): Distribution*
+  - `highest` *function(...Source): Distribution*
+  - `lowest` *function(...Source): Distribution*
+  - `branch` *function(Source, function(number): Source): Distribution*
+  - `chance` *function(Source, ('atLeast'\|'atMost'\|'exactly'\|'above'\|'below'), (number\|Source)): number*
+  - `holds` *function(number, ('atLeast'\|'atMost'\|'exactly'\|'above'\|'below'), number): boolean*
+  - `outcomes` *function(Source[], function(...number): (string\|number\|boolean)): Object\<string, number\>*
+  - `mean` *function(Source): number*
+  - `summary` *function(Source): Summary*
+  - `percent` *(probability: number, decimals?: number) =\> string*
+  - `cost` *function(Source[]): Cost*
+  - `configured` *(options?: {mostSteps?: number}) =\> Odds*
+  - `COMPARISONS` *Readonly\<Record\<'atLeast'\|'atMost'\|'exactly'\|'above'\|'below', function(number, number): boolean\>\>*
+  - `LIMITS` *{WORK: number}*
 - **Explosion** - one way an exploding group can end up
   - `tops` *number* - dice showing the top face (each added a die, until the cap)
   - `others` *number* - dice showing any lower face, each equally likely
