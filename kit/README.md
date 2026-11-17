@@ -55,7 +55,7 @@ files by subject; a file's layer is the one its opening comment declares (see *D
 | `net-trust.js` | `Kit.net.guarded` (drop malformed and impossible-version messages), `Kit.net.withSender` (stamp senders locally), `Kit.net.checked` (hold your own writes to the table's rule), `Kit.net.remember` (keep a loopback table in storage), `Kit.net.isSaneEntry` |
 | `net-claude.js` | `Kit.net.open` (join a shared table in one call: hosted when the platform is there, single-player otherwise), `Kit.net.claude` (the hosted transport: room + database + user), `Kit.net.claude.capabilities` (what to publish with). One optional transport: a project with its own server writes its own to the same interface |
 | `dice.js` | `Kit.dice` (parse / roll / terms / range / describe / check: notation such as `4d6kh3`, `d20 adv`, `3d6!`; seeded, every die listed). A landed roll says what each group showed (`terms[i].subtotal`, for dice of any size; `natural` is the d20 case), and `terms` gives each term as a plan of its own. `range` is the lowest and highest total a roll can give, explosions included. `parse` refuses notation whose text would misstate the roll, naming the fix: a group that keeps no dice (`4d6kh0`) and exploding fudge dice (`4dF!`). `roll` refuses a random source that gives a face the die does not have. `integersFrom(rng)` is the roller's own reading of a random source (a `Kit.rng`, anything with `int`, or a 0-to-1 function) as whole numbers in a range, for code that draws faces the same way |
-| `odds.js` | `Kit.odds`: how likely a roll is, exactly, for anything `Kit.dice.parse` accepts. A distribution is plain data (`of`, `uniform`) that combines (`add`, `negate`, `highest`, `lowest`, `branch`); `chance` of a total against a target or another roll, with the comparisons as a table (`COMPARISONS`) and `holds` for a landed total; `outcomes` for a rule that reads several rolls at once (one group's face beside the total: `outcomes(Kit.dice.terms('d20+5'), rule)`); `mean`, `summary` rows and `percent` text for a view. A chance is exactly 0 or 1 only when impossible or certain. `cost(rolls)` says how many steps a call would take before any is taken, and `configured({ mostSteps })` hands back the same names with each call refused by name when it would take more: for a product that answers rolls it did not write |
+| `odds.js` | `Kit.odds`: how likely a roll is, exactly, for anything `Kit.dice.parse` accepts. A distribution is plain data (`of`, `uniform`) that combines (`add`, `negate`, `highest`, `lowest`, `branch`); `chance` of a total against a target or another roll, with the comparisons as a table (`COMPARISONS`) and `holds` for a landed total; `outcomes` for a rule that reads several rolls at once (one group's face beside the total: `outcomes(Kit.dice.terms('d20+5'), rule)`); `mean`, `summary` rows and `percent` text for a view. A chance is exactly 0 or 1 only when impossible or certain. `cost(rolls)` says how many steps a call would take before any is taken, and `configured({ mostSteps })` hands back the same names with each call refused by name when it would take more (the Error carries `overMostSteps`, which is how the refusal is told apart): for a product that answers rolls it did not write |
 | `sight.js` | `Kit.sight` (field of view by symmetric shadowcasting, line of sight), `Kit.measure` (distance rules, routes through terrain whose diagonal steps cost what the rule named counts for them, area templates, labels), `Kit.edges` (thin walls and doors on cell boundaries as plain rows `{ x, y, side, blocksSight, blocksMove }`; `fov`, `los` and `route` take the set as `edges`, sight stays symmetric across it, and a board without any runs the code it always ran) |
 | `scrub.js` | `Kit.scrub`: drive a CSS animation from the game clock |
 
@@ -211,7 +211,6 @@ stylesheet (`<style id="kit-ui-css">`, made when `ui/core.js` loads) brings what
 | A value for every `--ui-*` token | `Kit.ui.UI_TOKEN_DEFAULTS`, written the same way (`Kit.theme.defaultsCss(table)`) | the same: nothing the page has set |
 | `box-sizing: border-box` | `ui/core.js` | every element whose class starts with `ui-` |
 | The reset of a native button (font and colour inherited, no border, no grey box, pointer cursor, `touch-action: manipulation`) and the accent focus ring | `Kit.theme.buttonResetCss(selectors)`, called by `ui/core.js` | a `<button>` that is a component, or inside a component or anything `Kit.ui.mount` rendered. It has no specificity, so any rule of the page for its buttons wins; a button elsewhere on the page is never matched |
-
 | The colour and face of text a component leaves inherited: `color: var(--ink); font-family: var(--body)` | `Kit.theme.baseTextCss(selectors)`, called by `ui/core.js` | the element `Kit.ui.mount` renders into (`.ui-host`), at no specificity: it replaces what the host would inherit and loses to any rule for it |
 
 `views.js` installs the same token defaults, its own `--view-*` the same way, resets its own buttons and gives the
@@ -223,9 +222,14 @@ token `@needs` the file whose `..._TOKEN_DEFAULTS` table lists it, gives it a va
 What stays the page's: its background (the default look is light text on dark panels, so on a white page the
 few pieces with no surface of their own, such as a quiet button or a toggle's label, are light on white), the
 size of inherited text (the demo's is 15px), the text of a component rendered into the page's own tree without
-`Kit.ui.mount`, text selection and tap highlight, and loading the web fonts the default `--display` and `--body`
-name first (every stack ends in a system face;
+`Kit.ui.mount`, the colour scheme (the demo declares `color-scheme: dark`, and the browser draws a scroll bar and
+the empty part of a slider's track by it), text selection and tap highlight, and loading the web fonts the
+default `--display` and `--body` name first (every stack ends in a system face;
 `Kit.theme.loadFonts(['Chakra Petch:wght@500;700', 'IBM Plex Sans:wght@400;600'])` asks for them).
+
+The legacy HUD (`ui.js`), the floating numbers of `fx.js`, the stick of `input.js` and the menu of `shell.js`
+draw into elements only the demo page has (`#stats`, `#actions`, `#modal`, `#floaters`, `#stick`, `#cards`), so
+the rules for their classes stay beside that markup in `index.html` and are not part of what a component brings.
 
 ### Character creator (`Kit.creator`, the `creator` screen: "Character Maker")
 
@@ -259,8 +263,9 @@ pieces first (unit-tested by `tools/test-creator.js`), then components (`tools/t
 A project takes a selection: the kit files it names, plus everything those files need, and nothing else. The
 selection's order comes from what each file declares (see *Declaring a file*), so nobody keeps a list by hand.
 
-**What an importer needs.** Three paths at one commit, listed as `files` in [`../package.json`](../package.json):
-`kit/`, `tools/dev/modules.js` and `tools/dev/source.js`, plus `package.json` itself, whose `main` makes
+**What an importer needs.** Four paths at one commit, listed as `files` in [`../package.json`](../package.json):
+`kit/`, `tools/dev/modules.js`, `tools/dev/source.js` and `vendor/ui` (the third-party scripts the components
+read off the page; see *Libraries a page loads first*), plus `package.json` itself, whose `main` makes
 `require('clikit')` return `tools/dev/modules.js`. Nothing else in the repository is read, and
 `tools/test-modules.js` loads a copy holding only those paths. The kit has no runtime dependencies.
 
@@ -268,11 +273,12 @@ selection's order comes from what each file declares (see *Declaring a file*), s
 
 | Call | Gives |
 |---|---|
-| `load(names)` | a `Kit` of its own in this process, holding exactly the selection |
+| `load(names)` | a `Kit` of its own in this process, holding exactly the selection (less, where there is no page, the files that wait for one: see *With and without a page*) |
 | `readKit()` | the kit graph the calls below take as `kit` |
 | `loadOrder(kit, names)` | the files a selection loads, lowest first |
-| `bundle(kit, names)` | the selection as the text of one ES module whose default export is `Kit` |
+| `bundle(kit, names)` | the selection as the text of one ES module whose default export is `Kit`, for a page to load and for Node to import |
 | `declarations(kit, names, typescript)` | the type declarations of that module, as the text of a `.d.ts` to put beside it |
+| `libraries(kit, names)` | the third-party scripts a page loads before that module, in order, as `{ global, file }` rows; empty when the selection reads none |
 | `checkKit(kit)`, `needsOrder(kit, names)`, `declaredNames(kit)` | the graph check and its helpers, for a project that keeps its own copy of `kit/` |
 | `importsOf(text)`, `readSource(text)`, `tokenize(text)` | what one of the project's own ES modules imports, read from tokens, and the reader beneath it |
 
@@ -295,11 +301,61 @@ Kit.dice.roll('4d6kh3', Kit.rng(7)).total;
 | See what a selection loads, in order | `node tools/dev.js order dice` (prints core, rng, dice) |
 | Write a selection as one script | `node tools/dev.js bundle <name...> --out <file>` (`make bundle`) |
 | Write its type declarations beside it | add `--types`: `<file>.js` gets `<file>.d.ts` |
+| See which third-party scripts a page loads before a selection, in order | `node tools/dev.js libraries ui/button` (one path per line; nothing for a selection that reads none) |
 | Check the graph | `node tools/dev.js modules` (`make modules`) |
 | Test all of the above, in Node and in a page | `bun tools/test-modules.js` |
 
 Two selections loaded side by side are separate kits and do not see each other. Every file under `kit/` declares
 itself, so any of them can be selected, alone or as something another file needs.
+
+### With and without a page
+
+`bundle` writes one script for both, and `load` runs that same script in this process, so the two promise the same:
+
+| Where the script runs | `window`, as the kit's files see it | Files that run |
+|---|---|---|
+| A page loaded it (its global object has a `document`) | the page's own: listeners go on it, and libraries, sizes and settings are read from it | every file of the selection |
+| No page: Node, a worker | an empty object | every file except those that cannot load without a page (`@page`, see *Declaring a file*) and the files that need one. The names they define are absent: `load(['dice', 'sfx'])` has `Kit.dice` and no `Kit.sfx` |
+
+So one selection serves a project's page and its tests: `import Kit from './kit.js'` works in both, and a test
+has every name that needs no page. The script's opening lines name the files that wait for a page. The
+declarations (`kit.d.ts`) describe the selection as a page runs it, so they list those names either way.
+
+Nothing is written to the page, in a page or out of one. `Kit` is a variable of the script: `core.js` creates
+it on a `window` of that file's own, the one file that does not see the page's. `Kit.isDevelopment()` therefore
+reads no page, and is false in a bundle wherever it is served.
+
+The page's `window` is also where a file finds a third-party library, so a page loads those scripts before
+this one: `libraries(kit, names)` names them for the same selection, in order (see *Libraries a page loads
+first*).
+
+### Libraries a page loads first
+
+Some kit files read a third-party library off the page as they load: `ui/core`, which every component rests on,
+reads Preact, its hooks, htm and signals. Each such file says so in its opening comment (`@libraries`, see
+*Declaring a file*), and [`libraries.json`](libraries.json) has one row for each script the kit ships: the
+global it defines, its path, and the globals it needs loaded before it. `libraries(kit, names)` puts the two
+together for a selection, so nobody keeps a list of scripts by hand:
+
+```js
+const { readKit, libraries } = require('clikit');
+libraries(readKit(), ['ui/button']);
+// [ { global: 'preact',            file: 'vendor/ui/preact.umd.min.js' },
+//   { global: 'preactHooks',       file: 'vendor/ui/hooks.umd.js' },
+//   { global: 'htm',               file: 'vendor/ui/htm.umd.js' },
+//   { global: 'preactSignalsCore', file: 'vendor/ui/signals-core.min.js' },
+//   { global: 'preactSignals',     file: 'vendor/ui/signals.min.js' } ]
+```
+
+The rows come lowest first: each script after the scripts it needs, in the order the selection's files load, each
+once. `file` is a path from the folder that holds `kit/` (the package root: `path.join(kit.directory, '..', file)`),
+to copy or serve; a page loads each as a classic `<script>`, in that order, before the kit files that read them.
+`global` is the name the script defines on `window`, to test that it loaded. A selection that reads no library
+gives an empty list.
+
+The table lists the libraries the kit ships to an importer, which today are those of the components. `THREE` and
+`CANNON`, which the 3D and physics files read, are not rows of it: a page that selects those files loads them itself,
+as `index.html` does (see "Third-party libraries" in `../DECISIONS.md`).
 
 ### Types for a bundle
 
@@ -335,11 +391,17 @@ A file says where it sits and what it uses in its opening comment. Names are pat
 | `@layer models` | the layer the file belongs to. The layers, lowest first, and which of them run without a browser are in [`layers.json`](layers.json) |
 | `@needs core rng` | the kit files it uses directly. They are loaded before it |
 | `@optional theme` | files it uses only when the page happens to have loaded them, and works without. They are never loaded on its behalf and may sit in any layer |
+| `@page listens on window as it loads` | the file cannot load without a page: reached where there is none, it throws or defines nothing. The words after the tag say what it reads. A script made from a selection runs it, and every file that needs it, only where a page loaded the script (see *With and without a page*). Only a file in a layer that needs a browser may say so |
+| `@libraries preact htm` | the third-party libraries its own code reads off the page, each by the global name its script defines. [`libraries.json`](libraries.json) says which script that is and what that script needs first, so a file never declares a library only another library reads |
 
 A reach is optional only when the file works without it: its guard runs where the name is used
 (`Kit.theme ? ... : null` inside a function). A guard that ends the file as it loads (`if (!Kit.ui) return;` at
 its top) is a need, because without that file this one defines nothing. When a selection holds both a file and
 one of its optional files, the optional file is loaded first, unless it rests on the file that uses it.
+
+Most files of the browser layers define their names without touching the page and reach it only when called, so
+they load anywhere and need no `@page`. `tools/test-modules.js` loads every kit file where there is no page: one
+that throws or warns there must declare `@page`, or stop reading the page as it loads.
 
 ### A name many files add to
 
@@ -367,13 +429,13 @@ The check (`node tools/dev.js modules`) reads the code as well as the declaratio
 |---|---|
 | `undeclared` | a kit file has no `@layer` in its opening comment, so nothing is known about it; the finding names the file and what to add |
 | `unknown-layer` | the layer is not in `layers.json` |
-| `unknown-need` | a need names no file, or a file that has not declared itself |
+| `unknown-need` | a need names no file, or a file that has not declared itself; or a library, declared under `@libraries` or needed by a row of `libraries.json`, that no row of that table defines |
 | `reaches-upward` | a need lives in a higher layer than the file |
-| `undeclared-use` | the code refers to a `Kit` name that no declared file defines (see *A name many files add to*) |
-| `unused-need` | a need, or an optional file, that defines nothing the code refers to |
-| `needs-browser` | a file in a layer that runs without a browser reads a browser-only global (`document`, `navigator`, `requestAnimationFrame`, `THREE`, `CANNON`). A parameter of that name (of an arrow, a function or a method written in shorthand), or a property of something else (`entry.document`), is not the global |
-| `indirect-use` | the code reaches the kit by a spelling the check cannot follow to a name |
-| `circle` | files need each other in a circle |
+| `undeclared-use` | the code refers to a `Kit` name that no declared file defines (see *A name many files add to*); or it reads a library of `libraries.json` off the page that `@libraries` does not name |
+| `unused-need` | a need, or an optional file, that defines nothing the code refers to; or a library declared under `@libraries` that the code never reads off the page |
+| `needs-browser` | a file in a layer that runs without a browser reads a browser-only global (`document`, `navigator`, `requestAnimationFrame`, `THREE`, `CANNON`), or declares `@page`. A parameter of that name (of an arrow, a function or a method written in shorthand), or a property of something else (`entry.document`), is not the global |
+| `indirect-use` | the code reaches the kit by a spelling the check cannot follow to a name, or by one a bundle cannot serve |
+| `circle` | files need each other in a circle, or the rows of `libraries.json` do |
 
 A file may need a file in its own layer or a lower one. When the check says a file reaches upward, move what it
 uses down a layer or have the caller pass it in; `Kit.sight` takes the board as an argument, so it needs no board file.
@@ -391,6 +453,8 @@ The check learns what a file uses from how the code spells it, so only spellings
 | `!Kit.name`, `Kit.name && ...`, `if (Kit.name)`, `typeof Kit.name`, `Kit.name(...)` | counts a use of `Kit.name` itself |
 | `Kit[...]`, `Kit?.name`, `'Kit'` as a string, `Kit` stored under another name or passed along, a pattern with `...rest` or nesting | refuses (`indirect-use`): write `Kit.name` |
 | `window[...]` (also `globalThis`, `self`), `eval`, `Function(...)` | refuses (`indirect-use`): write the name, or the code, out |
+| `window.Kit.name` (also `globalThis`, `self`) | counts the use and refuses the spelling (`indirect-use`): only a page's own script tags leave `Kit` on the global object, and a bundle keeps it to itself. Write `Kit.name` |
+| `window.preact` (also `globalThis`, `self`), `const { preact } = window`, and `preact` alone, for a global `libraries.json` lists | counts a read of that library. The name alone is the file's own, and no read, when the file binds it: `const preact = ...`, a parameter, a pattern that takes it from anything but the global object. A key (`{ preact: value }`) and a property of something else (`options.preact`) read nothing |
 | a whole `Kit.name` stored or passed along (`const ui = Kit.ui`) when several files define parts of it | refuses (`indirect-use`): write `Kit.name.member`, or `const { member } = Kit.name` |
 
 ## Script load order

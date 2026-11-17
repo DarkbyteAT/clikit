@@ -536,6 +536,60 @@ test('dev on the command line: a refusal is exit code 1 with the fix on stderr; 
   assert.deepStrictEqual([rootAlone.status, rootAlone.stdout], [0, 'core\n']);
 });
 
+/**
+ * The fixture with a table of two libraries (`mint` loads after `press`) and a `coin` that reads `mint` off the
+ * page and says so in its opening comment.
+ */
+const FIXTURE_WITH_LIBRARIES = {
+  ...FIXTURE_KIT,
+  'libraries.json': JSON.stringify([
+    { global: 'mint', file: 'vendor/mint.js', needs: ['press'] },
+    { global: 'press', file: 'vendor/press.js' },
+  ]),
+  'coin.js': '// A coin.\n// @layer models\n// @needs core\n// @libraries mint\n(() => {\n  Kit.coin = { toss: () => Kit.flip(), strike: () => window.mint.strike() };\n})();\n',
+};
+
+test('dev libraries: prints the scripts a page loads before a selection, lowest first; exit code 0; says how to name a selection', () => {
+  assert.deepStrictEqual(runOnFixtureKit('libraries', ['coin'], FIXTURE_WITH_LIBRARIES), { code: 0, printed: ['vendor/press.js', 'vendor/mint.js'] });
+  assert.deepStrictEqual(runOnFixtureKit('libraries', ['purse', 'coin'], FIXTURE_WITH_LIBRARIES).printed, ['vendor/press.js', 'vendor/mint.js'], 'a file that reads none adds none');
+  // A selection that reads none prints no path, so a pipe gets nothing; the reason goes to stderr, borrowed here for one call.
+  const warn = console.error;
+  const notes = [];
+  console.error = (line) => notes.push(line);
+  try {
+    assert.deepStrictEqual(runOnFixtureKit('libraries', ['purse'], FIXTURE_WITH_LIBRARIES), { code: 0, printed: [] });
+  } finally {
+    console.error = warn;
+  }
+  assert.deepStrictEqual(notes, ['libraries: purse reads no third-party library off the page, so a page loads none before it']);
+  assert.throws(() => runOnFixtureKit('libraries', [], FIXTURE_WITH_LIBRARIES), /name at least one kit file \(a path under kit\/ without "\.js"\), e\.g\. node tools\/dev\.js libraries dice sight/);
+  assert.throws(() => runOnFixtureKit('libraries', ['wallet'], FIXTURE_WITH_LIBRARIES), /there is no kit file "wallet"/);
+});
+
+test('dev modules: a library read and not declared, and a table that names no script, are findings; exit code 1', () => {
+  assert.deepStrictEqual(runOnFixtureKit('modules', [], FIXTURE_WITH_LIBRARIES), { code: 0, printed: ['modules: OK (3 of 3 files declared)'] }, 'accept arm: declared as read');
+  const undeclared = runOnFixtureKit('modules', [], { ...FIXTURE_WITH_LIBRARIES, 'coin.js': FIXTURE_WITH_LIBRARIES['coin.js'].replace('// @libraries mint\n', '') });
+  assert.strictEqual(undeclared.code, 1);
+  assert.deepStrictEqual(undeclared.printed, [
+    '  UNDECLARED-USE  kit/coin.js reads the library "mint" off the page at kit/coin.js:5 without declaring it: add "mint" to @libraries in its opening comment (or stop reading it)',
+    'modules: 1 finding(s) (3 of 3 files declared)',
+  ]);
+  const unlisted = runOnFixtureKit('modules', [], { ...FIXTURE_WITH_LIBRARIES, 'libraries.json': JSON.stringify([{ global: 'mint', file: 'vendor/mint.js', needs: ['press'] }]) });
+  assert.strictEqual(unlisted.code, 1);
+  assert.strictEqual(unlisted.printed[0], '  UNKNOWN-NEED    (libraries) kit/libraries.json: "mint" needs "press", and no row defines that global: correct the name, or add the row');
+});
+
+test('dev libraries on the command line: a refusal is exit code 1 with the fix on stderr; a selection that reads none is exit code 0 with nothing on stdout', () => {
+  const runDev = (...args) => spawnSync(process.execPath, [DEV_TOOL, ...args], { encoding: 'utf8' });
+  const withoutNames = runDev('libraries');
+  assert.strictEqual(withoutNames.status, 1);
+  assert.match(withoutNames.stderr, /^dev libraries: name at least one kit file/);
+  // Reads only core, so the state of the working tree does not decide it.
+  const rootAlone = runDev('libraries', 'core');
+  assert.deepStrictEqual([rootAlone.status, rootAlone.stdout], [0, '']);
+  assert.match(rootAlone.stderr, /^libraries: core reads no third-party library off the page/);
+});
+
 /** The fixture kit with one need between its files (`coin` rests on `purse`) and a shell, so a page of it has an order that matters. */
 const PAGE_KIT = {
   ...FIXTURE_KIT,

@@ -254,7 +254,7 @@ function commandTags({ flags }) {
   return audit.missingFiles.length || audit.orderFaults.length || audit.blockProblem ? 1 : 0;
 }
 
-/** Reads the kit graph once for the `tags`, `modules`, `order` and `bundle` commands. */
+/** Reads the kit graph once for the `tags`, `modules`, `order`, `libraries` and `bundle` commands. */
 const readKitGraph = () => {
   const modules = require('./dev/modules');
   return { modules, kit: modules.readKit() };
@@ -294,6 +294,16 @@ const selectionOf = (positionals, command) => {
 function commandOrder({ positionals }) {
   const { modules, kit } = readKitGraph();
   modules.loadOrder(kit, selectionOf(positionals, 'order')).forEach((name) => console.log(name));
+  return 0;
+}
+
+function commandLibraries({ positionals }) {
+  const names = selectionOf(positionals, 'libraries');
+  const { modules, kit } = readKitGraph();
+  const needed = modules.libraries(kit, names);
+  needed.forEach((library) => console.log(library.file));
+  // Said on stderr, so a pipe that reads the paths gets nothing when there is nothing to load.
+  if (!needed.length) console.error(`libraries: ${names.join(', ')} reads no third-party library off the page, so a page loads none before it`);
   return 0;
 }
 
@@ -435,9 +445,10 @@ const COMMANDS = {
   lint: { usage: 'lint [paths] [--summary] | lint rules', about: 'the mechanical parts of the code standard: file:line, rule, fix', example: 'node tools/dev.js lint games/miner.js', run: commandLint },
   docs: { usage: 'docs', about: 'regenerate kit/API.md from the JSDoc in kit/*.js', example: 'node tools/dev.js docs', run: commandDocs },
   tags: { usage: 'tags [--fix]', about: 'check that every script tag in index.html has its file, every kit file loads after the files it declares it needs, and kit/README.md lists the same order; --fix adds missing tags, reorders the kit tags and rewrites that list', example: 'node tools/dev.js tags', run: commandTags },
-  modules: { usage: 'modules', about: 'check what each kit file declares (@layer, @needs) against what its code uses; no file may need a higher layer', example: 'node tools/dev.js modules', run: commandModules },
+  modules: { usage: 'modules', about: 'check what each kit file declares (@layer, @needs, @libraries) against what its code uses; no file may need a higher layer', example: 'node tools/dev.js modules', run: commandModules },
   tokens: { usage: 'tokens', about: 'every CSS token the kit reads, who reads it and where its default lives; a read with no value on a bare page fails', example: 'node tools/dev.js tokens', run: commandTokens },
   order: { usage: 'order <name...>', about: 'the generated load order of a selection of kit files and everything beneath them', example: 'node tools/dev.js order dice sight', run: commandOrder },
+  libraries: { usage: 'libraries <name...>', about: 'the third-party scripts a page loads before a selection of kit files, in order, one path from the project root per line; none for a selection that reads none', example: 'node tools/dev.js libraries ui/button', run: commandLibraries },
   bundle: { usage: 'bundle <name...> --out <file> [--types]', about: 'one ES module holding a selection of the kit and nothing else, for another project to import; --types writes its type declarations (<file>.d.ts, from the docstrings) beside it', example: 'node tools/dev.js bundle dice sight space net-trust --out web/kit.js', run: commandBundle },
   types: { usage: 'types [file...] [--update]', about: 'tsc --checkJs over the JSDoc; a file may not exceed its baseline of errors', example: 'node tools/dev.js types games/miner.js', run: commandTypes },
   format: { usage: 'format <file...>', about: 'format the files you own with Biome (never the whole shared tree)', example: 'node tools/dev.js format games/miner.js', run: commandFormat },

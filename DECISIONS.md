@@ -1752,30 +1752,138 @@ machine at load 20 to 40, so only the ratios mean anything.
   working). The count alone, left to the caller to compare (enough, but every product repeats the comparison at
   every call). The count, and the same calls bound to it by a factory, as `Kit.tabletop.configured` binds a board
   size.
-- **Chosen.** The last. `cost(rolls)` gives `{ of, add, outcomes }` in steps (one chance worked out, the unit of
-  `LIMITS.WORK`), from sizes alone: each count follows the loops of the function it prices, a roll still to be
-  worked out is counted at its full range, so the count is never under what is done. `configured({ mostSteps })`
+- **Chosen.** The last. `cost(rolls)` gives `{ of, add, highest, outcomes }` in steps (one chance worked out, the
+  unit of `LIMITS.WORK`), from sizes alone: each count follows the loops of the function it prices, a roll still
+  to be worked out is counted at its full range, so the count is never under what is done. `configured({ mostSteps })`
   returns every name of `Kit.odds` with each call that works rolls out held to that count: answered as `Kit.odds`
   answers, or refused before a step is taken. `branch` learns its outcomes one at a time, so it counts as they
   arrive and stops at the first too many. `mostSteps` is a whole number from 1; named but not a number it is
   refused, so a bound nobody set cannot read as one. Calls on `Kit.odds` itself are unchanged, `LIMITS.WORK`
   included.
-- **By name.** A refusal is an `Error` whose message names the call and `mostSteps`. The kit has no error
-  classes; a product that would sooner decide than catch asks `cost`.
+- **What the count covers (audit).** The first count priced only the chances worked out, and a call inside a
+  bound of a million could still take seconds. Three kinds of work were added, each from sizes alone. `highest`
+  and `lowest` hold every roll against the best so far: `20d1000` beside ten thousand numbers was 219,810 steps
+  and took 5.2 s (now 800,499,910; `cost(...).highest`, four chances read at each total). `outcomes` copies the
+  values fixed so far at every level of its walk: `d100`, `d100` and a thousand numbers was 121,200 steps and
+  took 16 s (now 5,025,241,500; the order of the rolls matters). Reading a roll is a hundred steps (0.4 to 2.6
+  microseconds measured): ten thousand numbers to add were 19,999 steps (now 1,019,999). Rejected: one constant
+  factor on the old count (the under-count had no ceiling: it grew with the number of rolls); refusing long lists
+  by a limit of their own (a second bound to set and explain, and `outcomes` of twenty coins is fine); pricing a
+  made roll again each time it is read (`add` of two sums would pay for them twice).
+- **By name.** A refusal is an `Error` whose message names the call and `mostSteps`, and which carries
+  `overMostSteps: { call, steps, mostSteps }`, frozen plain data; no other error of the kit has that field, so a
+  product tells the refusal apart without reading words that may be reworded. Rejected: matching the message
+  (what the first version left a product to do); an error class (the kit has none, and `instanceof` fails across
+  the realms the kit is loaded into by tools and pages); a `code` string (a second vocabulary to keep in step
+  with the call names); a predicate `isOverMostSteps(error)` (one more public name for one field read). A product
+  that would sooner decide than catch asks `cost`.
 - **Also fixed.** `highest` and `lowest` walked every total between two rolls far apart (`highest('d6', 1e9)`:
   2.5 s; with 1e15, no end). The chances under the answer are now summed from the one roll that has them: same
   answers to the bit (3,042 pairs against the commit before), 0.1 ms.
 - **Evidence.** `node tools/test-odds.js`: the count equals a walk of the same loops for 55 plans, and is at
-  least the sums and rule calls the real calls make; each of 12 call shapes is answered at exactly its count and
-  refused one step under; a refused call calls no rule, and five refusals of calls that took 0.2 to 19.8 s take
-  0.4 ms together. Asking `cost` takes 0.003 to 0.1 ms; a step measured 4 to 13 ns across plain, kept and
-  exploding dice, sums and combinations. 68 changes to the new code, each made alone in an export, each turn a
-  test red. Not held: the count of one group against a count made inside the kit's own loops (it is held to a
-  second walk of them written in the test, and to the timings).
+  least the sums, comparisons, levels and rule calls the real calls make; each of 12 call shapes is answered at
+  exactly its count and refused one step under; a refused call calls no rule, and five refusals of calls that
+  took 0.2 to 19.8 s take 0.4 ms together. Asking `cost` takes 0.003 ms for a roll a table writes and 2.1 ms for
+  the slowest notation found (eight terms of `99d9!k98`). The audit held the count three more ways, outside the
+  kit's tests: against loop counters put into a copy of the kit (871 plans and 75 calls of `add`, `highest`,
+  `lowest`, `outcomes` and `chance`: never under; a refused call took no step); against the clock over 71 calls
+  (a step is 1 to 23 ns for large rolls); and by the slowest call each of 33 shapes allows inside a million steps:
+  at most 23 ms for one roll of notation, 32 to 104 ms for lists of hundreds or thousands of tiny rolls. 57 changes to the code of the bound,
+  each made alone in an export, each turned a test red or ran past a limit the unbroken copy finishes well inside.
+  Unbounded calls answer byte for byte what they did before the bound (4,844 lines of results and seeded rolls).
+- **Not counted, measured.** Small groups spend their time setting up, so a counted step costs up to 82 ns there
+  (`100d2!`: 5,301 steps, 0.43 ms). A roll already made counts nothing when a call reads it again (`summary` of
+  one a thousand totals wide: 69 microseconds), and a roll made under a bound is no wider than that bound. Each
+  chance passed in from outside and each term of a plan made by hand count one step and take 0.1 to 0.2
+  microseconds (a million of either inside the bound: 0.1 to 0.3 s); neither comes from notation, where the
+  parser stops at twelve terms. A refusal reads every roll it is handed first, about a microsecond each.
 - **Revisit if.** Exact odds for large keep rules are wanted quickly: summing the dice above a threshold one die
   at a time, instead of afresh for each count, makes `sumOfHighest` O(sides^2 x keep^2) with the same answers
   (about nine times faster at `kh28`), and `keepSteps` must then follow it. Or a product needs one budget across
   several calls: `cost` is the piece to build it from.
+
+## A bundle in a page: the page's `window` for every file but the one that creates `Kit`
+
+- **Met.** A selection holding `sfx` or `ui/core` could not be used in a page: every file was handed one empty
+  `window`, so `window.addEventListener` threw and the component libraries on the page were never found.
+- **Options.** Make `window` the page's global object and take `Kit` off it again once `core.js` has run (the
+  kit sees the page as it does under script tags; but `Kit` is on the page for a moment, a page whose own `Kit`
+  is read-only or an accessor breaks the import or is handed the kit, and every bundle on a local page turns
+  `Kit.isDevelopment()` on). A `Proxy` that reads through to the page and keeps the writes (a browser refuses
+  a native method called on a stand-in, binding every function to the page breaks `htm`, which reads its own
+  `this`, and the kit would run in a world no other test runs). Rewrite the first line of `core.js` in the
+  generated text (a second reader of one spelling). Have `core.js` ask where to put `Kit` (a piece that knows
+  who loads it). Give `core.js` alone a `window` of its own, and every other file the page's.
+- **Chosen.** The last. `core.js` is the only file that writes to `window`, and writes only `Kit`; it is a
+  primitives file, bound to run without a browser, so it gives up nothing it may rely on. Its two reads of
+  `window` (in `Kit.isDevelopment`) stay private, so a bundle is not in development: what it was before.
+- **Cost.** `window.Kit.name` in any other file would find the page's `Kit`, or none. No kit file spelt it, and
+  `checkKit` now refuses it (`indirect-use`), with `globalThis.Kit.name`, which no bundle ever served.
+- **Evidence.** `tools/test-modules.js`: a real page that counts every write of `window.Kit` imports the bundle
+  of dice, tabletop, sfx and ui/core with none, draws a view through the page's libraries and is left without a
+  `Kit`; the same holds without a browser, on a stand-in page.
+- **Revisit if.** An importer wants the kit's development warnings in a bundle: `Kit.isDevelopment` then has to
+  be told by the page some other way than through `window`.
+
+## A selection with page files: one script for a page and for Node, and `@page` on a file that cannot load without one
+
+- **Met.** In Node, `load` and an imported bundle threw for any selection that reached `sfx`, which 32 of the 47
+  files in the browser layers do, and the pure files of the selection went down with them.
+- **Options, which files wait for a page.** Every file of a layer that needs a browser (no declaration; but 15
+  of them load without a page today, `theme` and its token table among them, and would vanish from every Node
+  load). Catch whatever throws (hides real errors and leaves names half made). Guard each read of the page
+  inside the files (`shell` cannot be guarded: it is the page). A declaration, `@page`, on a file that cannot
+  load without a page, with every file that needs one waiting beside it.
+- **Options, what `load` promises.** Refuse a selection that holds a page file, by name (a project that keeps
+  one selection for its page and its tests could not load it). Run what a page runs, less the files that wait.
+- **Chosen.** `@page`, on `sfx`, `shell` and `ui/core`: reached alone, each throws or defines nothing. `load`
+  runs the script `bundle` writes, so the two promise one thing: where there is no page the waiting files are
+  not run, their names are absent, and the script's opening lines say which they are.
+- **Evidence.** `tools/test-modules.js`: every kit file, alone and all together, loads in Node without a throw
+  or a warning; each of the three declarations, taken away with the page files beneath it stood in for, makes
+  its file throw or warn; `@page` in a layer that runs without a browser is a `needs-browser` finding.
+- **Not held.** That a file declares `@page` only when it must, beyond those three.
+- **Revisit if.** A view is to be tested without a page (`Kit.ui.html` needs none itself): `sfx` then guards
+  its two listeners, and `ui/core` takes the libraries from wherever a test puts them.
+
+## Third-party libraries: a file declares the globals it reads (`@libraries`), and `kit/libraries.json` says which script defines each
+
+- **Problem.** `ui/core` reads Preact, its hooks, htm and signals off the page as it loads. The scripts sat in
+  `vendor/ui`, outside what an importer is sent, and nothing said which a selection needs or in what order, so
+  the importing product kept a list of five paths by hand, keyed by kit file.
+- **Options, where the fact lives.** A list in each importer (stale the day a file reads one more library; nothing
+  checks it). A list in `tools/dev/modules.js` keyed by kit file (a second list beside the file's own
+  declaration). No declaration, the reads derived from the code alone (a reader of the file's header cannot see
+  that it needs a page library, and it would be the one need a file does not state). A tag in the opening
+  comment, held to the code by the check, as `@needs` is.
+- **Options, what the tag's words are.** Script paths (`vendor/ui/htm.umd.js`: long, and moving or upgrading a
+  script edits every file that reads it). Names of the kit's own (`hooks`: one more name to map onto the one
+  the code spells). The global the script defines (`preactHooks`: exactly what the code reads as
+  `window.preactHooks`, so the check compares like with like).
+- **Chosen.** `@libraries <global...>`: the libraries the file's own code reads. `kit/libraries.json` has a row
+  for each script the kit ships: `global`, `file` (from the package root) and `needs` (the globals its wrapper
+  reads as it loads), so a file never declares a library that only another library reads.
+  `libraries(kit, names)` walks the selection's load order and returns `{ global, file }` rows, each after what
+  it needs. Rows, not bare paths: a caller can test `window[global]` once a script has loaded, and a row can gain
+  a field where a string cannot. `vendor/ui` joins `files` in package.json.
+- **The check.** The three rules that hold `@needs` hold `@libraries` too (`unknown-need`, `unused-need`,
+  `undeclared-use`), not three new ones: they ask the same questions of one more tag, and the report's rule
+  column stays as wide as it is. A read is `window.name` (also `globalThis`, `self`), `const { name } = window`,
+  or the name alone unless the file binds it. A fault in the table itself is filed under `(libraries)`.
+- **Not covered.** `THREE` and `CANNON` are not rows. Three's add-on scripts (the post-processing passes) each
+  add members to the one global `THREE`, which a table of one global to a script cannot tell apart from what a
+  file reads, and the two libraries are 1.8 MB under `vendor/` that no importer has asked to be sent.
+  `libraries` answers for the rows of the table, and `kit/README.md` says so.
+- **Evidence.** `tools/test-modules.js`: an importer's copy (the `files` paths and nothing else) names the five
+  scripts, holds them, and loads them in the order given, each defining its global, and fails in the opposite
+  order or with one script missing; each row's `global` and `needs` equal what its script's own wrapper reads;
+  with a browser, the same scripts load as script tags in the order given and raise errors reversed, and the
+  page that proves the one bundle of dice, tabletop, sfx and ui/core loads the scripts `libraries` names for
+  that selection, so that proof fails when the call names too few, or names them in the wrong order. Each of
+  the three rules is broken in a fixture and in a copy of the real kit, with an accept arm beside it.
+- **Revisit if.** An importer selects a 3D or physics file: add the rows and `@libraries THREE` to the files
+  that read it (the check already reads a bare name), and give a row a way to say it adds to another row's
+  global.
 
 ## Theme token defaults: one table in the theme, put on the page by every stylesheet that reads it
 
@@ -1833,10 +1941,19 @@ machine at load 20 to 40, so only the ratios mean anything.
   element of each component (a caller's own container between two components would stop passing its text style
   down); on the element a tree of the kit starts at. Chosen: the last, `Kit.theme.baseTextCss(selectors)`, at no
   specificity: `color: var(--ink); font-family: var(--body)` on what `Kit.ui.mount` renders into (`.ui-host`)
-  and on the outermost element of a view. In the demo every host sits in `#hud` or `#modal`, which say the same,
-  so nothing there changes; a page that wants another colour sets `--ink`, or a rule on `.ui-host`. A component
-  rendered into a page's own tree without `mount` still inherits the page's text.
+  and on the outermost element of a view. In the demo every host sits in `body`, `#hud` or `#modal`, which say
+  the same, so nothing there changes; a page that wants another colour sets `--ink`, or a rule on `.ui-host`. A
+  component rendered into a page's own tree without `mount` still inherits the page's text.
+- **Cost.** A mounted view and a view of `kit/views.js` no longer take the colour and the face of text from the
+  element they are put into: a caller that coloured a container to colour the components inside it now sets
+  `--ink` and `--body` there (tokens still inherit), or a rule on `.ui-host`.
 - **Left to the page, on purpose.** The size of inherited text (the demo's is 15px; a component sets the size
-  of nearly all its text itself), the page background, text selection, the tap highlight, and loading the web
-  fonts the default faces name first (a network request is the page's to make; every stack ends in a system
-  face).
+  of nearly all its text itself), the page background, the colour scheme (the demo declares `color-scheme: dark`;
+  a skin may be light, so the kit cannot choose one, and the browser draws a scroll bar and the empty part of a
+  slider's track by it), text selection, the tap highlight, and loading the web fonts the default faces name
+  first (a network request is the page's to make; every stack ends in a system face).
+- **Left in the demo page, on purpose.** The rules for the classes of the legacy HUD (`kit/ui.js`: `.stat`,
+  `.action`, `.choice`, `.modal-card` ...), of `kit/fx.js` (`.floater`), `kit/input.js` (`#stick`) and the menu
+  of `kit/shell.js` (`.card`). Those files look up elements only `index.html` has (`#stats`, `#actions`,
+  `#modal`, `#floaters`, `#stick`, `#cards`), so an importer cannot draw them without that markup, and the rules
+  belong beside it. Revisit if the legacy HUD is given a page of its own to draw into.

@@ -112,11 +112,19 @@
   /**
    * @typedef {Object} Cost  the steps calls on a list of rolls would take, as `cost` counts them
    * @property {number} of        working each roll out on its own: what `of` takes for each in turn, and with it
-   *                              `negate`, `mean`, `summary`, `highest`, `lowest` and `chance` against a number
+   *                              `negate`, `mean`, `summary` and `chance` against a number
    * @property {number} add       that, then summing the rolls pairwise: what `add(...rolls)` takes, and `chance` of
    *                              one roll against another
-   * @property {number} outcomes  that, then every combination of one value per roll: what `outcomes(rolls, rule)`
-   *                              takes with a rule that does little
+   * @property {number} highest   that, then holding each roll against the best so far: what `highest(...rolls)`
+   *                              and `lowest(...rolls)` take
+   * @property {number} outcomes  that, then every combination of one value per roll, level by level: what
+   *                              `outcomes(rolls, rule)` takes with a rule that does little
+   */
+  /**
+   * @typedef {Object} OverMostSteps  what the Error of a call refused by its bound carries, as `overMostSteps`
+   * @property {string} call       the name of the Kit.odds call that was refused ('add')
+   * @property {number} steps      what the call would have taken, as `cost` counts it
+   * @property {number} mostSteps  the bound the call was held to
    */
   /**
    * @typedef {Object} Measure  what working one roll out would take
@@ -145,9 +153,12 @@
    * @property {{WORK: number}} LIMITS
    */
 
+  /** @param {string} caller @param {string} message @returns {Error} an error that names the call it came from */
+  const failure = (caller, message) => new Error(`Kit.odds.${caller}: ${message}`);
+
   /** @param {string} caller @param {string} message @returns {never} */
   const fail = (caller, message) => {
-    throw new Error(`Kit.odds.${caller}: ${message}`);
+    throw failure(caller, message);
   };
 
   /** What to do about a stage over the work limit, unless the stage has a better answer of its own. */
@@ -529,6 +540,22 @@
    */
   const COMBINATION_STEPS = 12;
 
+  /**
+   * What reading one roll counts as, in steps, beside the chances worked out: notation is parsed, a plan is
+   * checked, a number or a list of chances is made into a roll, and the roll is trimmed and frozen. Measured
+   * 0.4 to 0.8 microseconds for a number, 0.6 for three chances passed in, 1.5 for "d20" and 2.6 for "d20 adv+5":
+   * a hundred steps of 4 to 13 ns covers a number and leaves notation within a few times its count. A roll
+   * Kit.odds already made is not read again and counts as nothing. Without this a call of many small rolls
+   * counted as next to nothing: ten thousand numbers to add were 20,000 steps and took 4 ms.
+   */
+  const ROLL_STEPS = 100;
+
+  /**
+   * How many chances a comparison of two rolls reads at each total it steps through: one of each roll for the
+   * chance of the answer, and one of each for the running chance that the roll falls under it (`higherOfTwo`).
+   */
+  const COMPARISON_READS = 4;
+
   const totalOf = (numbers) => numbers.reduce((sum, value) => sum + value, 0);
 
   /** How many totals wide a sum of dice numbered 1..faces is (a die of no faces adds nothing). */
@@ -616,6 +643,44 @@
   }
 
   /**
+   * Steps of holding rolls against each other one after another, as `highest` and `lowest` do. One comparison
+   * (`higherOfTwo`) steps through no more totals than the best so far and the next roll have between them,
+   * reading `COMPARISON_READS` chances at each, and leaves a roll no wider than the wider of the two; so many
+   * narrow rolls beside one wide roll cost that width each.
+   * @param {number[]} widths  how many totals wide each roll is, in order
+   * @returns {number}
+   * @complexity O(rolls) time, O(1) space.
+   */
+  function comparingSteps(widths) {
+    const compared = widths.slice(1).reduce(
+      (best, nextWidth) => ({ steps: best.steps + COMPARISON_READS * (best.width + nextWidth), width: Math.max(best.width, nextWidth) }),
+      { steps: 0, width: widths[0] }
+    );
+    return compared.steps;
+  }
+
+  /**
+   * Steps of walking every combination of one value per roll, as `outcomes` does. The walk has one level per
+   * roll: at each level every value the roll can show is fixed in turn beside a copy of the values fixed before
+   * it, so a level costs the ways the rolls so far can land times how many values each of them now holds. Each
+   * whole combination is then named by the rule and tallied. The order of the rolls matters: a wide roll before
+   * many narrow ones is carried through every level after it.
+   * @param {number[]} widths  how many totals wide each roll is, in order
+   * @returns {number}
+   * @complexity O(rolls) time, O(1) space.
+   */
+  function walkingSteps(widths) {
+    const walked = widths.reduce(
+      (walk, width, position) => {
+        const waysSoFar = walk.waysSoFar * width;
+        return { steps: walk.steps + waysSoFar * (position + 1), waysSoFar };
+      },
+      { steps: 0, waysSoFar: 1 }
+    );
+    return walked.steps + COMBINATION_STEPS * walked.waysSoFar;
+  }
+
+  /**
    * What working a plan out would take: each term, then the terms summed in order. Every term is first held to
    * what the parser makes, as it is when the plan is worked out, so a count is never made from a size that is not one.
    * @returns {Measure}
@@ -638,11 +703,14 @@
    */
   function measured(source, caller) {
     const plan = typeof source === 'string' ? Kit.dice.parse(source) : source;
-    if (plan && !madeHere.has(plan) && Array.isArray(plan.terms)) return planMeasure(plan, caller);
+    if (plan && !madeHere.has(plan) && Array.isArray(plan.terms)) {
+      const worked = planMeasure(plan, caller);
+      return { steps: ROLL_STEPS + worked.steps, width: worked.width };
+    }
     const width = toDistribution(plan, caller).chances.length;
     if (madeHere.has(plan)) return { steps: 0, width };
     // A number is one chance to read. Chances passed in are checked one by one, impossible ends included.
-    return { steps: typeof plan === 'number' ? 1 : plan.chances.length, width };
+    return { steps: ROLL_STEPS + (typeof plan === 'number' ? 1 : plan.chances.length), width };
   }
 
   /**
@@ -655,8 +723,7 @@
     const measures = rolls.map((roll) => measured(roll, caller));
     const widths = measures.map((measure) => measure.width);
     const working = totalOf(measures.map((measure) => measure.steps));
-    const combinations = widths.reduce((product, width) => product * width, 1);
-    return Object.freeze({ of: working, add: working + summingSteps(widths), outcomes: working + COMBINATION_STEPS * combinations });
+    return Object.freeze({ of: working, add: working + summingSteps(widths), highest: working + comparingSteps(widths), outcomes: working + walkingSteps(widths) });
   }
 
   // ---- the interface -------------------------------------------------------------------------------------------------
@@ -860,9 +927,11 @@
    * const attack = (face, ...rest) => (face === 20 ? 'hit' : face === 1 ? 'miss' : face + rest.reduce((sum, value) => sum + value, 0) >= 15 ? 'hit' : 'miss');
    * Kit.odds.outcomes(Kit.dice.terms('d20+5'), attack)                               // { miss: 0.45, hit: 0.55 }
    * attack(...Kit.dice.roll('d20+5', rng).terms.map((term) => term.subtotal))        // the same rule on a landed roll
-   * @complexity O(product of the rolls' widths) calls of `outcomeOf` and time, O(rolls + outcomes) space. The product
-   *   grows with every roll the rule is handed, so rolls it does not tell apart are added into one first
-   *   (`[face, Kit.odds.add(...rest)]`); a product over LIMITS.WORK throws.
+   * @complexity O(product of the rolls' widths) calls of `outcomeOf`, O(rolls + outcomes) space. Time is that
+   *   product times the number of rolls at most: each level of the walk copies the values fixed so far, so a
+   *   wide roll placed before many narrow ones is carried through every level after it (`cost(rolls).outcomes`
+   *   is the count). The product grows with every roll the rule is handed, so rolls it does not tell apart are
+   *   added into one first (`[face, Kit.odds.add(...rest)]`); a product over LIMITS.WORK throws.
    */
   function outcomes(sources, outcomeOf) {
     if (!Array.isArray(sources) || !sources.length) fail('outcomes', `the first argument is ${Array.isArray(sources) ? 'an empty list' : typeof sources}; fix: pass a list of rolls, such as Kit.dice.terms('d20+5') or ['d20', 5]`);
@@ -965,15 +1034,25 @@
    * Kit.dice.LIMITS can take seconds (nine rolls of 20d100: 0.9 s to add, 2.7 s more to walk with `outcomes`;
    * 100d1000kh28: 19.8 s), and the stage limit LIMITS.WORK does not stop those. The count is never under what the
    * calls do: a roll still to be worked out is counted at its full range, which a total that cannot happen (1d6!
-   * never totals 6) makes a little wide.
+   * never totals 6) makes a little wide. It covers what a call does besides working chances out: reading each
+   * roll (`ROLL_STEPS` apiece, so a long list of small rolls is not free), holding every roll against the best
+   * so far in `highest` and `lowest`, and each level of the walk `outcomes` makes, where the order of the rolls
+   * matters. A roll Kit.odds already made counts as nothing to read, though a call that reads its chances takes
+   * time in proportion to its width: that width was counted when the roll was made. A step is a fair measure of
+   * time for large rolls and a low one for small ones, which spend their time setting up: up to 82 ns a counted
+   * step measured (100d2!: 5,301 steps, 0.43 ms). Two things that never come from notation count one step apiece
+   * and take 0.1 to 0.2 microseconds: each chance passed in from outside, and each term of a plan made by hand
+   * (the parser stops at Kit.dice.LIMITS.TERMS). A product that takes either from a player holds its length itself.
    * @param {Source[]} rolls  one or more, as `outcomes` takes them
    * @returns {Cost} frozen
    * @example
-   * Kit.odds.cost(['d20 adv', 5, 'd4']).add            // 165: nothing to refuse
-   * Kit.odds.cost(new Array(9).fill('20d100')).add     // 141,408,818: most of a second, so refuse it or roll samples instead
-   * Kit.odds.cost(['100d1000kh28']).of                 // 2,012,403,656, where LIMITS.WORK lets the plan through
-   * @complexity O(rolls + terms x (dice + EXPLOSIONS) x keep) time, O(rolls) space: microseconds for any notation
-   *   the parser accepts. Chances passed in from outside are read once, O(width).
+   * Kit.odds.cost(['d20 adv', 5, 'd4']).add            // 465: nothing to refuse
+   * Kit.odds.cost(new Array(9).fill('20d100')).add     // 141,409,718: most of a second, so refuse it or roll samples instead
+   * Kit.odds.cost(['100d1000kh28']).of                 // 2,012,403,756, where LIMITS.WORK lets the plan through
+   * Kit.odds.cost(['d1000', ...manyNumbers]).highest   // 4,105 more for each number: every one is held against the whole roll
+   * @complexity O(rolls + terms x (dice + EXPLOSIONS) x keep) time, O(rolls) space: a few microseconds for a
+   *   roll a table writes, and 2.1 ms measured for the slowest notation found that the parser accepts (eight terms
+   *   of 99d9!k98). Chances passed in from outside are read once, O(width).
    */
   function cost(rolls) {
     if (!Array.isArray(rolls) || !rolls.length) fail('cost', `the argument is ${Array.isArray(rolls) ? 'an empty list' : typeof rolls}; fix: pass a list of rolls, such as Kit.dice.terms('d20+5') or ['d20', 5]`);
@@ -984,15 +1063,19 @@
   const ODDS_OPTIONS = ['mostSteps'];
 
   /**
-   * Refuses a call that would take more steps than its bound, before any of them is taken.
+   * Refuses a call that would take more steps than its bound, before any of them is taken. The Error carries
+   * what was refused as plain data (`overMostSteps`), so a caller tells this refusal from every other error
+   * without reading its words, and can say it in words of its own.
    * @param {number} steps      what the call would take
    * @param {number} mostSteps  the bound
    * @param {string} caller     the call being held, for the error
+   * @throws {Error & {overMostSteps: OverMostSteps}} when `steps` is over `mostSteps`
    */
   function requireSteps(steps, mostSteps, caller) {
     // Asked this way round so a count that is not a number is refused, never let through.
     if (steps <= mostSteps) return;
-    fail(caller, `this call would take ${steps} steps, over mostSteps (${mostSteps}); fix: use fewer or smaller dice, or configure a larger mostSteps`);
+    const refusal = failure(caller, `this call would take ${steps} steps, over mostSteps (${mostSteps}); fix: use fewer or smaller dice, or configure a larger mostSteps`);
+    throw Object.assign(refusal, { overMostSteps: Object.freeze({ call: caller, steps, mostSteps }) });
   }
 
   /** The steps a call on one roll would take: working that roll out. */
@@ -1010,11 +1093,11 @@
     mean: stepsOfOneRoll('mean'),
     summary: stepsOfOneRoll('summary'),
     add: (...sources) => costOf(sources, 'add').add,
-    highest: (...sources) => costOf(sources, 'highest').of,
-    lowest: (...sources) => costOf(sources, 'lowest').of,
+    highest: (...sources) => costOf(sources, 'highest').highest,
+    lowest: (...sources) => costOf(sources, 'lowest').highest,
     // Against a number the totals are only read; against a roll the two are summed (one of them mirrored).
     chance: (source, comparison, target) => (typeof target === 'number' || target === undefined || target === null ? costOf([source], 'chance').of : costOf([source, target], 'chance').add),
-    outcomes: (sources) => (Array.isArray(sources) ? costOf(sources, 'outcomes').outcomes : 0),
+    outcomes: (sources) => (Array.isArray(sources) && sources.length ? costOf(sources, 'outcomes').outcomes : 0),
     uniform: (low, high) => (isWholeNumber(low) && isWholeNumber(high) ? Math.max(high - low + 1, 0) : 0),
   };
 
@@ -1056,19 +1139,23 @@
    * before it starts when it would take more than `mostSteps`. The count is the one `cost` gives, so a call is
    * answered exactly as Kit.odds answers it or not begun at all. This is for a product that shows the odds of a
    * roll a player sent: one small message can otherwise hold it for seconds. Each call is held on its own, so a
-   * rule that makes five calls can take five times the bound. Kit.odds itself is `configured()` with no options,
-   * and is not changed by a call.
+   * rule that makes five calls can take five times the bound. A refused call throws an Error that carries
+   * `overMostSteps` ({ call, steps, mostSteps }, frozen): that field is how a product tells this refusal from
+   * every other error, and no other error has it. Kit.odds itself is `configured()` with no options, and is not
+   * changed by a call.
    * @param {Object} [options]
    * @param {number} [options.mostSteps]  the most steps one call may take: a whole number from 1 to
-   *   Number.MAX_SAFE_INTEGER. A million is about a hundredth of a second, and the rolls a table writes by hand
-   *   take far less (20d20kh10 is 39,057; `cost` says what a step is). Left out, calls are bounded only stage
-   *   by stage, by LIMITS.WORK
+   *   Number.MAX_SAFE_INTEGER. A million is about a hundredth of a second (5 to 23 ms measured for the largest
+   *   roll of each kind of notation within it, and up to 0.1 s for a list of hundreds of tiny rolls), and the
+   *   rolls a table writes by hand take far less (20d20kh10 is 39,157; `cost` says what a step is). Left out,
+   *   calls are bounded only stage by stage, by LIMITS.WORK
    * @returns {Odds} the same names as Kit.odds
    * @throws when an option is unknown or out of range
    * @example
    * const odds = Kit.odds.configured({ mostSteps: 1e6 });
    * odds.chance('d20 adv+5', 'atLeast', 15)          // 0.7975, as Kit.odds gives
-   * odds.add(...new Array(9).fill('20d100'))         // throws "Kit.odds.add: this call would take 141408818 steps, over mostSteps (1000000); fix: ..."
+   * odds.add(...new Array(9).fill('20d100'))         // throws "Kit.odds.add: this call would take 141409718 steps, over mostSteps (1000000); fix: ..."
+   * // and the Error's overMostSteps is { call: 'add', steps: 141409718, mostSteps: 1000000 }
    * @complexity O(1): a fixed number of names, bound once. Each bounded call then costs one `cost` more than it did.
    */
   function configured(options = {}) {

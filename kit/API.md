@@ -3545,7 +3545,7 @@ rolls, the values are what `Kit.dice.roll(plan).terms` came to, so the same func
 
 **Returns** *Object\<string, number\>* outcome name -> probability (0..1); frozen. The chances sum to 1; an outcome no combination gives is absent; exactly 1 only when every combination gives it
 
-**Complexity** O(product of the rolls' widths) calls of `outcomeOf` and time, O(rolls + outcomes) space. The product grows with every roll the rule is handed, so rolls it does not tell apart are added into one first (`[face, Kit.odds.add(...rest)]`); a product over LIMITS.WORK throws.
+**Complexity** O(product of the rolls' widths) calls of `outcomeOf`, O(rolls + outcomes) space. Time is that product times the number of rolls at most: each level of the walk copies the values fixed so far, so a wide roll placed before many narrow ones is carried through every level after it (`cost(rolls).outcomes` is the count). The product grows with every roll the rule is handed, so rolls it does not tell apart are added into one first (`[face, Kit.odds.add(...rest)]`); a product over LIMITS.WORK throws.
 
 ```js
 // A natural 20 hits and a natural 1 misses; otherwise the total is held against armour 15:
@@ -3610,18 +3610,27 @@ LIMITS.WORK: 4 to 13 ns measured on a laptop, so a hundred million steps is abou
 Kit.dice.LIMITS can take seconds (nine rolls of 20d100: 0.9 s to add, 2.7 s more to walk with `outcomes`;
 100d1000kh28: 19.8 s), and the stage limit LIMITS.WORK does not stop those. The count is never under what the
 calls do: a roll still to be worked out is counted at its full range, which a total that cannot happen (1d6!
-never totals 6) makes a little wide.
+never totals 6) makes a little wide. It covers what a call does besides working chances out: reading each
+roll (`ROLL_STEPS` apiece, so a long list of small rolls is not free), holding every roll against the best
+so far in `highest` and `lowest`, and each level of the walk `outcomes` makes, where the order of the rolls
+matters. A roll Kit.odds already made counts as nothing to read, though a call that reads its chances takes
+time in proportion to its width: that width was counted when the roll was made. A step is a fair measure of
+time for large rolls and a low one for small ones, which spend their time setting up: up to 82 ns a counted
+step measured (100d2!: 5,301 steps, 0.43 ms). Two things that never come from notation count one step apiece
+and take 0.1 to 0.2 microseconds: each chance passed in from outside, and each term of a plan made by hand
+(the parser stops at Kit.dice.LIMITS.TERMS). A product that takes either from a player holds its length itself.
 
 - `rolls` *Source[]* - one or more, as `outcomes` takes them
 
 **Returns** *Cost* frozen
 
-**Complexity** O(rolls + terms x (dice + EXPLOSIONS) x keep) time, O(rolls) space: microseconds for any notation the parser accepts. Chances passed in from outside are read once, O(width).
+**Complexity** O(rolls + terms x (dice + EXPLOSIONS) x keep) time, O(rolls) space: a few microseconds for a roll a table writes, and 2.1 ms measured for the slowest notation found that the parser accepts (eight terms of 99d9!k98). Chances passed in from outside are read once, O(width).
 
 ```js
-Kit.odds.cost(['d20 adv', 5, 'd4']).add            // 165: nothing to refuse
-Kit.odds.cost(new Array(9).fill('20d100')).add     // 141,408,818: most of a second, so refuse it or roll samples instead
-Kit.odds.cost(['100d1000kh28']).of                 // 2,012,403,656, where LIMITS.WORK lets the plan through
+Kit.odds.cost(['d20 adv', 5, 'd4']).add            // 465: nothing to refuse
+Kit.odds.cost(new Array(9).fill('20d100')).add     // 141,409,718: most of a second, so refuse it or roll samples instead
+Kit.odds.cost(['100d1000kh28']).of                 // 2,012,403,756, where LIMITS.WORK lets the plan through
+Kit.odds.cost(['d1000', ...manyNumbers]).highest   // 4,105 more for each number: every one is held against the whole roll
 ```
 
 ### `Kit.odds.configured(options = {})`
@@ -3631,11 +3640,13 @@ Kit.odds with a bound of its own: every name of Kit.odds, with each call that wo
 before it starts when it would take more than `mostSteps`. The count is the one `cost` gives, so a call is
 answered exactly as Kit.odds answers it or not begun at all. This is for a product that shows the odds of a
 roll a player sent: one small message can otherwise hold it for seconds. Each call is held on its own, so a
-rule that makes five calls can take five times the bound. Kit.odds itself is `configured()` with no options,
-and is not changed by a call.
+rule that makes five calls can take five times the bound. A refused call throws an Error that carries
+`overMostSteps` ({ call, steps, mostSteps }, frozen): that field is how a product tells this refusal from
+every other error, and no other error has it. Kit.odds itself is `configured()` with no options, and is not
+changed by a call.
 
 - `[options]` *Object*
-- `[options.mostSteps]` *number* - the most steps one call may take: a whole number from 1 to Number.MAX_SAFE_INTEGER. A million is about a hundredth of a second, and the rolls a table writes by hand take far less (20d20kh10 is 39,057; `cost` says what a step is). Left out, calls are bounded only stage by stage, by LIMITS.WORK
+- `[options.mostSteps]` *number* - the most steps one call may take: a whole number from 1 to Number.MAX_SAFE_INTEGER. A million is about a hundredth of a second (5 to 23 ms measured for the largest roll of each kind of notation within it, and up to 0.1 s for a list of hundreds of tiny rolls), and the rolls a table writes by hand take far less (20d20kh10 is 39,157; `cost` says what a step is). Left out, calls are bounded only stage by stage, by LIMITS.WORK
 
 **Returns** *Odds* the same names as Kit.odds
 
@@ -3644,7 +3655,8 @@ and is not changed by a call.
 ```js
 const odds = Kit.odds.configured({ mostSteps: 1e6 });
 odds.chance('d20 adv+5', 'atLeast', 15)          // 0.7975, as Kit.odds gives
-odds.add(...new Array(9).fill('20d100'))         // throws "Kit.odds.add: this call would take 141408818 steps, over mostSteps (1000000); fix: ..."
+odds.add(...new Array(9).fill('20d100'))         // throws "Kit.odds.add: this call would take 141409718 steps, over mostSteps (1000000); fix: ..."
+// and the Error's overMostSteps is { call: 'add', steps: 141409718, mostSteps: 1000000 }
 ```
 
 #### `Kit.odds.configured().branch(source, outcomeOf)`
@@ -3691,9 +3703,14 @@ Upper bounds on what one call may cost. Notation arrives from other players, so 
   - `caller` *string* - the Kit.odds function the caller used
   - `subject` *string* - what was being worked out ('"4d6kh3"')
 - **Cost** - the steps calls on a list of rolls would take, as `cost` counts them
-  - `of` *number* - working each roll out on its own: what `of` takes for each in turn, and with it `negate`, `mean`, `summary`, `highest`, `lowest` and `chance` against a number
+  - `of` *number* - working each roll out on its own: what `of` takes for each in turn, and with it `negate`, `mean`, `summary` and `chance` against a number
   - `add` *number* - that, then summing the rolls pairwise: what `add(...rolls)` takes, and `chance` of one roll against another
-  - `outcomes` *number* - that, then every combination of one value per roll: what `outcomes(rolls, rule)` takes with a rule that does little
+  - `highest` *number* - that, then holding each roll against the best so far: what `highest(...rolls)` and `lowest(...rolls)` take
+  - `outcomes` *number* - that, then every combination of one value per roll, level by level: what `outcomes(rolls, rule)` takes with a rule that does little
+- **OverMostSteps** - what the Error of a call refused by its bound carries, as `overMostSteps`
+  - `call` *string* - the name of the Kit.odds call that was refused ('add')
+  - `steps` *number* - what the call would have taken, as `cost` counts it
+  - `mostSteps` *number* - the bound the call was held to
 - **Measure** - what working one roll out would take
   - `steps` *number* - to turn it into a distribution: 0 for one Kit.odds already made
   - `width` *number* - how many totals wide that distribution is, at most
@@ -4946,6 +4963,7 @@ Clears floating text when the game is left (the scene's meshes are disposed by t
 >
 > @layer presentation
 > @needs core
+> @page listens on window, as it loads, for the first touch or key press
 
 ### `Kit.sfx.tone({ freq = 440, to, dur = 0.1, type = 'triangle', vol = 0.3, delay = 0 } = {})`
 
@@ -5838,6 +5856,8 @@ Pure geometry: boxes in, a position out.
 >
 > @layer presentation
 > @needs core theme ui
+> @page reads the component libraries off window as it loads, and puts the shared stylesheet in the document
+> @libraries preact preactHooks htm preactSignals
 
 ### `Kit.ui.html`
 
@@ -17107,6 +17127,7 @@ everyone jumps in a wave.
 >
 > @layer shell
 > @needs core input fx sfx make theme ui post
+> @page finds the stage and the menu in the document as it loads, and starts the frame loop
 
 ### `Kit.play(id)`
 
