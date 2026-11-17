@@ -26,7 +26,9 @@
    */
   const BOARD_TOKEN_DEFAULTS = {
     '--board-void': '#050507', // what lies behind the board and under ground never seen: night
-    '--board-fog': '#03040a', // the darkness laid over ground by how little light it has
+    // The darkness laid over ground by how little light it has. It is the void's own colour unless a page says
+    // otherwise: a fog of another hue shows as a box where the board's fog ends and the page begins.
+    '--board-fog': 'var(--board-void, #050507)',
     '--board-floor': '#75634f', // the stones of plain ground
     '--board-mortar': '#2a221b', // what lies between them
     '--board-wall': '#443c34', // dressed stone: the top of a solid cell
@@ -103,25 +105,30 @@
   /**
    * The board's tokens as colours a canvas takes, read off an element. A token may be written with var() or
    * any CSS colour; each is resolved through the browser, so the canvas is never handed text it cannot read.
+   * A page's own colours by key (the palette prop of Kit.ui.Board) are resolved the same way and returned
+   * beside the tokens, so anything the board is handed may name a colour by a key of either.
    * @param {Element} element  the board, or anything inside the page's tokens
-   * @returns {Object<string, string>} token name -> a colour such as 'rgb(75, 66, 56)'
-   * @complexity O(tokens): one style read each. Call it when the theme may have changed, not per frame.
+   * @param {Object<string, string>} [named]  the page's colours: key -> any CSS colour
+   * @returns {Object<string, string>} token name or key -> a colour such as 'rgb(75, 66, 56)'
+   * @complexity O(tokens + keys): one style read each. Call it when the theme may have changed, not per frame.
    */
-  const palette = (element) => {
+  const palette = (element, named = {}) => {
     const probe = document.createElement('span');
     probe.style.display = 'none';
     element.appendChild(probe);
-    const colours = Object.fromEntries(
-      Object.keys(BOARD_TOKEN_DEFAULTS).map((token) => {
-        probe.style.color = 'var(' + token + ', ' + BOARD_TOKEN_DEFAULTS[token] + ')';
-        return [token, getComputedStyle(probe).color];
-      })
-    );
+    const read = (colour) => {
+      probe.style.color = '';
+      probe.style.color = colour;
+      return getComputedStyle(probe).color;
+    };
+    const ofPage = Object.keys(named).map((key) => [key, read(named[key])]);
+    const ofTokens = Object.keys(BOARD_TOKEN_DEFAULTS).map((token) => [token, read('var(' + token + ', ' + BOARD_TOKEN_DEFAULTS[token] + ')')]);
     probe.remove();
-    return colours;
+    // A token wins over a page's key of the same name: the tokens are how a theme restyles the board.
+    return Object.fromEntries([...ofPage, ...ofTokens]);
   };
 
-  /** A colour for a canvas: a token of the palette by name, else the text as it stands (any CSS colour), else a fallback token. */
+  /** A colour for a canvas: a token or a key of the page's palette by name, else the text as it stands (any CSS colour), else a fallback token. */
   const colourOf = (frame, nameOrColour, fallbackToken) => {
     if (!nameOrColour) return frame.palette[fallbackToken];
     return frame.palette[nameOrColour] || nameOrColour;
@@ -385,7 +392,42 @@
     context.restore();
   };
 
-  /** Things that stand on a cell, by prop id. Each paints one cell at (x, y), in cells. */
+  /**
+   * Things that stand on a cell, in cells and shares of opacity: the dark outline and the shadow every one of
+   * them has, the line a lid or a plank is ruled with, and each thing's own size.
+   */
+  const OBJECT = {
+    outline: 0.035, shadowDrop: 0.07, shadowAlpha: 0.45, line: 0.045, lineAlpha: 0.55, lightAlpha: 0.14, lidShare: 0.7, litArc: 0.78,
+    barrel: 0.33, chest: { width: 0.66, height: 0.46 }, table: { width: 0.84, height: 0.6 }, cart: { width: 0.8, height: 0.5, wheel: { width: 0.3, height: 0.09 } },
+    well: { rim: 0.4, shaft: 0.25 }, statue: { plinth: 0.7, figure: 0.24 }, torch: 0.13, campfire: { log: 0.11, reach: 0.26, flame: 0.2 },
+  };
+  /** Where the seams between the planks of a table top or a cart bed lie, as shares of its span. */
+  const PLANK_SHARES = [0.25, 0.5, 0.75];
+  /** A box seen from above: its shadow, a dark outline, its top in a token's colour, and a lit edge along the top. */
+  const paintBox = (context, frame, left, top, width, height, token) => {
+    context.fillStyle = shadeOf(OBJECT.shadowAlpha);
+    context.fillRect(left + OBJECT.shadowDrop, top + OBJECT.shadowDrop, width, height);
+    context.fillStyle = frame.palette['--board-edge-shade'];
+    context.fillRect(left - OBJECT.outline, top - OBJECT.outline, width + 2 * OBJECT.outline, height + 2 * OBJECT.outline);
+    context.fillStyle = frame.palette[token];
+    context.fillRect(left, top, width, height);
+    context.fillStyle = tintOf(OBJECT.lightAlpha);
+    context.fillRect(left, top, width, OBJECT.line);
+  };
+  /** A flame seen from above: a dark cup, the fire in the glow's colour, and its white heart. */
+  const paintFlame = (context, frame, x, y, radius) => {
+    context.fillStyle = frame.palette['--board-edge-shade'];
+    dot(context, x + HALF, y + HALF, radius + OBJECT.outline * 2);
+    context.fillStyle = frame.palette['--board-glow'];
+    dot(context, x + HALF, y + HALF, radius);
+    context.fillStyle = tintOf(0.75);
+    dot(context, x + HALF, y + HALF, radius * HALF);
+  };
+  /**
+   * Things that stand on a cell, by prop id (what a terrain look's `prop` names). Each paints one cell at
+   * (x, y), in cells.
+   * @type {Object<string, function(CanvasRenderingContext2D, Object, number, number): void>}
+   */
   const PROPS = {
     pillar: (context, frame, x, y) => {
       context.fillStyle = shadeOf(0.45);
@@ -421,6 +463,86 @@
       dot(context, x + HALF, y + HALF, 0.21);
       context.fillStyle = tintOf(0.75);
       dot(context, x + HALF, y + HALF, 0.1);
+    },
+    barrel: (context, frame, x, y) => {
+      context.fillStyle = shadeOf(OBJECT.shadowAlpha);
+      dot(context, x + HALF + OBJECT.shadowDrop, y + HALF + OBJECT.shadowDrop, OBJECT.barrel);
+      context.fillStyle = frame.palette['--board-edge-shade'];
+      dot(context, x + HALF, y + HALF, OBJECT.barrel + OBJECT.outline);
+      context.fillStyle = frame.palette['--board-wood'];
+      dot(context, x + HALF, y + HALF, OBJECT.barrel);
+      // The lid: a hoop, the round of staves inside it, and the seam across them.
+      context.strokeStyle = shadeOf(OBJECT.lineAlpha);
+      context.lineWidth = OBJECT.line;
+      context.beginPath();
+      context.arc(x + HALF, y + HALF, OBJECT.barrel * OBJECT.lidShare, 0, FULL_TURN);
+      context.stroke();
+      strokeLines(context, [[x + HALF - OBJECT.barrel * OBJECT.lidShare, y + HALF, x + HALF + OBJECT.barrel * OBJECT.lidShare, y + HALF]]);
+      context.strokeStyle = tintOf(OBJECT.lightAlpha);
+      context.beginPath();
+      context.arc(x + HALF, y + HALF, OBJECT.barrel - OBJECT.line, FULL_TURN * HALF, FULL_TURN * OBJECT.litArc);
+      context.stroke();
+    },
+    chest: (context, frame, x, y) => {
+      const { width, height } = OBJECT.chest;
+      paintBox(context, frame, x + HALF - width * HALF, y + HALF - height * HALF, width, height, '--board-wood');
+      context.fillStyle = frame.palette['--board-edge-shade'];
+      context.fillRect(x + HALF - width * HALF, y + HALF - OBJECT.line, width, 2 * OBJECT.line);
+      context.fillStyle = frame.palette['--board-accent'];
+      context.fillRect(x + HALF - OBJECT.line * 1.5, y + HALF - OBJECT.line * 1.5, 3 * OBJECT.line, 3 * OBJECT.line);
+    },
+    table: (context, frame, x, y) => {
+      const { width, height } = OBJECT.table, left = x + HALF - width * HALF, top = y + HALF - height * HALF;
+      paintBox(context, frame, left, top, width, height, '--board-wood');
+      context.strokeStyle = shadeOf(OBJECT.lineAlpha);
+      context.lineWidth = OBJECT.line * HALF;
+      strokeLines(context, PLANK_SHARES.map((share) => [left, top + height * share, left + width, top + height * share]));
+    },
+    cart: (context, frame, x, y) => {
+      const { width, height, wheel } = OBJECT.cart, left = x + HALF - width * HALF, top = y + HALF - height * HALF;
+      context.fillStyle = frame.palette['--board-edge-shade'];
+      [-1, 1].forEach((side) => context.fillRect(x + HALF - wheel.width * HALF, y + HALF + side * (height * HALF + wheel.height * HALF) - wheel.height * HALF, wheel.width, wheel.height));
+      paintBox(context, frame, left, top, width, height, '--board-wood');
+      context.strokeStyle = shadeOf(OBJECT.lineAlpha);
+      context.lineWidth = OBJECT.line * HALF;
+      strokeLines(context, PLANK_SHARES.map((share) => [left + width * share, top, left + width * share, top + height]));
+    },
+    well: (context, frame, x, y) => {
+      context.fillStyle = shadeOf(OBJECT.shadowAlpha);
+      dot(context, x + HALF + OBJECT.shadowDrop, y + HALF + OBJECT.shadowDrop, OBJECT.well.rim);
+      context.fillStyle = frame.palette['--board-edge-shade'];
+      dot(context, x + HALF, y + HALF, OBJECT.well.rim + OBJECT.outline);
+      context.fillStyle = frame.palette['--board-edge'];
+      dot(context, x + HALF, y + HALF, OBJECT.well.rim);
+      context.fillStyle = frame.palette['--board-edge-shade'];
+      dot(context, x + HALF, y + HALF, OBJECT.well.shaft + OBJECT.outline);
+      context.fillStyle = frame.palette['--board-water'];
+      dot(context, x + HALF, y + HALF, OBJECT.well.shaft);
+      context.fillStyle = shadeOf(OBJECT.shadowAlpha);
+      dot(context, x + HALF - OBJECT.outline, y + HALF - OBJECT.outline, OBJECT.well.shaft * HALF);
+    },
+    statue: (context, frame, x, y) => {
+      const { plinth, figure } = OBJECT.statue;
+      paintBox(context, frame, x + HALF - plinth * HALF, y + HALF - plinth * HALF, plinth, plinth, '--board-wall');
+      context.fillStyle = frame.palette['--board-edge-shade'];
+      dot(context, x + HALF, y + HALF, figure + OBJECT.outline);
+      context.fillStyle = frame.palette['--board-edge'];
+      dot(context, x + HALF, y + HALF, figure);
+      context.fillStyle = tintOf(OBJECT.lightAlpha * 2);
+      dot(context, x + HALF - figure * OBJECT.lidShare * HALF, y + HALF - figure * OBJECT.lidShare * HALF, figure * HALF);
+    },
+    torch: (context, frame, x, y) => paintFlame(context, frame, x, y, OBJECT.torch),
+    campfire: (context, frame, x, y) => {
+      context.strokeStyle = frame.palette['--board-edge-shade'];
+      context.lineWidth = OBJECT.campfire.log + OBJECT.outline;
+      context.lineCap = 'round';
+      const reach = OBJECT.campfire.reach;
+      const logs = [[x + HALF - reach, y + HALF - reach, x + HALF + reach, y + HALF + reach], [x + HALF + reach, y + HALF - reach, x + HALF - reach, y + HALF + reach]];
+      strokeLines(context, logs);
+      context.strokeStyle = frame.palette['--board-wood'];
+      context.lineWidth = OBJECT.campfire.log;
+      strokeLines(context, logs);
+      paintFlame(context, frame, x, y, OBJECT.campfire.flame);
     },
     door: (context, frame, x, y) => paintDoorLeaf(context, frame, x, y, DOOR.thickness, 'middle'),
     'door-open': (context, frame, x, y) => paintDoorLeaf(context, frame, x, y, DOOR.openThickness, 'jamb'),
@@ -768,7 +890,7 @@
 
   /** One mark in its colour: ink with a dark edge so it reads on any ground; a private mark is dashed. */
   const paintMark = (context, frame, mark) => {
-    const colour = mark.colour || frame.palette['--board-accent'], width = mark.width || INK.width;
+    const colour = colourOf(frame, mark.colour, '--board-accent'), width = mark.width || INK.width;
     if (mark.kind === 'text') {
       paintTextMark(context, frame, mark, colour);
       return;
@@ -1084,5 +1206,5 @@
     });
   };
 
-  Kit.boardDraw = { BOARD_TOKEN_DEFAULTS, TEXTURES, GROUND, EDGE, OVERLAY, INK, EFFECT, POOL, PAINTERS, palette, paint, channelsOf, cellNoise };
+  Kit.boardDraw = { BOARD_TOKEN_DEFAULTS, TEXTURES, PROPS, GROUND, EDGE, OVERLAY, INK, EFFECT, POOL, PAINTERS, palette, paint, channelsOf, cellNoise };
 })();

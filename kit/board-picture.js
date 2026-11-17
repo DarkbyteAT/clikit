@@ -26,7 +26,9 @@
    * @property {string} fill        a theme token name ('--board-floor') or any CSS colour
    * @property {string} [detail]    the texture drawn when cells are large enough: 'cobbles', 'flags', 'blocks', 'planks', 'rough', 'grass', 'water' or 'none'
    * @property {boolean} [raised]   stands above the floor (a wall, a shut door): drawn with a lit top and a shadow at its foot
-   * @property {string} [prop]      a thing standing on the cell, drawn over its ground: 'pillar', 'crate', 'brazier', 'door', 'door-open'
+   * @property {string} [prop]      a thing standing on the cell, drawn over its ground: a row of Kit.boardDraw.PROPS
+   *                                ('pillar', 'crate', 'barrel', 'chest', 'table', 'cart', 'well', 'statue', 'brazier', 'torch', 'campfire', 'door', 'door-open')
+   * @property {{radius: number, colour?: string, flicker?: boolean}} [glow]  light the thing gives: a pool of that many cells about the cell's middle
    */
   /**
    * @typedef {Object} PieceState   one drawn state of a piece
@@ -78,8 +80,17 @@
     'door-open': { fill: '--board-floor', detail: 'cobbles', prop: 'door-open' },
     pillar: { fill: '--board-floor', detail: 'cobbles', prop: 'pillar' },
     crate: { fill: '--board-floor', detail: 'cobbles', prop: 'crate' },
-    brazier: { fill: '--board-floor', detail: 'cobbles', prop: 'brazier' },
+    brazier: { fill: '--board-floor', detail: 'cobbles', prop: 'brazier', glow: { radius: 5, flicker: true } },
     flags: { fill: '--board-floor', detail: 'flags' },
+    // What a map calls a thing, drawn as that thing. A product adds rows; the objects are the painter's (Kit.boardDraw.PROPS).
+    barrel: { fill: '--board-floor', detail: 'cobbles', prop: 'barrel' },
+    chest: { fill: '--board-floor', detail: 'cobbles', prop: 'chest' },
+    table: { fill: '--board-floor', detail: 'cobbles', prop: 'table' },
+    cart: { fill: '--board-floor', detail: 'cobbles', prop: 'cart' },
+    well: { fill: '--board-floor', detail: 'cobbles', prop: 'well' },
+    statue: { fill: '--board-floor', detail: 'cobbles', prop: 'statue' },
+    torch: { fill: '--board-floor', detail: 'cobbles', prop: 'torch', glow: { radius: 4, flicker: true } },
+    campfire: { fill: '--board-floor', detail: 'cobbles', prop: 'campfire', glow: { radius: 6, flicker: true } },
     water: { fill: '--board-water', detail: 'water' },
     wood: { fill: '--board-wood', detail: 'planks' },
     grass: { fill: '--board-grass', detail: 'grass' },
@@ -106,9 +117,12 @@
   };
 
   /**
-   * Drawn figures for a piece with no picture and no glyph: one closed outline each, in a 24 by 24 box, filled by
-   * the even-odd rule so a hole (an eye socket) is a second outline.
-   * @type {Object<string, string>}
+   * What a piece with no picture of its own is drawn as, by what it is (`piece.figure`). A row is either a
+   * drawn figure (one closed outline in a 24 by 24 box, filled by the even-odd rule so a hole, an eye socket,
+   * is a second outline; it takes the piece's colour) or `{ picture }`: the address of a portrait, which fills
+   * the medallion as `piece.picture` does. A product adds its own rows and hands the whole table to the board
+   * as its `figures` prop.
+   * @type {Object<string, string|{picture: string}>}
    */
   const FIGURES = {
     blade: 'M12 1.5 L14.2 13.5 L12 15.6 L9.8 13.5 Z M7 15.6 H17 V17.4 H7 Z M10.9 17.4 H13.1 V21 L12 22.5 L10.9 21 Z',
@@ -121,6 +135,10 @@
     crown: 'M3 7.5 L7.6 12.6 L12 4.5 L16.4 12.6 L21 7.5 L19.2 19.5 H4.8 Z M7 16 H17 V17.6 H7 Z',
     eye: 'M1.8 12 C6 4.8 18 4.8 22.2 12 C18 19.2 6 19.2 1.8 12 Z M12 8.2 a3.8 3.8 0 1 0 0.01 0 Z',
     wing: 'M12 6.5 C9 1 1.6 3 2.8 9.2 C3.6 13.2 8 13.4 11 11.2 V19.5 H13 V11.2 C16 13.4 20.4 13.2 21.2 9.2 C22.4 3 15 1 12 6.5 Z',
+    hood: 'M12 1.8 C6.4 1.8 4.4 6.6 4.4 11.2 C4.4 13.6 5 15.4 5.6 16.6 C3.6 17.6 2.4 19.6 2.2 22.2 H21.8 C21.6 19.6 20.4 17.6 18.4 16.6 C19 15.4 19.6 13.6 19.6 11.2 C19.6 6.6 17.6 1.8 12 1.8 Z M12 6.4 C15 6.4 16.4 8.8 16.4 11.6 C16.4 14.4 14.6 16.6 12 16.6 C9.4 16.6 7.6 14.4 7.6 11.6 C7.6 8.8 9 6.4 12 6.4 Z',
+    helm: 'M12 2 C7.2 2 4.6 5.6 4.6 10 V18.4 L8.6 21.6 H15.4 L19.4 18.4 V10 C19.4 5.6 16.8 2 12 2 Z M6.8 10.4 H17.2 V12.6 H13.1 V18.6 H10.9 V12.6 H6.8 Z',
+    hat: 'M12 1.2 L16.2 13.4 C19.2 13.9 21.6 14.9 22.6 16.2 C20.6 18.2 16.6 19.4 12 19.4 C7.4 19.4 3.4 18.2 1.4 16.2 C2.4 14.9 4.8 13.9 7.8 13.4 Z M8.6 14.9 C10.8 15.5 13.2 15.5 15.4 14.9 L15 13.6 C13 14.1 11 14.1 9 13.6 Z',
+    paw: 'M12 11.4 C15.4 11.4 18 14.4 18 17.4 C18 19.8 15.6 20.4 12 20.4 C8.4 20.4 6 19.8 6 17.4 C6 14.4 8.6 11.4 12 11.4 Z M5.2 8.2 a2.2 2.6 0 1 0 0.01 0 Z M9.4 3.6 a2.2 2.8 0 1 0 0.01 0 Z M14.6 3.6 a2.2 2.8 0 1 0 0.01 0 Z M18.8 8.2 a2.2 2.6 0 1 0 0.01 0 Z',
   };
 
   /**
@@ -177,6 +195,27 @@
     const standIn = terrain.blocksSight && terrain.blocksMove ? 'wall' : terrain.moveCost > 1 ? 'rough' : 'floor';
     return { id: standIn, look: looks[standIn] || TERRAIN_LOOKS[standIn] };
   };
+  /**
+   * The lights that the ground itself gives: one pool for each seen cell whose look has a `glow` (a brazier,
+   * a torch, a campfire). A board draws them beside the glows it is handed.
+   * @param {{w: number, h: number, get: function(number, number): *}} board
+   * @param {ArrayLike<number>|null|undefined} light
+   * @param {Object<string, TerrainLook>} [looks]
+   * @returns {Array<{id: string, x: number, y: number, radius: number, colour: (string|undefined), flicker: boolean}>}
+   * @complexity O(cells of the board): call it when the board, the light or the looks change, not every frame
+   */
+  const lookGlows = (board, light, looks = TERRAIN_LOOKS) => {
+    const glows = [];
+    for (let y = 0; y < board.h; y++) {
+      for (let x = 0; x < board.w; x++) {
+        if (!isSeen(board, light, x, y)) continue;
+        const glow = lookOf(board.get(x, y), looks).look.glow;
+        if (glow) glows.push({ id: 'ground-' + x + '-' + y, x: x + HALF_CELL, y: y + HALF_CELL, radius: glow.radius, colour: glow.colour, flicker: glow.flicker === true });
+      }
+    }
+    return glows;
+  };
+
 
   /** The whole board as a range. @param {{w: number, h: number}} board @returns {CellRange} */
   const wholeRange = (board) => ({ x0: 0, y0: 0, x1: board.w, y1: board.h });
@@ -524,6 +563,6 @@
 
   Kit.boardPicture = {
     LAYERS, LIGHT, TERRAIN_LOOKS, PIECE_STATES, TARGET_LOOKS, FIGURES, DETAIL_BANDS, PING,
-    lightAt, isSeen, lookOf, detailFor, ground, walls, fog, veil, rimOf, overlayShapes, rulerShape, pingRings, pieceRows, cellLabel, seenRange, cut,
+    lightAt, isSeen, lookOf, lookGlows, detailFor, ground, walls, fog, veil, rimOf, overlayShapes, rulerShape, pingRings, pieceRows, cellLabel, seenRange, cut,
   };
 })();

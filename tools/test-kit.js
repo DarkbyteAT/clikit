@@ -2157,6 +2157,33 @@ for (const file of ['board-camera', 'board-geometry', 'board-picture', 'board-ge
     const order = (name) => boardPicture.LAYERS.indexOf(name);
     assert.ok(order('ground') < order('fog') && order('fog') < order('marks') && order('marks') < order('light') && order('light') < order('pieces') && order('pieces') < order('effects'), 'fog under the drawings, light over them, pieces above both');
   });
+  test('board camera: "fit" stops at a comfortable cell, and limits a page leaves out are the defaults', () => {
+    const small = boardFrom(['...', '...']);
+    same(boardCamera.fit(small, VIEW).zoom, 72, 'a map of six cells is not blown up to fill the screen');
+    same(boardCamera.fit(small, VIEW, { fitMax: 100 }).zoom, 100, 'a page may set the cap');
+    same(boardCamera.fit(small, VIEW, { fitMax: 500 }).zoom, 160, 'never past the most a cell may be');
+    same(boardCamera.fit(small, VIEW, { max: 40 }).zoom, 40);
+    same(boardCamera.fit(boardFrom(Array.from({ length: 128 }, () => '.'.repeat(128))), VIEW).zoom, 6, 'nor below the least');
+    same(boardCamera.limitsOf({ min: 10 }), { min: 10, max: 160, fitMax: 72 });
+    same(boardCamera.limitsOf(undefined), boardCamera.ZOOM_LIMITS);
+    same(boardCamera.zoomedAt({ x: 1, y: 1, zoom: 72 }, VIEW, { x: 400, y: 300 }, 2, { min: 10 }).zoom, 144, 'the hand zooms past what fit chose, with limits only partly given');
+  });
+  test('board picture: ground that gives light is found only where it is seen, and a product adds its own', () => {
+    const board = Kit.grid(3, 1, { fill: (x) => [{ id: 'floor' }, { id: 'brazier' }, { id: 'torch' }][x] });
+    same(boardPicture.lookGlows(board, null), [{ id: 'ground-1-0', x: 1.5, y: 0.5, radius: 5, flicker: true }, { id: 'ground-2-0', x: 2.5, y: 0.5, radius: 4, flicker: true }]);
+    same(boardPicture.lookGlows(board, [1, 0.45, 0]).map((glow) => glow.id), ['ground-1-0'], 'a remembered brazier glows; one never seen does not exist');
+    const looks = { ...boardPicture.TERRAIN_LOOKS, floor: { fill: '#000', glow: { radius: 2, colour: 'gold' } }, brazier: { fill: '#000' } };
+    same(boardPicture.lookGlows(board, null, looks)[0], { id: 'ground-0-0', x: 0.5, y: 0.5, radius: 2, colour: 'gold', flicker: false }, "a product's row may glow in its own colour");
+    same(boardPicture.lookGlows(board, null, looks).length, 2, 'and a row a product replaced no longer does');
+    ['barrel', 'chest', 'table', 'cart', 'well', 'statue', 'crate'].forEach((id) => assert.strictEqual(boardPicture.lookOf({ id }).look.prop, id, id + ' is drawn as what the map calls it'));
+    assert.ok(Object.values(boardPicture.FIGURES).every((row) => typeof row === 'string' && row.startsWith('M')), 'every figure the kit ships is a drawn outline');
+  });
+  test('board gestures: an event carries back exactly the colour the tool carried, a palette key included', () => {
+    const drawn = play([press(4.2, 5.2), drag(5.6, 5.9), lift(5.6, 5.9)], table({ tool: { id: 'draw', shape: 'line', colour: 'seat-2', layer: 'private' } })).intents[0];
+    same([drawn.type, drawn.mark.colour, drawn.mark.layer], ['markAdded', 'seat-2', 'private'], 'the board never turns a key into a colour on the way out');
+    const laid = play([press(5, 4), drag(7, 4), lift(7, 4)], table({ tool: { id: 'template', shape: 'cone', size: 15, colour: 'seat-2' } })).intents[0];
+    same([laid.type, laid.colour], ['templatePlaced', 'seat-2']);
+  });
   test('board picture and camera: "fit" means what the viewer has seen, with a cell of margin', () => {
     const board = boardFrom(Array.from({ length: 8 }, () => '..........'));
     const light = Array.from({ length: 80 }, (_unused, index) => (index % 10 >= 3 && index % 10 <= 5 && Math.floor(index / 10) >= 2 && Math.floor(index / 10) <= 3 ? 1 : 0));

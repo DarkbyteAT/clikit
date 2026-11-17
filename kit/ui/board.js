@@ -21,12 +21,12 @@
   const { html, read, classes, css, useRef, useEffect, useSignal } = Kit.ui;
   const { toScreen, toBoard, fit, held, cellsInView, centredOn, between, isSame } = Kit.boardCamera;
   const { sizeOf, scaleOf, mayMove, PIECE_FILL } = Kit.boardGeometry;
-  const { TERRAIN_LOOKS, PIECE_STATES, FIGURES, PING, detailFor, overlayShapes, pieceRows, cellLabel, seenRange } = Kit.boardPicture;
+  const { TERRAIN_LOOKS, PIECE_STATES, FIGURES, PING, detailFor, overlayShapes, pieceRows, cellLabel, seenRange, lookGlows } = Kit.boardPicture;
   const { TUNING, KEYS, initial, step, preview, isPressing, toolOf } = Kit.boardGestures;
   const { BOARD_TOKEN_DEFAULTS, palette, paint, channelsOf } = Kit.boardDraw;
 
   /** The props that are data (each may be a signal). The `on...` props are callbacks and are passed as they are. */
-  const DATA_PROPS = ['board', 'light', 'scale', 'art', 'showGrid', 'pieces', 'selected', 'overlays', 'marks', 'rulers', 'pings', 'cursors', 'glows', 'ambient', 'tool', 'can', 'viewer', 'camera', 'insets', 'label', 'terrainLooks', 'pieceStates', 'layers', 'zoomLimits', 'class'];
+  const DATA_PROPS = ['board', 'light', 'scale', 'art', 'showGrid', 'pieces', 'selected', 'overlays', 'marks', 'rulers', 'pings', 'cursors', 'glows', 'ambient', 'palette', 'figures', 'tool', 'can', 'viewer', 'camera', 'insets', 'label', 'terrainLooks', 'pieceStates', 'layers', 'zoomLimits', 'class'];
   /** The callback each intent of Kit.boardGestures is delivered to, beside `onIntent` which gets them all. */
   const INTENT_HANDLERS = {
     pieceMoved: 'onPieceMoved', pieceChosen: 'onPieceChosen', pieceHovered: 'onPieceHovered', cellChosen: 'onCellChosen', cellFocused: 'onCellFocused',
@@ -43,7 +43,7 @@
    * @type {Object<string, string[]>}
    */
   const PROP_CANVASES = {
-    board: EVERY_CANVAS, light: EVERY_CANVAS, layers: EVERY_CANVAS, terrainLooks: ['under'], art: ['under'], showGrid: ['under'], overlays: ['under'], marks: ['under'],
+    board: EVERY_CANVAS, light: EVERY_CANVAS, layers: EVERY_CANVAS, palette: EVERY_CANVAS, terrainLooks: ['under', 'light'], art: ['under'], showGrid: ['under'], overlays: ['under'], marks: ['under'],
     // A piece's aura is painted under it; the dark between pools of light is part of the fog, which also trims the pools.
     pieces: ['under'], pieceStates: ['under'], glows: ['under', 'light'], ambient: ['under', 'light'],
     scale: ['under', 'over'], tool: ['under', 'over'], rulers: ['over'], pings: ['over'], cursors: ['over'],
@@ -131,20 +131,35 @@
     @media (prefers-reduced-motion: reduce) { .ui-board-piece-chosen, .ui-board-piece-halo { animation: none; } .ui-board-piece { transition: none; } }
   `);
 
-  /** A piece's ring colour for CSS: a token by name, else any CSS colour, else the plain ring. */
-  const cssColour = (colour) => (!colour ? 'var(--board-piece-ring)' : colour.startsWith('--') ? 'var(' + colour + ')' : colour);
+  /**
+   * A colour the board was handed, for CSS: a key of the page's palette, else a token by name, else any CSS
+   * colour as it stands; nothing handed is the plain ring.
+   * @param {string|undefined} colour
+   * @param {Object<string, string>} [named]  the page's palette: key -> CSS colour
+   * @returns {string}
+   */
+  const cssColour = (colour, named = {}) => {
+    if (!colour) return 'var(--board-piece-ring)';
+    if (isRow(named, colour)) return named[colour];
+    return colour.startsWith('--') ? 'var(' + colour + ')' : colour;
+  };
 
   /** The inline style of a piece: where it stands, how large, its colour, and what its states set. */
-  const pieceStyle = (row) => {
-    const own = { '--piece-x': row.x, '--piece-y': row.y, '--piece-span': row.span, '--piece-colour': cssColour(row.piece.colour) };
+  const pieceStyle = (row, named) => {
+    const own = { '--piece-x': row.x, '--piece-y': row.y, '--piece-span': row.span, '--piece-colour': cssColour(row.piece.colour, named) };
     return Object.entries({ ...own, ...row.vars }).map(([name, value]) => name + ': ' + value).join('; ');
   };
 
-  /** What is drawn on a piece's face: its picture, else its glyph, else its figure, else the first letter of its name. */
-  const pieceFace = (piece) => {
-    if (piece.picture) return html`<img src=${piece.picture} alt="" draggable=${false} />`;
+  /**
+   * What is drawn on a piece's face: its own picture, else its glyph, else the row of the figures table for
+   * what it is (a portrait, or a drawn figure in the piece's colour), else the first letter of its name.
+   */
+  const pieceFace = (piece, figures) => {
+    const figure = piece.figure && isRow(figures, piece.figure) ? figures[piece.figure] : null;
+    const picture = piece.picture || (figure && typeof figure === 'object' ? figure.picture : null);
+    if (picture) return html`<img src=${picture} alt="" draggable=${false} />`;
     if (piece.glyph) return html`<span class="ui-board-piece-glyph">${piece.glyph}</span>`;
-    if (piece.figure && FIGURES[piece.figure]) return html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d=${FIGURES[piece.figure]} fill-rule="evenodd" /></svg>`;
+    if (typeof figure === 'string') return html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d=${figure} fill-rule="evenodd" /></svg>`;
     return html`<span class="ui-board-piece-glyph">${(piece.name || '?').slice(0, 1)}</span>`;
   };
 
@@ -163,16 +178,16 @@
   };
 
   /** One piece: a button, so it takes focus and is named; everything on it is decoration. */
-  const Piece = ({ row, isDragging, isHovered }) => {
+  const Piece = ({ row, isDragging, isHovered, named, figures }) => {
     const piece = row.piece;
     const facing = typeof piece.facing === 'number' ? html`<span class="ui-board-piece-facing" style=${'transform: rotate(' + piece.facing + 'rad)'}></span>` : null;
-    const badge = (row) => html`<span style=${row.colour ? '--badge-colour: ' + row.colour : ''} title=${row.label}>${row.icon}</span>`;
+    const badge = (row) => html`<span style=${row.colour ? '--badge-colour: ' + cssColour(row.colour, named) : ''} title=${row.label}>${row.icon}</span>`;
     const badges = (piece.badges || []).length ? html`<span class="ui-board-piece-badges" aria-hidden="true">${piece.badges.map(badge)}</span>` : null;
     const asides = [piece.barLabel, piece.elevation].filter(Boolean).map((words) => html`<em>${words}</em>`);
     return html`<button type="button" class=${classes('ui-board-piece', 'is-name-' + row.namePlace, row.isSelected && 'is-selected', row.isUnder && 'is-under', isDragging && 'is-dragging', isHovered && 'is-hovered')}
-      data-piece=${row.id} aria-label=${row.label} aria-pressed=${row.isSelected ? 'true' : 'false'} style=${pieceStyle(row)}>
+      data-piece=${row.id} aria-label=${row.label} aria-pressed=${row.isSelected ? 'true' : 'false'} style=${pieceStyle(row, named)}>
       <span class="ui-board-piece-halo"></span>
-      <span class="ui-board-piece-disc"><span class="ui-board-piece-face">${pieceFace(piece)}</span></span>
+      <span class="ui-board-piece-disc"><span class="ui-board-piece-face">${pieceFace(piece, figures)}</span></span>
       ${pieceRings(row)}
       ${facing}
       ${row.marks.map((mark) => html`<span class="ui-board-piece-mark" aria-hidden="true">${mark}</span>`)}
@@ -205,7 +220,8 @@
       /** @type {Array<Object>} */ pendingMarks: [],
       /** @type {string[]} */ hiddenMarkIds: [],
       /** @type {Map<string, HTMLImageElement>} */ images: new Map(),
-      /** @type {Set<string>} */ seenPings: new Set(),
+      /** @type {Map<string, number>} */ pingTimes: new Map(),
+      /** @type {{board: Object, light: *, looks: Object, glows: Array<Object>}|null} */ groundGlows: null,
       /** @type {Map<string, {x: number, y: number}>} */ places: new Map(),
       /** @type {{from: Object, to: Object, start: number, reason: string}|null} */ glide: null,
       /** @type {Object|null} */ palette: null,
@@ -477,7 +493,7 @@
     /** Read the theme off the page: colours for the canvases and the text face. */
     const readTheme = () => {
       if (!local.root) return;
-      local.palette = palette(local.root);
+      local.palette = palette(local.root, local.props.palette);
       local.fogChannels = channelsOf(local.palette['--board-fog']);
       local.fontFamily = getComputedStyle(local.root).fontFamily || 'sans-serif';
       invalidateAll();
@@ -495,6 +511,17 @@
         const image = local.images.get(layer.src);
         return { ...layer, image: image.complete && image.naturalWidth ? image : null };
       });
+
+    /** The lights the ground itself gives (a brazier, a torch), worked out once for each board, light and looks handed in. */
+    const groundGlowsOf = () => {
+      const board = boardOf(), light = local.props.light, looks = local.props.terrainLooks || TERRAIN_LOOKS, kept = local.groundGlows;
+      if (!kept || kept.board !== board || kept.light !== light || kept.looks !== looks) local.groundGlows = { board, light, looks, glows: lookGlows(board, light, looks) };
+      return local.groundGlows.glows;
+    };
+    /** Every light on the board: those handed in, then those of the ground. */
+    const glowsOf = () => [...(local.props.glows || []), ...groundGlowsOf()];
+    /** The pings, each with the moment it began: its own `at`, else when this board first saw it. */
+    const pingsOf = () => (local.props.pings || []).map((ping) => (typeof ping.at === 'number' ? ping : { ...ping, at: local.pingTimes.get(ping.id) || Date.now() }));
 
     /** The rows the pieces are drawn from. */
     const rows = () => pieceRows(shownPieces(), { selected: local.props.selected, states: statesOf(), scale: local.props.scale });
@@ -522,10 +549,10 @@
         marks: local.props.marks,
         hiddenMarkIds: local.hiddenMarkIds,
         pendingMarks: local.pendingMarks,
-        glows: local.props.glows,
+        glows: glowsOf(),
         ambient: local.props.ambient,
         rulers: local.props.rulers,
-        pings: local.props.pings,
+        pings: pingsOf(),
         cursors: local.props.cursors,
         cursorCell: local.isKeyboard && local.shown ? local.shown.cursor : null,
         dragSize: drag ? sizeOf((local.props.pieces || []).find((piece) => piece.id === drag.id) || {}) : 1,
@@ -541,9 +568,9 @@
     /** The canvases on which something is moving by itself, so the next frame must paint them too. */
     const moving = (now) => {
       const names = [];
-      if (local.glide || (local.props.pings || []).some((ping) => now < ping.at + PING.lifeMs)) names.push('over');
+      if (local.glide || pingsOf().some((ping) => now < ping.at + PING.lifeMs)) names.push('over');
       if (local.isStill) return names;
-      if ((local.props.glows || []).some((glow) => glow.flicker)) names.push('light');
+      if (glowsOf().some((glow) => glow.flicker)) names.push('light');
       (local.props.layers || []).filter((layer) => layer.animated).forEach((layer) => names.push(canvasOf(layer.over)));
       return names;
     };
@@ -571,14 +598,20 @@
       if (stillMoving.length) invalidate(...stillMoving);
     };
 
-    /** Pings handed in for the first time: a fresh one that pulls views sends the camera there. */
+    /**
+     * Pings handed in for the first time: each is stamped with the moment it began (its own `at`, else now), and
+     * a fresh one that pulls views sends the camera there. Stamps of pings no longer handed in are let go.
+     */
     const followPings = () => {
-      const now = Date.now();
-      (local.props.pings || []).forEach((ping) => {
-        if (local.seenPings.has(ping.id)) return;
-        local.seenPings.add(ping.id);
-        if (ping.pullsView && now - ping.at < TIMING.freshPingMs && local.camera) glideTo(centredOn(local.camera, ping), 'ping');
+      const now = Date.now(), pings = local.props.pings || [];
+      pings.forEach((ping) => {
+        if (local.pingTimes.has(ping.id)) return;
+        const began = typeof ping.at === 'number' ? ping.at : now;
+        local.pingTimes.set(ping.id, began);
+        if (ping.pullsView && now - began < TIMING.freshPingMs && local.camera) glideTo(centredOn(local.camera, ping), 'ping');
       });
+      const live = new Set(pings.map((ping) => ping.id));
+      [...local.pingTimes.keys()].filter((id) => !live.has(id)).forEach((id) => local.pingTimes.delete(id));
     };
 
     /** Let go of the moves the page has answered: the piece is gone, or no longer where it was when the hand moved it. */
@@ -622,16 +655,17 @@
         local.pendingMarks = [];
         local.hiddenMarkIds = [];
       }
+      // Pings are stamped before anything is painted, so one with no `at` begins at the render that brought it.
+      if (changed('pings')) followPings();
       if (!local.root) return;
       moveView(previous, next, changed('insets'));
-      if (changed('class')) readTheme();
+      if (changed('class') || changed('palette')) readTheme();
       if (changed('tool') && local.camera) {
         // A tool put down mid-stroke leaves nothing half done.
         local.gesture = step(local.gesture, { type: 'cancel', pointerId: -1 }, contextOf()).state;
         local.shown = preview(local.gesture, contextOf());
       }
       invalidate(...DATA_PROPS.filter(changed).flatMap((name) => PROP_CANVASES[name] || []));
-      if (changed('pings')) followPings();
     };
 
     /** After the pieces are drawn: slide any that the page moved from where it last stood. */
@@ -745,6 +779,9 @@
    * @param {Object} [props.overlays]         { reach, path, targets, templates }
    * @param {number} [props.ambient]          0..1, default 1: how bright ground is that no pool of props.glows reaches (a scene lit by its own torches)
    * @param {Array<Object>} [props.marks]     drawings; also props.rulers (other people's), props.pings, props.cursors, props.glows, props.art
+   * @param {Object<string, string>} [props.palette]  the page's colours by key: every colour the board is handed (a piece's ring, a mark, a ruler, a ping, a cursor, a template, a glow, the tool's) may be a CSS colour or a key of this; an event carries back exactly what the tool carried
+   * @param {Object<string, string|{picture: string}>} [props.figures]  what a piece is drawn as by its `figure`: default Kit.boardPicture.FIGURES; a product hands in that table with its own rows added
+   * @param {{min?: number, max?: number, fitMax?: number}} [props.zoomLimits]  pixels a cell: the least, the most, and the most "fit" may choose (default 6, 160, 72)
    * @param {Object} [props.tool]             { id: 'select' | 'pan' | 'ruler' | 'ping' | 'draw' | 'erase' | 'template' | 'fog', ...options }
    * @param {Object} [props.can]              what this person may do; absent: look, pan, zoom, choose and measure
    * @param {string} [props.viewer]           this person's id (whose marks are "own")
@@ -781,8 +818,8 @@
     useEffect(() => view.afterRender());
     const dragId = view.dragId(), hoverId = view.hoverId();
     const hover = hoverId && view.canMove(hoverId) && view.toolId() === 'select' ? 'movable' : hoverId ? 'piece' : undefined;
-    const pieces = plain.board ? view.rows().map((row) => html`<${Piece} key=${row.id} row=${row} isDragging=${row.id === dragId} isHovered=${row.id === hoverId} />`) : null;
-    return html`<div ref=${element} class=${classes('ui-board', plain.class)} tabindex="0" role="application" aria-roledescription="game board" aria-label=${plain.label || 'Board'} data-tool=${view.toolId()} data-hover=${hover} data-drawn=${drawn}>
+    const pieces = plain.board ? view.rows().map((row) => html`<${Piece} key=${row.id} row=${row} isDragging=${row.id === dragId} isHovered=${row.id === hoverId} named=${plain.palette} figures=${plain.figures || FIGURES} />`) : null;
+    return html`<div ref=${element} class=${classes('ui-board', plain.class)} tabindex="0" role="application" aria-roledescription="game board" aria-label=${plain.label || 'Game board'} data-tool=${view.toolId()} data-hover=${hover} data-drawn=${drawn}>
       <canvas class="ui-board-canvas ui-board-under" aria-hidden="true"></canvas>
       <canvas class="ui-board-canvas ui-board-light" aria-hidden="true"></canvas>
       <div class="ui-board-pieces">${pieces}</div>

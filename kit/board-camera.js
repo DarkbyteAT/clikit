@@ -39,15 +39,24 @@
    * @typedef {Object} ZoomLimits
    * @property {number} min  fewest pixels a cell may be drawn at
    * @property {number} max  most
+   * @property {number} [fitMax]  the most that "fit" may choose: a map of a few cells is not blown up to fill the
+   *                              screen. Default 72, about a thumb and a half; the hand may zoom past it up to max
    */
   /** @typedef {{x0: number, y0: number, x1: number, y1: number}} CellRange  columns x0 to x1 - 1 and rows y0 to y1 - 1 */
 
   /**
    * How small and how large a cell may be drawn, in CSS pixels. At 6 the largest board a tabletop takes (128 cells
    * a side) fits a 768 pixel box and a piece is still a visible dot; at 160 one cell nearly fills the width of a
-   * small phone, which is as close as reading a token's art needs.
+   * small phone, which is as close as reading a token's art needs. "Fit" stops at 72: a piece is then a
+   * comfortable medallion, and a room of six cells does not fill a desktop screen with six paving stones.
    */
-  const ZOOM_LIMITS = { min: 6, max: 160 };
+  const ZOOM_LIMITS = { min: 6, max: 160, fitMax: 72 };
+  /**
+   * Limits with every field: what a page left out is the default, so a page may hand in only what it changes.
+   * @param {Partial<ZoomLimits>} [limits]
+   * @returns {Required<ZoomLimits>}
+   */
+  const limitsOf = (limits) => ({ ...ZOOM_LIMITS, ...(limits || {}) });
   /** Share of the uncovered part of the viewport a fitted board fills: the rest is a margin, so its rim is seen to be the rim. */
   const FIT_SHARE = 0.94;
   /** Smallest uncovered width or height a camera works with, in pixels: panels that cover everything leave this much. */
@@ -106,7 +115,7 @@
   };
 
   /** A zoom held inside limits. @param {number} zoom @param {ZoomLimits} [limits] @returns {number} */
-  const heldZoom = (zoom, limits = ZOOM_LIMITS) => Kit.math.clamp(zoom, limits.min, limits.max);
+  const heldZoom = (zoom, limits = ZOOM_LIMITS) => Kit.math.clamp(zoom, limitsOf(limits).min, limitsOf(limits).max);
 
   /**
    * The camera after the board is dragged by some pixels: the board follows the hand, so the camera's point moves
@@ -168,7 +177,9 @@
   const fit = (board, viewport, limits = ZOOM_LIMITS, range = null) => {
     const shown = range && range.x1 > range.x0 && range.y1 > range.y0 ? range : { x0: 0, y0: 0, x1: board.w, y1: board.h };
     const open = opening(viewport);
-    const zoom = heldZoom(FIT_SHARE * Math.min(open.width / (shown.x1 - shown.x0), open.height / (shown.y1 - shown.y0)), limits);
+    const whole = limitsOf(limits);
+    // "Fit" never blows a small map up past a comfortable cell: the hand may still zoom in further.
+    const zoom = Kit.math.clamp(FIT_SHARE * Math.min(open.width / (shown.x1 - shown.x0), open.height / (shown.y1 - shown.y0)), whole.min, Math.min(whole.max, whole.fitMax));
     return { x: (shown.x0 + shown.x1) / 2, y: (shown.y0 + shown.y1) / 2, zoom };
   };
 
@@ -241,5 +252,5 @@
   /** Are two cameras the same view? @param {Camera} first @param {Camera} second @returns {boolean} */
   const isSame = (first, second) => first.x === second.x && first.y === second.y && first.zoom === second.zoom;
 
-  Kit.boardCamera = { ZOOM_LIMITS, opening, focusOf, toScreen, toBoard, panned, zoomedAt, pinched, fit, centredOn, held, cellsInView, revealed, between, isSame };
+  Kit.boardCamera = { ZOOM_LIMITS, limitsOf, opening, focusOf, toScreen, toBoard, panned, zoomedAt, pinched, fit, centredOn, held, cellsInView, revealed, between, isSame };
 })();

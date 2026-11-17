@@ -23,6 +23,13 @@
   const BACKDROP_COLOR = 0x06070c;
   /** Below this width the screen is laid out for a phone: the rail lies along the bottom and the report is one line. */
   const PHONE_WIDTH = 640;
+  /**
+   * The page's colours by key: each person's, under their id. What the screen hands the board for a cursor, a
+   * ruler or a ping is the key, never the colour, as a product whose seats pick from a palette would.
+   */
+  const PALETTE = Object.fromEntries(PEOPLE.map((person) => [person.id, person.colour]));
+  /** The colour to hand the board for a person: their key of the palette, or their own colour when they have none (a spectator). */
+  const colourKeyOf = (person) => (Object.keys(PALETTE).includes(person.id) ? person.id : person.colour);
   /** How large a cell is when a phone opens on the viewer's own piece, in CSS pixels: a piece a thumb can press. */
   const PHONE_CELL_PIXELS = 46;
   /** What the panels cover on each side of the board, in CSS pixels, so "centre" and "fit" land clear of them. */
@@ -130,10 +137,11 @@
       const words = REPORT_WORDS[intent.type];
       if (words) report.value = [words(intent, { nameOf, unit: table.value.scale.unitName }), ...report.value].slice(0, REPORT_LINES);
     };
-    const alive = (now) => pings.value.filter((ping) => now < ping.at + PING.lifeMs);
+    const alive = (now) => pings.value.filter((ping) => now < ping.sentAt + PING.lifeMs);
     const pingFrom = (personId, point, pullsView) => {
       const person = personOf(personId), now = Date.now();
-      pings.value = [...alive(now), { id: personId + '-' + now, owner: personId, name: person.name, colour: person.colour, x: point.x, y: point.y, at: now, pullsView }];
+      // The colour is the person's key of the palette, and the ping carries no time: the board stamps it when it first sees it.
+      pings.value = [...alive(now), { id: personId + '-' + now, owner: personId, name: person.name, colour: colourKeyOf(person), x: point.x, y: point.y, sentAt: now, pullsView }];
     };
 
     /** The page's answer to each thing the board reports, by intent type: new data, which the board is then handed. */
@@ -180,7 +188,7 @@
     const Stage = () => {
       const shown = view.value, others = company.value;
       return html`<${Board} label=${isLarge.value ? 'A board ' + LARGE_SIDE + ' cells a side' : table.value.name}
-        board=${shown.board} light=${shown.light} scale=${shown.scale} art=${shown.art} pieces=${shown.pieces} marks=${shown.marks} glows=${shown.glows} ambient=${shown.ambient}
+        board=${shown.board} light=${shown.light} scale=${shown.scale} art=${shown.art} pieces=${shown.pieces} marks=${shown.marks} glows=${shown.glows} ambient=${shown.ambient} palette=${PALETTE}
         selected=${selected.value} overlays=${overlays.value} pings=${pings.value} rulers=${isLarge.value ? [] : others.rulers} cursors=${isLarge.value ? [] : others.cursors}
         tool=${tool.value} can=${shown.can} viewer=${shown.viewer} insets=${isPhone.value ? INSETS.phone : INSETS.desk}
         onIntent=${onIntent} onReady=${onReady} />`;
@@ -280,8 +288,8 @@
         const bram = table.value.pieces.find((piece) => piece.id === 'bram'), gnawer = table.value.pieces.find((piece) => piece.id === 'rat-a');
         const cy = personOf('cy'), bob = personOf('bob');
         company.value = {
-          cursors: [{ owner: 'cy', name: cy.name, colour: cy.colour, x: COMPANY.cursorCentre.x + Math.cos(turn) * COMPANY.cursorReach.x, y: COMPANY.cursorCentre.y + Math.sin(turn) * COMPANY.cursorReach.y }],
-          rulers: [{ owner: 'bob', name: bob.name, colour: bob.colour, points: [{ x: bram.x + 0.5, y: bram.y + 0.5 }, { x: gnawer.x + 0.5, y: gnawer.y + 0.5 }] }],
+          cursors: [{ owner: 'cy', name: cy.name, colour: colourKeyOf(cy), x: COMPANY.cursorCentre.x + Math.cos(turn) * COMPANY.cursorReach.x, y: COMPANY.cursorCentre.y + Math.sin(turn) * COMPANY.cursorReach.y }],
+          rulers: [{ owner: 'bob', name: bob.name, colour: colourKeyOf(bob), points: [{ x: bram.x + 0.5, y: bram.y + 0.5 }, { x: gnawer.x + 0.5, y: gnawer.y + 0.5 }] }],
         };
       }
       if (sincePing >= COMPANY.pingEverySeconds && !isStill) {

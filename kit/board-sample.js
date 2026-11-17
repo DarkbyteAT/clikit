@@ -28,6 +28,10 @@
     w: { id: 'water', label: 'Water', blocksSight: false, blocksMove: false, moveCost: 2 },
     p: { id: 'wood', label: 'Dais', blocksSight: false, blocksMove: false, moveCost: 1 },
     g: { id: 'grass', label: 'Grass', blocksSight: false, blocksMove: false, moveCost: 1 },
+    b: { id: 'barrel', label: 'Barrel', blocksSight: false, blocksMove: true, moveCost: 1 },
+    t: { id: 'table', label: 'Table', blocksSight: false, blocksMove: true, moveCost: 1 },
+    W: { id: 'well', label: 'Well', blocksSight: false, blocksMove: true, moveCost: 1 },
+    s: { id: 'statue', label: 'Statue', blocksSight: true, blocksMove: true, moveCost: 1 },
   };
   /** A door standing open, in a cell or on a boundary. */
   const OPEN_DOOR = { id: 'door-open', label: 'Open door', blocksSight: false, blocksMove: false, moveCost: 1, isDoor: true };
@@ -41,14 +45,14 @@
   const MAP_ROWS = [
     '##########################',
     '#gggggg#........#........#',
-    '#gggggg#.o....o.#..c.....#',
+    '#gggggg#.o....o.#..c...s.#',
     '#ggg~gg+........#.....cc.#',
     '#gggggg#...pp...+........#',
-    '#g~gggg#.o.pp.o.#....~~..#',
+    '#g~gWgg#.o.pp.o.#.tt.~~..#',
     '#gggggg#...*....#...~~~..#',
     '####+###........####+#####',
-    '#......#.o....o.#........#',
-    '#.c....#........#..wwww..#',
+    '#bb....#.o....o.#........#',
+    '#bc....#........#..wwww..#',
     '#......+........#.wwwwww.#',
     '#..*...#.o....o.#.wwwwww.#',
     '#......#........#..wwww..#',
@@ -119,12 +123,9 @@
   const AMBIENT = 0.5;
   const MOONLIGHT = '#86a8e8';
   const WISP_LIGHT = '#ff7a3c';
-  /** The lights: a brazier where the map has one, the lantern Bram carries, Isolde's spell, the moon over the garden, the wisp. */
+  /** The lights the page hands in: the lantern Bram carries, Isolde's spell, the moon over the garden, the wisp. The braziers of the map light themselves (their terrain look has a glow). */
   const GLOWS = [
-    { id: 'altar', x: 11.5, y: 6.5, radius: 6, flicker: true },
     { id: 'lantern', x: 12.5, y: 10.5, radius: 5, flicker: true },
-    { id: 'store', x: 3.5, y: 11.5, radius: 4.5, flicker: true },
-    { id: 'crypt', x: 21.5, y: 14.5, radius: 5, flicker: true },
     { id: 'isolde', x: 9.5, y: 11.5, radius: 3, colour: '#a98cf0' },
     { id: 'moon', x: 3.5, y: 3.5, radius: 5.5, colour: MOONLIGHT },
     { id: 'wisp', x: 19.5, y: 4.5, radius: 3.2, colour: WISP_LIGHT, flicker: true },

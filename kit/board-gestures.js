@@ -328,7 +328,7 @@
     erase: (state) => done(state, state.gesture.ids.length ? [{ type: 'marksErased', ids: state.gesture.ids }] : []),
     template: (state, _input, context) => {
       const template = templateOf(state.gesture, context);
-      return done(state, [{ type: 'templatePlaced', shape: template.shape, origin: template.origin, direction: template.direction, size: template.size, cells: templateCells(template, context.scale) }]);
+      return done(state, [{ type: 'templatePlaced', shape: template.shape, origin: template.origin, direction: template.direction, size: template.size, width: template.width, colour: template.colour, cells: templateCells(template, context.scale) }]);
     },
     fog: (state, _input, context) => done(state, [{ type: 'fogPainted', cells: state.gesture.cells, reveal: toolOf(context).reveal !== false }]),
   };
