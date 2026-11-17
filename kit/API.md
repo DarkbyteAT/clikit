@@ -3644,7 +3644,7 @@ and is not changed by a call.
 ```js
 const odds = Kit.odds.configured({ mostSteps: 1e6 });
 odds.chance('d20 adv+5', 'atLeast', 15)          // 0.7975, as Kit.odds gives
-odds.add(...new Array(9).fill('20d100'))         // throws "Kit.odds.add: this call would take about 1.4e+8 steps, over mostSteps (1000000); fix: ..."
+odds.add(...new Array(9).fill('20d100'))         // throws "Kit.odds.add: this call would take 141408818 steps, over mostSteps (1000000); fix: ..."
 ```
 
 #### `Kit.odds.configured().branch(source, outcomeOf)`

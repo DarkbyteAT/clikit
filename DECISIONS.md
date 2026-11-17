@@ -1767,9 +1767,11 @@ machine at load 20 to 40, so only the ratios mean anything.
   answers to the bit (3,042 pairs against the commit before), 0.1 ms.
 - **Evidence.** `node tools/test-odds.js`: the count equals a walk of the same loops for 55 plans, and is at
   least the sums and rule calls the real calls make; each of 12 call shapes is answered at exactly its count and
-  refused one step under; a refused call calls no rule and the five refusals above take under 1 ms together.
-  Asking `cost` takes 0.003 to 0.1 ms; a step measured 4 to 13 ns across plain, kept and exploding dice, sums
-  and combinations. 21 mutations of the new code, made in an export, each turn a test red.
+  refused one step under; a refused call calls no rule, and five refusals of calls that took 0.2 to 19.8 s take
+  0.4 ms together. Asking `cost` takes 0.003 to 0.1 ms; a step measured 4 to 13 ns across plain, kept and
+  exploding dice, sums and combinations. 68 changes to the new code, each made alone in an export, each turn a
+  test red. Not held: the count of one group against a count made inside the kit's own loops (it is held to a
+  second walk of them written in the test, and to the timings).
 - **Revisit if.** Exact odds for large keep rules are wanted quickly: summing the dice above a threshold one die
   at a time, instead of afresh for each count, makes `sumOfHighest` O(sides^2 x keep^2) with the same answers
   (about nine times faster at `kh28`), and `keepSteps` must then follow it. Or a product needs one budget across
