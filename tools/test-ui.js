@@ -343,7 +343,9 @@ async function main() {
   })()`);
   check('restyle: a page that resets bare button, input and textarea does not strip the pieces', underReset.summaryBorder === '1px' && underReset.summaryBackground !== 'rgba(0, 0, 0, 0)' && underReset.fieldBorder === '1px', underReset);
   check('restyle: a token set on the component changes the title size, and removing it brings the default back', restyled.sized === '27px' && restyled.after === restyled.before.title, restyled);
-  const promised = require('./dev/surface').readPromisedSurface(require('fs').readFileSync(path.join(__dirname, '..', 'kit', 'README.md'), 'utf8'));
+  // The board and its rail are drawn on the board screen: tools/test-board.js holds their classes there.
+  const ON_THE_BOARD_SCREEN = ['Board', 'BoardTools'];
+  const promised = require('./dev/surface').readPromisedSurface(require('fs').readFileSync(path.join(__dirname, '..', 'kit', 'README.md'), 'utf8')).filter((row) => !ON_THE_BOARD_SCREEN.includes(row.component));
   const absentClasses = await page.evaluate((rows) => rows.flatMap((row) => row.classes.filter((name) => !document.querySelector('.gallery .' + name)).map((name) => row.component + ' ' + name)), promised);
   check('promised surface: every class kit/README.md promises for every component that installs rules through ui.css is drawn by the gallery', promised.length === 19 && absentClasses.length === 0, absentClasses);
   check('banner: the dismiss word is the caller\'s when given and Dismiss when not', await read(`(() => { const label = (id) => document.querySelector('#' + id + ' .ui-button').textContent.trim(); return label('gallery-inline-banner') === 'Dismiss' && label('gallery-spoken-banner') === 'Fermer'; })()`));

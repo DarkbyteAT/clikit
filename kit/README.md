@@ -252,7 +252,9 @@ Only what the table names is promised: the classes (the root and its parts), the
 each component reads. Anything else in a component's markup or rules (the order of its children, a class not in
 the table, a declaration) may change in any release. `node tools/test-dev.js` fails when a name in the table is
 missing from the component's file, and `node tools/test-ui.js` fails when a class is missing from what the
-gallery draws.
+gallery draws. The board and its rail are drawn on the board screen, not in the gallery: `node tools/test-board.js`
+holds their classes there, and that one class of a page's restyles them. The table's tokens for the board are the
+ones its elements read; what its canvases are painted with is every `--board-*` token of `Kit.boardDraw.BOARD_TOKEN_DEFAULTS`.
 
 | Component | File | Classes | Attributes | Tokens |
 |---|---|---|---|---|
@@ -275,6 +277,8 @@ gallery draws.
 | `Stack` | `ui/layout.js` | `ui-flow` `ui-stack` | `data-row-at` | `--ui-gap` |
 | `Cluster` | `ui/layout.js` | `ui-cluster` |  | `--ui-gap` |
 | `Empty` | `ui/layout.js` | `ui-empty` |  | `--ink` `--dim` `--line` `--ui-pad` `--ui-subtitle-size` |
+| `Board` | `ui/board.js` | `ui-board` `ui-board-canvas` `ui-board-pieces` `ui-board-piece` `ui-board-piece-disc` `ui-board-piece-face` `ui-board-piece-barbs` `ui-board-piece-name` `is-selected` | `data-tool` `data-detail` `data-roomy` `data-piece` `aria-pressed` | `--board-void` `--board-ink` `--board-accent` `--board-piece` `--board-piece-rim` `--board-label` `--board-bar` `--board-bar-low` `--board-danger` |
+| `BoardTools` | `ui/board-tools.js` | `ui-board-tools` `ui-board-tools-button` `ui-board-tools-rule` `ui-board-tools-options` `ui-board-tools-chip` | `data-lying` `aria-pressed` | `--ink` `--panel` `--line` `--dim` `--accent` `--accent-ink` |
 
 The legacy HUD (`ui.js`), the floating numbers of `fx.js`, the stick of `input.js` and the menu of `shell.js`
 draw into elements only the demo page has (`#stats`, `#actions`, `#modal`, `#floaters`, `#stick`, `#cards`), so

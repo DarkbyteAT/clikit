@@ -155,7 +155,7 @@
     .ui-board[data-detail="flat"] .ui-board-piece-name, .ui-board[data-detail="flat"] .ui-board-piece-badges, .ui-board[data-detail="flat"] .ui-board-piece-rings, .ui-board[data-detail="flat"] .ui-board-piece-face > * { display: none; }
     .ui-board-piece.is-hovered, .ui-board-piece:focus-visible { z-index: 2; }
     @media (prefers-reduced-motion: reduce) { .ui-board-piece-chosen, .ui-board-piece-halo { animation: none; } .ui-board-piece { transition: none; } }
-  `);
+  `, { lowSpecificity: true });
 
   /**
    * A colour the board was handed, for CSS: a key of the page's palette, else a token by name, else any CSS

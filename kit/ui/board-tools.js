@@ -70,7 +70,7 @@
     .ui-board-tools-chip[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
     .ui-board-tools-ink { width: 26px; height: 26px; padding: 0; border-radius: 50%; background: var(--ink-colour); box-shadow: inset 0 0 0 2px rgba(0, 0, 0, 0.45); }
     .ui-board-tools-ink[aria-pressed="true"] { box-shadow: inset 0 0 0 2px rgba(0, 0, 0, 0.45), 0 0 0 2px var(--panel), 0 0 0 4px var(--ink-colour); }
-  `);
+  `, { lowSpecificity: true });
 
   /** A drawing of the rail's own, by its path. */
   const Icon = ({ path }) => html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d=${path} /></svg>`;

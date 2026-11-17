@@ -1002,6 +1002,35 @@ async function adoptionChecks({ page, settle, shot }) {
 }
 
 /**
+ * The surface kit/README.md promises for the board and its rail, on the board screen: every promised class is
+ * drawn, and one class of a page's own restyles a part wherever the page's stylesheet sits.
+ * @param {{page: Object, settle: function(): Promise<void>}} tools
+ */
+async function surfaceChecks({ page, settle }) {
+  const promised = require('./dev/surface').readPromisedSurface(require('fs').readFileSync(path.join(__dirname, '..', 'kit', 'README.md'), 'utf8')).filter((row) => ['Board', 'BoardTools'].includes(row.component));
+  await page.evaluate(() => Kit.boardShow.set({ seat: 'gm', selected: 'wren', tool: { id: 'draw' } }));
+  await settle();
+  const absent = await page.evaluate((rows) => rows.flatMap((row) => row.classes.filter((name) => !document.querySelector('.board-show .' + name)).map((name) => row.component + ' ' + name)), promised);
+  check('promised surface: every class kit/README.md promises for the board and its rail is drawn on the board screen', promised.length === 2 && promised.every((row) => row.classes.length > 4) && absent.length === 0, absent);
+  // The page's rule is put before every stylesheet of the kit: it wins by weight, not by coming last.
+  const restyled = await page.evaluate(() => {
+    const sheet = document.createElement('style');
+    sheet.textContent = '.page-own { border-radius: 1px; }';
+    document.head.prepend(sheet);
+    const parts = ['.ui-board-tools', '.ui-board-piece-name'].map((selector) => document.querySelector('.board-show ' + selector));
+    const before = parts.map((part) => getComputedStyle(part).borderTopLeftRadius);
+    parts.forEach((part) => part.classList.add('page-own'));
+    const after = parts.map((part) => getComputedStyle(part).borderTopLeftRadius);
+    parts.forEach((part) => part.classList.remove('page-own'));
+    sheet.remove();
+    return { before, after };
+  });
+  check('one class of a page\'s own restyles the rail and a piece\'s name, though its stylesheet comes first', restyled.before.every((radius) => radius !== '1px') && restyled.after.every((radius) => radius === '1px'), restyled);
+  await page.evaluate(() => Kit.boardShow.set({ tool: { id: 'select' } }));
+  await settle();
+}
+
+/**
  * Stillness when asked for, on the board screen.
  * @param {{page: Object, settle: function(): Promise<void>, shot: function(string): Promise<*>}} tools
  */
@@ -1040,6 +1069,7 @@ async function main() {
     await bareChecks(tools);
     await regionChecks(tools);
     await adoptionChecks(tools);
+    await surfaceChecks(tools);
     await stillChecks(tools);
     check('no page error and no console error', session.errors.length === 0, session.errors);
   } finally {
