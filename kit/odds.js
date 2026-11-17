@@ -992,7 +992,7 @@
   function requireSteps(steps, mostSteps, caller) {
     // Asked this way round so a count that is not a number is refused, never let through.
     if (steps <= mostSteps) return;
-    fail(caller, `this call would take about ${steps.toExponential(1)} steps, over mostSteps (${mostSteps}); fix: use fewer or smaller dice, or configure a larger mostSteps`);
+    fail(caller, `this call would take ${steps} steps, over mostSteps (${mostSteps}); fix: use fewer or smaller dice, or configure a larger mostSteps`);
   }
 
   /** The steps a call on one roll would take: working that roll out. */
@@ -1068,7 +1068,7 @@
    * @example
    * const odds = Kit.odds.configured({ mostSteps: 1e6 });
    * odds.chance('d20 adv+5', 'atLeast', 15)          // 0.7975, as Kit.odds gives
-   * odds.add(...new Array(9).fill('20d100'))         // throws "Kit.odds.add: this call would take about 1.4e+8 steps, over mostSteps (1000000); fix: ..."
+   * odds.add(...new Array(9).fill('20d100'))         // throws "Kit.odds.add: this call would take 141408818 steps, over mostSteps (1000000); fix: ..."
    * @complexity O(1): a fixed number of names, bound once. Each bounded call then costs one `cost` more than it did.
    */
   function configured(options = {}) {

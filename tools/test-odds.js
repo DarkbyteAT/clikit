@@ -742,6 +742,8 @@ test('cost: the steps of working rolls out, adding them and walking their combin
   assert.strictEqual(odds.cost(['d20+5']).of, 40);
   // As two rolls the same sum is counted under `add`, and every pair of values under `outcomes`.
   assert.deepStrictEqual({ ...odds.cost(['d20', 5]) }, { of: 21, add: 21 + 20, outcomes: 21 + STEPS_PER_COMBINATION * 20 });
+  // A roll of several terms is as wide as their sum, not as their widths laid end to end: d20+5 is 20 totals wide.
+  assert.deepStrictEqual({ ...odds.cost(['d20+5', 'd4']) }, { of: 44, add: 44 + 20 * 4, outcomes: 44 + STEPS_PER_COMBINATION * 20 * 4 });
   // A distribution already made costs nothing to work out again: only the sums and the combinations remain.
   const made = [odds.of('2d6'), odds.of('d20'), odds.of('3d4')];
   assert.deepStrictEqual({ ...odds.cost(made) }, { of: 0, add: 11 * 20 + 30 * 10, outcomes: STEPS_PER_COMBINATION * 11 * 20 * 10 });
@@ -838,7 +840,7 @@ test('configured: a call that takes exactly mostSteps is answered as it is witho
     const exact = steps();
     const unbounded = odds[name](...given);
     assert.deepStrictEqual(odds.configured({ mostSteps: exact })[name](...given), unbounded, `${name}(${given}): answered at mostSteps ${exact}`);
-    assertThrowsNaming(() => odds.configured({ mostSteps: exact - 1 })[name](...given), new RegExp(`^Kit\\.odds\\.${name}: this call would take about \\S+ steps, over mostSteps \\(${exact - 1}\\); fix: `), `${name}(${given}): refused at mostSteps ${exact - 1}`);
+    assertThrowsNaming(() => odds.configured({ mostSteps: exact - 1 })[name](...given), new RegExp(`^Kit\\.odds\\.${name}: this call would take ${exact} steps, over mostSteps \\(${exact - 1}\\); fix: `), `${name}(${given}): refused at mostSteps ${exact - 1}`);
   });
 });
 
@@ -871,10 +873,16 @@ test('configured: branch counts what each total leads to as its function names i
   let asked = 0;
   const damage = (face) => {
     asked += 1;
-    return face >= 11 ? '100d1000' : 0;
+    return face >= 11 ? '100d1000!' : 0;
   };
-  assertThrowsNaming(() => bounded.branch('d20', damage), /Kit\.odds\.branch: .*over mostSteps \(5000\)/, 'an outcome that is itself a large roll');
-  assert.strictEqual(asked, 11, 'ten cheap outcomes are taken and the eleventh, the first large one, stops the call');
+  // Worked out, the large outcome takes 1.7 s and the large roll 59 ms: neither is.
+  const took = elapsedMs(() => {
+    assertThrowsNaming(() => bounded.branch('d20', damage), /Kit\.odds\.branch: .*over mostSteps \(5000\)/, 'an outcome that is itself a large roll');
+    assert.strictEqual(asked, 11, 'ten cheap outcomes are taken and the eleventh, the first large one, stops the call');
+    assertThrowsNaming(() => bounded.branch('100d1000', damage), /Kit\.odds\.branch: .*over mostSteps \(5000\)/, 'a roll that is itself too large');
+    assert.strictEqual(asked, 11, 'the function is not asked about a roll that was never worked out');
+  });
+  assert.ok(took < QUICK_MS, `the refusals took ${took.toFixed(0)} ms, over ${QUICK_MS}: a roll was worked out before the call was refused`);
   // An answer that would hold a huge range of totals is refused before it is laid out.
   assertThrowsNaming(() => bounded.branch('d2', (face) => (face === 1 ? 0 : 100000000)), /Kit\.odds\.branch: .*over mostSteps/, 'two outcomes very far apart');
   // The call's own mistakes keep their own words.
@@ -895,6 +903,9 @@ test('configured: the same names as Kit.odds, which is left as it was; calls it 
   const plain = odds.configured();
   names.forEach((name) => assert.strictEqual(plain[name], odds[name], `${name} without a bound`));
   assert.deepStrictEqual(Object.keys(odds.configured({})), names);
+  // What it hands back is the caller's own: writing to it leaves Kit.odds alone.
+  plain.of = null;
+  assert.strictEqual(odds.of, before[names.indexOf('of')], 'Kit.odds.of after the copy was written to');
   // The call's own mistakes keep their own words under a bound.
   assertThrowsNaming(() => bounded.outcomes('d20', () => 'x'), /Kit\.odds\.outcomes: .*fix: pass a list of rolls/, 'not a list');
   assertThrowsNaming(() => bounded.add(), /Kit\.odds\.add: nothing to add/, 'nothing to add');
