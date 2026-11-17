@@ -80,5 +80,6 @@
     @keyframes ui-spin { to { transform: rotate(1turn); } }
   `);
 
-  Kit.ui.Button = Button;
+  // Written as an object literal so a bundle's type declarations follow it to Button's docstring (a member assigned from a local name is typed any).
+  Object.assign(Kit.ui, { Button });
 })();

@@ -93,5 +93,6 @@
     .ui-tabs.ui-fill > .ui-tabpanel { flex: 1 1 0; }
   `);
 
-  Kit.ui.Tabs = Tabs;
+  // Written as an object literal so a bundle's type declarations follow it to Tabs' docstring (a member assigned from a local name is typed any).
+  Object.assign(Kit.ui, { Tabs });
 })();
