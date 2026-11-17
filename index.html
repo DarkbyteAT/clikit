@@ -6,7 +6,9 @@
   :root {
     color-scheme: dark;
     --bg: #070a18;
-    /* HUD design tokens. A game's theme (kit/theme.js) overrides these on <body> while it runs. */
+    /* HUD design tokens. A game's theme (kit/theme.js) overrides these on <body> while it runs. The kit holds the
+       default of each (Kit.theme.TOKEN_DEFAULTS) and puts it on the page with its own stylesheets; the copies here
+       paint the menu before any script has run, and tools/test-kit.js fails when one differs from the kit's. */
     --ink: #eef2ff;
     --dim: #9aa6cf;
     --panel: rgba(13, 18, 40, 0.78);
@@ -35,6 +37,8 @@
     overflow: hidden; overscroll-behavior: none; -webkit-user-select: none; user-select: none;
     -webkit-tap-highlight-color: transparent;
   }
+  /* The page's own buttons: the chips, the footer, the legacy HUD's actions and choices. The kit resets the buttons
+     its components draw by itself (Kit.theme.buttonResetCss), so a page without this rule draws them the same. */
   button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; touch-action: manipulation; }
   button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
