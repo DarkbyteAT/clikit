@@ -4,10 +4,13 @@
  * Owns:  the template tag (`Kit.ui.html`, htm bound to Preact), reactive state (`signal`, `computed`, `effect`,
  *        `batch`, straight from @preact/signals; `useSignal`, `useComputed`, `useRef`, `useEffect` for component
  *        authors), `bind` (a Kit model in, a signal out), `mount` (a view into the
- *        page, with a dispose handle), the one stylesheet the components share (`css`), and small helpers
- *        (`read`, `classes`, `uid`).
- * Does not own: any component (one file per concern beside this one), the theme tokens (kit/theme.js) or the
- *        legacy HUD calls (kit/ui.js, which now leans on these pieces).
+ *        page, with a dispose handle), the one stylesheet the components share (`css`), the base rules every
+ *        component stands on (the `--ui-*` tokens, box sizing, the reset of a native button, the text of a
+ *        mounted view), and small helpers (`read`, `classes`, `uid`).
+ * Does not own: any component (one file per concern beside this one), the theme tokens (kit/theme.js, whose
+ *        defaults this file has put on the page before its own rules), the page's own text, background and
+ *        buttons (a page's rule always beats a base rule here), or the legacy HUD calls (kit/ui.js, which now
+ *        leans on these pieces).
  *
  * Why Preact + htm + signals: see "UI components" in DECISIONS.md. In short: templates with no build step, the
  * same component functions work under JSX later, and a signal read in a template updates only the text node or
@@ -23,7 +26,7 @@
  * Needs the DOM; exercised by tools/test-ui.js (in a browser) and the component gallery (Kit.play('gallery')).
  *
  * @layer presentation
- * @needs core ui
+ * @needs core theme ui
  */
 (() => {
   const STYLE_ID = 'kit-ui-css';
@@ -97,21 +100,28 @@
   /** A page-unique element id, for wiring labels, tabs and popovers to what they describe. */
   const uid = (prefix = 'ui') => `${prefix}-${++nextId}`;
 
-  /** The shared <style> element; each component file appends its rules once, when it loads. */
+  /**
+   * The shared <style> element; each component file appends its rules once, when it loads. Making it also puts
+   * the theme's token defaults on the page, so every token a component reads has a value before any rule reads it.
+   */
   const styleElement = () => {
     const existing = document.getElementById(STYLE_ID);
     if (existing) return existing;
+    Kit.theme.installDefaults();
     const created = document.createElement('style');
     created.id = STYLE_ID;
-    const tokens = Object.entries(UI_TOKEN_DEFAULTS).map(([name, value]) => `${name}: ${value};`).join(' ');
-    // Reduced motion: state changes still happen, they just do not animate.
-    created.textContent = `:root { ${tokens} }\n@media (prefers-reduced-motion: reduce) { :root { --ui-speed: 0s; } [class^="ui-"], [class*=" ui-"] { animation: none !important; scroll-behavior: auto !important; } }\n`;
+    // Reduced motion: state changes still happen, they just do not animate. That rule is a plain `:root`, so it
+    // beats the default of --ui-speed, which (like every default) has no specificity and yields to the page.
+    created.textContent = `${Kit.theme.defaultsCss(UI_TOKEN_DEFAULTS)}\n@media (prefers-reduced-motion: reduce) { :root { --ui-speed: 0s; } [class^="ui-"], [class*=" ui-"] { animation: none !important; scroll-behavior: auto !important; } }\n`;
     document.head.appendChild(created);
     return created;
   };
 
   /**
-   * Adds a component's rules to the library stylesheet. Called once per component file at load.
+   * Adds a component's rules to the library stylesheet. Called once per component file at load. The stylesheet
+   * already holds the token defaults and the base rules (a native button inside a component or a mounted view
+   * has no browser box, inherits its font and colour, and shows the accent focus ring), so a component states
+   * only what is its own.
    * @param {string} rules plain CSS; read colours, type and shape from the theme tokens so every skin restyles it
    */
   const css = (rules) => {
@@ -141,12 +151,28 @@
     };
   };
 
-  css(`
+  /**
+   * Every native <button> the library draws or holds: one that is itself a component (`ui-button`, a pressable
+   * `ui-card`), and one inside a component or inside anything `mount` rendered (a tab, a control another kit file
+   * builds from its own classes, a button a caller put in a panel). A button elsewhere on the page is never matched.
+   */
+  /** The element `mount` renders a view into: where a tree of components starts, and so where its inherited text is set. */
+  const MOUNT_HOST_SELECTOR = '.ui-host';
+  const KIT_BUTTON_SELECTORS = ['button[class^="ui-"]', 'button[class*=" ui-"]', '[class^="ui-"] button', '[class*=" ui-"] button'];
+  /**
+   * The rules every component stands on. The button reset undoes the browser's own look and loses to every other
+   * rule (see `Kit.theme.buttonResetCss`), so a component's rule or the page's always wins. The base text gives a
+   * mounted view the theme's ink and body face where a component sets none (see `Kit.theme.baseTextCss`).
+   */
+  const BASE_RULES = `
     .ui-host { display: contents; }
+    ${Kit.theme.baseTextCss([MOUNT_HOST_SELECTOR])}
     [class^="ui-"], [class*=" ui-"] { box-sizing: border-box; }
+    ${Kit.theme.buttonResetCss(KIT_BUTTON_SELECTORS)}
     .ui-label { font: 600 11px var(--body); letter-spacing: var(--label-spacing); text-transform: var(--label-case); color: var(--dim); }
     .ui-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  `);
+  `;
+  css(BASE_RULES);
 
   // Preact's own `h` is deliberately not exported: `Kit.ui.h(tag, className, text)` is the legacy element builder (kit/ui.js).
   Object.assign(Kit.ui, { html, signal, computed, effect, batch, useSignal, useComputed, useRef, useEffect, isSignal, read, bind, classes, uid, css, mount, UI_TOKEN_DEFAULTS });
