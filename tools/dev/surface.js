@@ -53,7 +53,9 @@ function readPromisedSurface(readme) {
 function surfaceFaults(surface, sourceOf) {
   return surface.flatMap((row) => {
     const source = sourceOf(row.file);
-    const missing = (kind, names) => names.filter((name) => !source.includes(name)).map((name) => ({ component: row.component, kind, name }));
+    // Whole names only: `ui-disclosure-mark` must not be found inside a renamed `ui-disclosure-marker`.
+    const holds = (name) => new RegExp(`(?<![\\w-])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(source);
+    const missing = (kind, names) => names.filter((name) => !holds(name)).map((name) => ({ component: row.component, kind, name }));
     return [...missing('class', row.classes), ...missing('attribute', row.attributes), ...missing('token', row.tokens)];
   });
 }
