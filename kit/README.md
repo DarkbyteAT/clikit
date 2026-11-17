@@ -12,7 +12,7 @@ run without a browser. [`layers.json`](layers.json) is the list the check reads,
 | Layer | Holds |
 |---|---|
 | `primitives` | `core`, `rng` |
-| `models` | the models and the generic subsystems below, the pure geometry (`figure-shapes`, `figure-detail`, `sculpt`, `sculpt-relief`, `drape`, `paint`) and `ui/logic` |
+| `models` | the models and the generic subsystems below, the pure geometry (`figure-shapes`, `figure-detail`, `sculpt`, `sculpt-relief`, `drape`, `paint`), `ui/logic` and `ui/form-logic` |
 | `compositions` | the compositions below, `Kit.body`, movement, `figure-layout`, `figure-sculpt`, `stadium`, `net-claude` and the creator's pure pieces (rows, session, slots, camera) |
 | `presentation` | input, drawing and sound, the look, `figure`, the component library, `creator-icons`, `creator-theme` |
 | `adapters` | `views`, `look-panel`, and the creator's controls, stage, panels and performance picker |
@@ -182,17 +182,19 @@ const pick = await ctx.ui.dialog({ title: 'Bait', variant: 'sheet', body: (close
 
 | File | Owns |
 |---|---|
-| `ui/logic.js` | pure. `Kit.uiLogic`: notice queue, roving focus, selection, row search, popover placement |
+| `ui/logic.js` | pure. `Kit.uiLogic`: notice queue, roving focus, selection, row search, popover placement, which ends of a scroll pane have more beyond them |
+| `ui/form-logic.js` | pure. `Kit.uiLogic` again: text area limits, select option checks, file kinds, sizes and refusals, reading a chosen file once |
 | `ui/core.js` | `Kit.ui.html`, `signal` / `computed` / `effect` / `batch`, `bind` (Kit model in, signal out), `mount`, `css`, the `--ui-*` tokens, the base rules (see *What the components bring to a page*) |
-| `ui/scroll.js` | `ScrollPane`, `scrollable(element)`: native scrolling, contained overscroll, snap, fade edges, keyboard, safe area |
+| `ui/scroll.js` | `ScrollPane`, `scrollable(element)`: native scrolling up and down, sideways or both ways (`axis: 'both'`, a map larger than its box), contained overscroll, snap, fade edges, keyboard, safe area |
 | `ui/button.js` | `Button`: variants; pressed, disabled and busy states |
 | `ui/layout.js` | `Stack` (container-query row), `Cluster`, `Empty` |
 | `ui/meter.js` | `Meter`, `Progress`, `Stat`, `Pips` |
 | `ui/tabs.js` | `Tabs` |
 | `ui/collection.js` | `Card`, `List`, `Grid` (single and multiple selection) |
-| `ui/field.js` | `TextField`, `Toggle`, `Slider` |
+| `ui/field.js` | `TextField`, `TextArea` (many lines as pasted, a counted limit), `Select` (named options, the system's own picker), `FileField` (a chosen file read once and handed over as `{ name, text, bytes }`, a refusal said in words), `Toggle`, `Slider` |
+| `ui/disclosure.js` | `Disclosure`: one line that opens and shuts (`aria-expanded`), by pointer, touch or keyboard |
 | `ui/dialog.js` | `Dialog`, `Sheet`, `openDialog` (native `<dialog>`: focus trap, Escape, backdrop, focus returned) |
-| `ui/notice.js` | `notify` (toast queue), `announce` (banner queue) |
+| `ui/notice.js` | `Banner` (drawn where you put it, in the page's flow), `notify` (toast queue), `announce` (banner queue over the whole window) |
 | `ui/popover.js` | `Popover`, `Tooltip` |
 | `ui/gallery.js` | the component gallery screen |
 | `ui/menu.js` | loaded after the shell: the main menu's search field and scrolling list of cards |
@@ -468,16 +470,16 @@ from the page. The third-party libraries (CDN tags) load before all of it:
 core  rng  model  meta  flow  lanes  scrub  span  blend  space  hash  music  place  place-pointer  puzzle
 route  timer  loot  crowd  craft  net  net-trust  net-claude  dice  odds  sight  tabletop  input  fx  sfx
 make  theme  ui  ui/logic  ui/core  ui/scroll  ui/button  ui/layout  ui/meter  ui/tabs  ui/collection
-ui/field  ui/dialog  ui/notice  ui/popover  views  post  ballistics  loadout  physics  bodies  touch  pixel
-dev  lineage  flags  columns  seeded  pack  palette  surface  region  rig  reach  dynamics  body-plan
-body-parts  body-surface  body-recipe  body-edit  body-store  body-face  body-hair  body-samples
+ui/form-logic  ui/field  ui/dialog  ui/notice  ui/popover  views  post  ballistics  loadout  physics  bodies
+touch  pixel  dev  lineage  flags  columns  seeded  pack  palette  surface  region  rig  reach  dynamics
+body-plan  body-parts  body-surface  body-recipe  body-edit  body-store  body-face  body-hair  body-samples
 body-wardrobe  body-debug  body-gallery  look-settings  look-toon  look-ink  figure-shapes  figure-detail
 look-view  look-panel  look-show  figure-layout  sculpt  drape  sculpt-relief  figure-sculpt  figure
 figure-show  motion  gait  swim  act  act-moves  act-sport  act-life  gait-gallery  body-sheet  body-portrait
 body-proof  creator-rows  creator-session  creator-slots  creator-camera  creator-icons  creator-perform
 creator-controls  creator-stage  creator-panels  creator-theme  creator  flight  slingshot  netting  seat
-pixel-grid  paint  paint-mesh  stadium  board-camera  board-geometry  board-gestures  board-picture
-board-draw  board-sample  ui/board  ui/board-tools  board-show
+pixel-grid  paint  paint-mesh  stadium  ui/disclosure  board-camera  board-geometry  board-gestures
+board-picture  board-draw  board-sample  ui/board  ui/board-tools  board-show
 games/*.js
 ui/gallery
 games/*.js

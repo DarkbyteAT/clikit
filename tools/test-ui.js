@@ -23,6 +23,8 @@ const { touchDrag, explainDrag, MENU_SCROLLER } = require('./touch-scroll');
 const MIN_HIT_PX = 44;
 /** Real milliseconds for a click's effects (a re-render, a dialog opening) to land on a loaded machine. */
 const SETTLE_MS = 250;
+/** How many moves the sideways finger drag of the two-way pane is sent as: enough that the browser sees a drag, not a jump. */
+const SIDEWAYS_DRAG_STEPS = 8;
 
 const args = process.argv.slice(2);
 const shotsDir = args.includes('--shots') ? path.resolve(args[args.indexOf('--shots') + 1]) : null;
@@ -188,13 +190,15 @@ async function main() {
   await press('.gallery-section:nth-of-type(7) .ui-cluster button:nth-child(2)');
   check('toasts: a burst of five shows three and queues the rest', (await read(`document.querySelectorAll('.ui-toast').length`)) === 3, await read(`document.querySelectorAll('.ui-toast').length`));
   await shot('toasts');
+  // The queue draws into .ui-banners; the gallery's Banner demos are drawn in the page and are not counted here.
+  const queuedBanners = `document.querySelectorAll('.ui-banners .ui-banner').length`;
   await press('#gallery-banner');
   await press('#gallery-banner');
-  check('banners: one at a time', (await read(`document.querySelectorAll('.ui-banner').length`)) === 1);
-  await press('.ui-banner button:last-child');
-  check('banners: dismissing one shows the next', (await read(`document.querySelectorAll('.ui-banner').length`)) === 1);
-  await press('.ui-banner button:last-child');
-  check('banners: the queue empties', (await read(`document.querySelectorAll('.ui-banner').length`)) === 0);
+  check('banners: one at a time', (await read(queuedBanners)) === 1);
+  await press('.ui-banners .ui-banner button:last-child');
+  check('banners: dismissing one shows the next', (await read(queuedBanners)) === 1);
+  await press('.ui-banners .ui-banner button:last-child');
+  check('banners: the queue empties', (await read(queuedBanners)) === 0);
 
   // popover
   await read(`document.querySelector('.gallery [popovertarget]').scrollIntoView({ block: 'center' })`);
@@ -217,6 +221,96 @@ async function main() {
   await page.keyboard.press('ArrowRight');
   await settle();
   check('slider: the keyboard moves it and the readout follows', (await read(`document.querySelector('output[for="gallery-volume"]').textContent`)) !== volumeBefore, volumeBefore);
+
+  // many-line text field
+  const statblockValue = `document.getElementById('gallery-statblock').value`;
+  const pastedBlock = 'Ogre\nArmor Class 11\r\nHit Points 59\n\nClub. +6 to hit.';
+  await page.fill('#gallery-statblock', pastedBlock);
+  await settle();
+  check('text area: a pasted block keeps its line ends, blank lines included', (await read(statblockValue)) === 'Ogre\nArmor Class 11\nHit Points 59\n\nClub. +6 to hit.', await read(statblockValue));
+  const limitedField = '#gallery-note';
+  await page.fill(limitedField, 'x'.repeat(100));
+  await settle();
+  const limited = await read(`(() => { const field = document.getElementById('gallery-note'); const parent = field.closest('.ui-field'); return { length: field.value.length, count: parent.querySelector('.ui-field-count').textContent, announced: parent.querySelector('[role="status"]').textContent, described: field.getAttribute('aria-describedby') }; })()`);
+  check('text area: text past the limit is cut and the notice says how much did not fit', limited.length === 60 && limited.count === '60 of 60 characters' && limited.announced.startsWith('40 characters did not fit'), limited);
+  check('text area: the count is part of its description', Boolean(limited.described) && limited.described.includes('count'), limited.described);
+  await page.fill(limitedField, 'short');
+  await settle();
+  check('text area: editing under the limit clears the notice', (await read(`document.getElementById('gallery-note').closest('.ui-field').querySelector('[role="status"]').textContent`)) === '');
+
+  // select
+  await page.selectOption('#gallery-roll', 'attack');
+  await settle();
+  check('select: choosing an option reports its id to the caller', (await read(`document.getElementById('gallery-roll-readout').textContent`)) === 'Chosen: attack');
+  check('select: a disabled option is shown and cannot be picked', await read(`(() => { const option = document.querySelector('#gallery-roll option[value="secret"]'); return Boolean(option) && option.disabled; })()`));
+  check('select: with nothing chosen the placeholder shows and is not an option to pick', await read(`(() => { const select = [...document.querySelectorAll('.gallery select')].find((each) => each.closest('.ui-field').querySelector('label').textContent === 'Nothing chosen yet'); return select.selectedOptions[0].textContent === 'Choose a roll' && select.selectedOptions[0].disabled; })()`));
+
+  // file field
+  const fileReadout = `document.getElementById('gallery-file-readout').textContent`;
+  await page.setInputFiles('#gallery-file', { name: 'map.txt', mimeType: 'text/plain', buffer: Buffer.from('line one\r\nline two') });
+  await page.waitForFunction(() => document.getElementById('gallery-file-readout').textContent.startsWith('Read'), null, { timeout: 5000 });
+  check('file field: a chosen file is read and handed over with its name and text', (await read(fileReadout)) === 'Read "map.txt": 18 bytes, 2 lines', await read(fileReadout));
+  await page.setInputFiles('#gallery-file', { name: 'face.png', mimeType: 'image/png', buffer: Buffer.from([137, 80, 78, 71]) });
+  await page.waitForFunction(() => document.getElementById('gallery-file-readout').textContent.startsWith('Refused'), null, { timeout: 5000 });
+  const refusedKind = await read(`(() => { const note = document.getElementById(document.getElementById('gallery-file').getAttribute('aria-describedby')); return { said: note.textContent, role: note.getAttribute('role'), invalid: document.getElementById('gallery-file').getAttribute('aria-invalid'), readout: document.getElementById('gallery-file-readout').textContent }; })()`);
+  check('file field: a file of the wrong kind is refused in words, as an alert, and not handed over', refusedKind.readout === 'Refused: kind' && refusedKind.role === 'alert' && refusedKind.invalid === 'true' && refusedKind.said.includes('"face.png" is not a kind of file this field takes (.txt, .json, text/plain)'), refusedKind);
+  await page.setInputFiles('#gallery-file', { name: 'huge.txt', mimeType: 'text/plain', buffer: Buffer.alloc(20481, 97) });
+  await page.waitForFunction(() => document.getElementById('gallery-file-readout').textContent === 'Refused: size', null, { timeout: 5000 });
+  check('file field: a file over the limit is refused and says its size and the limit', (await read(`document.getElementById(document.getElementById('gallery-file').getAttribute('aria-describedby')).textContent`)).includes('"huge.txt" is 20481 bytes, and this field takes files up to 20480 bytes'));
+  await page.setInputFiles('#gallery-file', { name: 'again.txt', mimeType: 'text/plain', buffer: Buffer.from('ok') });
+  await page.waitForFunction(() => document.getElementById('gallery-file-readout').textContent.startsWith('Read'), null, { timeout: 5000 });
+  check('file field: choosing a good file after a refusal clears the refusal', (await read(`document.getElementById(document.getElementById('gallery-file').getAttribute('aria-describedby')).getAttribute('role')`)) === null);
+
+  // banner (in the page's flow)
+  const bannerFacts = await read(`(() => { const banners = [...document.querySelectorAll('.gallery-section .ui-banner')]; return { count: banners.length, positions: [...new Set(banners.map((banner) => getComputedStyle(banner).position))], roles: banners.map((banner) => banner.getAttribute('role')).join(), insidePage: banners.every((banner) => banner.closest('.gallery-inner')), wide: banners.every((banner) => banner.getBoundingClientRect().right <= innerWidth + 1) }; })()`);
+  check('banner: drawn in the page where it is put, within the screen width, announced as a status (an alert when bad)', bannerFacts.count === 5 && bannerFacts.positions.join() === 'static' && bannerFacts.roles === 'status,status,alert,status,status' && bannerFacts.insidePage && bannerFacts.wide, bannerFacts);
+  await press('#gallery-inline-banner button');
+  check('banner: dismissing removes it and the page offers it again', !(await read(`Boolean(document.getElementById('gallery-inline-banner'))`)) && (await read(`Boolean(document.getElementById('gallery-banner-again'))`)));
+  await press('#gallery-banner-again');
+
+  // disclosure
+  const disclosureState = `(() => { const summary = document.getElementById('gallery-disclosure-summary'); const panel = document.getElementById(summary.getAttribute('aria-controls')); return { expanded: summary.getAttribute('aria-expanded'), hidden: panel.hidden, label: panel.getAttribute('aria-labelledby') === summary.id, text: summary.textContent.trim() }; })()`;
+  const closedDisclosure = await read(disclosureState);
+  check('disclosure: starts collapsed, its panel hidden and named by its summary', closedDisclosure.expanded === 'false' && closedDisclosure.hidden && closedDisclosure.label, closedDisclosure);
+  await press('#gallery-disclosure-summary');
+  const openedDisclosure = await read(disclosureState);
+  check('disclosure: a press opens it and announces expanded; the caller\'s signal followed', openedDisclosure.expanded === 'true' && !openedDisclosure.hidden && openedDisclosure.text.includes('hide the working'), openedDisclosure);
+  await read(`document.getElementById('gallery-disclosure-summary').focus()`);
+  await page.keyboard.press('Enter');
+  await settle();
+  check('disclosure: Enter shuts it', (await read(disclosureState)).expanded === 'false');
+  await page.keyboard.press('Space');
+  await settle();
+  check('disclosure: Space opens it', (await read(disclosureState)).expanded === 'true');
+  check('disclosure: a disabled one cannot be pressed', await read(`[...document.querySelectorAll('.ui-disclosure-summary')].find((summary) => summary.textContent.trim() === 'Disabled').disabled`));
+
+  // two-way scroll pane
+  const mapPane = '#gallery-map-pane';
+  const mapEdges = `(() => { const pane = document.querySelector('${mapPane}'); return { left: pane.hasAttribute('data-more-before-x'), right: pane.hasAttribute('data-more-after-x'), up: pane.hasAttribute('data-more-before'), down: pane.hasAttribute('data-more-after'), tab: pane.tabIndex, scrollsBoth: pane.scrollWidth > pane.clientWidth && pane.scrollHeight > pane.clientHeight }; })()`;
+  await read(`document.querySelector('${mapPane}').scrollIntoView({ block: 'center' })`);
+  const mapStart = await read(mapEdges);
+  check('two-way pane: at the corner only the far edges fade, and it takes keyboard focus', mapStart.scrollsBoth && !mapStart.left && !mapStart.up && mapStart.right && mapStart.down && mapStart.tab === 0, mapStart);
+  await checkDrag('two-way pane: scrolls up and down under a finger', mapPane);
+  await read(`(() => { const pane = document.querySelector('${mapPane}'); pane.scrollTop = 0; pane.scrollLeft = 0; pane.focus(); })()`);
+  await page.keyboard.press('ArrowRight');
+  await settle();
+  check('two-way pane: the arrow keys scroll it sideways', (await read(`document.querySelector('${mapPane}').scrollLeft`)) > 0);
+  const sideways = await read(`(() => { const pane = document.querySelector('${mapPane}'); const box = pane.getBoundingClientRect(); return { x: box.left + box.width * 0.8, y: box.top + box.height / 2, travel: box.width * 0.5, before: pane.scrollLeft }; })()`);
+  const finger = await page.context().newCDPSession(page);
+  const touchAt = (type, x) => finger.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: sideways.y }] });
+  await touchAt('touchStart', sideways.x);
+  for (let step = 1; step <= SIDEWAYS_DRAG_STEPS; step++) {
+    await touchAt('touchMove', sideways.x - (sideways.travel * step) / SIDEWAYS_DRAG_STEPS);
+    await page.waitForTimeout(16);
+  }
+  await touchAt('touchEnd', 0);
+  await finger.detach();
+  await settle();
+  check('two-way pane: scrolls sideways under a finger', (await read(`document.querySelector('${mapPane}').scrollLeft`)) > sideways.before + sideways.travel * 0.5, await read(`document.querySelector('${mapPane}').scrollLeft`));
+  await read(`(() => { const pane = document.querySelector('${mapPane}'); pane.scrollLeft = pane.scrollWidth; pane.scrollTop = pane.scrollHeight; })()`);
+  await settle();
+  const mapEnd = await read(mapEdges);
+  check('two-way pane: at the far corner only the near edges fade', mapEnd.left && mapEnd.up && !mapEnd.right && !mapEnd.down, mapEnd);
 
   // skins and reduced motion
   await press('#skin-paper');
