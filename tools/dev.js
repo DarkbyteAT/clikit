@@ -268,6 +268,23 @@ function commandModules() {
   return findings.length ? 1 : 0;
 }
 
+/** Width of the token column of `tokens`: the longest token name the kit reads fits with room to spare. */
+const TOKEN_COLUMN_WIDTH = 22;
+
+/**
+ * `tokens`: every CSS custom property the kit's stylesheets read, which files read it and where its value comes
+ * from on a page that sets none; fails when a read has no value there.
+ */
+function commandTokens() {
+  const { kit } = readKitGraph();
+  const { auditTokens, tokensWithoutDefault, summarizeTokens } = require('./dev/tokens');
+  summarizeTokens(auditTokens(kit)).forEach(({ token, readers, source }) => console.log(`  ${token.padEnd(TOKEN_COLUMN_WIDTH)}  ${source}  <-  ${readers.join(' ')}`));
+  const findings = tokensWithoutDefault(kit);
+  findings.forEach((finding) => console.log(`  NO VALUE  kit/${finding.module}.js:${finding.line} ${finding.message}`));
+  console.log(findings.length ? `tokens: ${findings.length} read(s) with no value` : 'tokens: OK (every token a kit file reads has a value on a page that sets none)');
+  return findings.length ? 1 : 0;
+}
+
 /** The selection named on the command line, or an error that says how to name one. */
 const selectionOf = (positionals, command) => {
   if (!positionals.length) throw new Error(`name at least one kit file (a path under kit/ without ".js"), e.g. node tools/dev.js ${command} dice sight`);
@@ -419,6 +436,7 @@ const COMMANDS = {
   docs: { usage: 'docs', about: 'regenerate kit/API.md from the JSDoc in kit/*.js', example: 'node tools/dev.js docs', run: commandDocs },
   tags: { usage: 'tags [--fix]', about: 'check that every script tag in index.html has its file, every kit file loads after the files it declares it needs, and kit/README.md lists the same order; --fix adds missing tags, reorders the kit tags and rewrites that list', example: 'node tools/dev.js tags', run: commandTags },
   modules: { usage: 'modules', about: 'check what each kit file declares (@layer, @needs) against what its code uses; no file may need a higher layer', example: 'node tools/dev.js modules', run: commandModules },
+  tokens: { usage: 'tokens', about: 'every CSS token the kit reads, who reads it and where its default lives; a read with no value on a bare page fails', example: 'node tools/dev.js tokens', run: commandTokens },
   order: { usage: 'order <name...>', about: 'the generated load order of a selection of kit files and everything beneath them', example: 'node tools/dev.js order dice sight', run: commandOrder },
   bundle: { usage: 'bundle <name...> --out <file> [--types]', about: 'one ES module holding a selection of the kit and nothing else, for another project to import; --types writes its type declarations (<file>.d.ts, from the docstrings) beside it', example: 'node tools/dev.js bundle dice sight space net-trust --out web/kit.js', run: commandBundle },
   types: { usage: 'types [file...] [--update]', about: 'tsc --checkJs over the JSDoc; a file may not exceed its baseline of errors', example: 'node tools/dev.js types games/miner.js', run: commandTypes },
