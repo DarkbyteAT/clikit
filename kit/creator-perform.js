@@ -149,12 +149,14 @@
   const { Icon } = Kit.creator;
   const { placePanel } = Kit.uiLogic;
 
+  // --muted is a token no table and no skin defines, so the two rules that read it have always inherited the panel's
+  // colour. The fallback says so in the open and keeps that drawing; a page that does define --muted is still obeyed.
   css(`
     .cr-perform { display: contents; }
     .cr-perform-panel { position: fixed; inset: auto; margin: 0; width: min(232px, 72vw); max-height: min(60dvh, 420px); overflow-y: auto; overscroll-behavior: contain; padding: 8px; border: var(--border) solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--ink); box-shadow: var(--shadow); }
-    .cr-perform-panel h3 { margin: 2px 6px 8px; font: 700 12px var(--body); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+    .cr-perform-panel h3 { margin: 2px 6px 8px; font: 700 12px var(--body); letter-spacing: .08em; text-transform: uppercase; color: var(--muted, inherit); }
     .cr-perform-row { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-    .cr-perform-row small { color: var(--muted); font-size: 11px; }
+    .cr-perform-row small { color: var(--muted, inherit); font-size: 11px; }
     .cr-perform-button[data-active="true"] { border-color: var(--accent); color: var(--accent); }
   `);
 
