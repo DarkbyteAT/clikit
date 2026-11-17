@@ -2200,6 +2200,79 @@ for (const file of ['board-camera', 'board-geometry', 'board-picture', 'board-ge
     const fitted = boardGestures.step(boardGestures.initial(), { type: 'key', key: '0' }, table({ seen: { x0: 2, y0: 1, x1: 7, y1: 5 } })).intents[0];
     same([fitted.type, fitted.x, fitted.y, fitted.reason], ['cameraChanged', 4.5, 3, 'fit'], 'the fit key shows what has been seen');
   });
+  test('board camera: on a phone the whole board is fitted into the band the panels leave, and never drawn smaller than the least', () => {
+    const PHONE = { width: 390, height: 844, insets: { top: 170, bottom: 120 } }, board = { w: 26, h: 18 };
+    const fitted = boardCamera.fit(board, PHONE);
+    const corner = boardCamera.toScreen(fitted, PHONE, { x: 0, y: 0 }), far = boardCamera.toScreen(fitted, PHONE, { x: 26, y: 18 });
+    assert.ok(corner.x >= 0 && far.x <= 390 && corner.y >= 170 && far.y <= 844 - 120, 'every cell lies between the panels');
+    near((corner.y + far.y) / 2, 170 + (844 - 170 - 120) / 2, 'and the board is in the middle of that band');
+    const floored = boardCamera.fit(board, PHONE, { min: 24 });
+    same([floored.zoom, floored.x, floored.y], [24, 13, 9], 'a floor on the zoom wins over fitting: the board is then larger than the band and centred in it');
+    assert.ok(fitted.zoom < 24);
+  });
+  test('board camera: a label is kept inside the part no panel covers', () => {
+    const view = { width: 800, height: 600, insets: { right: 300, top: 40 } }, size = { width: 80, height: 20 };
+    same(boardCamera.keptInOpening(view, { x: 200, y: 300 }, size), { x: 160, y: 290 }, 'with room it is centred where asked');
+    same(boardCamera.keptInOpening(view, { x: 700, y: 50 }, size), { x: 420, y: 40 }, 'under the right panel it is pushed in to the edge of the opening; near the top panel, below it');
+    same(boardCamera.keptInOpening(view, { x: -50, y: 900 }, size, 4), { x: 4, y: 576 }, 'a margin is kept from the edge');
+    same(boardCamera.keptInOpening({ width: 800, height: 600 }, { x: 790, y: 595 }, size), { x: 720, y: 580 }, 'no panels: the viewport is the opening');
+    same(boardCamera.keptInOpening({ width: 100, height: 600, insets: { left: 60 } }, { x: 80, y: 300 }, size), { x: 60, y: 290 }, 'a box wider than the opening starts at its left');
+  });
+  test('board geometry: a name sits where it covers no other piece, no object and no other name', () => {
+    const at = (id, x, y, name = 'Wren', more = {}) => ({ id, x, y, name, ...more });
+    const places = (pieces, options) => Object.fromEntries(boardGeometry.namePlaces(boardGeometry.placedPieces(pieces), options));
+    same(places([at('a', 5, 5)]), { a: 'below' }, 'alone, below');
+    same(places([at('a', 5, 5), at('s', 5, 6)]).a, 'above', 'someone stands below');
+    same(places([at('a', 5, 5), at('s', 5, 6), at('n', 5, 4)]).a, 'right', 'and above');
+    same(places([at('a', 5, 5), at('s', 5, 6), at('n', 5, 4), at('e', 6, 5)]).a, 'left');
+    same(places([at('a', 5, 5), at('s', 5, 6), at('n', 5, 4), at('e', 6, 5), at('w', 4, 5)]).a, 'below', 'hemmed in on every side, it stays where it would have been');
+    same(places([at('a', 5, 5)], { isBlocked: (x, y) => x === 5 && y === 6 }).a, 'above', 'an object stands on the cell below');
+    same(places([at('a', 5, 5)], { isBlocked: (x, y) => x === 7 && y === 6 }).a, 'below', 'an object further off is not covered');
+    same(places([at('a', 5, 5, 'Bone Warden'), at('b', 6, 5, 'Bone Warden')]), { a: 'below', b: 'above' }, 'two long names side by side: the second gives way to the first');
+    same(places([at('a', 5, 5), at('d', 6, 6)], { cellPixels: 48 }).a, 'below', 'at an ordinary size a neighbour on the diagonal is clear of the label');
+    same(places([at('a', 5, 5), at('d', 6, 6)], { cellPixels: 24 }).a, 'above', 'on a small board the label is larger against the cells, and reaches it');
+    same(places([at('a', 2, 2), at('b', 2, 2), at('c', 2, 2)]), { a: 'above', b: 'held', c: 'held' }, 'three on a cell: the names held back stay held');
+    same(places([at('a', 5, 5), at('s', 5, 6)], { places: [{ id: 'right', x: 1, y: 0 }] }).a, 'right', 'a product may hand in its own places');
+    const box = boardGeometry.nameBox({ x: 5.5, y: 5.5, span: 1 }, boardGeometry.NAME_PLACES[0], 4, 48);
+    near(box.y0, 5.5 + boardGeometry.NAME_BOX.reach, 'the label begins at the reach of its piece');
+    near((box.x0 + box.x1) / 2, 5.5, 'and is centred under it');
+    const rows = boardPicture.pieceRows([at('a', 5, 5), at('s', 5, 6)], { names: {} });
+    same(rows.map((row) => row.id + ' ' + row.namePlace), ['a above', 's below'], 'the rows of the piece layer carry the places when asked to place names');
+  });
+  test('board picture: a creature last seen is a state with words, and a note on a piece is set beside its name', () => {
+    const rows = boardPicture.pieceRows([{ id: 'w', x: 1, y: 1, name: 'Cinder Wisp', states: ['remembered'] }, { id: 'n', x: 3, y: 1, name: 'Wisp', states: ['remembered'], note: 'two rounds ago' }, { id: 'p', x: 5, y: 1, name: 'Wren' }]);
+    same(rows.map((row) => row.words), [['last seen'], ['two rounds ago'], []], "the state's words, or the piece's own note in their place");
+    same(rows[0].label, 'Cinder Wisp, last seen here, not in sight now');
+    same(rows[1].label, 'Wisp, last seen here, not in sight now, two rounds ago', 'a screen reader hears the note too');
+    same([rows[0].vars['--piece-ring-style'], Number(rows[0].vars['--piece-opacity']) < 1], ['dashed', true], 'faded, with a broken ring');
+    const renamed = boardPicture.pieceRows([{ id: 'w', x: 1, y: 1, name: 'Wisp', states: ['remembered'] }], { states: { ...boardPicture.PIECE_STATES, remembered: { ...boardPicture.PIECE_STATES.remembered, words: 'was here' } } });
+    same(renamed[0].words, ['was here'], 'a product changes the words by replacing the row');
+  });
+  test('board picture: a passing effect rises from its piece, fades, and tells nothing of a piece the board was not handed', () => {
+    const rows = boardPicture.pieceRows([{ id: 'wren', x: 4, y: 4, name: 'Wren' }, { id: 'ogre', x: 8, y: 2, size: 2, name: 'Ogre' }]);
+    const { lifeMs } = boardPicture.PIECE_EFFECT, START = 1000;
+    const effects = [
+      { id: 'e1', pieceId: 'wren', kind: 'hit', text: '-7', at: START },
+      { id: 'e2', pieceId: 'ogre', kind: 'miss', at: START },
+      { id: 'e3', pieceId: 'unseen', kind: 'hit', text: '-3', at: START },
+      { id: 'e4', pieceId: 'wren', kind: 'made-up', text: 'Stunned', colour: 'seat-2', at: START + 100 },
+    ];
+    const early = boardPicture.effectRows(effects, rows, START + 200), late = boardPicture.effectRows(effects, rows, START + lifeMs - 100);
+    same(early.map((row) => row.id), ['e1', 'e2', 'e4'], 'an effect on a piece that was not handed in is not drawn');
+    same(early.map((row) => [row.text, row.colour]), [['-7', '--board-danger'], ['Miss', '--board-ink'], ['Stunned', 'seat-2']], "its own words and colour, else its kind's; an unknown kind is drawn as a note");
+    same([early[0].x, early[1].x], [4.5, 9], 'over the middle of its piece');
+    assert.ok(early[0].y < 4.5 && early[0].y > 4.5 - boardGeometry.PIECE_FILL / 2, 'it begins over the face of its piece, above the middle');
+    assert.ok(late[0].y < 4.5 - boardGeometry.PIECE_FILL / 2, 'and climbs clear of its rim');
+    assert.ok(early[2].y < early[0].y, 'a second effect on the same piece is set above the first');
+    same([early[0].alpha, late[0].alpha < 0.5, !!early[0].ring, late[0].ring, early[1].ring], [1, true, true, null, null], 'whole at first and fading at the end; a hit sends out a ring, briefly; a miss none');
+    same(boardPicture.effectRows(effects, rows, START + lifeMs).map((row) => row.id), ['e4'], 'gone when its life is over: only the one that began later still shows');
+    same(boardPicture.effectRows(effects, rows, START + lifeMs + 100), []);
+    same(boardPicture.effectRows(effects, rows, START - 1), [], 'and not begun before its time');
+    const still = boardPicture.effectRows(effects, rows, START + 200, { isStill: true }), stillLate = boardPicture.effectRows(effects, rows, START + lifeMs - 100, { isStill: true });
+    same([still[0].y, still[0].ring, stillLate[0].alpha], [stillLate[0].y, null, 1], 'asked for stillness: the words stand where they are, whole, and no ring moves');
+    const custom = boardPicture.effectRows([{ id: 'c', pieceId: 'wren', kind: 'burn', at: START }], rows, START + 1, { looks: { ...boardPicture.PIECE_EFFECTS, burn: { colour: 'orange', text: 'Burning' } } });
+    same([custom[0].text, custom[0].colour], ['Burning', 'orange'], 'a product adds a row');
+  });
 }
 
 // ---- the board's sample page (kit/board-sample.js): what each seat is handed, and the answer to each thing the board reports ----
@@ -2214,7 +2287,10 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', 'board-sample.
   test('board sample: a player is handed only what the party has seen, the game master everything', () => {
     const gm = boardSample.viewFor(scene, 'gm'), ann = boardSample.viewFor(scene, 'ann');
     same([gm.pieces.length, gm.marks.length, gm.glows.length], [scene.pieces.length, scene.marks.length, scene.glows.length]);
-    same(ids(ann.pieces), ['wren', 'bram', 'isolde', 'tamsin', 'warden', 'rat-a', 'rat-b', 'bat', 'acolyte'], 'the hidden Lurker and the foes out of sight are not in what she is sent');
+    same(ids(ann.pieces), ['wren', 'bram', 'isolde', 'tamsin', 'warden', 'rat-a', 'rat-b', 'bat', 'acolyte', 'wisp'], 'the hidden Lurker and the Hulk out of sight are not in what she is sent');
+    const wisp = ann.pieces.find((piece) => piece.id === 'wisp'), truly = scene.pieces.find((piece) => piece.id === 'wisp');
+    same([wisp.x, wisp.y, wisp.states, wisp.bar, wisp.lastSeen], [truly.lastSeen.x, truly.lastSeen.y, ['remembered'], null, undefined], 'a foe seen before and out of sight now is sent where it was last seen, as remembered');
+    assert.ok(wisp.x !== truly.x && wisp.y !== truly.y && wisp.x !== truly.x + 0.5, 'and nothing of where it is now');
     let unseenGround = 0, seen = 0;
     for (let y = 0; y < ann.board.h; y++) for (let x = 0; x < ann.board.w; x++) {
       if (boardPicture.lightAt(ann.board, ann.light, x, y) > 0) seen += 1;

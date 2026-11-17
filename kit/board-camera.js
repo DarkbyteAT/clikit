@@ -83,6 +83,23 @@
     };
   };
 
+  /**
+   * Where to put a box so that all of it lies in the uncovered part of a viewport: centred on a pixel when
+   * there is room, else pushed in from the side it would cross. What a label does, so that none is drawn under
+   * a panel. A box larger than the opening starts at its top left.
+   * @param {Viewport} viewport
+   * @param {Pixel} centre  where the box would like its middle, in pixels
+   * @param {{width: number, height: number}} size  of the box, in pixels
+   * @param {number} [margin=0]  pixels kept clear between the box and the opening's edge
+   * @returns {Pixel} the box's top left corner
+   * @example Kit.boardCamera.keptInOpening({ width: 800, height: 600, insets: { right: 300 } }, { x: 700, y: 50 }, { width: 80, height: 20 }) // { x: 420, y: 40 }
+   */
+  const keptInOpening = (viewport, centre, size, margin = 0) => {
+    const open = opening(viewport);
+    const along = (middle, length, from, room) => Kit.math.clamp(middle - length / 2, from + margin, Math.max(from + margin, from + room - length - margin));
+    return { x: along(centre.x, size.width, open.x, open.width), y: along(centre.y, size.height, open.y, open.height) };
+  };
+
   /** The pixel the camera's own point is drawn at: the centre of the opening. @param {Viewport} viewport @returns {Pixel} */
   const focusOf = (viewport) => {
     const open = opening(viewport);
@@ -252,5 +269,5 @@
   /** Are two cameras the same view? @param {Camera} first @param {Camera} second @returns {boolean} */
   const isSame = (first, second) => first.x === second.x && first.y === second.y && first.zoom === second.zoom;
 
-  Kit.boardCamera = { ZOOM_LIMITS, limitsOf, opening, focusOf, toScreen, toBoard, panned, zoomedAt, pinched, fit, centredOn, held, cellsInView, revealed, between, isSame };
+  Kit.boardCamera = { ZOOM_LIMITS, limitsOf, opening, keptInOpening, focusOf, toScreen, toBoard, panned, zoomedAt, pinched, fit, centredOn, held, cellsInView, revealed, between, isSame };
 })();

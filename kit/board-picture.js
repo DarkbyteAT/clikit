@@ -2,9 +2,9 @@
  * Kit board picture: what is drawn of a flat tabletop board, as plain data, before anything draws it.
  *
  * Owns:  the named layers and their order (LAYERS); the tables of looks a product adds rows to (LIGHT levels,
- *        TERRAIN_LOOKS, PIECE_STATES, TARGET_LOOKS, FIGURES, DETAIL_BANDS, PING); and the draw lists made from a
+ *        TERRAIN_LOOKS, PIECE_STATES, PIECE_EFFECTS, TARGET_LOOKS, FIGURES, DETAIL_BANDS, PING); and the draw lists made from a
  *        board's data: ground runs, wall and door segments, the fog's darkness map, reach and template cells with
- *        their rims, marks, rulers, ping rings, the rows of the piece layer with what a screen reader is told
+ *        their rims, marks, rulers, ping rings, passing effects on pieces, the rows of the piece layer with what a screen reader is told
  *        of each, and the words for one cell. Also `cut`: a scene reduced to what a light map shows, for a
  *        server that must not send a viewer what their character does not know.
  * Does not own: painting (kit/board-draw.js runs these lists on a canvas), input, the camera, or any rule of
@@ -36,6 +36,13 @@
    * @property {Object<string, string>} [vars]  CSS custom properties set on the piece (see kit/ui/board.js for the ones it reads)
    * @property {string} [mark]      a character drawn across the piece
    * @property {boolean} [under]    drawn beneath standing pieces (a fallen creature)
+   * @property {string} [words]     short words set beside the piece's name while it is in this state ("last seen"); a piece's own `note` is shown instead when it has one
+   */
+  /**
+   * @typedef {Object} PieceEffectLook   how one kind of passing effect on a piece is drawn
+   * @property {string} colour     a --board-* token name or a CSS colour
+   * @property {boolean} [ring]    a ring leaves the piece as the effect begins
+   * @property {string} [text]     the words shown when the effect brings none
    */
   /**
    * @typedef {Object} GroundRun    every seen cell of one look, to be painted in one go
@@ -106,7 +113,31 @@
     hidden: { label: 'hidden from players', vars: { '--piece-opacity': '0.5', '--piece-ring-style': 'dashed' } },
     down: { label: 'down', under: true, mark: '✕', vars: { '--piece-filter': 'grayscale(0.85) brightness(0.72)', '--piece-scale': '0.86', '--piece-lift': '0px' } },
     dead: { label: 'dead', under: true, mark: '†', vars: { '--piece-filter': 'grayscale(1) brightness(0.5)', '--piece-scale': '0.8', '--piece-lift': '0px', '--piece-opacity': '0.75' } },
+    // Where a creature was when it was last seen, by someone who does not see it now: faded, its ring broken, and said in words.
+    remembered: { label: 'last seen here, not in sight now', words: 'last seen', vars: { '--piece-opacity': '0.62', '--piece-ring-style': 'dashed', '--piece-filter': 'grayscale(0.75) brightness(0.85)' } },
   };
+
+  /**
+   * Passing effects on a piece, by kind: something landed on this one (a hit, a miss, an amount). A page hands
+   * the board `effects` rows that name a kind; a product adds rows and hands the table in as `effectLooks`. A
+   * kind with no row is drawn as `note`.
+   * @type {Object<string, PieceEffectLook>}
+   */
+  const PIECE_EFFECTS = {
+    hit: { colour: '--board-danger', ring: true },
+    miss: { colour: '--board-ink', text: 'Miss' },
+    heal: { colour: '--board-good', ring: true },
+    note: { colour: '--board-accent' },
+  };
+  /**
+   * How a passing effect moves. Times in milliseconds, lengths in spans of the piece it is on.
+   *   lifeMs         how long its words show
+   *   fadeFromShare  the share of its life after which the words fade
+   *   lift, rise     how far above the piece's rim the words begin (below it: over the piece's face, where a blow lands), and how much further they climb
+   *   line           how far apart the words of two effects on one piece are set
+   *   ringShare      the share of its life the ring takes to leave; ringFrom, ringTo: its radius at each end
+   */
+  const PIECE_EFFECT = { lifeMs: 1600, fadeFromShare: 0.6, lift: -0.3, rise: 0.62, line: 0.42, ringShare: 0.4, ringFrom: 0.46, ringTo: 0.86 };
 
   /** How a highlighted cell is drawn, by kind: the token its colour comes from. @type {Object<string, {colour: string}>} */
   const TARGET_LOOKS = {
@@ -453,29 +484,77 @@
       });
 
   /**
+   * The passing effects to draw at one moment: the words of each, where they are, how faded, and the ring a hit
+   * sends out. An effect on a piece the board was not handed is not drawn, so it tells nothing of a creature
+   * the viewer cannot see. With `isStill` (the person asked for less motion) the words stand still for their
+   * life and no ring moves.
+   * @param {Array<{id: string, pieceId: string, kind?: string, text?: string, colour?: string, at: number}>} effects  each with the moment it began, milliseconds
+   * @param {Array<{id: string, x: number, y: number, span: number}>} rows  from pieceRows: where each piece is drawn
+   * @param {number} now   milliseconds on the same clock
+   * @param {Object} [options]
+   * @param {Object<string, PieceEffectLook>} [options.looks=PIECE_EFFECTS]
+   * @param {boolean} [options.isStill=false]
+   * @returns {Array<{id: string, x: number, y: number, text: string, colour: string, alpha: number, ring: ({x: number, y: number, radius: number, alpha: number}|null)}>}
+   *   x, y and radius in cells; colour as the look or the effect gave it (a token name, a palette key or a CSS colour)
+   * @complexity O(effects + pieces)
+   * @example Kit.boardPicture.effectRows([{ id: 'e1', pieceId: 'wren', kind: 'hit', text: '-7', at: 1000 }], rows, 1200)[0].text // '-7'
+   */
+  const effectRows = (effects, rows, now, { looks = PIECE_EFFECTS, isStill = false } = {}) => {
+    const placeOf = new Map(rows.map((row) => [row.id, row]));
+    const live = (effects || []).filter((effect) => now >= effect.at && now - effect.at < PIECE_EFFECT.lifeMs && placeOf.has(effect.pieceId));
+    return live.map((effect) => {
+      const row = placeOf.get(effect.pieceId), look = looks[effect.kind || 'note'] || looks.note || PIECE_EFFECTS.note;
+      const share = (now - effect.at) / PIECE_EFFECT.lifeMs;
+      // Effects that began earlier on the same piece and still show are above this one: each takes a line.
+      const earlier = live.filter((other) => other.pieceId === effect.pieceId && (other.at < effect.at || (other.at === effect.at && live.indexOf(other) < live.indexOf(effect)))).length;
+      const climbed = isStill ? 0 : PIECE_EFFECT.rise * (1 - (1 - share) ** 2);
+      const rim = (row.span * Kit.boardGeometry.PIECE_FILL) / 2;
+      const ringShare = share / PIECE_EFFECT.ringShare;
+      return {
+        id: effect.id,
+        x: row.x,
+        y: row.y - rim - (PIECE_EFFECT.lift + climbed + earlier * PIECE_EFFECT.line) * row.span,
+        text: effect.text || look.text || '',
+        colour: effect.colour || look.colour,
+        alpha: isStill || share < PIECE_EFFECT.fadeFromShare ? 1 : 1 - (share - PIECE_EFFECT.fadeFromShare) / (1 - PIECE_EFFECT.fadeFromShare),
+        ring: look.ring && !isStill && ringShare < 1 ? { x: row.x, y: row.y, radius: row.span * (PIECE_EFFECT.ringFrom + (PIECE_EFFECT.ringTo - PIECE_EFFECT.ringFrom) * ringShare), alpha: 1 - ringShare } : null,
+      };
+    });
+  };
+
+  /**
    * The rows of the piece layer, in drawing order, each with the classes, custom properties and words its
-   * states give it. The words are what a screen reader is told: the name, then each state's label, then each
-   * badge's label, then its height.
+   * states give it. The label is what a screen reader is told: the name, then each state's label, then each
+   * badge's label, then its height, then its note. `words` are set beside the name on the board: the piece's
+   * own `note`, else the words of each state it is in.
    * @param {Array<Object>} pieces                       Piece rows as kit/ui/board.js documents them
    * @param {Object} [options]
    * @param {string|null} [options.selected]             id of the chosen piece
    * @param {Object<string, PieceState>} [options.states]  default PIECE_STATES
    * @param {Object} [options.scale]                     Kit.boardGeometry Scale: converts an aura to cells
-   * @returns {Array<{id: string, piece: Object, x: number, y: number, span: number, stateIds: string[], vars: Object<string, string>, marks: string[],
+   * @param {{cellPixels?: number, isBlocked?: function(number, number): boolean, withFigures?: boolean, places?: Array<{id: string, x: number, y: number}>}|null} [options.names]  given: each name is placed
+   *   where it covers no neighbour (Kit.boardGeometry.namePlaces; `withFigures`: the bar's figures and the height are on the label too); absent: each takes the place its slot names
+   * @returns {Array<{id: string, piece: Object, x: number, y: number, span: number, namePlace: string, words: string[], stateIds: string[], vars: Object<string, string>, marks: string[],
    *   isSelected: boolean, isUnder: boolean, label: string, auraCells: number, auraColour: (string|undefined)}>}
    *   x, y: the centre of its drawing in cells; span: cells across; auraCells: radius from its centre, 0 for none
    * @complexity O(n log n), n = pieces
    */
-  const pieceRows = (pieces, { selected = null, states = PIECE_STATES, scale } = {}) => {
+  const pieceRows = (pieces, { selected = null, states = PIECE_STATES, scale, names = null } = {}) => {
     const whole = Kit.boardGeometry.scaleOf(scale);
     const knownStates = (piece) => (piece.states || []).filter((id) => states[id]);
     const isUnder = (piece) => knownStates(piece).some((id) => states[id].under === true);
-    return Kit.boardGeometry.placedPieces(pieces, isUnder).map((placed) => {
+    const everyPlaced = Kit.boardGeometry.placedPieces(pieces, isUnder);
+    const wordsOf = (piece) => (piece.note ? [piece.note] : knownStates(piece).map((id) => states[id].words).filter(Boolean));
+    // A label is as long as everything set on it: the name, the words of its states, and its figures where they show.
+    const lettersOf = (piece) => [piece.name, ...wordsOf(piece), ...(names && names.withFigures ? [piece.barLabel, piece.elevation] : [])].filter(Boolean).join(' ').length;
+    const places = names ? Kit.boardGeometry.namePlaces(everyPlaced, { ...names, lettersOf }) : null;
+    return everyPlaced.map((placed) => {
       const piece = /** @type {Object} */ (placed.piece), stateIds = knownStates(piece);
       const aura = typeof piece.aura === 'number' ? { radius: piece.aura } : piece.aura;
-      const spoken = [piece.name, ...stateIds.map((id) => states[id].label), ...(piece.badges || []).map((badge) => badge.label), piece.elevation ? 'height ' + piece.elevation : ''];
+      const spoken = [piece.name, ...stateIds.map((id) => states[id].label), ...(piece.badges || []).map((badge) => badge.label), piece.elevation ? 'height ' + piece.elevation : '', piece.note];
       return {
-        id: piece.id, piece, x: placed.x, y: placed.y, span: placed.span, namePlace: placed.name, stateIds,
+        id: piece.id, piece, x: placed.x, y: placed.y, span: placed.span, namePlace: places ? places.get(piece.id) : placed.name, stateIds,
+        words: wordsOf(piece),
         vars: Object.assign({}, ...stateIds.map((id) => states[id].vars || {})),
         marks: stateIds.map((id) => states[id].mark).filter(Boolean),
         isSelected: piece.id === selected, isUnder: isUnder(piece),
@@ -562,7 +641,7 @@
   };
 
   Kit.boardPicture = {
-    LAYERS, LIGHT, TERRAIN_LOOKS, PIECE_STATES, TARGET_LOOKS, FIGURES, DETAIL_BANDS, PING,
-    lightAt, isSeen, lookOf, lookGlows, detailFor, ground, walls, fog, veil, rimOf, overlayShapes, rulerShape, pingRings, pieceRows, cellLabel, seenRange, cut,
+    LAYERS, LIGHT, TERRAIN_LOOKS, PIECE_STATES, PIECE_EFFECTS, PIECE_EFFECT, TARGET_LOOKS, FIGURES, DETAIL_BANDS, PING,
+    lightAt, isSeen, lookOf, lookGlows, detailFor, ground, walls, fog, veil, rimOf, overlayShapes, rulerShape, pingRings, effectRows, pieceRows, cellLabel, seenRange, cut,
   };
 })();

@@ -94,10 +94,10 @@
   const OVERLAY = { reachFill: 0.1, reachRim: 0.32, reachDot: 0.06, reachDotAlpha: 0.5, rimWidth: 0.035, pathWidth: 0.1, pathDot: 0.09, targetCorner: 0.26, targetWidth: 0.06, targetInset: 0.06, targetFill: 0.12, templateFill: 0.18, templateRim: 0.7, auraFill: 0.07, auraRim: 0.45, brushFill: 0.28, outlinePixels: 1.5, outlineDash: [0.14, 0.1] };
   /** Marks: default width in cells, text height in cells, dash of a private mark in cells, how much of a closed shape is filled. */
   const INK = { width: 0.08, edge: 0.05, edgeAlpha: 0.55, textHeight: 0.42, textEdge: 0.09, dash: [0.18, 0.14], boxFill: 0.07 };
-  /** Rulers, pings, cursors and labels. Lengths in CSS pixels. */
+  /** Rulers, pings, what lands on a piece, cursors and labels. Lengths in CSS pixels; the words of an effect are a share of a cell within a least and a most, and their dark edge a share of their size. */
   const EFFECT = {
     rulerWidth: 3, rulerEdge: 3, rulerDash: [9, 6], rulerDot: 5, labelFont: 13, labelPadX: 9, labelPadY: 4, labelGap: 15, labelAlpha: 0.94, labelMargin: 4,
-    pingWidth: 3, pingDot: 5, cursorSize: 14, cursorCellWidth: 3, cursorCellInset: 2, cursorCellRadius: 8, vignetteFrom: 0.6, vignetteAlpha: 0.55,
+    pingWidth: 3, pingDot: 5, effectFont: { least: 18, share: 0.44, most: 38 }, effectEdge: 0.22, effectRing: 3, cursorSize: 14, cursorCellWidth: 3, cursorCellInset: 2, cursorCellRadius: 8, vignetteFrom: 0.6, vignetteAlpha: 0.55,
   };
   /** A pool of light: how strong, where its hot middle ends, and how it breathes (share of its radius, times a second). */
   const POOL = { alpha: 0.62, coreAt: 0.18, coreAlpha: 0.95, midAt: 0.5, midAlpha: 0.42, flickerShare: 0.045, flickerRate: 2.3, driftRate: 1.3, apart: 1.7 };
@@ -1048,12 +1048,12 @@
     name: (frame, colour) => ({ fill: frame.palette['--board-label'], ink: frame.palette['--board-ink'], edge: colour }),
     readout: (frame) => ({ fill: frame.palette['--board-readout'], ink: frame.palette['--board-readout-ink'], edge: frame.palette['--board-piece-rim'] }),
   };
-  /** A plate of text centred on a pixel and kept inside the board's box: the label of a ruler, a ping, a cursor, a drag. */
+  /** A plate of text centred on a pixel and kept inside the part of the board's box no panel covers: the label of a ruler, a ping, a cursor, a drag. */
   const paintLabel = (context, frame, pixel, text, plate) => {
     context.font = '700 ' + EFFECT.labelFont + 'px ' + frame.fontFamily;
     const width = context.measureText(text).width + 2 * EFFECT.labelPadX, height = EFFECT.labelFont + 2 * EFFECT.labelPadY;
-    const x = Kit.math.clamp(pixel.x - width * HALF, EFFECT.labelMargin, Math.max(EFFECT.labelMargin, frame.viewport.width - width - EFFECT.labelMargin));
-    const y = Kit.math.clamp(pixel.y - height * HALF, EFFECT.labelMargin, Math.max(EFFECT.labelMargin, frame.viewport.height - height - EFFECT.labelMargin));
+    // Never under a panel: the plate is pushed in to the part of the board's box the page left uncovered.
+    const { x, y } = Kit.boardCamera.keptInOpening(frame.viewport, pixel, { width, height }, EFFECT.labelMargin);
     context.globalAlpha = EFFECT.labelAlpha;
     context.fillStyle = plate.fill;
     context.beginPath();
@@ -1123,6 +1123,37 @@
     });
   };
 
+  /** Passing effects on pieces: the words of each in its colour with a dark edge, and the ring a hit sends out. */
+  const paintPieceEffects = (context, frame) => {
+    (frame.pieceEffects || []).forEach((effect) => {
+      const colour = colourOf(frame, effect.colour, '--board-accent');
+      if (effect.ring) {
+        const centre = screenOf(frame, effect.ring);
+        context.globalAlpha = effect.ring.alpha;
+        context.strokeStyle = colour;
+        context.lineWidth = EFFECT.effectRing;
+        context.beginPath();
+        context.arc(centre.x, centre.y, effect.ring.radius * frame.camera.zoom, 0, FULL_TURN);
+        context.stroke();
+      }
+      if (!effect.text) return;
+      const foot = screenOf(frame, effect);
+      context.globalAlpha = effect.alpha;
+      // The words grow with the cells, within what stays readable on a small board and modest on a large one.
+      const size = Kit.math.clamp(frame.camera.zoom * EFFECT.effectFont.share, EFFECT.effectFont.least, EFFECT.effectFont.most);
+      context.font = '800 ' + size + 'px ' + frame.fontFamily;
+      context.textAlign = 'center';
+      context.textBaseline = 'alphabetic';
+      context.lineJoin = 'round';
+      context.lineWidth = size * EFFECT.effectEdge;
+      context.strokeStyle = frame.palette['--board-label'];
+      context.strokeText(effect.text, foot.x, foot.y);
+      context.fillStyle = colour;
+      context.fillText(effect.text, foot.x, foot.y);
+    });
+    context.globalAlpha = 1;
+  };
+
   /** The outline of a cursor's arrowhead from its tip, in shares of its size. */
   const CURSOR_ARROW = [[0, 0], [0.36, 1], [0.58, 0.58], [1, 0.36]];
   /** Other people's cursors: an arrowhead in their colour with their name beside it. */
@@ -1142,7 +1173,7 @@
     });
   };
 
-  /** The effects layer, in CSS pixels: the keyboard cursor, rulers, pings, other people's cursors, what a drag has used, the vignette. */
+  /** The effects layer, in CSS pixels: the keyboard cursor, rulers, pings, what just landed on a piece, other people's cursors, what a drag has used, the vignette. */
   const paintEffects = (context, frame) => {
     toScreenSpace(context, frame);
     const zoom = frame.camera.zoom;
@@ -1163,6 +1194,7 @@
     (frame.rulers || []).forEach((ruler) => paintRuler(context, frame, ruler));
     if (frame.preview.ruler) paintRuler(context, frame, { points: frame.preview.ruler.points });
     paintPings(context, frame);
+    paintPieceEffects(context, frame);
     paintCursors(context, frame);
     const drag = frame.preview.drag;
     if (drag) {

@@ -20,13 +20,13 @@
   if (!Kit.ui.html) return;
   const { html, read, classes, css, useRef, useEffect, useSignal } = Kit.ui;
   const { toScreen, toBoard, fit, held, cellsInView, centredOn, between, isSame } = Kit.boardCamera;
-  const { sizeOf, scaleOf, mayMove, PIECE_FILL } = Kit.boardGeometry;
-  const { TERRAIN_LOOKS, PIECE_STATES, FIGURES, PING, detailFor, overlayShapes, pieceRows, cellLabel, seenRange, lookGlows } = Kit.boardPicture;
+  const { sizeOf, scaleOf, mayMove, PIECE_FILL, NAME_BOX } = Kit.boardGeometry;
+  const { TERRAIN_LOOKS, PIECE_STATES, PIECE_EFFECTS, PIECE_EFFECT, FIGURES, PING, detailFor, overlayShapes, pieceRows, effectRows, cellLabel, seenRange, lookGlows, lookOf, isSeen } = Kit.boardPicture;
   const { TUNING, KEYS, initial, step, preview, isPressing, toolOf } = Kit.boardGestures;
   const { BOARD_TOKEN_DEFAULTS, palette, paint, channelsOf } = Kit.boardDraw;
 
   /** The props that are data (each may be a signal). The `on...` props are callbacks and are passed as they are. */
-  const DATA_PROPS = ['board', 'light', 'scale', 'art', 'showGrid', 'pieces', 'selected', 'overlays', 'marks', 'rulers', 'pings', 'cursors', 'glows', 'ambient', 'palette', 'figures', 'tool', 'can', 'viewer', 'camera', 'insets', 'label', 'terrainLooks', 'pieceStates', 'layers', 'zoomLimits', 'class'];
+  const DATA_PROPS = ['board', 'light', 'scale', 'art', 'showGrid', 'pieces', 'selected', 'overlays', 'marks', 'rulers', 'pings', 'cursors', 'glows', 'effects', 'effectLooks', 'ambient', 'palette', 'figures', 'fitTo', 'namePlaces', 'tool', 'can', 'viewer', 'camera', 'insets', 'label', 'terrainLooks', 'pieceStates', 'layers', 'zoomLimits', 'class'];
   /** The callback each intent of Kit.boardGestures is delivered to, beside `onIntent` which gets them all. */
   const INTENT_HANDLERS = {
     pieceMoved: 'onPieceMoved', pieceChosen: 'onPieceChosen', pieceHovered: 'onPieceHovered', cellChosen: 'onCellChosen', cellFocused: 'onCellFocused',
@@ -46,8 +46,10 @@
     board: EVERY_CANVAS, light: EVERY_CANVAS, layers: EVERY_CANVAS, palette: EVERY_CANVAS, terrainLooks: ['under', 'light'], art: ['under'], showGrid: ['under'], overlays: ['under'], marks: ['under'],
     // A piece's aura is painted under it; the dark between pools of light is part of the fog, which also trims the pools.
     pieces: ['under'], pieceStates: ['under'], glows: ['under', 'light'], ambient: ['under', 'light'],
-    scale: ['under', 'over'], tool: ['under', 'over'], rulers: ['over'], pings: ['over'], cursors: ['over'],
+    scale: ['under', 'over'], tool: ['under', 'over'], rulers: ['over'], pings: ['over'], cursors: ['over'], effects: ['over'], effectLooks: ['over'],
   };
+  /** Names are placed again each time a cell grows or shrinks by this many CSS pixels: a label's size against the cells changes with the zoom. */
+  const NAME_STEP_PIXELS = 4;
   /** From this many CSS pixels a cell a name has room for what stands beside it (the bar's figures, a height); below it they show only on the piece pointed at, chosen or focused. */
   const ROOMY_CELL_PIXELS = 44;
   /** A piece's bar is drawn as running low below this share of it. */
@@ -120,12 +122,15 @@
     .ui-board-piece-badges { position: absolute; top: -8%; right: -12%; display: flex; gap: 1px; pointer-events: none; }
     .ui-board-piece-badges span { display: grid; place-items: center; width: max(14px, calc(var(--board-cell) * 0.32)); height: max(14px, calc(var(--board-cell) * 0.32)); border-radius: 50%;
       font: 700 max(8px, calc(var(--board-cell) * 0.19)) var(--body); line-height: 1; color: var(--board-ink); background: var(--badge-colour, var(--board-label)); box-shadow: 0 0 0 1.5px var(--board-piece-rim), 0 1px 3px rgba(0, 0, 0, 0.6); }
-    .ui-board-piece-name { position: absolute; left: 50%; top: calc(50% + var(--piece-unit) * 0.52); transform: translateX(-50%); pointer-events: none; white-space: nowrap; max-width: calc(var(--board-cell) * 3.4); overflow: hidden; text-overflow: ellipsis;
-      padding: 0.12em 0.62em 0.2em; border-radius: 99px; font: 600 clamp(10px, calc(var(--board-cell) * 0.22), 13px) var(--body); letter-spacing: 0.01em; color: var(--board-ink);
+    .ui-board-piece-name { position: absolute; left: 50%; top: calc(50% + var(--piece-unit) * ${NAME_BOX.reach}); transform: translateX(-50%); pointer-events: none; white-space: nowrap; max-width: calc(var(--board-cell) * ${NAME_BOX.mostCells}); overflow: hidden; text-overflow: ellipsis;
+      padding: 0.12em 0.62em 0.2em; border-radius: 99px; font: 600 clamp(${NAME_BOX.font.least}px, calc(var(--board-cell) * ${NAME_BOX.font.share}), ${NAME_BOX.font.most}px) var(--body); letter-spacing: 0.01em; color: var(--board-ink);
       background: color-mix(in srgb, var(--board-label) 93%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--piece-colour) 50%, transparent), 0 2px 6px rgba(0, 0, 0, 0.55); }
     .ui-board-piece-name em { font-style: normal; font-weight: 500; opacity: 0.7; margin-left: 0.45em; font-variant-numeric: tabular-nums; }
     .ui-board:not([data-roomy]) .ui-board-piece:not(.is-selected, .is-hovered, :focus-visible) .ui-board-piece-name em { display: none; }
-    .ui-board-piece.is-name-above .ui-board-piece-name { top: auto; bottom: calc(50% + var(--piece-unit) * 0.52); }
+    .ui-board-piece-name i { font-style: normal; font-weight: 500; opacity: 0.8; margin-left: 0.45em; }
+    .ui-board-piece.is-name-above .ui-board-piece-name { top: auto; bottom: calc(50% + var(--piece-unit) * ${NAME_BOX.reach}); }
+    .ui-board-piece.is-name-right .ui-board-piece-name { left: calc(50% + var(--piece-unit) * ${NAME_BOX.reach}); top: 50%; transform: translateY(-50%); }
+    .ui-board-piece.is-name-left .ui-board-piece-name { left: auto; right: calc(50% + var(--piece-unit) * ${NAME_BOX.reach}); top: 50%; transform: translateY(-50%); }
     .ui-board-piece.is-name-held:not(.is-selected, .is-hovered, :focus-visible) .ui-board-piece-name { display: none; }
     .ui-board-piece.is-selected .ui-board-piece-name { box-shadow: 0 0 0 1.5px var(--board-accent), 0 2px 6px rgba(0, 0, 0, 0.55); }
     .ui-board[data-detail="plain"] .ui-board-piece:not(.is-selected, .is-hovered, :focus-visible) .ui-board-piece-name,
@@ -186,7 +191,9 @@
     const facing = typeof piece.facing === 'number' ? html`<span class="ui-board-piece-facing" style=${'transform: rotate(' + piece.facing + 'rad)'}></span>` : null;
     const badge = (row) => html`<span style=${row.colour ? '--badge-colour: ' + cssColour(row.colour, named) : ''} title=${row.label}>${row.icon}</span>`;
     const badges = (piece.badges || []).length ? html`<span class="ui-board-piece-badges" aria-hidden="true">${piece.badges.map(badge)}</span>` : null;
-    const asides = [piece.barLabel, piece.elevation].filter(Boolean).map((words) => html`<em>${words}</em>`);
+    // Words that say what state it is in (or the page's own note) always show; figures show where there is room.
+    const words = row.words.map((text) => html`<i>${text}</i>`);
+    const asides = [piece.barLabel, piece.elevation].filter(Boolean).map((aside) => html`<em>${aside}</em>`);
     return html`<button type="button" class=${classes('ui-board-piece', 'is-name-' + row.namePlace, row.isSelected && 'is-selected', row.isUnder && 'is-under', isDragging && 'is-dragging', isHovered && 'is-hovered')}
       data-piece=${row.id} aria-label=${row.label} aria-pressed=${row.isSelected ? 'true' : 'false'} style=${pieceStyle(row, named)}>
       <span class="ui-board-piece-halo"></span>
@@ -195,7 +202,7 @@
       ${facing}
       ${row.marks.map((mark) => html`<span class="ui-board-piece-mark" aria-hidden="true">${mark}</span>`)}
       ${badges}
-      <span class="ui-board-piece-name" aria-hidden="true">${piece.name}${asides}</span>
+      <span class="ui-board-piece-name" aria-hidden="true">${piece.name}${words}${asides}</span>
     </button>`;
   };
 
@@ -224,6 +231,13 @@
       /** @type {string[]} */ hiddenMarkIds: [],
       /** @type {Map<string, HTMLImageElement>} */ images: new Map(),
       /** @type {Map<string, number>} */ pingTimes: new Map(),
+      /** @type {Map<string, number>} */ effectTimes: new Map(),
+      /** @type {{key: Array<*>, rows: Array<Object>}|null} */ rows: null,
+      /** The cell size names are placed for, in steps of NAME_STEP_PIXELS; 0 while names are not shown. */
+      nameStep: 0,
+      /** Is the view the fit, untouched by the hand since? Then a new size or new panels fit it again. */
+      isFitted: false,
+      isTakingProps: false,
       /** @type {{board: Object, light: *, looks: Object, glows: Array<Object>}|null} */ groundGlows: null,
       /** @type {Map<string, {x: number, y: number}>} */ places: new Map(),
       /** @type {{from: Object, to: Object, start: number, reason: string}|null} */ glide: null,
@@ -243,14 +257,15 @@
     const boardOf = () => local.props.board;
     const statesOf = () => local.props.pieceStates || PIECE_STATES;
     const isUnder = (piece) => (piece.states || []).some((id) => statesOf()[id] && statesOf()[id].under === true);
-    /** The cells this viewer has seen, worked out once for each board and light handed in. */
+    /** The cells "fit" shows: what this viewer has seen, worked out once for each board and light handed in; null (the whole board) when the page asks for that. */
     const seenOf = () => {
+      if (local.props.fitTo === 'board') return null;
       const memo = local.seen;
       if (memo && memo.board === boardOf() && memo.light === local.props.light) return memo.range;
       local.seen = { board: boardOf(), light: local.props.light, range: seenRange(boardOf(), local.props.light) };
       return local.seen.range;
     };
-    /** The camera that fits what this viewer has seen of the board (all of it, for someone who sees all). */
+    /** The camera that fits what this viewer has seen of the board (all of it, for someone who sees all), in the part no panel covers. */
     const fitted = () => fit(boardOf(), local.viewport, local.props.zoomLimits, seenOf());
     const nameOf = (id) => ((local.props.pieces || []).find((piece) => piece.id === id) || { name: 'Piece' }).name;
 
@@ -305,6 +320,12 @@
       local.root.style.setProperty('--board-cell', local.camera.zoom + 'px');
       local.root.dataset.detail = detailFor(local.camera.zoom);
       local.root.toggleAttribute('data-roomy', local.camera.zoom >= ROOMY_CELL_PIXELS);
+      const nameStep = detailFor(local.camera.zoom) === 'full' ? Math.max(1, Math.round(local.camera.zoom / NAME_STEP_PIXELS)) : 0;
+      if (nameStep !== local.nameStep) {
+        local.nameStep = nameStep;
+        // While props are being taken the render that brought them draws the pieces itself.
+        if (!local.isTakingProps) rerender();
+      }
       const layer = /** @type {HTMLElement} */ (local.root.querySelector('.ui-board-pieces'));
       layer.style.transform = 'translate(' + origin.x + 'px, ' + origin.y + 'px)';
       invalidateAll();
@@ -322,6 +343,7 @@
     /** Move the camera, keep it on the board, and say so. */
     const moveCamera = (camera, reason) => {
       const next = held(camera, boardOf(), local.props.zoomLimits);
+      local.isFitted = reason === 'fit';
       if (local.camera && isSame(next, local.camera)) return;
       local.camera = next;
       applyCamera();
@@ -354,6 +376,7 @@
     const LOCAL_EFFECTS = {
       cameraChanged: (intent) => {
         local.glide = null;
+        local.isFitted = intent.reason === 'fit';
         local.camera = { x: intent.x, y: intent.y, zoom: intent.zoom };
         applyCamera();
       },
@@ -490,7 +513,13 @@
         context.canvas.width = Math.round(width * local.pixelRatio);
         context.canvas.height = Math.round(height * local.pixelRatio);
       });
-      if (!local.camera && boardOf()) local.camera = held(local.props.camera || fitted(), boardOf(), local.props.zoomLimits);
+      if (!local.camera && boardOf()) {
+        local.camera = held(local.props.camera || fitted(), boardOf(), local.props.zoomLimits);
+        local.isFitted = !local.props.camera;
+      } else if (local.isFitted && boardOf()) {
+        // The view is still the fit nobody has moved: a new size (a phone turned, a layout settling) is fitted again.
+        moveCamera(fitted(), 'fit');
+      }
       applyCamera();
     };
 
@@ -524,15 +553,30 @@
     };
     /** Every light on the board: those handed in, then those of the ground. */
     const glowsOf = () => [...(local.props.glows || []), ...groundGlowsOf()];
-    /** The pings, each with the moment it began: its own `at`, else when this board first saw it. */
-    const pingsOf = () => (local.props.pings || []).map((ping) => (typeof ping.at === 'number' ? ping : { ...ping, at: local.pingTimes.get(ping.id) || Date.now() }));
+    /** Rows that pass (pings, effects), each with the moment it began: its own `at`, else when this board first saw it. */
+    const begun = (passing, times) => (passing || []).map((row) => (typeof row.at === 'number' ? row : { ...row, at: times.get(row.id) || Date.now() }));
+    const pingsOf = () => begun(local.props.pings, local.pingTimes);
+    const effectsOf = () => begun(local.props.effects, local.effectTimes);
 
-    /** The rows the pieces are drawn from. */
-    const rows = () => pieceRows(shownPieces(), { selected: local.props.selected, states: statesOf(), scale: local.props.scale });
+    /**
+     * The rows the pieces are drawn from, with each name placed where it covers no neighbour. Worked out once
+     * for each state of the board that changes them: a frame, a render and a slide all read the same rows.
+     */
+    const rows = () => {
+      const drag = local.shown && local.shown.drag, board = boardOf(), light = local.props.light, looks = local.props.terrainLooks || TERRAIN_LOOKS;
+      const pending = [...local.pendingMoves].map(([id, move]) => id + ':' + move.x + ':' + move.y).join(' ');
+      const key = [local.props.pieces, local.props.selected, statesOf(), local.props.scale, board, light, looks, local.props.namePlaces, local.nameStep, pending, drag ? drag.id + ':' + drag.x + ':' + drag.y : ''];
+      if (local.rows && local.rows.key.every((part, index) => part === key[index])) return local.rows.rows;
+      // An object standing on a seen cell is something a name should not lie on.
+      const isBlocked = (x, y) => isSeen(board, light, x, y) && !!lookOf(board.get(x, y), looks).look.prop;
+      const names = local.nameStep && board ? { cellPixels: local.nameStep * NAME_STEP_PIXELS, isBlocked, withFigures: local.nameStep * NAME_STEP_PIXELS >= ROOMY_CELL_PIXELS, places: local.props.namePlaces } : null;
+      local.rows = { key, rows: pieceRows(shownPieces(), { selected: local.props.selected, states: statesOf(), scale: local.props.scale, names }) };
+      return local.rows.rows;
+    };
 
     /** Everything a painter reads, for this instant. */
     const frameOf = () => {
-      const drag = local.shown && local.shown.drag;
+      const drag = local.shown && local.shown.drag, now = Date.now();
       return {
         camera: local.camera,
         viewport: local.viewport,
@@ -557,10 +601,11 @@
         ambient: local.props.ambient,
         rulers: local.props.rulers,
         pings: pingsOf(),
+        pieceEffects: effectRows(effectsOf(), rows(), now, { looks: local.props.effectLooks || PIECE_EFFECTS, isStill: local.isStill }),
         cursors: local.props.cursors,
         cursorCell: local.isKeyboard && local.shown ? local.shown.cursor : null,
         dragSize: drag ? sizeOf((local.props.pieces || []).find((piece) => piece.id === drag.id) || {}) : 1,
-        time: Date.now(),
+        time: now,
         isStill: local.isStill,
         extraLayers: local.props.layers,
       };
@@ -572,7 +617,7 @@
     /** The canvases on which something is moving by itself, so the next frame must paint them too. */
     const moving = (now) => {
       const names = [];
-      if (local.glide || pingsOf().some((ping) => now < ping.at + PING.lifeMs)) names.push('over');
+      if (local.glide || pingsOf().some((ping) => now < ping.at + PING.lifeMs) || effectsOf().some((effect) => now < effect.at + PIECE_EFFECT.lifeMs)) names.push('over');
       if (local.isStill) return names;
       if (glowsOf().some((glow) => glow.flicker)) names.push('light');
       (local.props.layers || []).filter((layer) => layer.animated).forEach((layer) => names.push(canvasOf(layer.over)));
@@ -603,19 +648,26 @@
     };
 
     /**
-     * Pings handed in for the first time: each is stamped with the moment it began (its own `at`, else now), and
-     * a fresh one that pulls views sends the camera there. Stamps of pings no longer handed in are let go.
+     * Stamp the rows handed in for the first time with the moment each began (its own `at`, else now), and let
+     * go of the stamps of rows no longer handed in.
+     * @param {Map<string, number>} times  the stamps kept so far, by id
+     * @param {Array<{id: string, at?: number}>} passing  the rows handed in now
+     * @returns {Array<Object>} the rows seen for the first time
      */
+    const stamp = (times, passing) => {
+      const now = Date.now(), fresh = passing.filter((row) => !times.has(row.id));
+      fresh.forEach((row) => times.set(row.id, typeof row.at === 'number' ? row.at : now));
+      const live = new Set(passing.map((row) => row.id));
+      [...times.keys()].filter((id) => !live.has(id)).forEach((id) => times.delete(id));
+      return fresh;
+    };
+
+    /** Pings handed in for the first time are stamped, and a fresh one that pulls views sends the camera there. */
     const followPings = () => {
-      const now = Date.now(), pings = local.props.pings || [];
-      pings.forEach((ping) => {
-        if (local.pingTimes.has(ping.id)) return;
-        const began = typeof ping.at === 'number' ? ping.at : now;
-        local.pingTimes.set(ping.id, began);
-        if (ping.pullsView && now - began < TIMING.freshPingMs && local.camera) glideTo(centredOn(local.camera, ping), 'ping');
+      const now = Date.now();
+      stamp(local.pingTimes, local.props.pings || []).forEach((ping) => {
+        if (ping.pullsView && now - local.pingTimes.get(ping.id) < TIMING.freshPingMs && local.camera) glideTo(centredOn(local.camera, ping), 'ping');
       });
-      const live = new Set(pings.map((ping) => ping.id));
-      [...local.pingTimes.keys()].filter((id) => !live.has(id)).forEach((id) => local.pingTimes.delete(id));
     };
 
     /** Let go of the moves the page has answered: the piece is gone, or no longer where it was when the hand moved it. */
@@ -631,18 +683,26 @@
       if (!next.board) return null;
       if (next.camera && (previous.camera !== next.camera || !local.camera)) return next.camera;
       const isResized = !previous.board || previous.board.w !== next.board.w || previous.board.h !== next.board.h;
-      return isResized && local.viewport.width ? fit(next.board, local.viewport, next.zoomLimits, seenRange(next.board, next.light)) : null;
+      return isResized && local.viewport.width ? fitted() : null;
     };
 
-    /** Move the view as a change of props asks: new insets, a camera handed in, a board of another size. */
-    const moveView = (previous, next, hasNewInsets) => {
-      if (hasNewInsets) local.viewport = { ...local.viewport, insets: next.insets || {} };
+    /**
+     * Move the view as a change of props asks: a camera handed in, a board of another size, and, while the view
+     * is still the fit nobody has moved, new panels or new limits (they are fitted again).
+     * @param {Object} previous  the props before
+     * @param {Object} next      the props now
+     * @param {{insets: boolean, fit: boolean}} has  whether the insets changed, and whether what "fit" means did
+     */
+    const moveView = (previous, next, has) => {
+      if (has.insets) local.viewport = { ...local.viewport, insets: next.insets || {} };
       const asked = cameraAsked(previous, next);
-      if (asked) {
+      const refit = !asked && local.isFitted && local.camera && next.board && (has.insets || has.fit) ? fitted() : null;
+      if (asked || refit) {
         local.glide = null;
-        local.camera = held(asked, next.board, next.zoomLimits);
+        local.camera = held(asked || refit, next.board, next.zoomLimits);
+        local.isFitted = asked !== next.camera;
       }
-      if (asked || hasNewInsets) applyCamera();
+      if (asked || refit || has.insets) applyCamera();
     };
 
     /**
@@ -653,6 +713,7 @@
     const setProps = (next) => {
       const previous = local.props;
       local.props = next;
+      local.isTakingProps = true;
       const changed = (name) => previous[name] !== next[name];
       if (changed('pieces')) settleMoves(next.pieces);
       if (changed('marks')) {
@@ -661,8 +722,12 @@
       }
       // Pings are stamped before anything is painted, so one with no `at` begins at the render that brought it.
       if (changed('pings')) followPings();
-      if (!local.root) return;
-      moveView(previous, next, changed('insets'));
+      if (changed('effects')) stamp(local.effectTimes, next.effects || []);
+      if (!local.root) {
+        local.isTakingProps = false;
+        return;
+      }
+      moveView(previous, next, { insets: changed('insets'), fit: changed('zoomLimits') || changed('fitTo') });
       if (changed('class') || changed('palette')) readTheme();
       if (changed('tool') && local.camera) {
         // A tool put down mid-stroke leaves nothing half done.
@@ -670,6 +735,7 @@
         local.shown = preview(local.gesture, contextOf());
       }
       invalidate(...DATA_PROPS.filter(changed).flatMap((name) => PROP_CANVASES[name] || []));
+      local.isTakingProps = false;
     };
 
     /** After the pieces are drawn: slide any that the page moved from where it last stood. */
@@ -741,6 +807,7 @@
       readTheme();
       measure();
       followPings();
+      stamp(local.effectTimes, local.props.effects || []);
       // Web fonts arrive after the first paint: labels on the canvas are painted again in the right face.
       if (document.fonts && document.fonts.ready) document.fonts.ready.then(readTheme);
       if (local.props.onReady) local.props.onReady(handle);
@@ -778,11 +845,14 @@
    * @param {Object} props.board              the ground: { w, h, get(x, y) -> Terrain | null, edges? } (a Kit.grid from Kit.tabletop.boardOf fits)
    * @param {ArrayLike<number>} [props.light] brightness 0..1 a cell, at y * w + x; a cell at 0 is drawn as fog and nothing else
    * @param {Object} [props.scale]            { unitsPerCell = 5, unitName = 'ft', rule = 'alternating' }
-   * @param {Array<Object>} [props.pieces]    { id, x, y, size, name, picture | glyph | figure, colour, states, badges, bar, barLabel, aura, facing, elevation }
+   * @param {Array<Object>} [props.pieces]    { id, x, y, size, name, picture | glyph | figure, colour, states, badges, bar, barLabel, note, aura, facing, elevation }
    * @param {string|null} [props.selected]    id of the chosen piece
    * @param {Object} [props.overlays]         { reach, path, targets, templates }
    * @param {number} [props.ambient]          0..1, default 1: how bright ground is that no pool of props.glows reaches (a scene lit by its own torches)
    * @param {Array<Object>} [props.marks]     drawings; also props.rulers (other people's), props.pings, props.cursors, props.glows, props.art
+   * @param {Array<Object>} [props.effects]   passing effects on pieces: { id, pieceId, kind?, text?, colour?, at? }; kind is a row of props.effectLooks (default Kit.boardPicture.PIECE_EFFECTS: hit, miss, heal, note); at absent: the moment the board first saw the id
+   * @param {'seen'|'board'} [props.fitTo]    what "fit" shows: everything this viewer has seen (default), or the whole board. The first view is the fit, in the part the insets leave, and stays the fit (through a new size, new insets, new limits) until a hand or the page moves it
+   * @param {Array<{id: string, x: number, y: number}>} [props.namePlaces]  where a piece's name may sit, in the order tried: rows of Kit.boardGeometry.NAME_PLACES ('below', 'above', 'right', 'left'), all four by default. A name takes the first place where it covers no other piece, object or name
    * @param {Object<string, string>} [props.palette]  the page's colours by key: every colour the board is handed (a piece's ring, a mark, a ruler, a ping, a cursor, a template, a glow, the tool's) may be a CSS colour or a key of this; an event carries back exactly what the tool carried
    * @param {Object<string, string|{picture: string}>} [props.figures]  what a piece is drawn as by its `figure`: default Kit.boardPicture.FIGURES; a product hands in that table with its own rows added
    * @param {{min?: number, max?: number, fitMax?: number}} [props.zoomLimits]  pixels a cell: the least, the most, and the most "fit" may choose (default 6, 160, 72)

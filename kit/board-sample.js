@@ -115,7 +115,8 @@
     { id: 'rat-b', owner: 'gm', side: 'foe', x: 13, y: 7, name: 'Gnawer', figure: 'beast', colour: FOE_COLOUR, bar: 0.3 },
     { id: 'bat', owner: 'gm', side: 'foe', x: 8, y: 8, name: 'Gloom Bat', figure: 'wing', colour: FOE_COLOUR, bar: 1, elevation: '+15' },
     { id: 'acolyte', owner: 'gm', side: 'foe', x: 14, y: 9, name: 'Acolyte', figure: 'flame', colour: FOE_COLOUR, states: ['down'] },
-    { id: 'wisp', owner: 'gm', side: 'foe', x: 19, y: 4, name: 'Cinder Wisp', figure: 'flame', colour: FOE_COLOUR, bar: 1 },
+    // The party saw the wisp in the store room before it drifted off: a player is told where it was, not where it is.
+    { id: 'wisp', owner: 'gm', side: 'foe', x: 19, y: 4, name: 'Cinder Wisp', figure: 'flame', colour: FOE_COLOUR, bar: 1, lastSeen: { x: 5, y: 10 } },
     { id: 'lurker', owner: 'gm', side: 'foe', x: 3, y: 9, name: 'Lurker', figure: 'eye', colour: FOE_COLOUR, bar: 1, states: ['hidden'] },
     { id: 'hulk', owner: 'gm', side: 'foe', x: 20, y: 10, size: 2, name: 'Drowned Hulk', figure: 'beast', colour: FOE_COLOUR, bar: 1 },
   ];
@@ -266,7 +267,11 @@
     const isOnSeenGround = (point) => lightAt(board, light, Math.floor(point.x), Math.floor(point.y)) > LIGHT.dark;
     const isTold = (piece) => !(piece.states || []).includes('hidden') && (piece.side === 'hero' || isLitNow(piece));
     const told = scene.pieces.filter(isTold).map((piece) => (piece.side === 'foe' ? { ...piece, bar: null } : piece));
-    const seen = cut({ board, light, pieces: told }, (piece) => piece.owner === viewerId);
+    // A creature out of sight that was seen before is sent as it was then: where it stood, in the `remembered`
+    // state, and nothing of where it is now. One that is hidden was never seen, so it is not sent at all.
+    const isRecalled = (piece) => !isTold(piece) && !(piece.states || []).includes('hidden') && !!piece.lastSeen && isOnSeenGround(piece.lastSeen);
+    const recalled = scene.pieces.filter(isRecalled).map((piece) => ({ id: piece.id, owner: piece.owner, side: piece.side, name: piece.name, figure: piece.figure, colour: piece.colour, size: piece.size, x: piece.lastSeen.x, y: piece.lastSeen.y, bar: null, states: ['remembered'] }));
+    const seen = cut({ board, light, pieces: [...told, ...recalled] }, (piece) => piece.owner === viewerId);
     return {
       board: seen.board, light: seen.light, pieces: seen.pieces,
       // A drawing is sent when it is the viewer's own, or is not private and touches ground the viewer has seen.

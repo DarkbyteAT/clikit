@@ -38,6 +38,7 @@
    * @property {number} y          row of that cell
    * @property {number} [size]     cells a side; default 1
    * @property {string[]} [states] drawn states; a state the caller names as lying down is drawn beneath the others
+   * @property {string} [name]     what it is called: its length is how long its label is
    */
   /**
    * @typedef {Object} PlacedPiece   where one piece is drawn
@@ -45,7 +46,7 @@
    * @property {number} x          column coordinate of the centre of its drawing, in cells
    * @property {number} y          row coordinate of that centre
    * @property {number} span       cells across its drawing: its size, or less when it shares a cell
-   * @property {string} name       where its name goes: 'below', 'above', or 'held' until it is pointed at
+   * @property {string} name       where its name goes by its slot: 'below', 'above', or 'held' until it is pointed at (namePlaces then finds room)
    */
   /**
    * @typedef {Object} MarkLike    the fields of a drawing geometry reads
@@ -85,6 +86,33 @@
   ];
   /** Share of its cells a piece's disc is drawn across: the rest is the gap that shows the ground between neighbours. */
   const PIECE_FILL = 0.84;
+  /**
+   * Where a piece's name may sit round it, in the order tried: which way from the piece's middle the label lies
+   * (x and y, each -1, 0 or 1). The first place whose label covers no other piece, no cell that is blocked (an
+   * object stands on it) and no name already placed is taken; when none is free the first stays. A piece that
+   * shares its cell tries the place its slot names first. A product may hand `namePlaces` another list.
+   * @type {Array<{id: string, x: number, y: number}>}
+   */
+  const NAME_PLACES = [
+    { id: 'below', x: 0, y: 1 },
+    { id: 'above', x: 0, y: -1 },
+    { id: 'right', x: 1, y: 0 },
+    { id: 'left', x: -1, y: 0 },
+  ];
+  /**
+   * The size of a name label, so that where it would lie can be worked out without drawing it. The component's
+   * style sheet is written from the same numbers.
+   *   reach      from a piece's middle to the near edge of its label, in spans of the piece
+   *   font       the label's type size in CSS pixels: `share` of a cell, never under `least` or over `most`
+   *   letter     width of an average letter, in type sizes
+   *   padding    both ends of the pill together, in type sizes
+   *   height     of the pill, in type sizes
+   *   mostCells  the widest a label is drawn, in cells: a longer name is cut short
+   *   inset      how far, in cells, a label may reach onto a blocked cell before it counts as covering it
+   */
+  /** The cell size names are placed for when none is given, CSS pixels: a board at an ordinary zoom. */
+  const DEFAULT_CELL_PIXELS = 48;
+  const NAME_BOX = { reach: 0.52, font: { least: 10, share: 0.22, most: 13 }, letter: 0.58, padding: 1.3, height: 1.7, mostCells: 3.4, inset: 0.08 };
   /**
    * Opening of a cone, in radians: a cone is as wide at any distance as it is long to there (the common tabletop
    * rule), so half its opening is the angle whose tangent is one half.
@@ -172,6 +200,84 @@
     const layerOf = (row) => (isUnder(row.piece) ? 0 : 1);
     // Sorting is stable, so pieces on one row keep the order the caller gave them.
     return placed.sort((first, second) => layerOf(first) - layerOf(second) || first.y - second.y);
+  };
+
+  /**
+   * The cells a name label would cover, sitting at one of NAME_PLACES beside a placed piece.
+   * @param {{x: number, y: number, span: number}} placed  a row of placedPieces
+   * @param {{x: number, y: number}} place                  a row of NAME_PLACES
+   * @param {number} letters      how many letters the label holds
+   * @param {number} cellPixels   CSS pixels a cell is drawn at: a label's type has a least size, so it is larger in cells when the board is small
+   * @returns {{x0: number, y0: number, x1: number, y1: number}} in cells
+   */
+  const nameBox = (placed, place, letters, cellPixels) => {
+    const type = Kit.math.clamp(cellPixels * NAME_BOX.font.share, NAME_BOX.font.least, NAME_BOX.font.most) / cellPixels;
+    const width = Math.min(NAME_BOX.mostCells, (letters * NAME_BOX.letter + NAME_BOX.padding) * type), height = NAME_BOX.height * type;
+    const near = NAME_BOX.reach * placed.span;
+    // Along the way the label lies it starts at the piece's reach; across it, it is centred on the piece.
+    const from = (step, length) => (step === 0 ? -length / 2 : step > 0 ? near : -near - length);
+    const x0 = placed.x + from(place.x, width), y0 = placed.y + from(place.y, height);
+    return { x0, y0, x1: x0 + width, y1: y0 + height };
+  };
+
+  /** Do two boxes overlap? @param {{x0: number, y0: number, x1: number, y1: number}} first @param {{x0: number, y0: number, x1: number, y1: number}} second @returns {boolean} */
+  const boxesMeet = (first, second) => first.x0 < second.x1 && second.x0 < first.x1 && first.y0 < second.y1 && second.y0 < first.y1;
+
+  /**
+   * Where each piece's name sits, so that as few as can be lie on a neighbouring piece, on an object or on
+   * another name. Pieces are placed in the order given: an earlier one keeps its place and a later one moves.
+   * A piece whose slot holds its name back (three or more sharing a cell) stays held.
+   * @param {Array<{piece: PieceLike, x: number, y: number, span: number, name: string}>} placed  rows of placedPieces
+   * @param {Object} [options]
+   * @param {number} [options.cellPixels=48]  CSS pixels a cell is drawn at
+   * @param {function(number, number): boolean} [options.isBlocked]  is something standing on this cell that a label should not cover
+   * @param {Array<{id: string, x: number, y: number}>} [options.places=NAME_PLACES]
+   * @param {function(PieceLike): number} [options.lettersOf]  how many letters a piece's label holds; default: its name's
+   * @returns {Map<string, string>} piece id to the id of a place, or 'held'
+   * @complexity O(n * places * k), n = pieces, k = pieces and names within a label's length of each (a hash by cell finds them)
+   * @example Kit.boardGeometry.namePlaces(Kit.boardGeometry.placedPieces([{ id: 'a', x: 1, y: 1, name: 'Wren' }, { id: 'b', x: 1, y: 2, name: 'Bram' }])).get('a') // 'above': Bram stands below
+   */
+  const namePlaces = (placed, { cellPixels = DEFAULT_CELL_PIXELS, isBlocked = () => false, places = NAME_PLACES, lettersOf = (piece) => String(piece.name || '').length } = {}) => {
+    // Everything a label might lie on is filed under each cell it touches, so a label looks only at its own cells.
+    const filed = new Map();
+    const cellsOf = (box) => {
+      const cells = [];
+      for (let y = Math.floor(box.y0); y <= Math.floor(box.y1); y++) for (let x = Math.floor(box.x0); x <= Math.floor(box.x1); x++) cells.push(x + ',' + y);
+      return cells;
+    };
+    const file = (entry) => cellsOf(entry.box).forEach((key) => filed.set(key, [...(filed.get(key) || []), entry]));
+    placed.forEach((row) => {
+      const radius = (row.span * PIECE_FILL) / 2;
+      file({ owner: row, radius, box: { x0: row.x - radius, y0: row.y - radius, x1: row.x + radius, y1: row.y + radius } });
+    });
+    const coversDisc = (box, disc) => Math.hypot(disc.owner.x - Kit.math.clamp(disc.owner.x, box.x0, box.x1), disc.owner.y - Kit.math.clamp(disc.owner.y, box.y0, box.y1)) < disc.radius;
+    const coversBlocked = (box) => {
+      for (let y = Math.floor(box.y0 + NAME_BOX.inset); y <= Math.floor(box.y1 - NAME_BOX.inset); y++) for (let x = Math.floor(box.x0 + NAME_BOX.inset); x <= Math.floor(box.x1 - NAME_BOX.inset); x++) if (isBlocked(x, y)) return true;
+      return false;
+    };
+    const isFree = (box, row) => {
+      const near = new Set(cellsOf(box).flatMap((key) => filed.get(key) || []));
+      for (const entry of near) {
+        if (entry.owner === row) continue;
+        if (entry.radius === undefined ? boxesMeet(box, entry.box) : coversDisc(box, entry)) return false;
+      }
+      return !coversBlocked(box);
+    };
+    const chosen = new Map();
+    placed.forEach((row) => {
+      if (row.name === 'held') {
+        chosen.set(row.piece.id, 'held');
+        return;
+      }
+      const letters = lettersOf(row.piece);
+      const own = places.find((place) => place.id === row.name);
+      const order = own ? [own, ...places.filter((place) => place !== own)] : places;
+      const boxOf = (place) => nameBox(row, place, letters, cellPixels);
+      const place = order.find((candidate) => isFree(boxOf(candidate), row)) || order[0];
+      chosen.set(row.piece.id, place.id);
+      file({ owner: row, box: boxOf(place) });
+    });
+    return chosen;
   };
 
   /**
@@ -441,8 +547,8 @@
   };
 
   Kit.boardGeometry = {
-    DEFAULT_SCALE, SNAPS, STACK_SLOTS, PIECE_FILL, CONE_OPENING, TEMPLATE_SHAPES,
-    cellAt, centreOf, snap, sizeOf, footprint, stackSlots, placedPieces, pieceAt, mayMove, scaleOf, rulerDistance, pathDistance, pathExtended,
+    DEFAULT_SCALE, SNAPS, STACK_SLOTS, PIECE_FILL, NAME_PLACES, NAME_BOX, CONE_OPENING, TEMPLATE_SHAPES,
+    cellAt, centreOf, snap, sizeOf, footprint, stackSlots, placedPieces, nameBox, namePlaces, pieceAt, mayMove, scaleOf, rulerDistance, pathDistance, pathExtended,
     templateCells, markDistance, marksAt, erasable, isOpenDoor, doorAt, brushCells, rounded,
   };
 })();

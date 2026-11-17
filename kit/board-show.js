@@ -18,7 +18,7 @@
   const { html, signal, computed, css, classes } = Kit.ui;
   const { Board, BoardTools, boardToolForKey } = Kit.ui;
   const { PEOPLE, WALK_UNITS, scene: firstScene, boardOf, viewFor, reachFor, personOf, moved, doorToggled, marked, erased, veiled, large } = Kit.boardSample;
-  const { PING } = Kit.boardPicture;
+  const { PING, PIECE_EFFECT } = Kit.boardPicture;
 
   const BACKDROP_COLOR = 0x06070c;
   /** Below this width the screen is laid out for a phone: the rail lies along the bottom and the report is one line. */
@@ -44,6 +44,11 @@
   const LARGE_SIDE = 128;
   /** The other people at the table, as the screen plays them: seconds between Di's pings, and how fast Cy's cursor circles (turns a second). */
   const COMPANY = { pingEverySeconds: 7, cursorTurnsPerSecond: 0.07, cursorCentre: { x: 11.2, y: 13.1 }, cursorReach: { x: 1.6, y: 0.8 }, movesPerSecond: 15 };
+  /**
+   * What lands on whom while the screen is watched, one after another every `everySeconds`: a blow that hits, one
+   * that misses, a wound closed. A page would hand these in as the game resolves them.
+   */
+  const BLOWS = { everySeconds: 5, rows: [{ pieceId: 'rat-a', kind: 'hit', text: '-4' }, { pieceId: 'wren', kind: 'miss' }, { pieceId: 'bram', kind: 'heal', text: '+6' }] };
   /** Where Di pings: the corner of the nave by the vestry door. */
   const PING_AT = { x: 15.5, y: 6.5 };
   /** The area Cy has laid before anyone touches the board: a cone from Isolde towards the Gloom Bat. */
@@ -111,6 +116,7 @@
     const tool = signal({ id: 'select' });
     const selected = signal('wren');
     const pings = signal([]);
+    const effects = signal([]);
     const areas = signal([FIRST_AREA]);
     const company = signal({ cursors: [], rulers: [] });
     const report = signal(['Nothing yet: drag a piece, or pick a tool']);
@@ -142,6 +148,12 @@
       const person = personOf(personId), now = Date.now();
       // The colour is the person's key of the palette, and the ping carries no time: the board stamps it when it first sees it.
       pings.value = [...alive(now), { id: personId + '-' + now, owner: personId, name: person.name, colour: colourKeyOf(person), x: point.x, y: point.y, sentAt: now, pullsView }];
+    };
+
+    /** Something lands on a piece: the board is handed a row with no time, and shows it from the moment it first sees it. */
+    const landOn = (pieceId, kind = 'hit', text = undefined) => {
+      const now = Date.now();
+      effects.value = [...effects.value.filter((effect) => now < effect.sentAt + PIECE_EFFECT.lifeMs), { id: pieceId + '-' + now, pieceId, kind, text, sentAt: now }];
     };
 
     /** The page's answer to each thing the board reports, by intent type: new data, which the board is then handed. */
@@ -191,7 +203,7 @@
       const shown = view.value, others = company.value;
       return html`<${Board} label=${isLarge.value ? 'A board ' + LARGE_SIDE + ' cells a side' : table.value.name}
         board=${shown.board} light=${shown.light} scale=${shown.scale} art=${shown.art} pieces=${shown.pieces} marks=${shown.marks} glows=${shown.glows} ambient=${shown.ambient} palette=${PALETTE}
-        selected=${selected.value} overlays=${overlays.value} pings=${pings.value} rulers=${isLarge.value ? [] : others.rulers} cursors=${isLarge.value ? [] : others.cursors}
+        selected=${selected.value} overlays=${overlays.value} pings=${pings.value} effects=${isLarge.value ? [] : effects.value} rulers=${isLarge.value ? [] : others.rulers} cursors=${isLarge.value ? [] : others.cursors}
         tool=${tool.value} can=${shown.can} viewer=${shown.viewer} insets=${isPhone.value ? INSETS.phone : INSETS.desk}
         onIntent=${onIntent} onReady=${onReady} />`;
     };
@@ -267,7 +279,7 @@
       setTimeout(openView, 0);
     };
 
-    let sinceMove = 0, sincePing = COMPANY.pingEverySeconds - 1, sinceCost = 0;
+    let sinceMove = 0, sincePing = COMPANY.pingEverySeconds - 1, sinceCost = 0, sinceBlow = 0, blows = 0;
     /**
      * The other people at the table move: called once a frame by the shell.
      * @param {number} dt    seconds since the last frame
@@ -298,11 +310,17 @@
         sincePing = 0;
         pingFrom('di', PING_AT, false);
       }
+      sinceBlow += dt;
+      if (sinceBlow >= BLOWS.everySeconds) {
+        sinceBlow = 0;
+        const blow = BLOWS.rows[blows++ % BLOWS.rows.length];
+        landOn(blow.pieceId, blow.kind, blow.text);
+      }
     };
 
     /** Ping as one of the company: Di, by the nave's east wall, unless told otherwise. */
     const ping = (personId = 'di', point = PING_AT, pullsView = false) => pingFrom(personId, point, pullsView);
-    return { view: view_, set, tick, ping, state: () => ({ seat: seat.value, tool: tool.value.id, selected: selected.value, isLarge: isLarge.value, pieces: view.value.pieces.length, report: report.value[0], cost: cost.value, camera: handle.current ? handle.current.camera() : null }) };
+    return { view: view_, set, tick, ping, land: landOn, state: () => ({ seat: seat.value, tool: tool.value.id, selected: selected.value, isLarge: isLarge.value, pieces: view.value.pieces.length, report: report.value[0], cost: cost.value, camera: handle.current ? handle.current.camera() : null }) };
   };
 
   /**
@@ -327,6 +345,13 @@
      * @returns {Object|null} { seat, tool, selected, isLarge, pieces, report, cost, camera }; null before the screen opens
      */
     state: () => null,
+    /**
+     * Land something on a piece: a passing effect the board shows over it.
+     * @param {string} _pieceId  the piece it lands on
+     * @param {string} [_kind='hit']  a row of Kit.boardPicture.PIECE_EFFECTS: 'hit', 'miss', 'heal', 'note'
+     * @param {string} [_text]  the words shown, such as '-7'; default: the kind's own
+     */
+    land: (_pieceId, _kind, _text) => {},
     people: PEOPLE,
   };
 
@@ -346,7 +371,7 @@
       // The address may name a seat: ?play=board&seat=ann opens the player's board, &seat=large the largest one.
       const asked = /[?&]seat=([\w-]+)/.exec(location.search);
       if (asked) show.set(asked[1] === 'large' ? { large: true } : { seat: asked[1] });
-      Object.assign(Kit.boardShow, { set: show.set, state: show.state, ping: show.ping });
+      Object.assign(Kit.boardShow, { set: show.set, state: show.state, ping: show.ping, land: show.land });
       return { update: show.tick, debugState: show.state };
     },
   });
