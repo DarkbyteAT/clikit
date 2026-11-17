@@ -151,13 +151,13 @@
     };
   };
 
+  /** The element `mount` renders a view into: where a tree of components starts, and so where its inherited text is set. */
+  const MOUNT_HOST_SELECTOR = '.ui-host';
   /**
    * Every native <button> the library draws or holds: one that is itself a component (`ui-button`, a pressable
    * `ui-card`), and one inside a component or inside anything `mount` rendered (a tab, a control another kit file
    * builds from its own classes, a button a caller put in a panel). A button elsewhere on the page is never matched.
    */
-  /** The element `mount` renders a view into: where a tree of components starts, and so where its inherited text is set. */
-  const MOUNT_HOST_SELECTOR = '.ui-host';
   const KIT_BUTTON_SELECTORS = ['button[class^="ui-"]', 'button[class*=" ui-"]', '[class^="ui-"] button', '[class*=" ui-"] button'];
   /**
    * The rules every component stands on. The button reset undoes the browser's own look and loses to every other
