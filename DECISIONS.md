@@ -1657,3 +1657,85 @@ machine at load 20 to 40, so only the ratios mean anything.
 - **Chosen.** Teach `kitExports` those spellings and `Object.freeze({ ... })`. `kit/API.md` gains the entries,
   and the code-standard lint, which reads the same list, now sees them: 409 warnings became 455, each a member
   that was already undocumented.
+
+## `Kit.dice.integersFrom`: the roller's reading of a random source is public
+
+- **Options.** Leave it private (an importer that draws faces the same way, to replay dice a player threw,
+  restates it, and the two drift). Export it as `integerSource` (a name for what it is to the roller, not what it
+  gives). Export `integersFrom(rng)`.
+- **Chosen.** `Kit.dice.integersFrom(rng, askedBy)`: `(low, high) -> whole number`, refusing a source that gives
+  anything else, with `askedBy` naming the caller in the error. `roll` uses it, so there is one reading.
+- **Cost.** `roll` with no source at all now fails when called, by name, where it used to fail at the first die.
+
+## Route steps cost what the distance rule counts
+
+- **Options.** Keep 1.5 a diagonal whatever the rule (a route under `equal` or `manhattan` then disagrees with
+  the ruler laid beside it). Search over (cell, parity) so 5-10-5 is exact (twice the states for a half-cell
+  difference on odd diagonals). Take the weight from the rule: `rule.between(0, 2) / 2`.
+- **Chosen.** The last: 1, 2, 1.41 and, for `alternating`, the 1.5 average it always was, so a caller who names
+  no rule sees no change. A rule added to `Kit.measure.RULES` is followed with no code here.
+- **Revisit if** a table needs the exact 5-10-5 cost of a route, not its average.
+
+## Walls on cell boundaries: plain rows, indexed by `Kit.edges`
+
+- **Options.** Double the grid (every boundary a cell: four times the cells, and every caller's coordinates
+  change). Wall flags on each cell's value (the grid's cells belong to the caller; sight would need to know
+  their shape). Rows `{ x, y, side, blocksSight, blocksMove }` beside the grid, indexed once.
+- **Chosen.** Rows, indexed by `Kit.edges(rows)` into one byte a cell (which of its north and west sides stop
+  sight, which a step), so a question is an array read. A window, a curtain and a door are the two flags; an
+  open door is the row with both off. `fov`, `los` and `route` take the set as `edges`; with none they run the
+  code they ran before (measured: `sight.fov` 86,091 to 87,863 ops/s, `measure.route` 3,329 to 3,325: noise).
+- **Evidence.** In one realm, as a page runs it: a step asks in 0.5 to 4 ns, a line 8 cells long in 22 ns.
+  Hashed keys in a `Set` cost 137 ns a step and made a route with harmless edges four times slower.
+
+## Sight across edges: the cell scan, then one exact line per lit cell
+
+- **Options.** Teach the shadowcast's slopes about edges (edges do not fill a cell, so the scan's rows no
+  longer split cleanly, and symmetry would have to be proved again). Cast a ray per cell (O(r^3), and not
+  symmetric by itself). Keep the symmetric scan for cells and keep a lit cell only if the line between the
+  two cell centres crosses no blocking edge.
+- **Chosen.** The last. The line is tested in whole numbers (doubled coordinates), so it reads the same from
+  either end: A sees B exactly when B sees A, asserted on random caves with random walls. Through a grid corner
+  a line is stopped only when edges lie on both sides of it (a wall's joint, a room's corner) and passes a
+  wall's free end; a diagonal step is stopped by any edge at the corner. A solid cell is shown when the open
+  cell in front of it is seen, so a wall behind a thin wall stays dark.
+- **Cost.** O(r) more per lit cell. Measured in one realm: radius 8 in a cave 4.6 to 11 microseconds, radius 30
+  in an open room 0.26 ms. Paid only by boards that have edges which block sight.
+
+## Grid searches tell their test where a step comes from
+
+- **Options.** Give `Kit.grid` an `edges` option (the grid would know about walls, a layer above it). Flood on
+  a grid of the caller's own. Pass `(value, x, y, fromX, fromY)` to the test `flood` and `path` already take.
+- **Chosen.** The two extra arguments. A test that ignores them is unchanged (measured: `grid.path` 8,054 to
+  7,994 ops/s, `grid.flood` 5,208 to 5,231), and `Kit.tabletop.arrivalCells` refuses a step across a wall with one line.
+
+## The largest board is a table's option: `Kit.tabletop.configured({ boardMax })`, 40 by default, 128 at most
+
+- **Options.** Raise `LIMITS.BOARD_MAX` (every table then accepts, from any peer, a scene sixteen times the
+  size it was built for). Let a caller change `LIMITS` (shared by every table in the page). A factory that
+  builds the whole tabletop (the docs and types tools read module-level functions, and would lose them all).
+  Thread a table's limits through the functions that measure in cells and bind them in `configured`.
+- **Chosen.** The last: `configured({ boardMax })` returns the same names bound to its bounds, range-checked
+  from 4 to `LIMITS.BOARD_CEILING`; `Kit.tabletop` is the table with no options and is unchanged.
+- **Why 128.** No single message is the limit: a map row is one string and an edge row two, a few hundred
+  bytes of 4,000. The limit is the whole board at once. Keys: one per row and one per row with edges, sent at
+  20 a second, so 13 s to share a full 128 and 26 s for 256. Rebuild on every door (one realm, measured):
+  0.08 ms at 40 a side, 0.8 ms at 128 (1.8 ms with a wall on a tenth of its boundaries), 3.1 ms and 7.9 ms at 256.
+- **Cost.** `boardOf` reads the legend and the edge rows even when a scene has neither: 70 to about 80
+  microseconds at 40 a side.
+- **Revisit if** a table needs more than 128: send the rows over more than one frame and rebuild only the rows
+  a key touches.
+
+## A scene's terrain and edges are keys of the scene
+
+- **Options, terrain.** Register kinds in the page (`TERRAIN.x = ...`: not shared state, so screens can
+  disagree). One legend value per scene (grows with the kinds, towards the message limit). One key per
+  character: `terrain/<sceneId>/<code>`.
+- **Options, edges.** One key per edge (thousands of keys on a walled map; minutes to share). One value for all
+  of a scene's edges (past the message limit at 128). Two strings per board row, in the map's own characters:
+  `edge/<sceneId>/<row>` = `{ north, west }`.
+- **Chosen.** The per-character legend and the per-row edge strings: a row is looked up in the scene's legend,
+  then the built-in table, then is solid. An edge door is `door/<sceneId>/<x>.<y>.<north|west>`, opened by a
+  player whose piece stands on either cell it separates. Only a game master writes legends and edge rows.
+- **`boardEntries`** is the writer for a board made elsewhere, so an importer spells no key and picks no
+  character; `boardOf` reads it back the same, asserted cell by cell.

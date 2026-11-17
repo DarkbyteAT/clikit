@@ -28,10 +28,10 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [net.js](#netjs) (3) - Kit net: multiplayer as a shared key -> value state that every player sees, over any transport.
 - [net-trust.js](#net-trustjs) (6) - Kit net trust: small decorators that make a Kit.net transport safer to listen to.
 - [net-claude.js](#net-claudejs) (8) - Kit net-claude: a Kit.net transport for a page published as a claude.ai Artifact.
-- [dice.js](#dicejs) (7) - Kit dice: dice notation in, a structured roll out.
+- [dice.js](#dicejs) (8) - Kit dice: dice notation in, a structured roll out.
 - [odds.js](#oddsjs) (15) - Kit odds: how likely each total of a dice roll is, as plain data.
-- [sight.js](#sightjs) (10) - Kit sight: what can be seen from a cell, and how far apart cells are, on a Kit.grid.
-- [tabletop.js](#tabletopjs) (46) - Kit tabletop: the rules of a shared tabletop, as plain data over Kit.net keys.
+- [sight.js](#sightjs) (11) - Kit sight: what can be seen from a cell, and how far apart cells are, on a Kit.grid.
+- [tabletop.js](#tabletopjs) (51) - Kit tabletop: the rules of a shared tabletop, as plain data over Kit.net keys.
 - [input.js](#inputjs) (1) - Kit input: one pointer abstraction for touch, mouse and keyboard.
 - [fx.js](#fxjs) (1) - Kit fx: juice.
 - [sfx.js](#sfxjs) (6) - Kit sfx: a tiny WebAudio synth.
@@ -3187,7 +3187,8 @@ _Undocumented: add a JSDoc block in the source._
 > Kit dice: dice notation in, a structured roll out. Pure: no DOM, no THREE, no hidden randomness (the caller passes the rng).
 >
 > Owns:  parsing notation into a plan, rolling a plan with a Kit.rng, a plan's terms as plans of their own, the lowest
->        and highest total a plan can roll, and a one-line text form of a result.
+>        and highest total a plan can roll, a one-line text form of a result, and reading any random source as whole
+>        numbers the way the roller does (`integersFrom`), for sources built on top of one.
 > Does not own: drawing dice, announcing rolls to other players (send the notation and the rng seed; every screen re-rolls it and
 >               gets the same dice, so a total can never disagree with the dice shown), or any game system's meaning of a result.
 >
@@ -3301,6 +3302,27 @@ Notation for a d20 check with a modifier.
 
 ```js
 Kit.dice.check(3, 'adv') // "2d20kh1+3"
+```
+
+### `Kit.dice.integersFrom(rng, askedBy = 'Kit.dice.integersFrom')`
+
+Read any random source as "a whole number from low to high, both included", and hold it to that: a source that
+answers outside what it was asked for (a fixed 99, a fraction of 1 or more) would land a face the die does
+not have, which every screen would then show as an ordinary roll. `roll` draws every face through this, so a
+source built on it (one that records each face, replays them, or bends one) rolls exactly as the roller does:
+wrap the function it returns as `{ int }` and hand that to `roll`.
+
+- `rng` *{int: function(number, number): number}\|function(): number* - a Kit.rng, any object with `int(low, high)`, or a function returning a fraction in [0, 1)
+- `[askedBy='Kit.dice.integersFrom']` *string* - the call an error names, for a piece that draws on behalf of its own caller
+
+**Returns** *function(number, number): number* (low, high) -> a whole number from low to high
+
+**Complexity** O(1) time and space per draw.
+
+```js
+const draw = Kit.dice.integersFrom(Kit.rng(7));
+const heard = [];
+Kit.dice.roll('2d6', { int: (low, high) => heard[heard.push(draw(low, high)) - 1] }); // heard now holds both faces
 ```
 
 ### `Kit.dice.LIMITS`
@@ -3622,17 +3644,84 @@ Upper bounds on what one call may cost. Notation arrives from other players, so 
 
 > Kit sight: what can be seen from a cell, and how far apart cells are, on a Kit.grid. Pure: no DOM, no THREE.
 >
-> Owns:  Kit.sight   - field of view (fog of war) and line of sight between two cells
+> Owns:  Kit.edges   - thin blockers on the boundary between two cells (a wall, a window, a shut door) as plain rows,
+>                      indexed so that sight and routes can both ask about them
+>        Kit.sight   - field of view (fog of war) and line of sight between two cells
 >        Kit.measure - grid distance rules for rulers, and cheapest routes through terrain for movement previews
 > Does not own: what a cell is. Callers say which cells block sight, which can be walked and what they cost,
->               so the same functions serve walls, doors, smoke or deep water.
+>               so the same functions serve walls, doors, smoke or deep water. An edge row says the same two
+>               things about a boundary (`blocksSight`, `blocksMove`), and nothing else is read from it.
 >
 > @layer models
 > @needs core
 
-### `Kit.sight.fov(grid, originX, originY, { radius, blocks, into })`
+### `Kit.edges(rows)`
 
-Cells visible from one cell. Opaque cells are visible themselves (you see the wall, not past it).
+Index edge rows by the boundary they stand on, so sight and routes can ask about them in constant time each.
+The rows are plain data: a wall is `{ x, y, side, blocksSight: true, blocksMove: true }`, a window blocks only
+movement, a curtain only sight, and a door is a row whose two flags its owner turns off while it stands open.
+The same boundary named twice (from either side) keeps the later row. The rim of a board is a boundary like
+any other: the north side of a cell in row 0, or the east side of a cell in the last column.
+
+Two rules decide what an edge stops, and both read the same from either end, so sight stays symmetric:
+a line or a step that crosses a boundary is stopped by the edge on it; one that passes exactly through a grid
+corner is judged by the (up to four) edges that end on that corner. A line of sight through a corner is
+stopped only when edges lie on both sides of the line there (a straight wall's joint, or the corner of a
+room), so it passes the free end of a wall; a diagonal step is stopped by any edge touching the corner, so no
+piece squeezes past a wall end, as Kit.measure.route never cuts the corner of a solid cell.
+
+- `rows` *Edge[]*
+
+**Returns** *EdgeSet*
+
+**Complexity** O(rows + columns x rows of the rectangle from (0, 0) that holds them) time and space to index, one byte a cell. `at` and `stopsStep` are O(1); `stopsSight` reads one boundary for each grid line the line crosses, O(columns apart + rows apart), and returns at once when no row blocks sight.
+
+```js
+const walls = Kit.edges([{ x: 3, y: 2, side: 'east', blocksSight: true, blocksMove: true }]);
+Kit.sight.fov(grid, 1, 2, { radius: 8, blocks, edges: walls });
+Kit.measure.route(grid, from, to, { passable, edges: walls });
+```
+
+#### `Kit.edges().at(x, y, side)`
+
+The row standing on one side of one cell, whichever side of the boundary named it.
+
+- `x` *number* - column of the cell
+- `y` *number* - row of the cell
+- `side` *string* - 'north', 'east', 'south' or 'west'
+
+**Returns** *Edge\|undefined* the stored row; undefined when nothing stands there, or `side` is no side
+
+#### `Kit.edges().stopsSight(fromX, fromY, toX, toY)`
+
+Does an edge stop the straight line between the centres of two cells? The same answer from either end.
+
+- `fromX` *number* - column of one cell
+- `fromY` *number* - its row
+- `toX` *number* - column of the other
+- `toY` *number* - its row
+
+**Returns** *boolean*
+
+**Complexity** O(columns apart + rows apart) time, O(1) space; O(1) when no row blocks sight.
+
+#### `Kit.edges().stopsStep(fromX, fromY, toX, toY)`
+
+Does an edge stop a step between two neighbouring cells? A diagonal step is stopped by any blocker that
+ends on the corner it passes through.
+
+- `fromX` *number* - column of the cell stepped from
+- `fromY` *number* - its row
+- `toX` *number* - column of the neighbour stepped to (orthogonal or diagonal)
+- `toY` *number* - its row
+
+**Returns** *boolean*
+
+### `Kit.sight.fov(grid, originX, originY, { radius, blocks, into, edges })`
+
+Cells visible from one cell. Opaque cells are visible themselves (you see the wall, not past it). Edges, when
+given, hide what lies behind them and nothing else: with none (or none that block sight) the result is the
+same cells at the same cost.
 
 - `grid` *Object* - a Kit.grid
 - `originX` *number* - column of the eye
@@ -3641,25 +3730,27 @@ Cells visible from one cell. Opaque cells are visible themselves (you see the wa
 - `options.radius` *number* - how far the eye sees, in cells
 - `options.blocks` *CellTest* - true for cells that stop sight
 - `[options.into]` *Uint8Array* - an existing mask to add to, so several eyes share one mask
+- `[options.edges]` *EdgeSet* - from Kit.edges(): thin walls and shut doors on cell boundaries
 
 **Returns** *Uint8Array* mask of grid.w * grid.h entries, 1 = visible; index = y * grid.w + x
 
-**Complexity** O(radius^2) time (each cell inside the radius is visited at most once per quadrant, independent of the board's size) and O(board cells) space for the mask, or none when `into` is passed. A radius of 8 is about 200 cell visits, so recomputing for every token on every move is far inside a frame.
+**Complexity** Without edges, O(radius^2) time (each cell inside the radius is visited at most once per quadrant, independent of the board's size) and O(board cells) space for the mask, or none when `into` is passed. A radius of 8 is about 200 cell visits, so recomputing for every token on every move is far inside a frame. With edges that block sight, each lit cell also walks its line to the eye: O(radius^3) time worst case, and one scratch mask of O(board cells) per call.
 
 ```js
 const mask = Kit.sight.fov(grid, 3, 4, { radius: 8, blocks: (cell) => cell === '#' });
 if (mask[y * grid.w + x]) drawLit(x, y);
 ```
 
-### `Kit.sight.los(grid, from, to, blocks)`
+### `Kit.sight.los(grid, from, to, blocks, edges)`
 
 Is there a clear straight line between two cells? The end cells themselves never block (a token standing in a
-doorway can be seen), only the cells strictly between them.
+doorway can be seen), only the cells strictly between them, and any edge the line between the two centres crosses.
 
 - `grid` *Object* - a Kit.grid
 - `from` *{x: number, y: number}*
 - `to` *{x: number, y: number}*
 - `blocks` *CellTest*
+- `[edges]` *EdgeSet* - from Kit.edges(): thin walls and shut doors on cell boundaries
 
 **Returns** *boolean*
 
@@ -3725,10 +3816,12 @@ Text for a distance: cells converted to table units.
 Kit.measure.label(7) // "35 ft"
 ```
 
-### `Kit.measure.route(grid, from, to, { passable, costOf = () => 1, maxCost = Infinity })`
+### `Kit.measure.route(grid, from, to, { passable, costOf = () => 1, maxCost = Infinity, rule = 'alternating', edges })`
 
 Cheapest walk between two cells (Dijkstra over eight directions). A diagonal step is refused when either cell
-beside it is impassable, so routes never cut through wall corners.
+beside it is impassable, so routes never cut through wall corners; with edges, a step is also refused across
+one that blocks movement, and a diagonal step past the end of one. An orthogonal step costs one cell and a
+diagonal step what the distance rule counts for it (see `rule`), each multiplied by `costOf` the cell entered.
 
 - `grid` *Object* - a Kit.grid
 - `from` *{x: number, y: number}*
@@ -3736,11 +3829,17 @@ beside it is impassable, so routes never cut through wall corners.
 - `options` *Object*
 - `options.passable` *CellTest* - true for cells that can be entered
 - `[options.costOf]` *CellTest* - multiplier for entering a cell (2 for difficult terrain); default 1
-- `[options.maxCost]` *number* - give up beyond this search cost (keeps previews cheap on big maps)
+- `[options.maxCost]` *number* - give up beyond this search cost, in cells of the rule in use (keeps previews cheap on big maps)
+- `[options.rule='alternating']` *string* - a key of Kit.measure.RULES: what a diagonal step costs. 'equal' 1, 'manhattan' 2, 'euclidean' 1.41, and 'alternating' 1.5, the average of 5-10-5
+- `[options.edges]` *EdgeSet* - from Kit.edges(): thin walls and shut doors on cell boundaries
 
 **Returns** *Array\<{x: number, y: number}\>\|null* cells from `from` to `to` inclusive, or null when there is no way
 
-**Complexity** O(n log n) time and O(n) space, n = cells cheaper to reach than the destination (at most the board, or the disc that `maxCost` allows). A path preview on a 40 x 40 board is a few thousand heap operations.
+**Complexity** O(n log n) time and O(n) space, n = cells cheaper to reach than the destination (at most the board, or the disc that `maxCost` allows). A path preview on a 40 x 40 board is a few thousand heap operations; on a larger board pass `maxCost`, which bounds the search whatever the board's size. Edges add one constant-time question per step looked at, and nothing when there are none.
+
+```js
+Kit.measure.route(grid, from, to, { passable: (cell) => cell !== '#', rule: 'equal', edges: Kit.edges(walls), maxCost: 12 });
+```
 
 ### `Kit.measure.area(shapeId, centre, radius, ruleId = 'alternating')`
 
@@ -3761,6 +3860,19 @@ Kit.measure.area('circle', { x: 5, y: 5 }, 2).length // 21 under 5-10-5
 
 ### Types
 
+- **Edge** - a thin blocker on the boundary between two cells: a wall, a window, a curtain, a shut door
+  - `x` *number* - column of a cell the edge is a side of
+  - `y` *number* - row of that cell
+  - `side` *'north'\|'east'\|'south'\|'west'* - which side of that cell; north is towards row 0. The east side of (3, 2) and the west side of (4, 2) are the same boundary
+  - `[blocksSight]` *boolean* - a line of sight does not cross it
+  - `[blocksMove]` *boolean* - a piece does not step across it
+- **EdgeSet** - edge rows indexed by the boundary they stand on, from Kit.edges()
+  - `rows` *Edge[]* - one row per boundary named, each stored as the north or the west side of a cell; every other field a row carried is kept
+  - `stopsAnySight` *boolean* - false when no row blocks sight, so a caller can skip asking
+  - `stopsAnyStep` *boolean* - false when no row blocks movement
+  - `at` *function(number, number, string): (Edge\|undefined)* - (x, y, side) -> the row on that side of that cell
+  - `stopsSight` *function(number, number, number, number): boolean* - (fromX, fromY, toX, toY) -> does an edge stop the straight line between the centres of those two cells?
+  - `stopsStep` *function(number, number, number, number): boolean* - (fromX, fromY, toX, toY) -> does an edge stop a step between those two neighbouring cells (orthogonal or diagonal)?
 - **DistanceRule**
   - `label` *string* - shown in a settings list
   - `between` *function(number, number): number* - distance in cells for a straight run of `straight` orthogonal and `diagonal` diagonal steps
@@ -3773,15 +3885,23 @@ Kit.measure.area('circle', { x: 5, y: 5 }, 2).length // 21 under 5-10-5
 > Kit tabletop: the rules of a shared tabletop, as plain data over Kit.net keys. Pure: no DOM, no THREE, no network of its own.
 >
 > Owns:  the key scheme below, the shape of every shared value (and cleaning untrusted ones), who may change what
->        (the `validate` function for Kit.net.session), the board grid built from map rows, what a viewer can see
->        (fog of war), turn order, ink stroke packing, roll and ping announcements, and a starter scene.
+>        (the `validate` function for Kit.net.session), the board grid built from map rows, a scene's own terrain
+>        and the walls and doors on its cell boundaries, what a viewer can see (fog of war), turn order, ink stroke
+>        packing, roll and ping announcements, a starter scene, and writing a board made elsewhere onto the table.
 > Does not own: drawing, input, sound, or which transport carries the keys (games/table.js and Kit.net do that).
 >
 > KEY SCHEME (every value is small JSON; "GM" = a sender the transport vouches for as admin)
 >   stage                    { scene: <sceneId> }: the scene everyone is looking at            GM
 >   scene/<sceneId>          Scene                                                              GM
 >   map/<sceneId>/<row>      string, one terrain character per cell of that row (see TERRAIN)   GM
+>   terrain/<sceneId>/<code> Terrain: what the character with that UTF-16 code means in this scene's rows,
+>                            instead of (or as well as) the built-in TERRAIN                    GM
+>   edge/<sceneId>/<row>     EdgeRow { north, west }: character x of each string is the terrain standing on the north
+>                            (or west) side of cell (x, row); a space is nothing. Row <height> and character <width>
+>                            are the board's south and east rims                                GM
 >   door/<sceneId>/<x>.<y>   1 while the door at that cell stands open (absent = closed)        GM, or a player with a token beside it
+>   door/<sceneId>/<x>.<y>.<north|west>   1 while the door on that side of that cell stands open   GM, or a player with a
+>                            token on one of the two cells the door separates
 >   token/<id>               Token (it names the scene it stands in)   GM adds, removes and moves between scenes; its owner
 >                            moves it and edits name, hp and conditions; any player may claim an unowned player character
 >   sheet/<id>               Sheet for token <id>                      GM, or the token's owner
@@ -3796,6 +3916,9 @@ Kit.measure.area('circle', { x: 5, y: 5 }, 2).length // 21 under 5-10-5
 >     ruler: [x0, y0, x1, y1] | null, area: [shapeId, x, y, radius] | null }       board coordinates in cells
 > A campaign is simply the set of keys: any durable transport store (the hosted database, or a loopback hub kept in
 > browser storage with Kit.net.remember) persists and reloads it whole.
+> A BOARD OF ANY SIZE travels one key per row: a map row is one string and an edge row two, so at the largest side a
+> table can be configured for (LIMITS.BOARD_CEILING) each is a few hundred bytes of a message that may hold 4,000.
+> What grows with the board is the number of keys, and so the seconds a session's outbox takes to send them.
 >
 > @layer compositions
 > @needs core space net net-trust dice sight
@@ -3844,11 +3967,12 @@ Defaults of a new sheet: a guard an unmodified d20 beats about half the time, an
 
 Ink points are stored as whole numbers of this fraction of a cell, which keeps strokes compact on the wire.
 
-### `Kit.tabletop.cleanScene(value)`
+### `Kit.tabletop.cleanScene(value, limits = LIMITS)`
 
 _Undocumented: add a JSDoc block in the source._
 
 - `value` *\** - untrusted
+- `[limits]` *Object* - the LIMITS of the table asked, from configured(); default: a table 40 cells a side
 
 **Returns** *Scene\|null* a copy holding only the known fields, or null when any is missing or out of bounds
 
@@ -3860,11 +3984,12 @@ _Undocumented: add a JSDoc block in the source._
 
 **Returns** *{scene: string}\|null* which scene the table is on
 
-### `Kit.tabletop.cleanToken(value)`
+### `Kit.tabletop.cleanToken(value, limits = LIMITS)`
 
 _Undocumented: add a JSDoc block in the source._
 
 - `value` *\** - untrusted
+- `[limits]` *Object* - the LIMITS of the table asked, from configured(); default: a table 40 cells a side
 
 **Returns** *Token\|null*
 
@@ -3888,11 +4013,12 @@ _Undocumented: add a JSDoc block in the source._
 
 **Complexity** O(order length) time and space, at most LIMITS.TURN_ORDER_LENGTH.
 
-### `Kit.tabletop.cleanInk(value)`
+### `Kit.tabletop.cleanInk(value, limits = LIMITS)`
 
 _Undocumented: add a JSDoc block in the source._
 
 - `value` *\** - untrusted
+- `[limits]` *Object* - the LIMITS of the table asked, from configured(); default: a table 40 cells a side
 
 **Returns** *InkChunk\|null*
 
@@ -3906,20 +4032,22 @@ A roll announcement another player sent, checked and parsed.
 
 **Returns** *{plan: Object, seed: number, label: string, tokenId: string\|null}\|null*
 
-### `Kit.tabletop.cleanPing(data)`
+### `Kit.tabletop.cleanPing(data, limits = LIMITS)`
 
 _Undocumented: add a JSDoc block in the source._
 
 - `data` *\** - untrusted event data
+- `[limits]` *Object* - the LIMITS of the table asked, from configured(); default: a table 40 cells a side
 
 **Returns** *{x: number, y: number}\|null* board position in cells
 
-### `Kit.tabletop.cleanPresence(presence)`
+### `Kit.tabletop.cleanPresence(presence, limits = LIMITS)`
 
 Another player's presence object, cleaned field by field: a malformed field becomes null (or '') rather than
 spoiling the rest, because presence is typed by other pages and arrives many times a second.
 
 - `presence` *\** - untrusted
+- `[limits]` *Object* - the LIMITS of the table asked, from configured(); default: a table 40 cells a side
 
 **Returns** *Presence*
 
@@ -3951,23 +4079,26 @@ The id of the scene the table is on, or null before a game master has set one.
 
 - `read` *Read*
 
-### `Kit.tabletop.boardOf(read, sceneId)`
+### `Kit.tabletop.boardOf(read, sceneId, limits = LIMITS)`
 
-The board of one scene as a Kit.grid of Terrain rows, built from the scene, its map rows and its open doors.
+The board of one scene as a Kit.grid of Terrain rows, built from the scene, its map rows, its own terrain (if it
+supplies any) and its open doors. Walls and doors on cell boundaries come with it as `edges`.
 
 - `read` *Read*
 - `sceneId` *string\|null*
+- `[limits]` *Object* - the LIMITS of the table asked, from configured(); default: a table 40 cells a side
 
-**Returns** *Object\|null* a Kit.grid whose cells are Terrain objects, or null while that scene does not exist
+**Returns** *Object\|null* a Kit.grid whose cells are Terrain objects, with one more field, `edges`: a Kit.edges set whose rows carry the terrain on each boundary, or null when the scene has none. Null while that scene does not exist (or is larger than this table takes).
 
-**Complexity** O(width x height) time and space; rebuilt only when a map, door or scene key changes.
+**Complexity** O(width x height + edge characters) time and space; rebuilt only when a map, terrain, edge, door or scene key changes. Measured (DECISIONS.md): 0.08 ms at 40 a side; at 128, 0.8 ms, or 1.8 ms with a wall on a tenth of its boundaries.
 
-### `Kit.tabletop.tokensOf(net, sceneId)`
+### `Kit.tabletop.tokensOf(net, sceneId, limits = LIMITS)`
 
 The tokens on the table, cleaned: [[id, Token], ...]. Tokens that fail cleaning are left out.
 
 - `net` *Object* - the session
 - `[sceneId]` *string* - only tokens standing in this scene; omit for every scene
+- `[limits]` *Object* - the LIMITS of the table asked, from configured(); default: a table 40 cells a side
 
 **Complexity** O(tokens) time per call.
 
@@ -3995,12 +4126,13 @@ Multiplier for stepping onto this terrain (2 for rough ground).
 
 **Returns** *number*
 
-### `Kit.tabletop.rulesFor(net)`
+### `Kit.tabletop.rulesFor(net, limits = LIMITS)`
 
 The `validate` function for Kit.net.session: game masters may write anything; a player only what PLAYER_RULES
 allow; a sender with no identity nothing. Every screen runs it on everything it hears, live or stored.
 
 - `net` *Object* - the session the rules read current state from
+- `[limits]` *Object* - the LIMITS of the table asked, from configured(); default: a table 40 cells a side
 
 **Returns** *function(string, \*, Object, Object=): boolean* (key, value, sender, previousEntry) -> accept?
 
@@ -4010,7 +4142,7 @@ const net = Kit.net.session(transport, { validate: (...change) => rules(...chang
 rules = Kit.tabletop.rulesFor(net);
 ```
 
-### `Kit.tabletop.seat(transport, identity)`
+### `Kit.tabletop.seat(transport, identity, limits = LIMITS)`
 
 Sit at a table: run a session with the tabletop rules on a transport, and check this participant's own writes
 against the same rules before sending them. (A session applies local writes without asking, so an unchecked
@@ -4018,6 +4150,7 @@ write that everyone else refuses would leave this screen showing something no on
 
 - `transport` *Object* - any Kit.net transport whose senders carry `by` and `admin`
 - `identity` *{by: string\|null, isGm: function(): boolean}* - who this participant is, as the transport vouches
+- `[limits]` *Object* - the LIMITS of the table asked, from configured(); default: a table 40 cells a side
 
 **Returns** *Seat*
 
@@ -4048,14 +4181,15 @@ players' view), every player character, so the board is never simply black.
 
 ### `Kit.tabletop.visibleCells(board, eyes)`
 
-Cells lit for a set of eyes: the union of each eye's field of view.
+Cells lit for a set of eyes: the union of each eye's field of view, stopped by cells that block sight and by
+the board's edges that do (a wall or shut door on a cell boundary).
 
-- `board` *Object* - from boardOf()
+- `board` *Object* - from boardOf(), or any Kit.grid of Terrain; its `edges`, if it has any, are honoured
 - `eyes` *Token[]*
 
 **Returns** *Uint8Array* 1 = visible, index = y * board.w + x
 
-**Complexity** O(eyes x sight^2) time, O(board cells) space: four characters seeing 8 cells is under a thousand cell visits, recomputed only when a token, door or map key of the scene changes.
+**Complexity** O(eyes x sight^2) time, O(board cells) space: four characters seeing 8 cells is under a thousand cell visits, recomputed only when a token, door or map key of the scene changes. On a board with edges each lit cell also walks its line to the eye, O(sight) more (see Kit.sight.fov).
 
 ### `Kit.tabletop.isTokenShown(token, viewer, visible, boardWidth)`
 
@@ -4205,6 +4339,184 @@ the "down" condition follows them, so nobody has to remember to mark it.
 
 **Returns** *Token*
 
+### `Kit.tabletop.cleanTerrain(value)`
+
+A kind of terrain a scene supplies for itself (the value of a terrain/<sceneId>/<code> key), checked.
+
+- `value` *\** - untrusted
+
+**Returns** *Terrain\|null* a copy holding only the known fields (`isDoor` only when true), or null when a field is missing or out of bounds: the id must be 1 to LIMITS.TERRAIN_NAME_LENGTH characters, the label at most that, and the move cost from LIMITS.MOVE_COST_MIN to LIMITS.MOVE_COST_MAX
+
+### `Kit.tabletop.cleanEdgeRow(value, limits = LIMITS)`
+
+_Undocumented: add a JSDoc block in the source._
+
+- `value` *\** - untrusted
+- `[limits]` *Object* - the LIMITS of the table asked, from configured(); default: a table 40 cells a side
+
+**Returns** *EdgeRow\|null* a copy holding only the two strings, or null when either is missing or longer than a board side plus one (the one more is the east rim)
+
+### `Kit.tabletop.walkRoute(board, from, to, { rule, maxCost } = {})`
+
+The cheapest way for a piece to walk from one cell to another on a board: through cells it can stand on, at each
+terrain's move cost, never across an edge that blocks movement (a wall or shut door on a cell boundary) and never
+diagonally past the end of one.
+
+- `board` *Object* - from boardOf(), or any Kit.grid of Terrain; its `edges`, if any, are honoured
+- `from` *{x: number, y: number}*
+- `to` *{x: number, y: number}*
+- `[options]` *Object*
+- `[options.rule='alternating']` *string* - the scene's distance rule (a key of Kit.measure.RULES): what a diagonal step costs
+- `[options.maxCost]` *number* - give up beyond this cost, in cells of that rule; default: no bound
+
+**Returns** *Array\<{x: number, y: number}\>\|null* cells from `from` to `to` inclusive, or null when there is no way
+
+**Complexity** That of Kit.measure.route: O(n log n) time, n = cells cheaper to reach than the destination (bounded by `maxCost`).
+
+```js
+const route = Kit.tabletop.walkRoute(board, token, cell, { rule: scene.rule, maxCost: sheet.speed });
+```
+
+### `Kit.tabletop.boardEntries(sceneId, settings, board, edges = [], limits = LIMITS)`
+
+Every [key, value] that puts a board made elsewhere (read from a map file, say) onto the table as a scene, ready
+for a game master to write: the scene, a terrain row for each kind the kit does not already have, one map row per
+board row, and one edge row per row that holds walls or doors on cell boundaries. `boardOf` reads them back as
+the same board: a cell or edge that says what a built-in kind says comes back as that kind.
+
+It writes a scene whole and removes nothing. To replace a scene that is already on the table, first delete what
+it had: `KEYS.boardPrefixes(sceneId).flatMap((prefix) => net.keys(prefix))`.
+
+- `sceneId` *string* - lower case letters, digits or "-", at most 24
+- `settings` *Object* - the Scene fields other than width and height: name, fog, rule, unitsPerCell, unitName, entry
+- `board` *Object* - a Kit.grid whose every cell is a Terrain (fields beyond Terrain's are not carried)
+- `[edges]` *Array\<Object\>* - rows as Kit.edges takes them, each also carrying its Terrain fields: { x, y, side, id, label, blocksSight, blocksMove, moveCost, isDoor? }
+- `[limits]` *Object* - the LIMITS of the table asked, from configured(); default: a table 40 cells a side
+
+**Returns** *Array\<[string, \*]\>*
+
+**Complexity** O(width x height + edges) time and space, once per board written.
+
+```js
+const table = Kit.tabletop.configured({ boardMax: 96 });
+table.boardEntries('keep', { name: 'The Keep', fog: true, rule: 'equal', unitsPerCell: 5, unitName: 'ft', entry: { x: 2, y: 2 } }, grid, walls)
+  .forEach(([key, value]) => seat.put(key, value));
+```
+
+### `Kit.tabletop.configured(options = {})`
+
+A tabletop with bounds of its own: every name of Kit.tabletop, with the ones that depend on a bound (the
+cleaners, boardOf, tokensOf, rulesFor, seat, boardEntries) holding to this table's, and `LIMITS` saying what
+they are. Kit.tabletop itself is `configured()` with no options, and is not changed by a call. Every screen at
+one table must be configured alike: a screen whose table takes smaller boards treats a larger scene as absent.
+
+- `[options]` *Object*
+- `[options.boardMax=40]` *number* - largest board side this table takes, in cells: a whole number from LIMITS.BOARD_MIN to LIMITS.BOARD_CEILING (see there for why the ceiling)
+
+**Returns** *Object* the same names as Kit.tabletop
+
+**Complexity** O(1): a fixed number of names, bound once.
+
+```js
+const table = Kit.tabletop.configured({ boardMax: 96 });
+const seat = table.seat(transport, identity);
+const board = table.boardOf(seat.read, table.activeSceneId(seat.read));
+```
+
+#### `Kit.tabletop.configured().cleanScene(value)`
+
+Kit.tabletop.cleanScene for this table.
+
+- `value` *\** - untrusted
+
+**Returns** *Scene\|null*
+
+#### `Kit.tabletop.configured().cleanToken(value)`
+
+Kit.tabletop.cleanToken for this table.
+
+- `value` *\** - untrusted
+
+**Returns** *Token\|null*
+
+#### `Kit.tabletop.configured().cleanInk(value)`
+
+Kit.tabletop.cleanInk for this table.
+
+- `value` *\** - untrusted
+
+**Returns** *InkChunk\|null*
+
+#### `Kit.tabletop.configured().cleanPing(data)`
+
+Kit.tabletop.cleanPing for this table.
+
+- `data` *\** - untrusted
+
+**Returns** *{x: number, y: number}\|null*
+
+#### `Kit.tabletop.configured().cleanPresence(presence)`
+
+Kit.tabletop.cleanPresence for this table.
+
+- `presence` *\** - untrusted
+
+**Returns** *Presence*
+
+#### `Kit.tabletop.configured().cleanEdgeRow(value)`
+
+Kit.tabletop.cleanEdgeRow for this table.
+
+- `value` *\** - untrusted
+
+**Returns** *EdgeRow\|null*
+
+#### `Kit.tabletop.configured().boardOf(read, sceneId)`
+
+Kit.tabletop.boardOf for this table.
+
+- `read` *Read*
+- `sceneId` *string\|null*
+
+**Returns** *Object\|null*
+
+#### `Kit.tabletop.configured().tokensOf(net, sceneId)`
+
+Kit.tabletop.tokensOf for this table.
+
+- `net` *Object*
+- `[sceneId]` *string*
+
+**Returns** *Array\<[string, Token]\>*
+
+#### `Kit.tabletop.configured().rulesFor(net)`
+
+Kit.tabletop.rulesFor for this table.
+
+- `net` *Object*
+
+**Returns** *function(string, \*, Object, Object=): boolean*
+
+#### `Kit.tabletop.configured().seat(transport, identity)`
+
+Kit.tabletop.seat for this table.
+
+- `transport` *Object*
+- `identity` *{by: string\|null, isGm: function(): boolean}*
+
+**Returns** *Seat*
+
+#### `Kit.tabletop.configured().boardEntries(sceneId, settings, board, edges)`
+
+Kit.tabletop.boardEntries for this table.
+
+- `sceneId` *string*
+- `settings` *Object*
+- `board` *Object*
+- `[edges]` *Array\<Object\>*
+
+**Returns** *Array\<[string, \*]\>*
+
 ### Types
 
 - **Terrain**
@@ -4223,6 +4535,9 @@ the "down" condition follows them, so nobody has to remember to mark it.
   - `unitsPerCell` *number* - for example 5
   - `unitName` *string* - for example "ft"
   - `entry` *{x: number, y: number}* - the cell a travelling party arrives at
+- **EdgeRow** - the walls and doors on the cell boundaries of one board row
+  - `north` *string* - character x is the terrain on the north side of cell (x, row); a space is nothing
+  - `west` *string* - character x is the terrain on the west side of cell (x, row); a space is nothing
 - **Token**
   - `scene` *string* - id of the scene it stands in
   - `name` *string*
@@ -4267,6 +4582,7 @@ the "down" condition follows them, so nobody has to remember to mark it.
   - `previous` *\** - the value before; undefined when the key did not exist
   - `by` *string* - the player's user id, vouched for by the transport
   - `read` *Read*
+  - `limits` *Object* - the LIMITS of the table the rules are for
 - **Seat** - one participant's handle on the table
   - `net` *Object* - the Kit.net session
   - `read` *function(string): \** - current value of a key
