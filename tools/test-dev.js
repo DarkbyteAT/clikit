@@ -913,4 +913,19 @@ test('declarations of the component library: no member of Kit.ui that a bundle d
   assert.deepStrictEqual(untyped, [], 'each is added from a name with no docstring to follow: give the name a docstring (a @type for a constant), or write Object.assign(Kit.ui, { name }) beside a documented function');
 });
 
+test('promised surface: the README table is read, and every name it promises is held by the component\'s file', () => {
+  const { readPromisedSurface, surfaceFaults } = require('./dev/surface');
+  const sample = ['| Component | File | Classes | Attributes | Tokens |', '|---|---|---|---|---|', '| `Thing` | `ui/thing.js` | `ui-thing` `ui-thing-part` | `data-on` | `--ink` |', '', 'text after the table'].join('\n');
+  assert.deepStrictEqual(readPromisedSurface(sample), [{ component: 'Thing', file: 'ui/thing.js', classes: ['ui-thing', 'ui-thing-part'], attributes: ['data-on'], tokens: ['--ink'] }]);
+  assert.deepStrictEqual(readPromisedSurface('no table here'), [], 'no table is no rows, not a throw');
+  const whole = 'class ui-thing ui-thing-part data-on var(--ink)';
+  assert.deepStrictEqual(surfaceFaults(readPromisedSurface(sample), () => whole), [], 'everything promised is in the source');
+  assert.deepStrictEqual(surfaceFaults(readPromisedSurface(sample), () => whole.replace('ui-thing-part', 'ui-thing-other')), [{ component: 'Thing', kind: 'class', name: 'ui-thing-part' }], 'a part renamed in the source is a fault, named');
+  assert.deepStrictEqual(surfaceFaults(readPromisedSurface(sample), () => whole.replace('--ink', '--other')).map((fault) => fault.kind), ['token'], 'a token no longer read is a fault');
+  const real = readPromisedSurface(fs.readFileSync(path.join(__dirname, '..', 'kit', 'README.md'), 'utf8'));
+  assert.deepStrictEqual(real.map((row) => row.component), ['TextArea', 'Select', 'FileField', 'Banner', 'Disclosure', 'ScrollPane'], 'the six pieces of the form lane are promised');
+  const faults = surfaceFaults(real, (file) => fs.readFileSync(path.join(__dirname, '..', 'kit', file), 'utf8'));
+  assert.deepStrictEqual(faults, [], 'kit/README.md promises only what the component files hold');
+});
+
 console.log(`${passed} tests passed`);

@@ -1996,3 +1996,22 @@ never run the lint or the types, and debt built up unseen.
   Setting the box of a `TextArea` to the cut text moves the caret to the end when a paste is cut.
 - **Revisit if.** A product needs a themed listbox (a searchable select, options with pictures), or a disclosure group
   with one open at a time (then a `DisclosureGroup` over one signal, not a change to `Disclosure`).
+
+## Restyling a component: its rules have no specificity, its sizes are tokens, its surface is a table
+
+- **Problem.** An importer's one class could not override `[data-tone="warn"].ui-banner` (a tone rule outranks a
+  class), and a title size was a literal, so a product drew its own edge only with `!important` or a longer selector.
+- **Options.** The importer raises its own specificity (every product repeats it, and loses the next time a rule is
+  added). `!important` in the kit (nothing then beats it). A prop for every look (a prop per edge, size and colour).
+  The kit's rules inside `:where()`, with the sizes a page may want as tokens with defaults.
+- **Chosen.** The last, as the native-button reset already is: `Kit.ui.css(rules, { lowSpecificity: true })` puts every
+  selector in `:where()` (pseudo-elements stay outside it, at-rules are kept), applied to the six pieces of the
+  form lane and the rules they share (`TextField`, `Toggle`, `Slider`, the toast); `--ui-title-size`,
+  `--ui-detail-size`, `--ui-panel-size` and `--ui-note-size` carry today's sizes. `kit/README.md` has a table of the
+  classes, attributes and tokens that are promised; a test fails when the code lacks a name in it.
+- **Cost.** An element rule of a page (`input { ... }`) now beats a component's rule where it lost before, and rules
+  that tie on specificity (none) are settled by order alone, which the file keeps. Components other than these are
+  unchanged until they are moved the same way.
+- **Select ids.** An option id of the empty text stays refused: a native select holds '' for "nothing chosen", so '' would
+  be two meanings at once. The refusal is in the docstring (`@throws`, the option's `id`) and names the fix.
+- **Revisit if.** A product needs to restyle a component the table does not list, which is a request to promise it.

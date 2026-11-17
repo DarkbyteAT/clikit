@@ -263,7 +263,7 @@ async function main() {
 
   // banner (in the page's flow)
   const bannerFacts = await read(`(() => { const banners = [...document.querySelectorAll('.gallery-section .ui-banner')]; return { count: banners.length, positions: [...new Set(banners.map((banner) => getComputedStyle(banner).position))], roles: banners.map((banner) => banner.getAttribute('role')).join(), insidePage: banners.every((banner) => banner.closest('.gallery-inner')), wide: banners.every((banner) => banner.getBoundingClientRect().right <= innerWidth + 1) }; })()`);
-  check('banner: drawn in the page where it is put, within the screen width, announced as a status (an alert when bad)', bannerFacts.count === 5 && bannerFacts.positions.join() === 'static' && bannerFacts.roles === 'status,status,alert,status,status' && bannerFacts.insidePage && bannerFacts.wide, bannerFacts);
+  check('banner: drawn in the page where it is put, within the screen width, announced as a status (an alert when bad)', bannerFacts.count === 6 && bannerFacts.positions.join() === 'static' && bannerFacts.roles === 'status,status,alert,status,status,status' && bannerFacts.insidePage && bannerFacts.wide, bannerFacts);
   await press('#gallery-inline-banner button');
   check('banner: dismissing removes it and the page offers it again', !(await read(`Boolean(document.getElementById('gallery-inline-banner'))`)) && (await read(`Boolean(document.getElementById('gallery-banner-again'))`)));
   await press('#gallery-banner-again');
@@ -311,6 +311,30 @@ async function main() {
   await settle();
   const mapEnd = await read(mapEdges);
   check('two-way pane: at the far corner only the near edges fade', mapEnd.left && mapEnd.up && !mapEnd.right && !mapEnd.down, mapEnd);
+
+  // restyling: one class of the page beats a component's tone and part rules; tokens change sizes; the promised classes are drawn
+  const restyled = await read(`(() => {
+    const banner = document.querySelector('.gallery-section .ui-banner[data-tone="warn"]');
+    const before = { edge: getComputedStyle(banner).borderTopColor, title: getComputedStyle(banner.querySelector('b')).fontSize };
+    const style = document.createElement('style');
+    style.id = 'test-restyle';
+    style.textContent = '.page-said { border-color: rgb(1, 2, 3); } .page-said b { font-size: 31px; } .page-sized { --ui-title-size: 27px; }';
+    document.head.append(style);
+    banner.classList.add('page-said');
+    const said = { edge: getComputedStyle(banner).borderTopColor, title: getComputedStyle(banner.querySelector('b')).fontSize };
+    banner.classList.remove('page-said');
+    banner.classList.add('page-sized');
+    const sized = getComputedStyle(banner.querySelector('b')).fontSize;
+    banner.classList.remove('page-sized');
+    style.remove();
+    return { before, said, sized, after: getComputedStyle(banner.querySelector('b')).fontSize };
+  })()`);
+  check('restyle: a page\'s one class beats the warn edge and the title size of a banner', restyled.said.edge === 'rgb(1, 2, 3)' && restyled.said.title === '31px' && restyled.before.edge !== 'rgb(1, 2, 3)', restyled);
+  check('restyle: a token set on the component changes the title size, and removing it brings the default back', restyled.sized === '27px' && restyled.after === restyled.before.title, restyled);
+  const promised = require('./dev/surface').readPromisedSurface(require('fs').readFileSync(path.join(__dirname, '..', 'kit', 'README.md'), 'utf8'));
+  const absentClasses = await page.evaluate((rows) => rows.flatMap((row) => row.classes.filter((name) => !document.querySelector('.gallery .' + name)).map((name) => row.component + ' ' + name)), promised);
+  check('promised surface: every class kit/README.md promises for the six pieces is drawn by the gallery', promised.length === 6 && absentClasses.length === 0, absentClasses);
+  check('banner: the dismiss word is the caller\'s when given and Dismiss when not', await read(`(() => { const label = (id) => document.querySelector('#' + id + ' .ui-button').textContent.trim(); return label('gallery-inline-banner') === 'Dismiss' && label('gallery-spoken-banner') === 'Fermer'; })()`));
 
   // skins and reduced motion
   await press('#skin-paper');

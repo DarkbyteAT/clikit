@@ -277,6 +277,7 @@
             <${Banner} title="That move was refused" text="The Hollow Warden is more than 30 feet away, so it cannot be reached this turn." tone="bad" />
             <${Banner} title="Plain notice with no tone" text="Nothing is wrong." />
             <${DismissibleBanner} />
+            <${Banner} id="gallery-spoken-banner" title="Un mot de son choix" text="The dismiss word is the caller's." tone="good" onDismiss=${() => {}} dismissLabel="Fermer" />
             <${Disclosure} id="gallery-disclosure" summary=${computed(() => (isDisclosureOpen.value ? 'Rolled 14: hide the working' : 'Rolled 14: show the working'))} open=${isDisclosureOpen}>The d20 showed 11 and the bonus added 3, against a target of 13.<//>
             <${Disclosure} summary="Open to begin with" open>Beneath the line, as long as it is wanted. A long line of summary text wraps within the width it is given, on a phone as on a desk.<//>
             <${Disclosure} summary="Disabled" disabled>Never seen.<//>

@@ -229,6 +229,31 @@ the empty part of a slider's track by it), text selection and tap highlight, and
 default `--display` and `--body` name first (every stack ends in a system face;
 `Kit.theme.loadFonts(['Chakra Petch:wght@500;700', 'IBM Plex Sans:wght@400;600'])` asks for them).
 
+#### Restyling a component, and the surface you may rely on
+
+A page restyles a component with one class of its own, a token, or both. The rules of a component are written at
+no specificity (`css(rules, { lowSpecificity: true })` puts every selector inside `:where()`), so a single class
+or an element-qualified one of the page's beats them wherever the page's stylesheet sits: `.hs-notice` on a Banner
+changes its border whatever the tone, and `.hs-notice b` changes its title. Sizes and colours a page is likely to
+want to change are tokens with defaults (`--ui-title-size`, `--ui-detail-size`, `--ui-panel-size`, `--ui-note-size`
+beside the theme's): set one on the component's `class`, on a container, or on `:root`. A page's element rule such as
+`input { ... }` also beats the component now (its specificity is higher than none), where it used to lose.
+
+Only what the table names is promised: the classes (the root and its parts), the state attributes and the tokens
+each component reads. Anything else in a component's markup or rules (the order of its children, a class not in
+the table, a declaration) may change in any release. `node tools/test-dev.js` fails when a name in the table is
+missing from the component's file, and `node tools/test-ui.js` fails when a class is missing from what the
+gallery draws.
+
+| Component | File | Classes | Attributes | Tokens |
+|---|---|---|---|---|
+| `TextArea` | `ui/field.js` | `ui-field` `ui-label` `ui-input` `ui-textarea` `ui-field-foot` `ui-field-note` `ui-field-count` | `aria-invalid` `data-error` | `--ink` `--panel` `--line` `--hot` `--ui-note-size` |
+| `Select` | `ui/field.js` | `ui-field` `ui-label` `ui-input` `ui-select-box` `ui-select` `ui-field-note` | `aria-invalid` `data-error` | `--ink` `--panel` `--line` `--hot` `--ui-note-size` |
+| `FileField` | `ui/field.js` | `ui-field` `ui-label` `ui-input` `ui-file` `ui-field-note` | `aria-invalid` `aria-busy` `data-error` | `--accent` `--accent-ink` `--accent-edge` `--line` `--hot` |
+| `Banner` | `ui/notice.js` | `ui-banner` `ui-banner-text` | `data-tone` | `--ink` `--panel` `--line` `--accent` `--hot` `--ui-good` `--ui-title-size` `--ui-detail-size` |
+| `Disclosure` | `ui/disclosure.js` | `ui-disclosure` `ui-disclosure-summary` `ui-disclosure-text` `ui-disclosure-mark` `ui-disclosure-panel` | `data-open` `aria-expanded` `hidden` | `--ink` `--panel` `--line` `--dim` `--ui-title-size` `--ui-panel-size` |
+| `ScrollPane` | `ui/scroll.js` | `ui-scroll` `ui-fill` | `data-axis` `data-snap` `data-fade` `data-safe` `data-more-before` `data-more-after` `data-more-before-x` `data-more-after-x` | `--ui-fade` `--line` `--accent` |
+
 The legacy HUD (`ui.js`), the floating numbers of `fx.js`, the stick of `input.js` and the menu of `shell.js`
 draw into elements only the demo page has (`#stats`, `#actions`, `#modal`, `#floaters`, `#stick`, `#cards`), so
 the rules for their classes stay beside that markup in `index.html` and are not part of what a component brings.
