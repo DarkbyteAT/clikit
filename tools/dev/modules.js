@@ -69,6 +69,8 @@ const NAME_CHAIN_TOKENS = 3;
 const CONTEXT_CHARACTERS = 80;
 /** The rule that refuses a spelling the check cannot follow. */
 const INDIRECT_USE = 'indirect-use';
+/** The rule that refuses a kit file with no declaration: the check cannot pass on a file it knows nothing about. */
+const UNDECLARED = 'undeclared';
 
 /**
  * @typedef {Object} KitModule
@@ -641,6 +643,28 @@ const GLOBAL_OBJECTS = new Set(['window', 'globalThis', 'self']);
 const BEFORE_A_BINDING = new Set(['(', ',', '{', '[', ':', '...']);
 const AFTER_A_BINDING = new Set([')', ',', '}', ']', '=']);
 
+/** Words that take a bracketed head and then a block without being a method: `if (document) {` binds nothing. */
+const BLOCK_HEAD_KEYWORDS = new Set(['if', 'for', 'while', 'switch', 'with', 'catch']);
+
+/**
+ * Describes the method written in shorthand whose name is the token at `index`: `name(a, b) { ... }` in an object
+ * literal or a class, getters and setters included. `functionAt` reads function expressions, declarations and
+ * arrows; a shorthand method has no keyword or arrow to find it by, only a name, a parameter list and a block.
+ * @param {Object[]} tokens
+ * @param {number} index
+ * @returns {?{paramsOpen: number, paramsClose: number, bodyOpen: number, bodyStart: number, isArrow: boolean}}
+ *   the same shape `functionAt` gives, or null when the token does not name such a method
+ */
+function shorthandMethodAt(tokens, index) {
+  const name = tokens[index];
+  const paramsOpen = index + 1;
+  if (name.type !== 'ident' || BLOCK_HEAD_KEYWORDS.has(name.value) || valueAt(tokens, paramsOpen) !== '(') return null;
+  const paramsClose = tokens[paramsOpen].mate;
+  // A call is never followed by a block; a parameter list always is.
+  if (paramsClose === undefined || valueAt(tokens, paramsClose + 1) !== '{' || tokens[paramsClose + 1].mate === undefined) return null;
+  return { paramsOpen, paramsClose, bodyOpen: paramsClose + 1, bodyStart: paramsClose + 1, isArrow: false };
+}
+
 /**
  * The names a function's parameters bind, read from its tokens.
  * @param {Object[]} tokens
@@ -662,8 +686,9 @@ function parameterNames(tokens, shape) {
 
 /**
  * Where a file's code reads a browser-only global. A parameter that happens to carry such a name (a database
- * row called `document`) is the function's own, for as far as that function reaches, and a property of
- * something else (`entry.document`) is not the page's.
+ * row called `document`) is the function's own, for as far as that function reaches, whether the function is an
+ * arrow, a declaration, an expression or a method written in shorthand, and a property of something else
+ * (`entry.document`) is not the page's.
  * @param {string} source  the file's text
  * @returns {{name: string, line: number}[]} in source order
  * @complexity O(tokens x functions whose parameters carry a browser-only name)
@@ -673,7 +698,7 @@ function browserGlobalsRead(source) {
   const isBrowserOnly = (token) => token.type === 'ident' && BROWSER_ONLY.has(token.value);
   if (!tokens.some(isBrowserOnly)) return [];
   const shadows = tokens.flatMap((token, index) => {
-    const shape = functionAt(tokens, index);
+    const shape = functionAt(tokens, index) || shorthandMethodAt(tokens, index);
     if (!shape) return [];
     const reach = { from: shape.paramsOpen, to: bodyEndIndex(tokens, shape) };
     return parameterNames(tokens, shape).filter((name) => BROWSER_ONLY.has(name)).map((name) => ({ name, ...reach }));
@@ -687,8 +712,10 @@ function browserGlobalsRead(source) {
 }
 
 /**
- * Checks every declared file against the rules of the graph.
+ * Checks every file against the rules of the graph. A file that has not declared itself breaks the first rule
+ * and is checked no further; every other rule is held against the declared files.
  *
+ *   undeclared       the file's opening comment has no `@layer`, so nothing is known about it
  *   unknown-layer    the layer is not in kit/layers.json
  *   unknown-need     a need names no file, or a file that has not declared itself
  *   reaches-upward   a need lives in a higher layer than the file
@@ -717,9 +744,15 @@ function checkKit(kit) {
   const names = declaredNames(kit);
   const finding = (rule, module, message) => ({ rule, module, message });
 
+  const layerIds = kit.layers.map((layer) => layer.id).join(', ');
+  // Listed first: an undeclared file is the cause of any "has not declared its layer yet" finding further down.
+  const undeclared = Object.keys(kit.modules)
+    .filter((name) => !kit.modules[name].layer)
+    .map((name) => finding(UNDECLARED, name, `has no declaration, so the check knows nothing about it: add "@layer <layer>" (one of ${layerIds}) and "@needs <the kit files it uses>" to its opening comment`));
+
   const perModule = names.flatMap((name) => {
     const module = kit.modules[name];
-    if (!rank.has(module.layer)) return [finding('unknown-layer', name, `declares layer "${module.layer}"; kit/${LAYERS_FILE} has: ${kit.layers.map((layer) => layer.id).join(', ')}`)];
+    if (!rank.has(module.layer)) return [finding('unknown-layer', name, `declares layer "${module.layer}"; kit/${LAYERS_FILE} has: ${layerIds}`)];
     const { credited, missing } = resolveUses(module, definers);
     const where = (line) => `kit/${name}.js:${line}`;
     const pageGlobals = layerOf.get(module.layer).needsBrowser === false ? browserGlobalsRead(module.source) : [];
@@ -753,7 +786,7 @@ function checkKit(kit) {
     state.set(name, 'done');
   };
   names.forEach((name) => visit(name, []));
-  return { findings: [...perModule, ...circles], declared: names.length, total: Object.keys(kit.modules).length };
+  return { findings: [...undeclared, ...perModule, ...circles], declared: names.length, total: Object.keys(kit.modules).length };
 }
 
 /**

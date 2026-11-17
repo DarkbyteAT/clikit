@@ -238,6 +238,25 @@ async function main() {
     assert.ok(rulesBroken(circle, 'space').includes('circle'));
   });
 
+  await test('a kit file with no declaration is a finding that names the file and the fix, and only in a copy', () => {
+    const directory = mutatedKit([]);
+    try {
+      const untouched = checkKit(readKit(directory));
+      assert.deepStrictEqual(untouched.findings, [], 'accept arm: the unmutated copy is clean');
+      assert.strictEqual(untouched.declared, untouched.total, 'accept arm: every file of the real kit is declared');
+      fs.writeFileSync(path.join(directory, 'stray.js'), '// A new file that says nothing about itself.\n(() => {\n  Kit.stray = { lost: true };\n})();\n');
+      const { findings, declared, total } = checkKit(readKit(directory));
+      assert.strictEqual(total - declared, 1, 'one file of the copy is undeclared');
+      assert.deepStrictEqual(findings.map((finding) => [finding.rule, finding.module]), [['undeclared', 'stray']]);
+      assert.match(findings[0].message, /^has no declaration, so the check knows nothing about it: add "@layer <layer>" \(one of primitives, .*\) and "@needs <the kit files it uses>" to its opening comment$/);
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+    // A file that loses its declaration is reported the same way, beside the files that still need it.
+    assert.deepStrictEqual(rulesBroken([UNDECLARE_LOOT], 'loot'), ['undeclared']);
+    assert.deepStrictEqual(rulesBroken([UNDECLARE_LOOT], 'craft'), ['unknown-need']);
+  });
+
   await test('the real kit: dropping the need behind a use of a name many files add to goes red, and only in a copy', () => {
     /** Rewrites one file's `@needs` line; the mutation fails loudly when the real declaration has moved on. */
     const redeclare = (name, from, to) => [[name, ` * @needs ${from}\n`, ` * @needs ${to}\n`]];
@@ -381,6 +400,11 @@ async function main() {
     assert.deepStrictEqual(clerkBreaks('core', 'Kit.clerk = { ids: (rows) => rows.map((document) => document.id), page: () => document.title };'), ['needs-browser'], 'a parameter in one function does not excuse the page global in another');
     assert.deepStrictEqual(clerkBreaks('core', 'Kit.clerk = { page: (title = document.title) => title };'), ['needs-browser'], 'a default value reads the page');
     assert.match(fixtureFindings('clerk', ['@layer models', '@needs core'], 'Kit.clerk = { page: () => document.title };')[0], /refers to "document" at kit\/clerk\.js:5$/);
+    const shorthandMethod = 'Kit.clerk = {\n    idOf(document) {\n      return document.id;\n    },\n  };';
+    assert.deepStrictEqual(clerkBreaks('core', shorthandMethod), [], 'accept arm: a parameter of a method written in shorthand');
+    assert.deepStrictEqual(clerkBreaks('core', 'class Clerk {\n    set row(document) {\n      this.id = document.id;\n    }\n  }\n  Kit.clerk = { Clerk };'), [], 'accept arm: a parameter of a class method or setter');
+    assert.deepStrictEqual(clerkBreaks('core', shorthandMethod.replace('},\n  };', '},\n    page() {\n      return document.title;\n    },\n  };')), ['needs-browser'], 'a shorthand parameter does not excuse the page global in the next method');
+    assert.deepStrictEqual(clerkBreaks('core', 'Kit.clerk = {\n    page() {\n      if (document) {\n        return document.title;\n      }\n      return null;\n    },\n  };'), ['needs-browser'], '`if (document) {` tests the page, it binds nothing');
   });
 
   await test('fixture: a selected optional file loads before the file that optionally uses it, unless it rests on that file', () => {

@@ -367,12 +367,17 @@ const runOnFixtureKit = (command, args, files = FIXTURE_KIT) => {
 /** The fixture with one statement added to the coin file. */
 const fixtureWithCoinRunning = (statement) => ({ ...FIXTURE_KIT, 'coin.js': FIXTURE_KIT['coin.js'].replace('  Kit.coin =', `  ${statement}\n  Kit.coin =`) });
 
-test('dev modules: exit code 0 for a clean graph, 1 with each finding printed', () => {
+test('dev modules: exit code 0 for a clean graph, 1 with each finding printed, an undeclared file among them', () => {
   assert.deepStrictEqual(runOnFixtureKit('modules', []), { code: 0, printed: ['modules: OK (3 of 3 files declared)'] });
   const undeclared = runOnFixtureKit('modules', [], fixtureWithCoinRunning('const spends = () => Kit.purse.holds();'));
   assert.strictEqual(undeclared.code, 1);
   assert.match(undeclared.printed[0], /^ {2}UNDECLARED-USE {2}kit\/coin\.js refers to Kit\.purse\.holds, defined in kit\/purse\.js, without declaring it: add "purse" to @needs/);
   assert.strictEqual(undeclared.printed[1], 'modules: 1 finding(s) (3 of 3 files declared)');
+  // A file the check knows nothing about fails the command: the file is named, and so is the fix.
+  const stray = runOnFixtureKit('modules', [], { ...FIXTURE_KIT, 'stray.js': '// A stray file.\n(() => {\n  Kit.stray = {};\n})();\n' });
+  assert.strictEqual(stray.code, 1);
+  assert.match(stray.printed[0], /^ {2}UNDECLARED {6}kit\/stray\.js has no declaration, so the check knows nothing about it: add "@layer <layer>" \(one of primitives, models\) and "@needs <the kit files it uses>" to its opening comment$/);
+  assert.strictEqual(stray.printed[1], 'modules: 1 finding(s) (3 of 4 files declared)');
   const indirect = runOnFixtureKit('modules', [], fixtureWithCoinRunning("const spends = () => Kit['purse'].holds();"));
   assert.strictEqual(indirect.code, 1);
   assert.match(indirect.printed[0], /^ {2}INDIRECT-USE {4}kit\/coin\.js reaches the kit at kit\/coin\.js:5 by computed access \(Kit\[\.\.\.\]\), which the check cannot follow to a name: write Kit\.name$/);

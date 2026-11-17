@@ -296,12 +296,13 @@ The check (`node tools/dev.js modules`) reads the code as well as the declaratio
 
 | Rule | Meaning |
 |---|---|
+| `undeclared` | a kit file has no `@layer` in its opening comment, so nothing is known about it; the finding names the file and what to add |
 | `unknown-layer` | the layer is not in `layers.json` |
 | `unknown-need` | a need names no file, or a file that has not declared itself |
 | `reaches-upward` | a need lives in a higher layer than the file |
 | `undeclared-use` | the code refers to a `Kit` name that no declared file defines (see *A name many files add to*) |
 | `unused-need` | a need, or an optional file, that defines nothing the code refers to |
-| `needs-browser` | a file in a layer that runs without a browser reads a browser-only global (`document`, `navigator`, `requestAnimationFrame`, `THREE`, `CANNON`). A parameter of that name, or a property of something else (`entry.document`), is not the global |
+| `needs-browser` | a file in a layer that runs without a browser reads a browser-only global (`document`, `navigator`, `requestAnimationFrame`, `THREE`, `CANNON`). A parameter of that name (of an arrow, a function or a method written in shorthand), or a property of something else (`entry.document`), is not the global |
 | `indirect-use` | the code reaches the kit by a spelling the check cannot follow to a name |
 | `circle` | files need each other in a circle |
 
