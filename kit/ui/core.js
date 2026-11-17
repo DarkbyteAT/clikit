@@ -54,8 +54,70 @@
     return;
   }
   const { h, render } = libraries.preact;
-  const { signal, computed, effect, batch, useSignal, useComputed } = libraries.preactSignals;
-  const { useRef, useEffect } = libraries.preactHooks;
+  /**
+   * A reactive value: read and write `.value`; a template that reads it updates where it is read.
+   * @template T
+   * @typedef {Object} Signal
+   * @property {T} value the current value; writing it tells every reader
+   * @property {function(): T} peek the current value, read without subscribing
+   * @property {function(function(T): void): function(): void} subscribe calls the listener now and on each change; returns the unsubscribe
+   */
+
+  // Each library function is written out as a documented constant, so a bundle's type declarations give it its
+  // signature: a member assigned from a destructured name has no docstring to follow and would be typed any.
+
+  /**
+   * A signal holding `initial`.
+   * @type {<T>(initial: T) => Signal<T>}
+   * @example const heat = Kit.ui.signal(0.2); heat.value = 0.8;
+   */
+  const signal = libraries.preactSignals.signal;
+
+  /**
+   * A signal that is worked out from other signals and recomputes when they change.
+   * @type {<T>(compute: () => T) => Signal<T>}
+   * @example const percent = Kit.ui.computed(() => Math.round(heat.value * 100));
+   */
+  const computed = libraries.preactSignals.computed;
+
+  /**
+   * Runs `run` now and again whenever a signal it read changes.
+   * @type {(run: () => void | (() => void)) => (() => void)}
+   * @returns the function that stops it
+   */
+  const effect = libraries.preactSignals.effect;
+
+  /**
+   * Runs `run` and tells readers once afterwards, however many signals it wrote.
+   * @type {<T>(run: () => T) => T}
+   */
+  const batch = libraries.preactSignals.batch;
+
+  /**
+   * Inside a component: a signal that lives as long as the component does.
+   * @type {<T>(initial: T) => Signal<T>}
+   */
+  const useSignal = libraries.preactSignals.useSignal;
+
+  /**
+   * Inside a component: a signal worked out from others, kept for the component's life.
+   * @type {<T>(compute: () => T) => Signal<T>}
+   */
+  const useComputed = libraries.preactSignals.useComputed;
+
+  /**
+   * Inside a component: a box that keeps its `current` across renders and does not re-render when it changes.
+   * @type {<T = any>(initial?: T | null) => {current: T}}
+   * @example const pane = Kit.ui.useRef(null);
+   */
+  const useRef = libraries.preactHooks.useRef;
+
+  /**
+   * Inside a component: runs `run` after a render when a value of `dependencies` changed (every render when
+   * they are left out); what `run` returns is called before the next run and when the component leaves.
+   * @type {(run: () => void | (() => void), dependencies?: readonly unknown[]) => void}
+   */
+  const useEffect = libraries.preactHooks.useEffect;
 
   /**
    * The template tag: HTML-like markup in, Preact nodes out. Values are escaped (text is never parsed as HTML);

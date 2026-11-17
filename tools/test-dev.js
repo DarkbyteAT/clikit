@@ -891,4 +891,26 @@ test('declarations of the component library: every component the kit documents r
   assert.ok(!/"(Button|Tabs)": any/.test(declared), 'control: the two that were once any are not');
 });
 
+test('declarations of the component library: no member of Kit.ui that a bundle declares is typed any', () => {
+  let typescript = null;
+  try {
+    typescript = require(process.env.CLIKIT_TYPESCRIPT || 'typescript');
+  } catch {
+    console.log('  SKIP declarations of every Kit.ui member: TypeScript is not installed here (npm install, or set CLIKIT_TYPESCRIPT). NOT VERIFIED here.');
+    return;
+  }
+  const { declarations } = require('./dev/modules');
+  const kit = readKit();
+  // Every component file; the gallery and the menu are screens that add no member.
+  const componentFiles = Object.keys(kit.modules).filter((name) => name.startsWith('ui/') && !['ui/gallery', 'ui/menu'].includes(name));
+  const declared = declarations(kit, componentFiles, typescript);
+  const uiBlock = /\n {2}"ui": [\s\S]*?\n {2}\}/.exec(declared.slice(declared.indexOf('export declare const Kit')));
+  assert.ok(uiBlock, 'the declarations hold a Kit.ui block (the reader of the declarations changed shape?)');
+  const members = [...uiBlock[0].matchAll(/\n {4}"([^"]+)": ([^\n]+);/g)].map((match) => ({ name: match[1], type: match[2] }));
+  assert.ok(members.length > 40, `the block lists dozens of members; found ${members.length}`);
+  ['useRef', 'useEffect', 'useSignal', 'signal', 'Button'].forEach((name) => assert.ok(members.some((member) => member.name === name), `control: Kit.ui.${name} is read as a member`));
+  const untyped = members.filter((member) => member.type === 'any').map((member) => member.name);
+  assert.deepStrictEqual(untyped, [], 'each is added from a name with no docstring to follow: give the name a docstring (a @type for a constant), or write Object.assign(Kit.ui, { name }) beside a documented function');
+});
+
 console.log(`${passed} tests passed`);
