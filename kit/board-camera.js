@@ -156,17 +156,20 @@
   };
 
   /**
-   * The camera that shows a whole board in the uncovered part of a viewport, centred, with a margin.
+   * The camera that shows a whole board in the uncovered part of a viewport, centred, with a margin; or, given a
+   * range of cells, just those (the part of a board a player has seen, so a phone is not filled with fog).
    * @param {{w: number, h: number}} board  columns and rows
    * @param {Viewport} viewport
    * @param {ZoomLimits} [limits]
+   * @param {CellRange|null} [range]        the cells to show; default (or an empty range): the whole board
    * @returns {Camera}
    * @example Kit.boardCamera.fit({ w: 20, h: 10 }, { width: 800, height: 600 }) // { x: 10, y: 5, zoom: 37.6 }
    */
-  const fit = (board, viewport, limits = ZOOM_LIMITS) => {
+  const fit = (board, viewport, limits = ZOOM_LIMITS, range = null) => {
+    const shown = range && range.x1 > range.x0 && range.y1 > range.y0 ? range : { x0: 0, y0: 0, x1: board.w, y1: board.h };
     const open = opening(viewport);
-    const zoom = heldZoom(FIT_SHARE * Math.min(open.width / board.w, open.height / board.h), limits);
-    return { x: board.w / 2, y: board.h / 2, zoom };
+    const zoom = heldZoom(FIT_SHARE * Math.min(open.width / (shown.x1 - shown.x0), open.height / (shown.y1 - shown.y0)), limits);
+    return { x: (shown.x0 + shown.x1) / 2, y: (shown.y0 + shown.y1) / 2, zoom };
   };
 
   /**

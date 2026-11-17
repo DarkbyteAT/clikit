@@ -51,7 +51,7 @@
    */
 
   /** The layers of a board, in drawing order. A page adds its own over any of them by name. */
-  const LAYERS = ['ground', 'art', 'grid', 'walls', 'overlays', 'marks', 'pieces', 'fog', 'effects'];
+  const LAYERS = ['ground', 'art', 'grid', 'walls', 'overlays', 'marks', 'light', 'pieces', 'fog', 'effects'];
 
   /**
    * Named light levels, as brightness from 0 (never seen: nothing of the cell is drawn) to 1 (seen now).
@@ -83,8 +83,8 @@
    * @type {Object<string, PieceState>}
    */
   const PIECE_STATES = {
-    turn: { label: 'their turn', vars: { '--piece-halo': 'var(--board-turn)', '--piece-halo-beat': 'running' } },
-    targeted: { label: 'targeted', vars: { '--piece-halo': 'var(--board-danger)' } },
+    turn: { label: 'their turn', vars: { '--piece-halo': 'var(--board-turn, #ffd77a)', '--piece-halo-beat': 'running' } },
+    targeted: { label: 'targeted', vars: { '--piece-halo': 'var(--board-danger, #ff5d73)' } },
     hidden: { label: 'hidden from players', vars: { '--piece-opacity': '0.5', '--piece-ring-style': 'dashed' } },
     down: { label: 'down', under: true, mark: '✕', vars: { '--piece-filter': 'grayscale(0.85) brightness(0.72)', '--piece-scale': '0.86', '--piece-lift': '0px' } },
     dead: { label: 'dead', under: true, mark: '†', vars: { '--piece-filter': 'grayscale(1) brightness(0.5)', '--piece-scale': '0.8', '--piece-lift': '0px', '--piece-opacity': '0.75' } },
@@ -391,6 +391,32 @@
   };
 
   /**
+   * The smallest range of cells that holds every cell a light map shows, with a cell of margin: what "fit the
+   * board" means for a viewer who has seen only part of it.
+   * @param {{w: number, h: number, get: function(number, number): *}} board
+   * @param {ArrayLike<number>|null|undefined} light
+   * @param {number} [margin=1]  cells added on every side, kept on the board
+   * @returns {{x0: number, y0: number, x1: number, y1: number}} the whole board when everything is seen, or nothing is
+   * @complexity O(cells)
+   */
+  const seenRange = (board, light, margin = 1) => {
+    const whole = { x0: 0, y0: 0, x1: board.w, y1: board.h };
+    if (!light) return whole;
+    let x0 = board.w, y0 = board.h, x1 = 0, y1 = 0;
+    for (let y = 0; y < board.h; y++) {
+      for (let x = 0; x < board.w; x++) {
+        if (!isSeen(board, light, x, y)) continue;
+        x0 = Math.min(x0, x);
+        y0 = Math.min(y0, y);
+        x1 = Math.max(x1, x + 1);
+        y1 = Math.max(y1, y + 1);
+      }
+    }
+    if (x1 <= x0) return whole;
+    return { x0: Math.max(0, x0 - margin), y0: Math.max(0, y0 - margin), x1: Math.min(board.w, x1 + margin), y1: Math.min(board.h, y1 + margin) };
+  };
+
+  /**
    * A scene reduced to what a light map shows: the same board with every unlit cell empty, only the walls and
    * doors that touch a lit cell, and only the pieces standing on a lit cell (and those `keeps` names, such
    * as the viewer's own). What it returns holds nothing of the dark part, so it can be sent to a viewer who must
@@ -422,6 +448,6 @@
 
   Kit.boardPicture = {
     LAYERS, LIGHT, TERRAIN_LOOKS, PIECE_STATES, TARGET_LOOKS, FIGURES, DETAIL_BANDS, PING,
-    lightAt, isSeen, lookOf, detailFor, ground, walls, fog, rimOf, overlayShapes, rulerShape, pingRings, pieceRows, cellLabel, cut,
+    lightAt, isSeen, lookOf, detailFor, ground, walls, fog, rimOf, overlayShapes, rulerShape, pingRings, pieceRows, cellLabel, seenRange, cut,
   };
 })();

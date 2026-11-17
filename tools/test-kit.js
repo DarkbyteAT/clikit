@@ -1926,7 +1926,7 @@ for (const file of ['board-camera', 'board-geometry', 'board-picture', 'board-ge
     const wren = rows[1];
     assert.strictEqual(wren.label, 'Wren, their turn, Poisoned, height +10');
     same(wren.stateIds, ['turn'], 'a state with no row is left out');
-    assert.strictEqual(wren.vars['--piece-halo'], 'var(--board-turn)');
+    assert.strictEqual(wren.vars['--piece-halo'], 'var(--board-turn, #ffd77a)');
     same([wren.isSelected, wren.isUnder, wren.auraCells], [true, false, 2.5], 'a 10 ft aura reaches two cells from the edge of a one-cell piece');
     same([rows[0].isUnder, rows[0].marks.length, rows[0].label], [true, 1, 'Gnawer, down']);
     same([rows[2].auraCells, rows[2].auraColour], [2, '#f00'], 'a size 2 piece adds its own half');

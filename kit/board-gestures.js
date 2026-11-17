@@ -49,6 +49,7 @@
    * @property {Object} [overlays]      read for `reach`: what a dragged piece has used and has left
    * @property {function(Object): boolean} [isUnder]  true for a piece drawn beneath the others
    * @property {{min: number, max: number}} [zoomLimits]
+   * @property {{x0: number, y0: number, x1: number, y1: number}} [seen]  the cells "fit" shows; default: the whole board
    */
   /** @typedef {{type: string} & Object<string, *>} Intent  one thing the person asked for; see kit/ui/board.js for each shape */
 
@@ -346,7 +347,7 @@
     },
     zoomIn: (state, _input, context) => done(state, [cameraIntent(Kit.boardCamera.zoomedAt(context.camera, context.viewport, Kit.boardCamera.focusOf(context.viewport), TUNING.keyZoomFactor, context.zoomLimits), context, 'key')]),
     zoomOut: (state, _input, context) => done(state, [cameraIntent(Kit.boardCamera.zoomedAt(context.camera, context.viewport, Kit.boardCamera.focusOf(context.viewport), 1 / TUNING.keyZoomFactor, context.zoomLimits), context, 'key')]),
-    fit: (state, _input, context) => done(state, [cameraIntent(Kit.boardCamera.fit(context.board, context.viewport, context.zoomLimits), context, 'fit')]),
+    fit: (state, _input, context) => done(state, [cameraIntent(Kit.boardCamera.fit(context.board, context.viewport, context.zoomLimits, context.seen), context, 'fit')]),
   };
 
   /** Where a keyboard cursor starts: on the focused piece, else the chosen piece, else the cell the camera looks at. */
