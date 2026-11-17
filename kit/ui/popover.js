@@ -54,7 +54,7 @@
   css(`
     .ui-popover-anchor { display: inline-flex; pointer-events: auto; }
     .ui-popover {
-      position: fixed; inset: auto; margin: 0; max-width: min(300px, calc(100vw - 16px)); padding: var(--ui-pad); color: var(--ink); font: 400 14px var(--body);
+      position: fixed; inset: auto; margin: 0; max-width: min(300px, calc(100vw - 16px)); padding: var(--ui-pad); color: var(--ink); font: 400 var(--ui-panel-size) var(--body);
       background: var(--panel); border: var(--border) solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow), 0 8px 24px rgba(0, 0, 0, .35); backdrop-filter: blur(var(--blur));
     }
     .ui-popover p { margin: 0; }
@@ -66,7 +66,7 @@
       font: 400 12px var(--body); text-align: center; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity var(--ui-speed);
     }
     .ui-tooltip:hover .ui-tip, .ui-tooltip:focus-within .ui-tip, .ui-tooltip:active .ui-tip { opacity: 1; visibility: visible; }
-  `);
+  `, { lowSpecificity: true });
 
   Object.assign(Kit.ui, { Popover, Tooltip });
 })();

@@ -345,7 +345,7 @@ async function main() {
   check('restyle: a token set on the component changes the title size, and removing it brings the default back', restyled.sized === '27px' && restyled.after === restyled.before.title, restyled);
   const promised = require('./dev/surface').readPromisedSurface(require('fs').readFileSync(path.join(__dirname, '..', 'kit', 'README.md'), 'utf8'));
   const absentClasses = await page.evaluate((rows) => rows.flatMap((row) => row.classes.filter((name) => !document.querySelector('.gallery .' + name)).map((name) => row.component + ' ' + name)), promised);
-  check('promised surface: every class kit/README.md promises for the six pieces is drawn by the gallery', promised.length === 6 && absentClasses.length === 0, absentClasses);
+  check('promised surface: every class kit/README.md promises for every component that installs rules through ui.css is drawn by the gallery', promised.length === 19 && absentClasses.length === 0, absentClasses);
   check('banner: the dismiss word is the caller\'s when given and Dismiss when not', await read(`(() => { const label = (id) => document.querySelector('#' + id + ' .ui-button').textContent.trim(); return label('gallery-inline-banner') === 'Dismiss' && label('gallery-spoken-banner') === 'Fermer'; })()`));
 
   // skins and reduced motion

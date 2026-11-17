@@ -262,6 +262,19 @@ gallery draws.
 | `Banner` | `ui/notice.js` | `ui-banner` `ui-banner-text` | `data-tone` | `--ink` `--panel` `--line` `--accent` `--hot` `--ui-good` `--ui-title-size` `--ui-detail-size` |
 | `Disclosure` | `ui/disclosure.js` | `ui-disclosure` `ui-disclosure-summary` `ui-disclosure-text` `ui-disclosure-mark` `ui-disclosure-panel` | `data-open` `aria-expanded` `hidden` | `--ink` `--panel` `--line` `--dim` `--ui-title-size` `--ui-panel-size` |
 | `ScrollPane` | `ui/scroll.js` | `ui-scroll` `ui-fill` | `data-axis` `data-snap` `data-fade` `data-safe` `data-more-before` `data-more-after` `data-more-before-x` `data-more-after-x` | `--ui-fade` `--line` `--accent` |
+| `Button` | `ui/button.js` | `ui-button` `ui-button-text` | `data-variant` `aria-pressed` `aria-busy` | `--ink` `--panel` `--line` `--accent` `--accent-ink` `--hot` `--ui-hit` `--ui-button-size` |
+| `Tabs` | `ui/tabs.js` | `ui-tabs` `ui-tablist` `ui-tabpanel` `ui-fill` | `aria-selected` | `--panel` `--line` `--dim` `--accent` `--accent-ink` `--ui-hit` `--ui-tab-size` |
+| `Dialog` | `ui/dialog.js` | `ui-dialog` `ui-dialog-card` `ui-dialog-x` `ui-dialog-body` | `data-variant` | `--ink` `--panel` `--line` `--dim` `--scrim` `--ui-pad` `--ui-gap` `--ui-heading-size` |
+| `Meter` | `ui/meter.js` | `ui-bar` | `data-tone` `data-indeterminate` | `--panel` `--line` `--ink` `--accent` `--hot` `--ui-good` `--ui-fill` `--ui-value` |
+| `Stat` | `ui/meter.js` | `ui-stat` |  | `--panel` `--line` `--ink` `--stat-size` |
+| `Pips` | `ui/meter.js` | `ui-pip-row` `ui-pip` | `data-on` | `--ink` `--dim` |
+| `Popover` | `ui/popover.js` | `ui-popover-anchor` `ui-popover` |  | `--ink` `--panel` `--line` `--ui-pad` `--ui-panel-size` |
+| `Tooltip` | `ui/popover.js` | `ui-tooltip` `ui-tip` |  | `--ink` `--panel` `--line` `--accent` |
+| `Card` | `ui/collection.js` | `ui-card` `ui-card-mark` `ui-card-body` |  | `--ink` `--panel` `--line` `--dim` `--accent` `--ui-card-color` `--ui-subtitle-size` |
+| `List` | `ui/collection.js` | `ui-collection` `ui-option` | `data-layout` `aria-selected` `aria-disabled` | `--ink` `--panel` `--line` `--accent` `--ui-cell` `--ui-gap` |
+| `Stack` | `ui/layout.js` | `ui-flow` `ui-stack` | `data-row-at` | `--ui-gap` |
+| `Cluster` | `ui/layout.js` | `ui-cluster` |  | `--ui-gap` |
+| `Empty` | `ui/layout.js` | `ui-empty` |  | `--ink` `--dim` `--line` `--ui-pad` `--ui-subtitle-size` |
 
 The legacy HUD (`ui.js`), the floating numbers of `fx.js`, the stick of `input.js` and the menu of `shell.js`
 draw into elements only the demo page has (`#stats`, `#actions`, `#modal`, `#floaters`, `#stick`, `#cards`), so

@@ -89,7 +89,7 @@
     .ui-pip-row { display: flex; align-items: center; gap: 4px; min-height: calc(var(--stat-size) * 1.1); }
     .ui-pip { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--dim); transition: background var(--ui-speed); }
     .ui-pip[data-on] { background: var(--ink); border-color: var(--ink); }
-  `);
+  `, { lowSpecificity: true });
 
   Object.assign(Kit.ui, { Meter, Progress, Stat, Pips });
 })();

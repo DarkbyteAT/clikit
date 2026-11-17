@@ -215,10 +215,13 @@
     return text.length - 1;
   };
 
+  /** At-rules whose block holds style rules of its own (and so needs the same treatment); `@keyframes` and `@font-face` do not. */
+  const CONDITIONAL_AT_RULES = /^@(?:media|container|supports|layer)\b/;
+
   /**
    * A stylesheet whose rules have the weight of two element names whatever their selectors say, so a single class
    * of the importing page beats them wherever its own stylesheet sits, a page's element rule (`button { ... }`)
-   * does not, and the rules keep their order among themselves. At-rules (`@media`, `@keyframes`) are copied as they are.
+   * does not, and the rules keep their order among themselves. The rules inside `@media`, `@container`, `@supports` and `@layer` get the same treatment; other at-rules (`@keyframes`) are copied as they are.
    * @param {string} rules plain CSS without comments inside a selector
    * @returns {string}
    * @complexity O(rules length) time and space
@@ -235,7 +238,8 @@
       const body = rules.slice(open, close + 1);
       const leading = prelude.slice(0, prelude.length - prelude.trimStart().length);
       const head = prelude.trim();
-      output += head.startsWith('@') ? prelude + body : `${leading}${splitSelectorList(head).map((selector) => whereOfSelector(selector.trim())).join(', ')} ${body}`;
+      if (head.startsWith('@') && CONDITIONAL_AT_RULES.test(head)) output += `${prelude}{${lowSpecificityCss(body.slice(1, -1))}}`;
+      else output += head.startsWith('@') ? prelude + body : `${leading}${splitSelectorList(head).map((selector) => whereOfSelector(selector.trim())).join(', ')} ${body}`;
       cursor = close + 1;
     }
     return output;

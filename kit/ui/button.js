@@ -61,7 +61,7 @@
       pointer-events: auto; min-height: var(--ui-hit); min-width: var(--ui-hit); padding: 6px 14px; display: inline-flex; flex-direction: column;
       align-items: center; justify-content: center; gap: 1px; position: relative; color: var(--ink); background: var(--panel);
       border: var(--border) solid var(--line); border-bottom-width: calc(var(--border) + 2px); border-radius: var(--radius-lg);
-      box-shadow: var(--shadow); font: 700 15px var(--display); transition: transform var(--ui-speed), opacity var(--ui-speed), background var(--ui-speed);
+      box-shadow: var(--shadow); font: 700 var(--ui-button-size) var(--display); transition: transform var(--ui-speed), opacity var(--ui-speed), background var(--ui-speed);
     }
     .ui-button small { font: 600 11px var(--body); color: var(--accent); font-variant-numeric: tabular-nums; }
     .ui-button:active:not(:disabled), .ui-button[aria-pressed="true"] { transform: translateY(2px); border-bottom-width: var(--border); margin-bottom: 2px; }
@@ -78,7 +78,7 @@
       animation: ui-spin .7s linear infinite;
     }
     @keyframes ui-spin { to { transform: rotate(1turn); } }
-  `);
+  `, { lowSpecificity: true });
 
   // Written as an object literal so a bundle's type declarations follow it to Button's docstring (a member assigned from a local name is typed any).
   Object.assign(Kit.ui, { Button });

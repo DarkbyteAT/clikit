@@ -151,7 +151,7 @@
     button.ui-card:disabled { opacity: .5; }
     .ui-card-mark { flex: none; width: 40px; height: 40px; display: grid; place-items: center; border-radius: var(--radius); background: var(--ui-card-color); color: #0a0d1c; font: 700 20px var(--display); font-style: normal; }
     .ui-card-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-    .ui-card-body b { font: 700 17px/1.2 var(--display); }
+    .ui-card-body b { font: 700 var(--ui-subtitle-size)/1.2 var(--display); }
     .ui-card-body span { color: var(--dim); font-size: 13px; line-height: 1.3; }
     .ui-card-body em { font-style: normal; font-size: 11px; letter-spacing: .04em; color: var(--ui-card-color); }
     .ui-collection { display: flex; flex-direction: column; gap: 4px; min-width: 0; pointer-events: auto; }
@@ -166,7 +166,7 @@
     .ui-collection[data-layout="grid"] .ui-option[aria-selected="true"]::after { margin: 0; }
     .ui-option[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
     .ui-option:focus-visible, .ui-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  `);
+  `, { lowSpecificity: true });
 
   Object.assign(Kit.ui, { Card, List, Grid });
 })();
