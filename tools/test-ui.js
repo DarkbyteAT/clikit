@@ -330,6 +330,18 @@ async function main() {
     return { before, said, sized, after: getComputedStyle(banner.querySelector('b')).fontSize };
   })()`);
   check('restyle: a page\'s one class beats the warn edge and the title size of a banner', restyled.said.edge === 'rgb(1, 2, 3)' && restyled.said.title === '31px' && restyled.before.edge !== 'rgb(1, 2, 3)', restyled);
+  const underReset = await read(`(() => {
+    const style = document.createElement('style');
+    style.textContent = 'button { border: 0; background: none; } input, select, textarea { border: 0; }';
+    // After the kit's sheet, where a page's later stylesheet sits (the demo page's is): weight, not order, decides.
+    document.head.append(style);
+    const summary = document.querySelector('.ui-disclosure-summary');
+    const field = document.querySelector('.gallery .ui-textarea');
+    const seen = { summaryBorder: getComputedStyle(summary).borderTopWidth, summaryBackground: getComputedStyle(summary).backgroundColor, fieldBorder: getComputedStyle(field).borderTopWidth };
+    style.remove();
+    return seen;
+  })()`);
+  check('restyle: a page that resets bare button, input and textarea does not strip the pieces', underReset.summaryBorder === '1px' && underReset.summaryBackground !== 'rgba(0, 0, 0, 0)' && underReset.fieldBorder === '1px', underReset);
   check('restyle: a token set on the component changes the title size, and removing it brings the default back', restyled.sized === '27px' && restyled.after === restyled.before.title, restyled);
   const promised = require('./dev/surface').readPromisedSurface(require('fs').readFileSync(path.join(__dirname, '..', 'kit', 'README.md'), 'utf8'));
   const absentClasses = await page.evaluate((rows) => rows.flatMap((row) => row.classes.filter((name) => !document.querySelector('.gallery .' + name)).map((name) => row.component + ' ' + name)), promised);

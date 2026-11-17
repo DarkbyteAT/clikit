@@ -191,8 +191,8 @@
    * has no browser box, inherits its font and colour, and shows the accent focus ring), so a component states
    * only what is its own.
    * @param {string} rules plain CSS; read colours, type and shape from the theme tokens so every skin restyles it
-   * @param {{lowSpecificity?: boolean}} [options] `lowSpecificity`: every selector is put inside `:where()`, so one class
-   *   of the importing page beats the rule (see "Restyling a component" in kit/README.md); the rules keep their order
+   * @param {{lowSpecificity?: boolean}} [options] `lowSpecificity`: every selector goes inside `:where()` behind `html body` (the weight of
+   *   two element names), so one class of the importing page beats the rule and a page's bare element rule does not (see "Restyling a component" in kit/README.md); the rules keep their order
    * @example css('.shop-card { padding: var(--ui-pad); }', { lowSpecificity: true }); // a page's `.my-card { padding: 0 }` wins
    */
   const css = (rules, { lowSpecificity = false } = {}) => {

@@ -3,7 +3,7 @@
  *
  * Owns:  `Kit.uiLogic`: the notice queue (what is showing, what waits), roving focus (which item an arrow key
  *        lands on), selection (single and multiple), text search over rows, fraction clamping, where a popover goes,
- *        which ends of a scroll pane have more beyond them, and a stylesheet turned into one with no specificity.
+ *        which ends of a scroll pane have more beyond them, and a stylesheet turned into one that one class beats.
  *        The form controls' own decisions are in ui/form-logic.js.
  * Does not own: any element or event (the component files beside this one apply these decisions to the DOM).
  *
@@ -159,17 +159,26 @@
   };
 
   /**
-   * One selector as a rule of no specificity: the part before a pseudo-element goes inside `:where()`, which
-   * counts for nothing, and the pseudo-element stays outside it (it is not allowed inside).
+   * The two elements every page has, put in front of a selector to give it the weight of two element names (0,0,2).
+   * Why not nothing: a page that resets a native element (`button { border: 0; background: none }`, which most
+   * pages do) would beat a rule of no weight at all and strip the look of every button-like component. At this
+   * weight such a reset loses whichever stylesheet comes last, while any class of the page still wins.
+   */
+  const SPECIFICITY_FLOOR_ELEMENTS = 'html body';
+
+  /**
+   * One selector as a rule that one class of the importing page beats and an element rule of the page does not:
+   * the selector goes inside `:where()` (no weight) behind `html body` (two elements' weight). The part before a
+   * pseudo-element is wrapped; the pseudo-element stays outside, where it is allowed.
    * @param {string} selector
    * @returns {string}
-   * @example whereOfSelector('.ui-file::file-selector-button') // ':where(.ui-file)::file-selector-button'
+   * @example whereOfSelector('.ui-file::file-selector-button') // 'html body :where(.ui-file)::file-selector-button'
    */
   const whereOfSelector = (selector) => {
     const pseudoStart = pseudoElementStart(selector);
     const subject = pseudoStart < 0 ? selector : selector.slice(0, pseudoStart);
     if (!subject.trim()) return selector;
-    return `:where(${subject.trim()})${pseudoStart < 0 ? '' : selector.slice(pseudoStart)}`;
+    return `${SPECIFICITY_FLOOR_ELEMENTS} :where(${subject.trim()})${pseudoStart < 0 ? '' : selector.slice(pseudoStart)}`;
   };
 
   /** Splits a selector list at its top-level commas (a comma inside `:is(a, b)` or `[x="a,b"]` is not one). */
@@ -207,13 +216,13 @@
   };
 
   /**
-   * A stylesheet whose rules have no specificity: every selector of a style rule is put inside `:where()`, so a
-   * single class of the importing page beats it wherever its own stylesheet sits, and the rules keep their order
-   * among themselves. At-rules (`@media`, `@keyframes`) are copied as they are.
+   * A stylesheet whose rules have the weight of two element names whatever their selectors say, so a single class
+   * of the importing page beats them wherever its own stylesheet sits, a page's element rule (`button { ... }`)
+   * does not, and the rules keep their order among themselves. At-rules (`@media`, `@keyframes`) are copied as they are.
    * @param {string} rules plain CSS without comments inside a selector
    * @returns {string}
    * @complexity O(rules length) time and space
-   * @example lowSpecificityCss('.a, .b:hover { color: red; }') // ':where(.a), :where(.b:hover) { color: red; }'
+   * @example lowSpecificityCss('.a, .b:hover { color: red; }') // 'html body :where(.a), html body :where(.b:hover) { color: red; }'
    */
   const lowSpecificityCss = (rules) => {
     let output = '';

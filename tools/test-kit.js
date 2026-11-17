@@ -3952,16 +3952,16 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
 // ---- kit/ui/logic.js: a stylesheet with no specificity ----
 {
   const { lowSpecificityCss } = Kit.uiLogic;
-  test('uiLogic lowSpecificityCss: every selector goes inside :where(), keeping lists, bodies and order', () => {
-    assert.strictEqual(lowSpecificityCss('.a { color: red; }'), ':where(.a) { color: red; }');
-    assert.strictEqual(lowSpecificityCss('.a, .b:hover { color: red; }'), ':where(.a), :where(.b:hover) { color: red; }', 'each selector of a list is wrapped on its own');
-    assert.strictEqual(lowSpecificityCss('[data-tone="warn"].ui-banner { x: 1; }\n.ui-banner-text b { y: 2; }'), ':where([data-tone="warn"].ui-banner) { x: 1; }\n:where(.ui-banner-text b) { y: 2; }', 'order and descendant selectors are kept');
-    assert.strictEqual(lowSpecificityCss('.a[data-x="1,2"], .b:is(.c, .d) { z: 3; }'), ':where(.a[data-x="1,2"]), :where(.b:is(.c, .d)) { z: 3; }', 'a comma inside brackets or parentheses does not split a selector');
+  test('uiLogic lowSpecificityCss: every selector goes inside :where() behind html body, keeping lists, bodies and order', () => {
+    assert.strictEqual(lowSpecificityCss('.a { color: red; }'), 'html body :where(.a) { color: red; }');
+    assert.strictEqual(lowSpecificityCss('.a, .b:hover { color: red; }'), 'html body :where(.a), html body :where(.b:hover) { color: red; }', 'each selector of a list is wrapped on its own');
+    assert.strictEqual(lowSpecificityCss('[data-tone="warn"].ui-banner { x: 1; }\n.ui-banner-text b { y: 2; }'), 'html body :where([data-tone="warn"].ui-banner) { x: 1; }\nhtml body :where(.ui-banner-text b) { y: 2; }', 'order and descendant selectors are kept');
+    assert.strictEqual(lowSpecificityCss('.a[data-x="1,2"], .b:is(.c, .d) { z: 3; }'), 'html body :where(.a[data-x="1,2"]), html body :where(.b:is(.c, .d)) { z: 3; }', 'a comma inside brackets or parentheses does not split a selector');
   });
   test('uiLogic lowSpecificityCss: a pseudo-element stays outside :where(), at-rules and content strings are left alone', () => {
-    assert.strictEqual(lowSpecificityCss('.ui-file::file-selector-button { a: 1; }'), ':where(.ui-file)::file-selector-button { a: 1; }', 'a pseudo-element is not allowed inside :where()');
-    assert.strictEqual(lowSpecificityCss('.a::after { content: "{x}"; }'), ':where(.a)::after { content: "{x}"; }', 'braces in a string do not end a rule');
-    assert.strictEqual(lowSpecificityCss('@keyframes spin { from { opacity: 0; } }\n.a { b: 1; }'), '@keyframes spin { from { opacity: 0; } }\n:where(.a) { b: 1; }', 'a keyframes block is copied as it is');
+    assert.strictEqual(lowSpecificityCss('.ui-file::file-selector-button { a: 1; }'), 'html body :where(.ui-file)::file-selector-button { a: 1; }', 'a pseudo-element is not allowed inside :where()');
+    assert.strictEqual(lowSpecificityCss('.a::after { content: "{x}"; }'), 'html body :where(.a)::after { content: "{x}"; }', 'braces in a string do not end a rule');
+    assert.strictEqual(lowSpecificityCss('@keyframes spin { from { opacity: 0; } }\n.a { b: 1; }'), '@keyframes spin { from { opacity: 0; } }\nhtml body :where(.a) { b: 1; }', 'a keyframes block is copied as it is');
     assert.strictEqual(lowSpecificityCss('@media (width < 10px) { .a { b: 1; } }'), '@media (width < 10px) { .a { b: 1; } }', 'at-rules are copied whole');
   });
   test('uiLogic select: an option whose id is the empty text is refused with the reason and the fix', () => {

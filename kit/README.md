@@ -232,12 +232,13 @@ default `--display` and `--body` name first (every stack ends in a system face;
 #### Restyling a component, and the surface you may rely on
 
 A page restyles a component with one class of its own, a token, or both. The rules of a component are written at
-no specificity (`css(rules, { lowSpecificity: true })` puts every selector inside `:where()`), so a single class
-or an element-qualified one of the page's beats them wherever the page's stylesheet sits: `.hs-notice` on a Banner
+the weight of two element names (`css(rules, { lowSpecificity: true })` puts every selector inside `:where()` behind
+`html body`), so a single class of the page's beats them wherever the page's stylesheet sits: `.hs-notice` on a Banner
 changes its border whatever the tone, and `.hs-notice b` changes its title. Sizes and colours a page is likely to
 want to change are tokens with defaults (`--ui-title-size`, `--ui-detail-size`, `--ui-panel-size`, `--ui-note-size`
 beside the theme's): set one on the component's `class`, on a container, or on `:root`. A page's element rule such as
-`input { ... }` also beats the component now (its specificity is higher than none), where it used to lose.
+`button { border: 0; background: none }` weighs less than a component's rule, so the component still wins, whichever
+sheet comes last; only a page rule with a class, an attribute or two elements in it beats it.
 
 Only what the table names is promised: the classes (the root and its parts), the state attributes and the tokens
 each component reads. Anything else in a component's markup or rules (the order of its children, a class not in
