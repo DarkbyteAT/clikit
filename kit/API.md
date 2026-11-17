@@ -30,7 +30,7 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [net-claude.js](#net-claudejs) (8) - Kit net-claude: a Kit.net transport for a page published as a claude.ai Artifact.
 - [dice.js](#dicejs) (8) - Kit dice: dice notation in, a structured roll out.
 - [odds.js](#oddsjs) (17) - Kit odds: how likely each total of a dice roll is, as plain data.
-- [sight.js](#sightjs) (11) - Kit sight: what can be seen from a cell, and how far apart cells are, on a Kit.grid.
+- [sight.js](#sightjs) (12) - Kit sight: what can be seen from a cell, and how far apart cells are, on a Kit.grid.
 - [tabletop.js](#tabletopjs) (51) - Kit tabletop: the rules of a shared tabletop, as plain data over Kit.net keys.
 - [input.js](#inputjs) (1) - Kit input: one pointer abstraction for touch, mouse and keyboard.
 - [fx.js](#fxjs) (1) - Kit fx: juice.
@@ -38,8 +38,8 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [make.js](#makejs) (1) - Kit make: scene-building helpers.
 - [theme.js](#themejs) (10) - Kit theme: the customisation layer that lets each game's HUD look native to that game.
 - [ui.js](#uijs) (2) - Kit ui: the HUD, built from a few primitives.
-- [ui/logic.js](#uilogicjs) (10) - Kit ui logic: the decisions the components make, as pure functions.
-- [ui/core.js](#uicorejs) (9) - Kit ui core: the foundation every component in kit/ui/ stands on.
+- [ui/logic.js](#uilogicjs) (11) - Kit ui logic: the decisions the components make, as pure functions.
+- [ui/core.js](#uicorejs) (17) - Kit ui core: the foundation every component in kit/ui/ stands on.
 - [ui/scroll.js](#uiscrolljs) (2) - Kit ui scroll: the scrollable pane.
 - [ui/button.js](#uibuttonjs) (1) - Kit ui button: the one pressable control.
 - [ui/layout.js](#uilayoutjs) (4) - Kit ui layout: arranging things, and saying there is nothing to arrange.
@@ -129,6 +129,15 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [paint-mesh.js](#paint-meshjs) (1) - Kit paint-mesh: a painted book as something a renderer can draw.
 - [stadium.js](#stadiumjs) (8) - Kit stadium: a sports ground dressed from data.
 - [ui/disclosure.js](#uidisclosurejs) (1) - Kit ui disclosure: one line that opens to show more beneath it, and shuts again.
+- [board-camera.js](#board-camerajs) (17) - Kit board camera: where a flat board sits on a screen, as plain data and the maths over it.
+- [board-geometry.js](#board-geometryjs) (33) - Kit board geometry: the questions a flat tabletop board is asked about points, cells, pieces and ink.
+- [board-gestures.js](#board-gesturesjs) (9) - Kit board gestures: what a person's hand on a flat tabletop board means, as a pure state machine.
+- [board-picture.js](#board-picturejs) (30) - Kit board picture: what is drawn of a flat tabletop board, as plain data, before anything draws it.
+- [board-draw.js](#board-drawjs) (14) - Kit board draw: paints the picture of a board (kit/board-picture.js) on 2D canvas contexts, in colours read from theme tokens.
+- [board-sample.js](#board-samplejs) (19) - Kit board sample: one small scene that uses everything a 2D board can show, and the page-side sums a board leaves to its page.
+- [ui/board.js](#uiboardjs) (1) - Kit ui board: a 2D tabletop board a page mounts.
+- [ui/board-tools.js](#uiboard-toolsjs) (2) - Kit ui board tools: a small rail for choosing what the hand does on a board.
+- [board-show.js](#board-showjs) (7) - Kit board show: the screen that shows the 2D board working, as a game master, as a player and on a phone.
 - [ui/gallery.js](#uigalleryjs) (0) - Kit ui gallery: every component of kit/ui/ in every state, on one screen, under any skin.
 - [shell.js](#shelljs) (3) - Kit shell: the renderer, the frame loop, the game lifecycle and the menu.
 - [ui/menu.js](#uimenujs) (0) - Kit ui menu: the main menu's list of games, built from the component library (its first real consumer).
@@ -3746,7 +3755,8 @@ Upper bounds on what one call may cost. Notation arrives from other players, so 
 > Owns:  Kit.edges   - thin blockers on the boundary between two cells (a wall, a window, a shut door) as plain rows,
 >                      indexed so that sight and routes can both ask about them
 >        Kit.sight   - field of view (fog of war) and line of sight between two cells
->        Kit.measure - grid distance rules for rulers, and cheapest routes through terrain for movement previews
+>        Kit.measure - grid distance rules for rulers, cheapest routes through terrain for movement previews, and
+>                      the cells a walk can reach within a budget
 > Does not own: what a cell is. Callers say which cells block sight, which can be walked and what they cost,
 >               so the same functions serve walls, doors, smoke or deep water. An edge row says the same two
 >               things about a boundary (`blocksSight`, `blocksMove`), and nothing else is read from it.
@@ -3915,7 +3925,7 @@ Text for a distance: cells converted to table units.
 Kit.measure.label(7) // "35 ft"
 ```
 
-### `Kit.measure.route(grid, from, to, { passable, costOf = () => 1, maxCost = Infinity, rule = 'alternating', edges })`
+### `Kit.measure.route(grid, from, to, options)`
 
 Cheapest walk between two cells (Dijkstra over eight directions). A diagonal step is refused when either cell
 beside it is impassable, so routes never cut through wall corners; with edges, a step is also refused across
@@ -3938,6 +3948,29 @@ diagonal step what the distance rule counts for it (see `rule`), each multiplied
 
 ```js
 Kit.measure.route(grid, from, to, { passable: (cell) => cell !== '#', rule: 'equal', edges: Kit.edges(walls), maxCost: 12 });
+```
+
+### `Kit.measure.reach(grid, from, { passable, budget, costOf, rule, edges })`
+
+Every cell a walk from `from` can end on within a budget, each with what the cheapest walk to it costs: the
+cells a piece may move to this turn. The same walk as `route` (same steps refused, same price a step), so a
+cell is listed exactly when `route` finds a way to it with `maxCost` set to the budget.
+
+- `grid` *Object* - a Kit.grid
+- `from` *{x: number, y: number}* - where the walk starts; not listed
+- `options` *Object*
+- `options.passable` *CellTest* - true for cells that can be entered
+- `options.budget` *number* - how far the walk may go, in cells of the rule in use
+- `[options.costOf]` *CellTest* - multiplier for entering a cell (2 for difficult terrain); default 1
+- `[options.rule='alternating']` *string* - a key of Kit.measure.RULES: what a diagonal step costs, as for `route`
+- `[options.edges]` *EdgeSet* - from Kit.edges(): thin walls and shut doors on cell boundaries
+
+**Returns** *Array\<{x: number, y: number, cost: number}\>* nearest first; `cost` in cells of the rule ('alternating' counts a diagonal as 1.5, so round a cost down for the 5-10-5 count of that walk)
+
+**Complexity** O(n log n) time and O(n) space, n = cells within the budget, whatever the board's size: a turn's walk of 6 cells on open ground is about 110 cells and a few hundred heap operations
+
+```js
+Kit.measure.reach(grid, { x: 4, y: 4 }, { passable: (cell) => cell !== '#', budget: 6, rule: 'equal' });
 ```
 
 ### `Kit.measure.area(shapeId, centre, radius, ruleId = 'alternating')`
@@ -5717,8 +5750,9 @@ The element builder is also available without a HUD instance (the shell builds t
 > Kit ui logic: the decisions the components make, as pure functions.
 >
 > Owns:  `Kit.uiLogic`: the notice queue (what is showing, what waits), roving focus (which item an arrow key
->        lands on), selection (single and multiple), text search over rows, fraction clamping, where a popover goes
->        and which ends of a scroll pane have more beyond them. The form controls' own decisions are in ui/form-logic.js.
+>        lands on), selection (single and multiple), text search over rows, fraction clamping, where a popover goes,
+>        which ends of a scroll pane have more beyond them, and a stylesheet turned into one that one class beats.
+>        The form controls' own decisions are in ui/form-logic.js.
 > Does not own: any element or event (the component files beside this one apply these decisions to the DOM).
 >
 > Pure: runs in node and is unit-tested by tools/test-kit.js. It loads before kit/ui.js and needs nothing.
@@ -5836,6 +5870,22 @@ Which ends of one scrolling direction have more content beyond them.
 edgesBeyond({ offset: 0, extent: 500, viewport: 200 }, 2) // { canScroll: true, before: false, after: true }
 ```
 
+### `Kit.uiLogic.lowSpecificityCss(rules)`
+
+A stylesheet whose rules have the weight of two element names whatever their selectors say, so a single class
+of the importing page beats them wherever its own stylesheet sits, a page's element rule (`button { ... }`)
+does not, and the rules keep their order among themselves. At-rules (`@media`, `@keyframes`) are copied as they are.
+
+- `rules` *string* - plain CSS without comments inside a selector
+
+**Returns** *string*
+
+**Complexity** O(rules length) time and space
+
+```js
+lowSpecificityCss('.a, .b:hover { color: red; }') // 'html body :where(.a), html body :where(.b:hover) { color: red; }'
+```
+
 ### Types
 
 - **NoticeQueue**
@@ -5872,7 +5922,7 @@ edgesBeyond({ offset: 0, extent: 500, viewport: 200 }, 2) // { canScroll: true, 
 > Needs the DOM; exercised by tools/test-ui.js (in a browser) and the component gallery (Kit.play('gallery')).
 >
 > @layer presentation
-> @needs core theme ui
+> @needs core theme ui ui/logic
 > @page reads the component libraries off window as it loads, and puts the shared stylesheet in the document
 > @libraries preact preactHooks htm preactSignals
 
@@ -5884,6 +5934,53 @@ The template tag: HTML-like markup in, Preact nodes out. Values are escaped (tex
 ```js
 html`<button class="ui-button" onClick=${save}>Save ${count}</button>`
 ```
+
+### `Kit.ui.signal`
+
+A signal holding `initial`.
+
+```js
+const heat = Kit.ui.signal(0.2); heat.value = 0.8;
+```
+
+### `Kit.ui.computed`
+
+A signal that is worked out from other signals and recomputes when they change.
+
+```js
+const percent = Kit.ui.computed(() => Math.round(heat.value * 100));
+```
+
+### `Kit.ui.effect`
+
+Runs `run` now and again whenever a signal it read changes.
+
+**Returns** the function that stops it
+
+### `Kit.ui.batch`
+
+Runs `run` and tells readers once afterwards, however many signals it wrote.
+
+### `Kit.ui.useSignal`
+
+Inside a component: a signal that lives as long as the component does.
+
+### `Kit.ui.useComputed`
+
+Inside a component: a signal worked out from others, kept for the component's life.
+
+### `Kit.ui.useRef`
+
+Inside a component: a box that keeps its `current` across renders and does not re-render when it changes.
+
+```js
+const pane = Kit.ui.useRef(null);
+```
+
+### `Kit.ui.useEffect`
+
+Inside a component: runs `run` after a render when a value of `dependencies` changed (every render when
+they are left out); what `run` returns is called before the next run and when the component leaves.
 
 ### `Kit.ui.isSignal(value)`
 
@@ -5923,7 +6020,7 @@ classes('ui-button', { 'is-busy': busy }, props.class) // 'ui-button is-busy pri
 
 A page-unique element id, for wiring labels, tabs and popovers to what they describe.
 
-### `Kit.ui.css(rules)`
+### `Kit.ui.css(rules, { lowSpecificity = false } = {})`
 
 Adds a component's rules to the library stylesheet. Called once per component file at load. The stylesheet
 already holds the token defaults and the base rules (a native button inside a component or a mounted view
@@ -5931,6 +6028,11 @@ has no browser box, inherits its font and colour, and shows the accent focus rin
 only what is its own.
 
 - `rules` *string* - plain CSS; read colours, type and shape from the theme tokens so every skin restyles it
+- `[options]` *{lowSpecificity?: boolean}* - `lowSpecificity`: every selector goes inside `:where()` behind `html body` (the weight of two element names), so one class of the importing page beats the rule and a page's bare element rule does not (see "Restyling a component" in kit/README.md); the rules keep their order
+
+```js
+css('.shop-card { padding: var(--ui-pad); }', { lowSpecificity: true }); // a page's `.my-card { padding: 0 }` wins
+```
 
 ### `Kit.ui.mount(view, parent)`
 
@@ -5953,6 +6055,13 @@ _Undocumented: add a JSDoc block in the source._
 ### `Kit.ui.UI_TOKEN_DEFAULTS`
 
 Tokens only the component library reads. A game overrides them like any theme token (`theme.tokens`).
+
+### Types
+
+- **Signal** - A reactive value: read and write `.value`; a template that reads it updates where it is read.
+  - `value` *T* - the current value; writing it tells every reader
+  - `peek` *function(): T* - the current value, read without subscribing
+  - `subscribe` *function(function(T): void): function(): void* - calls the listener now and on each change; returns the unsubscribe
 
 ## ui/scroll.js
 
@@ -6425,7 +6534,7 @@ failure is a refusal, because a person who picked the wrong file needs a sentenc
   - `defaultRows` *number* - lines tall when `rows` is not given: enough to see a few lines of a paste at once
   - `mostRows` *number* - the tallest a field may be asked to be: past this a person scrolls the field, and a page that wants more has a layout problem a larger `rows` does not fix
 - **SelectOption** - One choice of a select.
-  - `id` *string\|number* - what `value` and `onChange` carry; unique among the options (compared as text)
+  - `id` *string\|number* - what `value` and `onChange` carry; unique among the options (compared as text) and never empty text: a native select holds '' for "nothing chosen", so '' would be two meanings at once (leave `value` out for no choice; name a real choice 'none')
   - `label` *string* - what the person reads
   - `[disabled]` *boolean* - shown but not pickable
 - **FileLimits** - The limits of the file field.
@@ -6513,7 +6622,7 @@ on a phone is the system's, and screen readers and the keyboard already know it)
 
 - `props` *Object*
 - `props.label` *string* - always given; `hideLabel` keeps it for screen readers only
-- `props.options` *{id: string\|number, label: string, disabled?: boolean}[]* - at least one `{ id, label, disabled? }`; ids are unique
+- `props.options` *{id: string\|number, label: string, disabled?: boolean}[]* - at least one `{ id, label, disabled? }`; ids are unique and never empty text ('' is what a native select holds for no choice)
 - `[props.value]` *string\|number\|Object* - the chosen option's id, plain or a signal; leave it out for no choice yet
 - `[props.onChange]` *function(string\|number): void* - called with the chosen option's id, as you gave it (a number stays a number)
 - `[props.placeholder='Choose one']` *string* - what is shown while nothing is chosen
@@ -6670,7 +6779,8 @@ content. It is a live region (spoken when it appears; a "bad" one interrupts), a
 - `[props.text]` *string* - a second line of detail
 - `[props.tone]` *'good'\|'warn'\|'bad'* - colours the edge; leave out for a neutral banner
 - `[props.action]` *{label: string, onClick: function(): void}* - a button on the banner
-- `[props.onDismiss]` *function(): void* - shows a Dismiss button that calls this; you stop drawing the banner
+- `[props.onDismiss]` *function(): void* - shows a dismiss button that calls this; you stop drawing the banner
+- `[props.dismissLabel='Dismiss']` *string* - the word on that button
 - `[props.id]` *string*
 - `[props.class]` *string* - extra CSS classes
 
@@ -6691,11 +6801,11 @@ Shows a toast: a short message that leaves by itself. Bursts queue (three on scr
 Kit.ui.notify('Saved'); Kit.ui.notify('Out of bait', { tone: 'warn' });
 ```
 
-### `Kit.ui.announce({ title, text, tone, action })`
+### `Kit.ui.announce({ title, text, tone, action, dismissLabel })`
 
 Shows a banner across the top that stays until dismissed. One at a time; later ones follow in order.
 
-- `spec` *{title: string, text?: string, tone?: 'good'\|'warn'\|'bad', action?: {label: string, onClick: function(): void}}*
+- `spec` *{title: string, text?: string, tone?: 'good'\|'warn'\|'bad', action?: {label: string, onClick: function(): void}, dismissLabel?: string}* - `dismissLabel`: the word on the dismiss button (default "Dismiss")
 
 **Returns** *function(): void* dismiss it
 
@@ -17466,6 +17576,1647 @@ A summary line that opens and shuts a panel beneath it.
 ```js
 html`<${Disclosure} summary="Rolled 14 (d20 + 3)">The d20 showed 11, and the bonus added 3.<//>`
 ```
+
+## board-camera.js
+
+> Kit board camera: where a flat board sits on a screen, as plain data and the maths over it.
+>
+> Owns:  the camera of a 2D board (`{ x, y, zoom }`: the board point at the centre of the part of the viewport no
+>        panel covers, and how many pixels a cell is drawn at), the two conversions between board points and
+>        screen pixels, and the moves a person makes: pan, zoom about a point, pinch, fit, centre on, keep in
+>        reach, bring a point into view, and the in-between cameras of a glide.
+> Does not own: input (kit/board-gestures.js turns pointers and keys into calls here), drawing, or the board
+>        itself: every function takes sizes as arguments, so the same camera serves any flat map.
+>
+> Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core
+
+### `Kit.boardCamera.ZOOM_LIMITS`
+
+How small and how large a cell may be drawn, in CSS pixels. At 6 the largest board a tabletop takes (128 cells
+a side) fits a 768 pixel box and a piece is still a visible dot; at 160 one cell nearly fills the width of a
+small phone, which is as close as reading a token's art needs. "Fit" stops at 72: a piece is then a
+comfortable medallion, and a room of six cells does not fill a desktop screen with six paving stones.
+
+### `Kit.boardCamera.limitsOf(limits)`
+
+Limits with every field: what a page left out is the default, so a page may hand in only what it changes.
+
+- `[limits]` *Partial\<ZoomLimits\>*
+
+**Returns** *Required\<ZoomLimits\>*
+
+### `Kit.boardCamera.opening(viewport)`
+
+The part of a viewport no panel covers.
+
+- `viewport` *Viewport*
+
+**Returns** *{x: number, y: number, width: number, height: number}* its top left corner and size, in pixels
+
+### `Kit.boardCamera.keptInOpening(viewport, centre, size, margin = 0)`
+
+Where to put a box so that all of it lies in the uncovered part of a viewport: centred on a pixel when
+there is room, else pushed in from the side it would cross. What a label does, so that none is drawn under
+a panel. A box larger than the opening starts at its top left.
+
+- `viewport` *Viewport*
+- `centre` *Pixel* - where the box would like its middle, in pixels
+- `size` *{width: number, height: number}* - of the box, in pixels
+- `[margin=0]` *number* - pixels kept clear between the box and the opening's edge
+
+**Returns** *Pixel* the box's top left corner
+
+```js
+Kit.boardCamera.keptInOpening({ width: 800, height: 600, insets: { right: 300 } }, { x: 700, y: 50 }, { width: 80, height: 20 }) // { x: 420, y: 40 }
+```
+
+### `Kit.boardCamera.focusOf(viewport)`
+
+The pixel the camera's own point is drawn at: the centre of the opening.
+
+- `viewport` *Viewport*
+
+**Returns** *Pixel*
+
+### `Kit.boardCamera.toScreen(camera, viewport, point)`
+
+Where a board point is drawn.
+
+- `camera` *Camera*
+- `viewport` *Viewport*
+- `point` *Point* - in cells
+
+**Returns** *Pixel*
+
+```js
+Kit.boardCamera.toScreen({ x: 5, y: 5, zoom: 40 }, { width: 800, height: 600 }, { x: 6, y: 5 }) // { x: 440, y: 300 }
+```
+
+### `Kit.boardCamera.toBoard(camera, viewport, pixel)`
+
+The board point drawn at a pixel: the inverse of toScreen.
+
+- `camera` *Camera*
+- `viewport` *Viewport*
+- `pixel` *Pixel*
+
+**Returns** *Point* in cells; Math.floor of each coordinate is the cell under the pixel
+
+### `Kit.boardCamera.panned(camera, deltaX, deltaY)`
+
+The camera after the board is dragged by some pixels: the board follows the hand, so the camera's point moves
+the other way.
+
+- `camera` *Camera*
+- `deltaX` *number* - pixels the hand moved right
+- `deltaY` *number* - pixels the hand moved down
+
+**Returns** *Camera*
+
+### `Kit.boardCamera.zoomedAt(camera, viewport, pixel, factor, limits = ZOOM_LIMITS)`
+
+The camera after zooming by a factor while the board point under one pixel stays under it (a wheel turn
+about the pointer, a pinch about its middle).
+
+- `camera` *Camera*
+- `viewport` *Viewport*
+- `pixel` *Pixel* - the pixel that keeps its board point
+- `factor` *number* - above 1 zooms in
+- `[limits]` *ZoomLimits*
+
+**Returns** *Camera*
+
+### `Kit.boardCamera.pinched(camera, viewport, before, after, limits = ZOOM_LIMITS)`
+
+The camera after two fingers move: the board point under the middle of the fingers stays under it, and the
+zoom follows how far apart they are.
+
+- `camera` *Camera*
+- `viewport` *Viewport*
+- `before` *[Pixel, Pixel]* - where the two fingers were
+- `after` *[Pixel, Pixel]* - where they are now
+- `[limits]` *ZoomLimits*
+
+**Returns** *Camera*
+
+### `Kit.boardCamera.fit(board, viewport, limits = ZOOM_LIMITS, range = null)`
+
+The camera that shows a whole board in the uncovered part of a viewport, centred, with a margin; or, given a
+range of cells, just those (the part of a board a player has seen, so a phone is not filled with fog).
+
+- `board` *{w: number, h: number}* - columns and rows
+- `viewport` *Viewport*
+- `[limits]` *ZoomLimits*
+- `[range]` *CellRange\|null* - the cells to show; default (or an empty range): the whole board
+
+**Returns** *Camera*
+
+```js
+Kit.boardCamera.fit({ w: 20, h: 10 }, { width: 800, height: 600 }) // { x: 10, y: 5, zoom: 37.6 }
+```
+
+### `Kit.boardCamera.centredOn(camera, point, zoom = camera.zoom)`
+
+The camera looking at a point: that point is drawn at the centre of the uncovered part, never under a panel.
+
+- `camera` *Camera*
+- `point` *Point* - in cells
+- `[zoom]` *number* - pixels per cell; default: unchanged
+
+**Returns** *Camera*
+
+### `Kit.boardCamera.held(camera, board, limits = ZOOM_LIMITS)`
+
+A camera kept within reach of its board: its point never leaves the board, so a pan cannot lose the map, and
+its zoom stays inside the limits.
+
+- `camera` *Camera*
+- `board` *{w: number, h: number}*
+- `[limits]` *ZoomLimits*
+
+**Returns** *Camera*
+
+### `Kit.boardCamera.cellsInView(camera, viewport, board)`
+
+The cells that are at least partly inside a viewport, for drawing only those.
+
+- `camera` *Camera*
+- `viewport` *Viewport*
+- `board` *{w: number, h: number}*
+
+**Returns** *CellRange* clipped to the board; x1 <= x0 or y1 <= y0 when none of the board is in view
+
+**Complexity** O(1)
+
+### `Kit.boardCamera.revealed(camera, viewport, point, margin = 1)`
+
+The camera moved the least that brings a board point into the uncovered part of the viewport, with a margin
+around it (a keyboard cursor that walks off the edge pulls the view after it). Unchanged when already inside.
+
+- `camera` *Camera*
+- `viewport` *Viewport*
+- `point` *Point* - in cells
+- `[margin]` *number* - cells kept between the point and the rim of the opening; default 1
+
+**Returns** *Camera*
+
+### `Kit.boardCamera.between(from, to, progress)`
+
+The camera part of the way from one camera to another, for a glide. The point moves in a straight line; the
+zoom moves by equal ratios, which is what looks like steady zooming.
+
+- `from` *Camera*
+- `to` *Camera*
+- `progress` *number* - 0 (from) to 1 (to)
+
+**Returns** *Camera*
+
+### `Kit.boardCamera.isSame(first, second)`
+
+Are two cameras the same view?
+
+- `first` *Camera*
+- `second` *Camera*
+
+**Returns** *boolean*
+
+### Types
+
+- **Point** - a point of the board in cells: (3.5, 2.5) is the centre of cell (3, 2)
+- **Pixel** - a point of the viewport in CSS pixels from its top left corner
+- **Camera**
+  - `x` *number* - column coordinate, in cells, of the board point shown at the centre of the uncovered part of the viewport
+  - `y` *number* - row coordinate of that point
+  - `zoom` *number* - CSS pixels one cell is drawn at
+- **Insets** - how much of each side of the viewport floating panels cover, in CSS pixels
+  - `[top]` *number*
+  - `[right]` *number*
+  - `[bottom]` *number*
+  - `[left]` *number*
+- **Viewport** - the box a board is drawn in
+  - `width` *number* - CSS pixels
+  - `height` *number* - CSS pixels
+  - `[insets]` *Insets* - the sides panels cover; "centre" then means the centre of what is left
+- **ZoomLimits**
+  - `min` *number* - fewest pixels a cell may be drawn at
+  - `max` *number* - most
+  - `[fitMax]` *number* - the most that "fit" may choose: a map of a few cells is not blown up to fill the screen. Default 72, about a thumb and a half; the hand may zoom past it up to max
+- **CellRange** - columns x0 to x1 - 1 and rows y0 to y1 - 1
+
+## board-geometry.js
+
+> Kit board geometry: the questions a flat tabletop board is asked about points, cells, pieces and ink.
+>
+> Owns:  the cell under a point and snapping a point to the grid; where pieces are drawn (large ones, and several
+>        on one cell) and which piece is under a point; distance along a ruler or a walked path in a table's own
+>        units and rule; the cells an area template covers (cone, circle, line, square); which marks a point
+>        touches and which of them a person may erase; the door under a point; which pieces a person may move.
+> Does not own: what is allowed in a game (a caller passes capabilities as plain data and decides what to do
+>        with an answer), sight and routes (kit/sight.js), the camera (kit/board-camera.js), input or drawing.
+>        Rulers are straight: nothing here bends round a wall, because a wall a viewer has not seen must not
+>        show in a distance.
+>
+> Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core space sight
+
+### `Kit.boardGeometry.DEFAULT_SCALE`
+
+_Undocumented: add a JSDoc block in the source._
+
+### `Kit.boardGeometry.DEFAULT_CELL_PIXELS`
+
+The cell size names are placed for when none is given, CSS pixels: a board at an ordinary zoom.
+
+### `Kit.boardGeometry.SNAPS`
+
+How a point is pulled to the grid, by mode id.
+
+### `Kit.boardGeometry.STACK_SLOTS`
+
+How pieces that share a cell are drawn, by how many share it: offsets of each centre from the cell's centre
+and the share of the cell each is drawn across. Two sit corner to corner, three in a triangle, four in the
+corners; more than four are drawn as four with the rest beneath, which a caller's list still names.
+`name` is where each one's name goes so that names do not lie on each other: 'below' its disc, 'above' it,
+or 'held' back until the piece is pointed at, chosen or focused.
+
+### `Kit.boardGeometry.PIECE_FILL`
+
+Share of its cells a piece's disc is drawn across: the rest is the gap that shows the ground between neighbours.
+
+### `Kit.boardGeometry.NAME_PLACES`
+
+Where a piece's name may sit round it, in the order tried: which way from the piece's middle the label lies
+(x and y, each -1, 0 or 1). The first place whose label covers no other piece, no cell that is blocked (an
+object stands on it) and no name already placed is taken; when none is free the first stays. A piece that
+shares its cell tries the place its slot names first. A product may hand `namePlaces` another list.
+
+### `Kit.boardGeometry.CONE_OPENING`
+
+Opening of a cone, in radians: a cone is as wide at any distance as it is long to there (the common tabletop
+rule), so half its opening is the angle whose tangent is one half.
+
+### `Kit.boardGeometry.TEMPLATE_SHAPES`
+
+Area templates by id: a cell is covered when its centre is inside the shape. Add a row to add a shape.
+
+### `Kit.boardGeometry.isRow(table, key)`
+
+Is this key a row of a table? The board's pieces are configured by tables of rows (tools, keys, states,
+looks, a page's palette), and a key that came from outside is looked up through this: "constructor" is a
+key of every object and a row of none.
+
+- `table` *Object*
+- `key` *\**
+
+**Returns** *boolean*
+
+### `Kit.boardGeometry.cellAt(point)`
+
+The cell a point lies in.
+
+- `point` *Point*
+
+**Returns** *Cell*
+
+### `Kit.boardGeometry.centreOf(cell)`
+
+The centre of a cell.
+
+- `cell` *Cell*
+
+**Returns** *Point*
+
+### `Kit.boardGeometry.snap(point, mode = 'centre')`
+
+A point pulled to the grid.
+
+- `point` *Point*
+- `[mode='centre']` *string* - a key of SNAPS: 'centre' (of the cell it lies in), 'corner' (the nearest grid corner), 'none'
+
+**Returns** *Point*
+
+### `Kit.boardGeometry.sizeOf(piece)`
+
+Cells a side of a piece: a whole number, at least 1.
+
+- `piece` *PieceLike*
+
+**Returns** *number*
+
+### `Kit.boardGeometry.footprint(piece)`
+
+The cells a piece stands on.
+
+- `piece` *PieceLike*
+
+**Returns** *Cell[]* size x size cells from its top left
+
+**Complexity** O(size^2)
+
+### `Kit.boardGeometry.stackSlots(count)`
+
+Where each of several pieces sharing one cell is drawn.
+
+- `count` *number* - how many share the cell, 1 or more
+
+**Returns** *Array\<{dx: number, dy: number, scale: number, name: string}\>* one slot per piece (the pieces past the fourth take the fourth slot): the offset of its centre from the cell's centre in cells, the share of the cell it spans, and where its name goes
+
+### `Kit.boardGeometry.placedPieces(pieces, isUnder = () => false)`
+
+Where every piece is drawn, in drawing order: pieces lying down first, then by row so a nearer piece overlaps
+a further one. Single-cell pieces on the same cell share it by STACK_SLOTS; a large piece is never shrunk.
+
+- `pieces` *PieceLike[]*
+- `[isUnder]` *function(PieceLike): boolean* - true for a piece drawn beneath the others (fallen); default: none
+
+**Returns** *PlacedPiece[]*
+
+**Complexity** O(n log n) time for the ordering, O(n) space, n = pieces
+
+### `Kit.boardGeometry.nameBox(placed, place, letters, cellPixels)`
+
+The cells a name label would cover, sitting at one of NAME_PLACES beside a placed piece.
+
+- `placed` *{x: number, y: number, span: number}* - a row of placedPieces
+- `place` *{x: number, y: number}* - a row of NAME_PLACES
+- `letters` *number* - how many letters the label holds
+- `cellPixels` *number* - CSS pixels a cell is drawn at: a label's type has a least size, so it is larger in cells when the board is small
+
+**Returns** *{x0: number, y0: number, x1: number, y1: number}* in cells
+
+### `Kit.boardGeometry.namePlaces(placed, { cellPixels = DEFAULT_CELL_PIXELS, isBlocked = () => false, places = NAME_PLACES, lettersOf = (piece) => String(piece.name || '').length } = {})`
+
+Where each piece's name sits, so that as few as can be lie on a neighbouring piece, on an object or on
+another name. Pieces are placed in the order given: an earlier one keeps its place and a later one moves.
+A piece whose slot holds its name back (three or more sharing a cell) stays held.
+
+- `placed` *Array\<{piece: PieceLike, x: number, y: number, span: number, name: string}\>* - rows of placedPieces
+- `[options]` *Object*
+- `[options.cellPixels=48]` *number* - CSS pixels a cell is drawn at
+- `[options.isBlocked]` *function(number, number): boolean* - is something standing on this cell that a label should not cover
+- `[options.places=NAME_PLACES]` *Array\<{id: string, x: number, y: number}\>*
+- `[options.lettersOf]` *function(PieceLike): number* - how many letters a piece's label holds; default: its name's
+
+**Returns** *Map\<string, string\>* piece id to the id of a place, or 'held'
+
+**Complexity** O(n * places * k), n = pieces, k = pieces and names within a label's length of each (a hash by cell finds them)
+
+```js
+Kit.boardGeometry.namePlaces(Kit.boardGeometry.placedPieces([{ id: 'a', x: 1, y: 1, name: 'Wren' }, { id: 'b', x: 1, y: 2, name: 'Bram' }])).get('a') // 'above': Bram stands below
+```
+
+### `Kit.boardGeometry.nameAt(names, point)`
+
+The piece whose name label a point is on, among labels given as boxes: for a page that is asking the
+person to pick a creature, when a press on a name counts as a press on its piece.
+
+- `names` *Array\<{id: string, x0: number, y0: number, x1: number, y1: number}\>* - in drawing order, cells
+- `point` *Point*
+
+**Returns** *string\|null* the id of the piece drawn last among those whose label holds the point
+
+**Complexity** O(names)
+
+### `Kit.boardGeometry.pieceAt(pieces, point, isUnder)`
+
+The piece under a point: the last drawn of those whose disc holds it, so what is on top is what is picked.
+
+- `pieces` *PieceLike[]*
+- `point` *Point*
+- `[isUnder]` *function(PieceLike): boolean* - as for placedPieces
+
+**Returns** *PieceLike\|null*
+
+**Complexity** O(n log n), n = pieces (it places them first)
+
+### `Kit.boardGeometry.mayMove(can, pieceId)`
+
+May this person move this piece?
+
+- `can` *{movePieces?: string[]\|'all'}\|undefined* - capabilities; undefined: a spectator, who moves nothing
+- `pieceId` *string*
+
+**Returns** *boolean*
+
+### `Kit.boardGeometry.scaleOf(scale = {})`
+
+A scale with every field present.
+
+- `[scale]` *Scale*
+
+**Returns** *{unitsPerCell: number, unitName: string, rule: string\|function(Cell, Cell): number}*
+
+### `Kit.boardGeometry.rulerDistance(points, scale)`
+
+Length of a ruler: straight runs between its points, each counted by the scale's rule and added up. It
+never routes round anything.
+
+- `points` *Point[]* - the ruler's ends and any waypoints between; fewer than two measure nothing
+- `[scale]` *Scale*
+
+**Returns** *Distance*
+
+**Complexity** O(points)
+
+```js
+Kit.boardGeometry.rulerDistance([{ x: 0.5, y: 0.5 }, { x: 3.5, y: 4.5 }]).label // "25 ft": three diagonals and a straight under 5-10-5
+```
+
+### `Kit.boardGeometry.pathDistance(cells, scale)`
+
+Length of a walked path of neighbouring cells, counted over the whole path so a 5-10-5 rhythm carries round
+corners (Kit.measure.along).
+
+- `cells` *Cell[]* - each next to the one before; fewer than two measure nothing
+- `[scale]` *Scale*
+
+**Returns** *Distance*
+
+**Complexity** O(cells)
+
+### `Kit.boardGeometry.pathExtended(path, cell)`
+
+A drag's path grown to a new cell: the straight run of cells from where the path ends to the new cell is
+added, and a step back onto the cell before the last one takes the last step off again, so a hand that
+retraces its way shortens the path instead of doubling it.
+
+- `path` *Cell[]* - at least one cell
+- `cell` *Cell* - where the hand is now
+
+**Returns** *Cell[]* a new list
+
+**Complexity** O(path + cells added)
+
+### `Kit.boardGeometry.templateCells(template, scale)`
+
+The cells an area template covers: those whose centre lies inside the shape. Cells are not clipped to any
+board; filter with a grid's inside() if needed.
+
+- `template` *TemplateLike*
+- `[scale]` *Scale* - converts the template's size and width from units to cells
+
+**Returns** *Cell[]* row by row
+
+**Complexity** O((size in cells)^2) time and space
+
+```js
+Kit.boardGeometry.templateCells({ shape: 'circle', origin: { x: 5, y: 5 }, size: 10 }).length // 12: the cells whose centres are within 2 cells of the corner (5, 5)
+```
+
+### `Kit.boardGeometry.markDistance(mark, point)`
+
+Distance from a point to the ink of a mark.
+
+- `mark` *MarkLike*
+- `point` *Point*
+
+**Returns** *number* cells; Infinity for a mark with no points or a kind this file does not know
+
+**Complexity** O(points of the mark)
+
+### `Kit.boardGeometry.marksAt(marks, point, tolerance)`
+
+The marks whose ink passes within a tolerance of a point (an eraser's tip).
+
+- `marks` *MarkLike[]*
+- `point` *Point*
+- `tolerance` *number* - cells
+
+**Returns** *MarkLike[]*
+
+**Complexity** O(points of all marks)
+
+### `Kit.boardGeometry.erasable(marks, can, viewer = null)`
+
+The marks a person may erase: all of them, their own, or none, by the capability they were given.
+
+- `marks` *MarkLike[]*
+- `[can]` *{erase?: 'none'\|'own'\|'all'}* - capabilities; absent erases nothing
+- `[viewer]` *string\|null* - this person's id, compared with each mark's owner for 'own'
+
+**Returns** *MarkLike[]*
+
+**Complexity** O(marks)
+
+### `Kit.boardGeometry.isOpenDoor(terrain)`
+
+Does this door stand open? A door is open when it stops neither a step nor a line of sight.
+
+- `terrain` *{blocksMove?: boolean, blocksSight?: boolean}* - the terrain of a cell or of a boundary
+
+**Returns** *boolean*
+
+### `Kit.boardGeometry.doorAt(board, point, tolerance)`
+
+The door under a point: a door that fills the cell the point lies in, or else a door on the boundary of
+that cell nearest the point, when that boundary is within the tolerance.
+
+- `board` *{get: function(number, number): \*, edges?: {at: function(number, number, string): \*}\|null}*
+- `point` *Point*
+- `tolerance` *number* - cells from a boundary within which its door is pressed
+
+**Returns** *{x: number, y: number, side: 'north'\|'west'\|null, isOpen: boolean}\|null* the door as the board stores it (an edge is the north or west side of a cell; side null is a door filling a cell); null when none
+
+**Complexity** O(1)
+
+### `Kit.boardGeometry.brushCells(point, radius, board)`
+
+The cells within a brush of a point (a fog brush, a wide eraser), clipped to a board.
+
+- `point` *Point*
+- `radius` *number* - cells; 0 is the one cell under the point
+- `board` *{w: number, h: number}*
+
+**Returns** *Cell[]*
+
+**Complexity** O(radius^2)
+
+### `Kit.boardGeometry.rounded(distance)`
+
+A distance in a table's units as it is shown: to the nearest tenth, so a 2.5 unit cell reads true.
+
+- `distance` *number* - units
+
+**Returns** *number*
+
+### Types
+
+- **Cell** - a column and a row
+- **Point** - a point in cells: (3.5, 2.5) is the centre of cell (3, 2)
+- **Scale** - how far a cell is and how diagonals count: the vocabulary of Kit.measure and of a Kit.tabletop scene
+  - `[unitsPerCell]` *number* - distance units to a cell; default 5
+  - `[unitName]` *string* - what the unit is called; default 'ft'
+  - `[rule]` *string\|function(Cell, Cell): number* - a key of Kit.measure.RULES, or a function giving the distance in cells between two cells; default 'alternating'
+- **Distance**
+  - `cells` *number* - distance in cells under the rule
+  - `distance` *number* - the same in the scale's units
+  - `label` *string* - for example "35 ft"
+- **PieceLike** - the fields of a piece geometry reads
+  - `id` *string*
+  - `x` *number* - column of the top left cell of its footprint; fractions allowed
+  - `y` *number* - row of that cell
+  - `[size]` *number* - cells a side; default 1
+  - `[states]` *string[]* - drawn states; a state the caller names as lying down is drawn beneath the others
+  - `[name]` *string* - what it is called: its length is how long its label is
+- **PlacedPiece** - where one piece is drawn
+  - `piece` *PieceLike*
+  - `x` *number* - column coordinate of the centre of its drawing, in cells
+  - `y` *number* - row coordinate of that centre
+  - `span` *number* - cells across its drawing: its size, or less when it shares a cell
+  - `name` *string* - where its name goes by its slot: 'below', 'above', or 'held' until it is pointed at (namePlaces then finds room)
+- **MarkLike** - the fields of a drawing geometry reads
+  - `id` *string*
+  - `[owner]` *string*
+  - `kind` *'stroke'\|'line'\|'box'\|'circle'\|'text'*
+  - `points` *Point[]* - stroke: the polyline; line, box: two corners; circle: centre and a rim point; text: where it starts
+  - `[text]` *string*
+- **TemplateLike**
+  - `shape` *string* - a key of TEMPLATE_SHAPES: 'cone', 'circle', 'line', 'square'
+  - `origin` *Point* - where it starts (cone, line) or its centre (circle, square)
+  - `[direction]` *number* - radians, 0 = east, turning clockwise on screen; cone and line
+  - `size` *number* - scale units: length of a cone or line, radius of a circle, side of a square
+  - `[width]` *number* - scale units, line only; default one cell
+- **TemplateShape**
+  - `label` *string*
+  - `covers` *function(number, number, {length: number, width: number, direction: number}): boolean* - (offsetX, offsetY, measures) -> is a point this far from the origin, in cells, inside the shape?
+
+## board-gestures.js
+
+> Kit board gestures: what a person's hand on a flat tabletop board means, as a pure state machine.
+>
+> Owns:  reading pointer, wheel and key input (as plain rows) against a board's plain data and the tool in hand,
+>        and answering with intents (chose a cell, asked to move a piece, measured, pinged, drew, erased, placed
+>        a template, painted fog, moved the camera) and a local preview of what the hand is doing. The table of
+>        what each tool does (TOOLS), the tuning of the hand (TUNING), and the keys (KEYS).
+> Does not own: what is allowed. Capabilities arrive as plain data (`context.can`) and only decide which
+>        intents are offered; nothing here changes a board, a piece or a mark. It reads no DOM event: the view
+>        (kit/ui/board.js) turns events into rows, calls `step`, applies camera intents and forwards the
+>        rest. A caller may feed it rows from anywhere, which is how it is tested without a browser.
+>
+> Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core space board-camera board-geometry
+
+### `Kit.boardGestures.TUNING`
+
+The tuning of the hand. Distances on screen are CSS pixels, on the board cells, times milliseconds.
+
+### `Kit.boardGestures.TOOLS`
+
+What each tool is, by id: the capability it needs (absent: anyone may use it), how a press starts (`starts`:
+'press' waits to see whether the hand taps or drags, the others begin at once), and its options' defaults.
+A tool the person lacks the capability for behaves as `select`.
+
+### `Kit.boardGestures.KEYS`
+
+What the keys do, by KeyboardEvent.key. Arrows carry the step they take, in cells.
+
+### `Kit.boardGestures.initial()`
+
+A machine at rest.
+
+**Returns** *Object* the state `step` takes and returns: plain data, to be treated as opaque but for `preview`
+
+### `Kit.boardGestures.step(state, input, context)`
+
+Feed the machine one input.
+
+- `state` *Object* - from `initial()` or the last `step`
+- `input` *GestureInput*
+- `context` *GestureContext*
+
+**Returns** *{state: Object, intents: Intent[]}* the next state (the one given is not changed) and what the person asked for, in order. A `cameraChanged` intent carries the whole next camera, already held to the board
+
+**Complexity** O(1) for most inputs; a move over pieces or marks is O(pieces log pieces) or O(points of the marks), a stroke O(points so far) for the copy, a fog brush O(cells painted so far x brush)
+
+```js
+let hand = Kit.boardGestures.initial();
+const { state, intents } = Kit.boardGestures.step(hand, { type: 'wheel', x: 400, y: 300, deltaY: -120 }, context);
+hand = state; // intents[0] is { type: 'cameraChanged', x, y, zoom, reason: 'zoom' }
+```
+
+### `Kit.boardGestures.preview(state, context)`
+
+What the hand is doing right now, for the view to draw: nothing here has been asked for yet.
+
+- `state` *Object* - from `step`
+- `context` *GestureContext*
+
+**Returns** *{drag: ({id: string, x: number, y: number, to: Cell, path: Cell[], label: string, isOutOfReach: boolean}\|null), ruler: ({points: Point[], isOpen: boolean}\|null), stroke: (Object\|null), erasedIds: string[], template: (Object\|null), fog: ({cells: Cell[], reveal: boolean}\|null), cursor: (Cell\|null), hover: (string\|null), isPanning: boolean}* drag: the piece held, where its top left is (in cells, following the hand), the cell it would land on, the cells crossed and the words for the distance; ruler: its points with the hand's end; stroke: the mark being drawn; erasedIds: marks the eraser has taken; template: the template being aimed; fog: cells under the brush
+
+**Complexity** O(what the gesture holds)
+
+### `Kit.boardGestures.isPressing(state)`
+
+Is a press waiting to become a tap, a drag or a long press? While it is, the view sends a `tick` once
+TUNING.longPressMs has passed.
+
+- `state` *Object*
+
+**Returns** *boolean*
+
+### `Kit.boardGestures.holds(state, context)`
+
+Is there anything in hand that the put-away key (Escape) would put away: a press, drag, stroke or other
+gesture under way, a ruler laid or being laid, or a chosen piece? When there is not, the key is not the
+board's, and the page that holds the board must still hear it (a dialog closes on it). A cell cursor is the
+view's to know (it is shown only while the keyboard is in use), so the view adds that itself.
+
+- `state` *{gesture: (Object\|null), ruler: (Object\|null)}* - as `initial` and `step` give it
+- `context` *{selected?: (string\|null)}*
+
+**Returns** *boolean*
+
+### `Kit.boardGestures.toolOf(context)`
+
+The tool in hand with its defaults filled in, or `select` when the person may not use it.
+
+- `context` *GestureContext*
+
+**Returns** *Object* a Tool row: { id, ...options }
+
+### Types
+
+- **Cell**
+- **Point**
+- **GestureInput** - one thing the hand did, as a plain row
+  - `type` *'down'\|'move'\|'up'\|'cancel'\|'leave'\|'wheel'\|'key'\|'tick'*
+  - `[pointerId]` *number* - which pointer (down, move, up, cancel)
+  - `[x]` *number* - CSS pixels from the left of the board's box
+  - `[y]` *number* - CSS pixels from its top
+  - `[button]` *number* - 0 primary, 1 middle, 2 secondary (down)
+  - `[pointerType]` *'mouse'\|'touch'\|'pen'*
+  - `[time]` *number* - milliseconds on any steady clock
+  - `[shift]` *boolean*
+  - `[alt]` *boolean*
+  - `[ctrl]` *boolean* - wheel: a pinch on a trackpad arrives as a wheel with ctrl held
+  - `[deltaY]` *number* - wheel: pixels, positive away from the person
+  - `[key]` *string* - key: KeyboardEvent.key
+  - `[pieceId]` *string\|null* - key: the piece that has keyboard focus, if one has
+- **GestureContext** - the board as it stands, read and never changed
+  - `camera` *{x: number, y: number, zoom: number}*
+  - `viewport` *{width: number, height: number, insets?: Object}*
+  - `board` *{w: number, h: number, get: function(number, number): \*, edges?: Object\|null}*
+  - `[pieces]` *Array\<Object\>*
+  - `[marks]` *Array\<Object\>*
+  - `[tool]` *Object* - { id, colour, width, shape, size, text, layer, snap, reveal, pullsView, picksNames }
+  - `[names]` *Array\<{id: string, x0: number, y0: number, x1: number, y1: number}\>* - where each piece's name label lies, in cells: read only while `tool.picksNames` is true, when a tap on a label picks its piece
+  - `[can]` *Object* - capabilities; absent: a spectator
+  - `[viewer]` *string\|null* - this person's id, for erasing their own marks
+  - `[scale]` *Object* - Kit.boardGeometry Scale
+  - `[selected]` *string\|null* - id of the chosen piece
+  - `[overlays]` *Object* - read for `reach`: what a dragged piece has used and has left
+  - `[isUnder]` *function(Object): boolean* - true for a piece drawn beneath the others
+  - `[zoomLimits]` *{min: number, max: number}*
+  - `[seen]` *{x0: number, y0: number, x1: number, y1: number}* - the cells "fit" shows; default: the whole board
+- **Intent** - one thing the person asked for; see kit/ui/board.js for each shape
+
+## board-picture.js
+
+> Kit board picture: what is drawn of a flat tabletop board, as plain data, before anything draws it.
+>
+> Owns:  the named layers and their order (LAYERS); the tables of looks a product adds rows to (LIGHT levels,
+>        TERRAIN_LOOKS, PIECE_STATES, PIECE_EFFECTS, TARGET_LOOKS, FIGURES, DETAIL_BANDS, PING); and the draw lists made from a
+>        board's data: ground runs, wall and door segments, the fog's darkness map, reach and template cells with
+>        their rims, marks, rulers, ping rings, passing effects on pieces, the rows of the piece layer with what a screen reader is told
+>        of each, and the words for one cell. Also `cut`: a scene reduced to what a light map shows, for a
+>        server that must not send a viewer what their character does not know.
+> Does not own: painting (kit/board-draw.js runs these lists on a canvas), input, the camera, or any rule of
+>        sight: the light map is handed in. The one rule this file keeps is the leak rule: a cell whose light
+>        is 0, or that holds no terrain, puts nothing in any list but the fog's, so no later stage has anything
+>        of it to show.
+>
+> Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core sight board-geometry
+
+### `Kit.boardPicture.LAYERS`
+
+The layers of a board, in drawing order. A page adds its own over any of them by name. Fog lies over the
+ground. Drawings lie over the fog, so the dark between lights does not dim them, and are then cut by the
+veil wherever the viewer has not seen the ground: a drawing that runs onto unseen ground stops there. Light
+is laid over both and trimmed by the fog. Pieces and their names stand above all of it and are never cut by
+the dark at the edge of what is seen (a page hands a viewer only the pieces they may see).
+
+### `Kit.boardPicture.LIGHT`
+
+Named light levels, as brightness from 0 (never seen: nothing of the cell is drawn) to 1 (seen now).
+`dimmed` is for ground a viewer remembers, or that a game master sees and no player does.
+
+### `Kit.boardPicture.TERRAIN_LOOKS`
+
+How each kind of terrain is drawn, by terrain id. A product adds or replaces rows; an id with no row is
+drawn by what it does (see lookOf).
+
+### `Kit.boardPicture.PIECE_STATES`
+
+The drawn states of a piece, by id. A piece lists the ids it is in; a product adds rows.
+
+### `Kit.boardPicture.PIECE_EFFECTS`
+
+Passing effects on a piece, by kind: something landed on this one (a hit, a miss, an amount). A page hands
+the board `effects` rows that name a kind; a product adds rows and hands the table in as `effectLooks`. A
+kind with no row is drawn as `note`.
+
+### `Kit.boardPicture.PIECE_EFFECT`
+
+How a passing effect moves. Times in milliseconds, lengths in spans of the piece it is on.
+  lifeMs         how long its words show
+  fadeFromShare  the share of its life after which the words fade
+  lift, rise     how far above the piece's rim the words begin (below it: over the piece's face, where a blow lands), and how much further they climb
+  line           how far apart the words of two effects on one piece are set
+  ringShare      the share of its life the ring takes to leave; ringFrom, ringTo: its radius at each end
+
+### `Kit.boardPicture.TARGET_LOOKS`
+
+How a highlighted cell is drawn, by kind: the token its colour comes from.
+
+### `Kit.boardPicture.FIGURES`
+
+What a piece with no picture of its own is drawn as, by what it is (`piece.figure`). A row is either a
+drawn figure (one closed outline in a 24 by 24 box, filled by the even-odd rule so a hole, an eye socket,
+is a second outline; it takes the piece's colour) or `{ picture }`: the address of a portrait, which fills
+the medallion as `piece.picture` does. A product adds its own rows and hands the whole table to the board
+as its `figures` prop.
+
+### `Kit.boardPicture.DETAIL_BANDS`
+
+How much of the ground's texture is drawn, by how large a cell is on screen: below `plainFrom` pixels a
+cell is one flat colour (a whole large board is in view and a frame must stay cheap), from `fullFrom` it
+has its full texture, and between them its tone varies without the texture's lines.
+
+### `Kit.boardPicture.PING`
+
+How a ping is drawn over its life, in milliseconds and cells: rings leave the point one after another and
+fade as they grow, and the whole ping fades out over its last part.
+
+### `Kit.boardPicture.lightAt(board, light, x, y)`
+
+The brightness of a cell: 1 when no light map was given, 0 outside the board.
+
+- `board` *{w: number, h: number}*
+- `light` *ArrayLike\<number\>\|null\|undefined* - one brightness a cell, index y * board.w + x
+- `x` *number*
+- `y` *number*
+
+**Returns** *number* 0 to 1
+
+### `Kit.boardPicture.isSeen(board, light, x, y)`
+
+May anything of this cell be drawn? Only when it has light and the board holds terrain for it.
+
+- `board` *{w: number, h: number, get: function(number, number): \*}*
+- `light` *ArrayLike\<number\>\|null\|undefined*
+- `x` *number*
+- `y` *number*
+
+**Returns** *boolean*
+
+### `Kit.boardPicture.lookOf(terrain, looks = TERRAIN_LOOKS)`
+
+The look of a terrain: its own row, or for an id with none, the look of what it does: something that stops
+both a step and a line of sight is drawn as wall, something slow to cross as rough ground, anything else as floor.
+
+- `terrain` *{id?: string, blocksSight?: boolean, blocksMove?: boolean, moveCost?: number}*
+- `[looks]` *Object\<string, TerrainLook\>* - default TERRAIN_LOOKS
+
+**Returns** *{id: string, look: TerrainLook}*
+
+### `Kit.boardPicture.lookGlows(board, light, looks = TERRAIN_LOOKS)`
+
+The lights that the ground itself gives: one pool for each seen cell whose look has a `glow` (a brazier,
+a torch, a campfire). A board draws them beside the glows it is handed.
+
+- `board` *{w: number, h: number, get: function(number, number): \*}*
+- `light` *ArrayLike\<number\>\|null\|undefined*
+- `[looks]` *Object\<string, TerrainLook\>*
+
+**Returns** *Array\<{id: string, x: number, y: number, radius: number, colour: (string\|undefined), flicker: boolean}\>*
+
+**Complexity** O(cells of the board): call it when the board, the light or the looks change, not every frame
+
+### `Kit.boardPicture.detailFor(pixelsPerCell)`
+
+How much texture to draw at a zoom.
+
+- `pixelsPerCell` *number*
+
+**Returns** *'flat'\|'plain'\|'full'*
+
+### `Kit.boardPicture.ground(board, light, range = wholeRange(board), looks = TERRAIN_LOOKS)`
+
+The ground of a range of cells as runs of one look each, so a painter sets a colour once per look. Cells
+that are not seen are in no run.
+
+- `board` *{w: number, h: number, get: function(number, number): \*}*
+- `light` *ArrayLike\<number\>\|null\|undefined*
+- `[range]` *CellRange* - default: the whole board
+- `[looks]` *Object\<string, TerrainLook\>* - default TERRAIN_LOOKS
+
+**Returns** *GroundRun[]*
+
+**Complexity** O(cells of the range) time and space. Hot path (once per redraw, 16,384 cells on the largest board), so it is an index loop that makes one object per look, not one per cell.
+
+### `Kit.boardPicture.walls(board, light, range = wholeRange(board))`
+
+The walls and doors on cell boundaries, as segments. A boundary is drawn only when a cell beside it is
+seen, so a wall deep in the dark is in no list.
+
+- `board` *{w: number, h: number, get: function(number, number): \*, edges?: {rows: Array\<Object\>}\|null}*
+- `light` *ArrayLike\<number\>\|null\|undefined*
+- `[range]` *CellRange* - default: the whole board; a boundary on the rim of the range is included
+
+**Returns** *WallSegment[]*
+
+**Complexity** O(edge rows) time, O(rows drawn) space
+
+### `Kit.boardPicture.fog(board, light, range = wholeRange(board), shade = {})`
+
+The fog over a range of cells: how dark each is drawn. A cell that is not seen is fully dark. A scene lit by
+its own lights is darker away from them: `shade.ambient` is the brightness of ground no pool reaches, and
+each pool of `shade.glows` lifts the dark around it.
+
+- `board` *{w: number, h: number, get: function(number, number): \*}*
+- `light` *ArrayLike\<number\>\|null\|undefined*
+- `[range]` *CellRange* - default: the whole board
+- `[shade]` *{ambient?: number, glows?: Array\<{x: number, y: number, radius: number}\>}* - default: full daylight
+
+**Returns** *DarknessMap*
+
+**Complexity** O(cells of the range + cells inside each pool) time and space
+
+### `Kit.boardPicture.veil(board, light, range = wholeRange(board))`
+
+The veil over a range of cells: black over every cell the viewer has not seen and nothing over the rest.
+It is laid over drawings, which the dark between lights does not dim but unseen ground must still cut.
+
+- `board` *{w: number, h: number, get: function(number, number): \*}*
+- `light` *ArrayLike\<number\>\|null\|undefined*
+- `[range]` *CellRange* - default: the whole board
+
+**Returns** *DarknessMap*
+
+**Complexity** O(cells of the range) time and space
+
+### `Kit.boardPicture.rimOf(cells)`
+
+The rim of a set of cells: each side of a cell that faces a cell outside the set, as a segment.
+
+- `cells` *Cell[]*
+
+**Returns** *Array\<{x0: number, y0: number, x1: number, y1: number}\>*
+
+**Complexity** O(cells) time and space
+
+### `Kit.boardPicture.seenRuns(board, light, range = wholeRange(board))`
+
+The seen cells of a range as runs along each row: what the overlay layer is clipped to, so that nothing
+laid over the ground (an aura, an area's outline, a reach a page should not have handed in) is painted on a
+cell the viewer has not seen, not even in the soft edge of the fog.
+
+- `board` *{w: number, h: number, get: function(number, number): \*}*
+- `light` *ArrayLike\<number\>\|null\|undefined*
+- `[range]` *CellRange* - default: the whole board
+
+**Returns** *number[]* three numbers a run: the row, the first column and the column after the last
+
+**Complexity** O(cells of the range) time, O(runs) space: one run a row on a board with no fog
+
+### `Kit.boardPicture.seenOverlays(overlays = {}, board, light)`
+
+Overlays less every cell a light map does not show: a reach without its cells in the fog, a path as far as
+the first cell not seen, and only the targets on seen ground. A page should not hand a viewer such cells at
+all; this is the board refusing to draw or word them if one does. Templates are left as they are: a template
+is a shape its page lays, and its cells are cut where they are worked out (`overlayShapes`).
+
+- `[overlays]` *Object* - { reach, path, targets, templates } as kit/ui/board.js documents them
+- `[board]` *{w: number, h: number, get: function(number, number): \*}\|null* - none: nothing is cut
+- `[light]` *ArrayLike\<number\>\|null* - one brightness a cell; none: every cell of the board is seen
+
+**Returns** *Object* overlays of the same shape; the ones handed in are not changed
+
+**Complexity** O(reach cells + path cells + targets)
+
+### `Kit.boardPicture.overlayShapes(overlays = {}, scale, ground = null)`
+
+What the overlay layer draws: the cells a piece may reach with their rim, a path through cell centres,
+highlighted cells, and each area template as its cells, their rim and the shape itself. Given the ground,
+no cell its light does not show is in any of them (the rule of this file: an unseen cell is in no list but
+the fog's).
+
+- `[overlays]` *Object* - { reach, path, targets, templates } as kit/ui/board.js documents them
+- `[scale]` *Object* - Kit.boardGeometry Scale: converts template sizes to cells
+- `[ground]` *{board: Object, light: (ArrayLike\<number\>\|null\|undefined)}\|null* - the board and its light; none: nothing is cut
+
+**Returns** *{reach: {cells: Array\<Cell & {cost: number}\>, rim: Array\<Object\>}\|null, path: {points: Point[], colour: (string\|undefined)}\|null, targets: Array\<{x: number, y: number, colour: string, label: (string\|undefined)}\>, templates: Array\<{id: string, shape: string, colour: (string\|undefined), origin: Point, direction: number, length: number, width: number, cells: Cell[], rim: Array\<Object\>}\>}*
+
+**Complexity** O(reach cells + path cells + targets + template cells)
+
+### `Kit.boardPicture.rulerShape(points, scale)`
+
+A ruler as what is drawn: its points, the distance at its far end, and the distance of each run for a
+ruler with waypoints.
+
+- `points` *Point[]*
+- `[scale]` *Object* - Kit.boardGeometry Scale
+
+**Returns** *{points: Point[], label: string, runs: Array\<{at: Point, label: string}\>}* runs: the middle of each run and its own distance; empty for a ruler of one run, whose label says it all
+
+**Complexity** O(points)
+
+### `Kit.boardPicture.pingRings(pings, now, isStill = false)`
+
+The pings still alive at a moment, each with the rings to draw. A ping fades by its own time: nothing here
+keeps or drops one, the list handed in is simply read.
+
+- `pings` *Array\<{id: string, x: number, y: number, at: number, colour?: string, name?: string, pullsView?: boolean}\>* - `at` in milliseconds
+- `now` *number* - milliseconds on the same clock
+- `[isStill=false]` *boolean* - true under reduced motion: one ring that does not move, fading
+
+**Returns** *Array\<{id: string, x: number, y: number, colour: (string\|undefined), name: (string\|undefined), alpha: number, rings: Array\<{radius: number, alpha: number}\>}\>* radius in cells, alpha 0 to 1
+
+**Complexity** O(pings)
+
+### `Kit.boardPicture.effectRows(effects, rows, now, { looks = PIECE_EFFECTS, isStill = false } = {})`
+
+The passing effects to draw at one moment: the words of each, where they are, how faded, and the ring a hit
+sends out. An effect on a piece the board was not handed is not drawn, so it tells nothing of a creature
+the viewer cannot see. With `isStill` (the person asked for less motion) the words stand still for their
+life and no ring moves.
+
+- `effects` *Array\<{id: string, pieceId: string, kind?: string, text?: string, colour?: string, at: number}\>* - each with the moment it began, milliseconds
+- `rows` *Array\<{id: string, x: number, y: number, span: number}\>* - from pieceRows: where each piece is drawn
+- `now` *number* - milliseconds on the same clock
+- `[options]` *Object*
+- `[options.looks=PIECE_EFFECTS]` *Object\<string, PieceEffectLook\>*
+- `[options.isStill=false]` *boolean*
+
+**Returns** *Array\<{id: string, x: number, y: number, text: string, colour: string, alpha: number, ring: ({x: number, y: number, radius: number, alpha: number}\|null)}\>* x, y and radius in cells; colour as the look or the effect gave it (a token name, a palette key or a CSS colour)
+
+**Complexity** O(effects + pieces)
+
+```js
+Kit.boardPicture.effectRows([{ id: 'e1', pieceId: 'wren', kind: 'hit', text: '-7', at: 1000 }], rows, 1200)[0].text // '-7'
+```
+
+### `Kit.boardPicture.pieceRows(pieces, { selected = null, states = PIECE_STATES, scale, names = null } = {})`
+
+The rows of the piece layer, in drawing order, each with the classes, custom properties and words its
+states give it. The label is what a screen reader is told: the name, then each state's label, then each
+badge's label, then its height, then its note. `words` are set beside the name on the board: the piece's
+own `note`, else the words of each state it is in.
+
+- `pieces` *Array\<Object\>* - Piece rows as kit/ui/board.js documents them
+- `[options]` *Object*
+- `[options.selected]` *string\|null* - id of the chosen piece
+- `[options.states]` *Object\<string, PieceState\>* - default PIECE_STATES
+- `[options.scale]` *Object* - Kit.boardGeometry Scale: converts an aura to cells
+- `[options.names]` *{cellPixels?: number, isBlocked?: function(number, number): boolean, withFigures?: boolean, places?: Array\<{id: string, x: number, y: number}\>}\|null* - given: each name is placed where it covers no neighbour (Kit.boardGeometry.namePlaces; `withFigures`: the bar's figures and the height are on the label too); absent: each takes the place its slot names
+
+**Returns** *Array\<{id: string, piece: Object, x: number, y: number, span: number, namePlace: string, nameBox: ({x0: number, y0: number, x1: number, y1: number}\|null), words: string[], stateIds: string[], vars: Object\<string, string\>, marks: string[], isSelected: boolean, isUnder: boolean, label: string, auraCells: number, auraColour: (string\|undefined)}\>* x, y: the centre of its drawing in cells; span: cells across; auraCells: radius from its centre, 0 for none; nameBox: the cells its name label is taken to cover (Kit.boardGeometry.nameBox), null when names are not placed or its own is held back
+
+**Complexity** O(n log n), n = pieces
+
+### `Kit.boardPicture.cellLabel(board, light, pieces, cell)`
+
+The words for one cell, as read out when a keyboard cursor lands on it: where it is, what the ground is and
+who stands there. A cell that is not seen says only that.
+
+- `board` *{w: number, h: number, get: function(number, number): \*}*
+- `light` *ArrayLike\<number\>\|null\|undefined*
+- `pieces` *Array\<Object\>* - Piece rows
+- `cell` *Cell*
+
+**Returns** *string* for example "Column 5, row 3. Floor. Wren, their turn."
+
+**Complexity** O(pieces)
+
+### `Kit.boardPicture.seenRange(board, light, margin = 1)`
+
+The smallest range of cells that holds every cell a light map shows, with a cell of margin: what "fit the
+board" means for a viewer who has seen only part of it.
+
+- `board` *{w: number, h: number, get: function(number, number): \*}*
+- `light` *ArrayLike\<number\>\|null\|undefined*
+- `[margin=1]` *number* - cells added on every side, kept on the board
+
+**Returns** *{x0: number, y0: number, x1: number, y1: number}* the whole board when everything is seen, or nothing is
+
+**Complexity** O(cells)
+
+### `Kit.boardPicture.cut({ board, light, pieces = [] }, options = {})`
+
+A scene reduced to what a light map shows: the same board with every cell without light empty, only the
+walls and doors that touch a cell with light, and only the pieces in sight: those with a foot on a cell lit
+as brightly as `pieceLight` (by default fully lit, so a creature standing on ground that is only remembered
+is left out), and those `keeps` names, such as the viewer's own. What it returns holds nothing of the dark
+part and no creature out of sight, so it can be sent to a viewer who must not learn them. A page that wants a
+creature drawn where it was last seen adds that piece itself, in the `remembered` state: that is the page's
+decision. Art is passed through untouched: a picture is one file, so a server that must hide part of a
+map sends a picture of its own for that viewer.
+
+- `scene` *Object*
+- `scene.board` *{w: number, h: number, get: function(number, number): \*, edges?: {rows: Array\<Object\>}\|null}*
+- `scene.light` *ArrayLike\<number\>* - one brightness a cell
+- `[scene.pieces]` *Array\<Object\>*
+- `[options]` *Object*
+- `[options.keeps]` *function(Object): boolean* - a piece kept whatever the light; default: none
+- `[options.pieceLight]` *number* - the least brightness a piece is kept at, 0..1; default LIGHT.lit. LIGHT.dimmed keeps pieces on remembered ground too. Compared as 32-bit floats, so a light map held in a Float32Array (Kit.tabletop.lightLevels makes one) meets the value it was written from
+
+**Returns** *{board: {w: number, h: number, get: function(number, number): \*, edges: Object\|null}, light: number[], pieces: Array\<Object\>}* plain data but for `board.get` and the Kit.edges set
+
+**Complexity** O(cells + edge rows + pieces x size^2) time and space
+
+### Types
+
+- **Cell**
+- **Point**
+- **CellRange** - columns x0 to x1 - 1, rows y0 to y1 - 1
+- **TerrainLook** - how one kind of terrain is drawn
+  - `fill` *string* - a theme token name ('--board-floor') or any CSS colour
+  - `[detail]` *string* - the texture drawn when cells are large enough: 'cobbles', 'flags', 'blocks', 'planks', 'rough', 'grass', 'water' or 'none'
+  - `[raised]` *boolean* - stands above the floor (a wall, a shut door): drawn with a lit top and a shadow at its foot
+  - `[prop]` *string* - a thing standing on the cell, drawn over its ground: a row of Kit.boardDraw.PROPS ('pillar', 'crate', 'barrel', 'chest', 'table', 'cart', 'well', 'statue', 'brazier', 'torch', 'campfire', 'door', 'door-open')
+  - `[glow]` *{radius: number, colour?: string, flicker?: boolean}* - light the thing gives: a pool of that many cells about the cell's middle
+- **PieceState** - one drawn state of a piece
+  - `label` *string* - what a screen reader is told ("their turn")
+  - `[vars]` *Object\<string, string\>* - CSS custom properties set on the piece (see kit/ui/board.js for the ones it reads)
+  - `[mark]` *string* - a character drawn across the piece
+  - `[under]` *boolean* - drawn beneath standing pieces (a fallen creature)
+  - `[words]` *string* - short words set beside the piece's name while it is in this state ("last seen"); a piece's own `note` is shown instead when it has one
+- **PieceEffectLook** - how one kind of passing effect on a piece is drawn
+  - `colour` *string* - a --board-* token name or a CSS colour
+  - `[ring]` *boolean* - a ring leaves the piece as the effect begins
+  - `[text]` *string* - the words shown when the effect brings none
+- **GroundRun** - every seen cell of one look, to be painted in one go
+  - `lookId` *string*
+  - `look` *TerrainLook*
+  - `cells` *number[]* - x0, y0, x1, y1, ... one pair a cell
+- **WallSegment**
+  - `x0` *number* - one end, in cells
+  - `y0` *number*
+  - `x1` *number* - the other end
+  - `y1` *number*
+  - `kind` *'wall'\|'door'\|'door-open'\|'low'\|'veil'* - low: stops a step and not sight (a window, a rail); veil: stops sight only
+- **DarknessMap** - darkness over a range of cells, with a rim of one cell all round, so a painter that softens the map has the neighbours of every cell in view
+  - `x0` *number* - column of the first byte's cell
+  - `y0` *number* - row of the first byte's cell
+  - `columns` *number*
+  - `rows` *number*
+  - `darkness` *Uint8ClampedArray* - a byte a cell, row by row: 0 clear, 255 black
+  - `isClear` *boolean* - true when no byte holds any darkness
+
+## board-draw.js
+
+> Kit board draw: paints the picture of a board (kit/board-picture.js) on 2D canvas contexts, in colours read from theme tokens.
+>
+> Owns:  the board's tokens and their defaults (BOARD_TOKEN_DEFAULTS: torch-lit stone in the dark), reading
+>        them off an element as colours a canvas takes (`palette`), the textures of the ground (cobbles,
+>        flags, dressed blocks, planks, rubble, water: each drawn once as a tile and laid as a pattern), and
+>        one painter for each named layer a canvas holds: ground, art, grid, walls, overlays, fog,
+>        marks, light and effects (rulers, pings, cursors, the preview of the tool in hand, the keyboard cursor, the
+>        vignette).
+> Does not own: what is in the picture (kit/board-picture.js decides, and leaves unseen cells out), the pieces
+>        (kit/ui/board.js draws them as elements), the camera or input. A painter reads its frame and never
+>        changes it.
+>
+> How it stays cheap: only the cells in view are painted; cells of one look are filled in one go, with one
+> pattern; below a zoom where a texture could be seen it is not drawn (Kit.boardPicture.DETAIL_BANDS); the
+> fog is one small image, a pixel a cell, scaled up with smoothing, which is also what makes its edge soft.
+>
+> @layer presentation
+> @needs core board-camera board-geometry board-picture
+
+### `Kit.boardDraw.BOARD_TOKEN_DEFAULTS`
+
+The tokens the board reads, with the value used when the page sets none. Colours are any CSS colour. A
+page restyles the board by setting them on the board or anything above it.
+
+### `Kit.boardDraw.TEXTURES`
+
+The textures of the ground, by detail id: the size of the tile in cells, and how it is drawn, in cells,
+over nothing (the tile is laid over cells already filled with their look's colour, so a texture is only
+joints, shadows and highlights, or stones that hide the fill).
+
+### `Kit.boardDraw.PROPS`
+
+Things that stand on a cell, by prop id (what a terrain look's `prop` names). Each paints one cell at
+(x, y), in cells.
+
+### `Kit.boardDraw.GROUND`
+
+The ground, in cells and shares of opacity. One table, so the floor is tuned in one place.
+
+### `Kit.boardDraw.EDGE`
+
+Walls and doors on cell boundaries, in cells.
+
+### `Kit.boardDraw.OVERLAY`
+
+Overlays, in cells and opacity.
+
+### `Kit.boardDraw.INK`
+
+Marks: default width in cells, text height in cells, dash of a private mark in cells, how much of a closed shape is filled.
+
+### `Kit.boardDraw.EFFECT`
+
+Rulers, pings, what lands on a piece, cursors and labels. Lengths in CSS pixels; the words of an effect are a share of a cell within a least and a most, and their dark edge a share of their size.
+
+### `Kit.boardDraw.POOL`
+
+A pool of light: how strong, where its hot middle ends, and how it breathes (share of its radius, times a second).
+
+### `Kit.boardDraw.PAINTERS`
+
+The painter of each layer a canvas holds, by layer name. `pieces` has none: the pieces are elements,
+drawn by kit/ui/board.js between the layers before it and after it.
+
+### `Kit.boardDraw.palette(element, named = {})`
+
+The board's tokens as colours a canvas takes, read off an element. A token may be written with var() or
+any CSS colour; each is resolved through the browser, so the canvas is never handed text it cannot read.
+A page's own colours by key (the palette prop of Kit.ui.Board) are resolved the same way and returned
+beside the tokens, so anything the board is handed may name a colour by a key of either.
+
+- `element` *Element* - the board, or anything inside the page's tokens
+- `[named]` *Object\<string, string\>* - the page's colours: key -> any CSS colour
+
+**Returns** *Object\<string, string\>* token name or key -> a colour such as 'rgb(75, 66, 56)'
+
+**Complexity** O(tokens + keys): one style read each. Call it when the theme may have changed, not per frame.
+
+### `Kit.boardDraw.paint(context, frame, layerNames)`
+
+Paint some of a board's layers on one canvas context, in order, with the page's own layers after the
+layer each names.
+
+- `context` *CanvasRenderingContext2D*
+- `frame` *Object* - what to paint, as kit/ui/board.js builds it (camera, viewport, pixelRatio, range, board, light, looks, palette, overlay, marks, preview, time ...)
+- `layerNames` *string[]* - which of Kit.boardPicture.LAYERS this canvas holds, in order
+
+**Complexity** O(cells in view + things drawn). Measured with the largest board (128 by 128, 441 pieces, 49 lights) whole in view: 2.2 to 2.9 ms for the ground canvas, 0.7 ms for the light (DECISIONS.md, "The 2D board").
+
+### `Kit.boardDraw.channelsOf(colour)`
+
+The red, green and blue of a palette colour.
+
+- `colour` *string* - as `palette` returns it: 'rgb(4, 5, 10)' or 'rgba(...)'
+
+**Returns** *number[]* three bytes; black for text that holds no three numbers
+
+**Complexity** O(1): one short text match
+
+### `Kit.boardDraw.cellNoise(x, y, salt = 0)`
+
+A number from 0 to 1 that is always the same for the same cell and salt: the grain of the ground, with no
+random source to seed and nothing to store.
+
+- `x` *number*
+- `y` *number*
+- `[salt=0]` *number* - a different salt gives a different grain for the same cell
+
+**Returns** *number*
+
+## board-sample.js
+
+> Kit board sample: one small scene that uses everything a 2D board can show, and the page-side sums a board leaves to its page.
+>
+> Owns:  "The Sunken Chapel" as plain data (ground, thin walls and doors, pieces of every kind, lights, a map
+>        picture, drawings), what each of its people is shown and may do (a game master sees it all with the
+>        players' view marked; a player gets a board cut down to what the party has seen), the answers to
+>        what a person asks of it (move, door, mark, erase, fog) and whether that person may ask it, a walking
+>        reach worked out on the ground its viewer is shown, and a board of any size
+>        for measuring the cost of drawing.
+> Does not own: drawing or input (kit/ui/board.js), or a real table: nothing here is sent anywhere. This is
+>        the part a product writes for itself; it is in the kit so the board has something honest to show and
+>        to be measured on.
+>
+> Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer compositions
+> @needs core space sight tabletop board-geometry board-picture
+
+### `Kit.boardSample.TERRAIN`
+
+What a cell holds, by map character: the shape Kit.tabletop gives terrain, with rows for water, boards and grass.
+
+### `Kit.boardSample.PEOPLE`
+
+The people at the table. Colours are theirs everywhere: ring, ruler, ping, cursor.
+
+### `Kit.boardSample.VEIL`
+
+A veil the game master lays by hand over the fog: this cell is shown to players, or kept from them, whatever they see.
+
+### `Kit.boardSample.ASKS`
+
+May this person ask this of the table? A board's word is a request: the page checks it against what the
+person may do before it answers, whatever their board let them try. One row an intent type that changes
+the table; a type with no row changes nothing shared (choosing a piece, moving the view) and is allowed.
+
+### `Kit.boardSample.scene()`
+
+The sample scene as it starts.
+
+**Returns** *SampleScene*
+
+### `Kit.boardSample.boardOf(scene)`
+
+The ground of a scene: a grid of terrain with its edges, doors open where the scene says so.
+
+- `scene` *SampleScene*
+
+**Returns** *Object* a Kit.grid of Terrain with `edges` (a Kit.edges set)
+
+**Complexity** O(cells + edges)
+
+### `Kit.boardSample.lightFor(scene, viewerId)`
+
+How brightly each cell is drawn for a person: a player gets what the party sees, dimmed memory, and nothing
+else; a game master gets everything, with what no player sees dimmed. The game master's veil overrides both
+for players.
+
+- `scene` *SampleScene*
+- `viewerId` *string*
+
+**Returns** *number[]* brightness 0..1 a cell, as Kit.tabletop.lightLevels gives it: 32-bit floats, so a remembered cell holds Math.fround(LIGHT.dimmed)
+
+**Complexity** O(heroes x sight^2 + cells)
+
+### `Kit.boardSample.capabilitiesFor(scene, viewerId)`
+
+What a person may do on this table. The board asks nothing more than this.
+
+- `scene` *SampleScene*
+- `viewerId` *string*
+
+**Returns** *Object* Capabilities for Kit.ui.Board
+
+**Complexity** O(pieces)
+
+### `Kit.boardSample.viewFor(scene, viewerId)`
+
+Everything one person's board is handed. For a player it is cut (Kit.boardPicture.cut): no ground, wall,
+door or piece of what the party has not seen is in it, a creature on ground that is only remembered is left
+out, hidden pieces of others are left out, a foe's health is not told, and private marks of others are not
+sent. A creature seen before and out of sight now is added where it was last seen, as `remembered`.
+
+- `scene` *SampleScene*
+- `viewerId` *string*
+
+**Returns** *{board: Object, light: number[], pieces: Array\<Object\>, marks: Array\<Object\>, glows: Array\<Object\>, art: Array\<Object\>, scale: Object, can: Object, viewer: string}*
+
+**Complexity** O(cells + pieces + marks x their points), on top of lightFor
+
+### `Kit.boardSample.reachFor(board, piece, scale, budget = WALK_UNITS)`
+
+Where a piece can walk this turn and what each cell costs: the reach data a board draws and reads back
+when the piece is dragged. The walk is Kit.measure.reach on the ground handed in, counted by the scale's
+rule: rough ground and water cost double, and a step never cuts a corner or crosses a wall, a rail or a
+shut door. Hand it the board its viewer is shown (`viewFor(...).board`, or use `reachOf`): a cell that
+board does not hold cannot be walked, so nothing of unseen ground is in the answer.
+
+- `board` *{w: number, h: number, get: function(number, number): \*, edges?: Object\|null}* - from boardOf, or a cut board
+- `piece` *Object* - the piece that walks
+- `scale` *{unitsPerCell: number, rule?: string}*
+- `[budget=WALK_UNITS]` *number* - how far it may go, in the scale's units
+
+**Returns** *{pieceId: string, budget: number, cells: Array\<{x: number, y: number, cost: number}\>}* cost in the scale's units, whole cells rounded down (5-10-5 counts one and a half cells as one)
+
+**Complexity** O(cells of the board) to lay the ground out as a grid, then Kit.measure.reach: O(n log n) for n cells in reach
+
+### `Kit.boardSample.reachOf(scene, viewerId, pieceId, budget = WALK_UNITS)`
+
+The reach of a piece as one person may be told it: worked out on the board that person is shown, so no
+cell they have not seen is in it, and null when the piece is not theirs to move or is not on their board.
+
+- `scene` *SampleScene*
+- `viewerId` *string*
+- `pieceId` *string\|null*
+- `[budget=WALK_UNITS]` *number* - in the scale's units
+
+**Returns** *{pieceId: string, budget: number, cells: Array\<{x: number, y: number, cost: number}\>}\|null*
+
+**Complexity** viewFor, then reachFor
+
+### `Kit.boardSample.allows(scene, viewerId, intent)`
+
+May this person ask this of the table? See ASKS.
+
+- `scene` *SampleScene*
+- `viewerId` *string*
+- `intent` *{type: string, id?: string}* - as the board reports it
+
+**Returns** *boolean*
+
+**Complexity** O(pieces): capabilitiesFor
+
+### `Kit.boardSample.personOf(viewerId)`
+
+A person of the table by id; someone unknown is a spectator.
+
+- `viewerId` *string*
+
+**Returns** *Person*
+
+**Complexity** O(people)
+
+### `Kit.boardSample.moved(scene, id, to, viewerId)`
+
+The scene after a piece is moved, with the party's memory brought up to date. The page checks again who
+may move what: a board's word is a request, and a piece that is not this person's to move stays put.
+
+- `scene` *SampleScene*
+- `id` *string*
+- `to` *{x: number, y: number}* - the cell its top left corner goes to
+- `viewerId` *string* - who asks
+
+**Returns** *SampleScene* the same scene when they may not
+
+**Complexity** O(pieces + glows), then the party's sight again: O(heroes x sight^2 + cells)
+
+### `Kit.boardSample.doorToggled(scene, door)`
+
+The scene after a door is opened or shut.
+
+- `scene` *SampleScene*
+- `door` *{x: number, y: number, side: string\|null, isOpen: boolean}* - as the board reports it; isOpen is how it stood
+
+**Returns** *SampleScene*
+
+**Complexity** O(open doors), then the party's sight again: O(heroes x sight^2 + cells)
+
+### `Kit.boardSample.marked(scene, mark, owner)`
+
+The scene with a mark added, given an id and its owner.
+
+- `scene` *SampleScene*
+- `mark` *Object* - as the board reports it
+- `owner` *string*
+
+**Returns** *SampleScene*
+
+### `Kit.boardSample.erased(scene, ids, viewerId)`
+
+The scene without some marks. The page checks again who may erase what: a board's word is a request.
+
+- `scene` *SampleScene*
+- `ids` *string[]*
+- `viewerId` *string*
+
+**Returns** *SampleScene*
+
+**Complexity** O(marks x ids)
+
+### `Kit.boardSample.veiled(scene, cells, reveal)`
+
+The scene after the game master paints the veil: cells shown to players, or kept from them.
+
+- `scene` *SampleScene*
+- `cells` *Array\<{x: number, y: number}\>*
+- `reveal` *boolean* - true shows them, false keeps them
+
+**Returns** *SampleScene*
+
+**Complexity** O(cells of the board + cells painted)
+
+### `Kit.boardSample.large(side = 128)`
+
+A square board of any size, with rough ground, pillars and a piece every few cells, for measuring what
+drawing costs. The largest a tabletop allows is 128 a side.
+
+- `[side=128]` *number* - cells a side
+
+**Returns** *{board: Object, pieces: Array\<Object\>, light: number[], glows: Array\<Object\>, scale: Object}*
+
+**Complexity** O(side^2)
+
+### Types
+
+- **Person** - someone at the table
+- **SampleScene** - the whole table as plain data; every change makes a new one
+  - `name` *string*
+  - `rows` *string[]* - the map, a character a cell (see TERRAIN)
+  - `edges` *Array\<Object\>* - Kit.edges rows
+  - `openDoors` *string[]* - doors standing open: 'x,y' for a door cell, 'x,y,side' for one on a boundary
+  - `pieces` *Array\<Object\>* - Piece rows, each with `owner` and `side` ('hero' or 'foe') beside what the board reads
+  - `marks` *Array\<Object\>*
+  - `glows` *Array\<Object\>*
+  - `ambient` *number* - how bright ground is that no glow reaches, 0..1
+  - `art` *Array\<Object\>*
+  - `scale` *{unitsPerCell: number, unitName: string, rule: string}*
+  - `explored` *number[]* - 1 for each cell the party has ever seen
+  - `veil` *number[]* - VEIL value a cell
+
+## ui/board.js
+
+> Kit ui board: a 2D tabletop board a page mounts. Plain data in, what the person did out.
+>
+> Owns:  `Kit.ui.Board`: the element (two canvases for ground and fog, a third for pools of light, and the
+>        pieces between them as real buttons a keyboard and a screen reader reach), its size and pixel density,
+>        the camera it shows, turning pointer, wheel and key events into rows for Kit.boardGestures, the short
+>        local previews (a dragged piece, a mark or a move until the page answers), following a ping that pulls
+>        views, and when to repaint.
+> Does not own: any rule (who may do what arrives as `can`; what is seen arrives as `light`), what the picture
+>        holds (kit/board-picture.js), how it is painted (kit/board-draw.js), what a gesture means
+>        (kit/board-gestures.js), the tool rail (kit/ui/board-tools.js), or a network.
+>
+> Any prop may be a plain value or a signal. The board changes nothing it is handed: a move, a mark, a door is
+> an event the page answers by handing in new data.
+>
+> @layer presentation
+> @needs core theme ui ui/core board-camera board-geometry board-picture board-gestures board-draw
+
+### `Kit.ui.Board(props)`
+
+A 2D tabletop board. Hand it the scene as plain data; it draws only that, and reports what the person did.
+Every prop, type and event is listed with its shape in the typed declarations a bundle writes; in short:
+
+- `props` *Object*
+- `props.board` *Object* - the ground: { w, h, get(x, y) -> Terrain | null, edges? } (a Kit.grid from Kit.tabletop.boardOf fits)
+- `[props.light]` *ArrayLike\<number\>* - brightness 0..1 a cell, at y * w + x; a cell at 0 is drawn as fog and nothing else
+- `[props.scale]` *Object* - { unitsPerCell = 5, unitName = 'ft', rule = 'alternating' }
+- `[props.pieces]` *Array\<Object\>* - { id, x, y, size, name, picture | glyph | figure, colour, states, badges, bar, barLabel, note, aura, facing, elevation }
+- `[props.selected]` *string\|null* - id of the chosen piece
+- `[props.overlays]` *Object* - { reach, path, targets, templates }
+- `[props.ambient]` *number* - 0..1, default 1: how bright ground is that no pool of props.glows reaches (a scene lit by its own torches)
+- `[props.marks]` *Array\<Object\>* - drawings; also props.rulers (other people's), props.pings, props.cursors, props.glows, props.art
+- `[props.effects]` *Array\<Object\>* - passing effects on pieces: { id, pieceId, kind?, text?, colour?, at? }; kind is a row of props.effectLooks (default Kit.boardPicture.PIECE_EFFECTS: hit, miss, heal, note); at absent: the moment the board first saw the id
+- `[props.fitTo]` *'seen'\|'board'* - what "fit" shows: everything this viewer has seen (default), or the whole board. The first view is the fit, in the part the insets leave, and stays the fit (through a new size, new insets, new limits) until a hand or the page moves it
+- `[props.namePlaces]` *Array\<{id: string, x: number, y: number}\>* - where a piece's name may sit, in the order tried: rows of Kit.boardGeometry.NAME_PLACES ('below', 'above', 'right', 'left'), all four by default. A name takes the first place where it covers no other piece, object or name
+- `[props.palette]` *Object\<string, string\>* - the page's colours by key: every colour the board is handed (a piece's ring, a mark, a ruler, a ping, a cursor, a template, a glow, the tool's) may be a CSS colour or a key of this; an event carries back exactly what the tool carried
+- `[props.figures]` *Object\<string, string\|{picture: string}\>* - what a piece is drawn as by its `figure`: default Kit.boardPicture.FIGURES; a product hands in that table with its own rows added
+- `[props.zoomLimits]` *{min?: number, max?: number, fitMax?: number}* - pixels a cell: the least, the most, and the most "fit" may choose (default 6, 160, 72)
+- `[props.tool]` *Object* - { id: 'select' | 'pan' | 'ruler' | 'ping' | 'draw' | 'erase' | 'template' | 'fog', ...options }. `picksNames: true` (with 'select') says the page is asking for a creature: a press on a name label then chooses its piece; otherwise a label is ground and the press goes to the cell beneath it
+- `[props.can]` *Object* - what this person may do; absent: look, pan, zoom, choose and measure
+- `[props.viewer]` *string* - this person's id (whose marks are "own")
+- `[props.camera]` *{x: number, y: number, zoom: number}* - moves the view whenever its value changes; the board follows the hand by itself
+- `[props.insets]` *{top?: number, right?: number, bottom?: number, left?: number}* - CSS pixels panels cover on each side
+- `[props.label]` *string* - what a screen reader calls the board
+- `[props.onIntent]` *function(Object): void* - every event, as { type, ... }; each also has its own callback (onPieceMoved, onPinged ...)
+- `[props.onReady]` *function(Object): void* - handed { fit, centreOn, toBoard, toClient, camera, stats } once mounted
+
+**Complexity** a repaint is O(cells in view + things drawn); a pan or zoom repaints, moves one element and restyles none; a render is O(pieces)
+
+```js
+html`<${Kit.ui.Board} board=${board} light=${light} pieces=${pieces} can=${{ movePieces: ['wren'] }} onPieceMoved=${(move) => send(move)} />`
+```
+
+## ui/board-tools.js
+
+> Kit ui board tools: a small rail for choosing what the hand does on a board.
+>
+> Owns:  `Kit.ui.BoardTools`: one button a tool (only those the person may use), the options of the tool in
+>        hand (ink colour and shape, the shape and size of an area, the fog brush), and a clear-all button for
+>        someone who may clear. It keeps no tool of its own: the page holds the tool and hands it back in.
+> Does not own: the board (kit/ui/board.js takes the same `tool` and `can`), what a tool does
+>        (kit/board-gestures.js), or where the rail sits (the page places it; it lies down when told to).
+>
+> @layer presentation
+> @needs core ui ui/core board-geometry board-gestures
+
+### `Kit.ui.BoardTools({ tool, can, scale, tools, lying, label = 'Board tools', onTool, onMarksCleared, class: className })`
+
+A rail of board tools. The page holds the tool: hand it in, and take the next one from `onTool`.
+
+- `props` *Object*
+- `[props.tool]` *Object* - the tool in hand: { id, ...options }; default { id: 'select' }. May be a signal
+- `[props.can]` *Object* - the same capabilities the board is handed; tools the person may not use are not shown. May be a signal
+- `[props.scale]` *Object* - the board's scale, for naming area sizes in its units
+- `[props.tools]` *string[]* - which tool ids to offer, when not all
+- `[props.lying]` *boolean* - lay the rail along the bottom of a narrow screen instead of standing it up
+- `[props.label='Board tools']` *string*
+- `props.onTool` *function(Object): void* - the tool the person picked, with the options it was last used with
+- `[props.onMarksCleared]` *function(): void* - the person asked to clear every drawing (shown only with can.clearAll)
+- `[props.class]` *string*
+
+```js
+html`<${Kit.ui.BoardTools} tool=${tool} can=${can} onTool=${(next) => (tool.value = next)} />`
+```
+
+### `Kit.ui.boardToolForKey(key, can = {}, ids)`
+
+The tool a key picks on the rail, for a page that wants the rail's shortcuts.
+
+- `key` *string* - KeyboardEvent.key
+- `[can]` *Object* - capabilities
+- `[ids]` *string[]* - the tool ids the rail offers, when not all (its `tools` prop)
+
+**Returns** *string\|null* a tool id the person may use, or null
+
+## board-show.js
+
+> Kit board show: the screen that shows the 2D board working, as a game master, as a player and on a phone.
+>
+> Owns:  the `board` screen (open the page with `?play=board`; add `&seat=ann` or `&seat=large`): the sample scene on a board
+>        that fills the screen with panels floating over it; a switch between a game master, a player and a
+>        spectator; the tool rail; a list of what the board reported, in words; what drawing cost; a
+>        second person's cursor, ruler and pings so presence is seen; and the largest board a tabletop allows,
+>        for measuring. It plays the part of a product's page: it answers each thing the board reports by
+>        handing in new data.
+> Does not own: the board (kit/ui/board.js), the rail (kit/ui/board-tools.js) or the scene and its sums
+>        (kit/board-sample.js).
+>
+> @layer screens
+> @needs core ui/core ui/board ui/board-tools board-sample board-picture board-gestures
+
+### `Kit.boardShow`
+
+The show that is running, for a script or a console. Until the screen is opened each call does nothing.
+
+```js
+Kit.boardShow.set({ seat: 'ann' })
+```
+
+### `Kit.boardShow.set(_options)`
+
+Change what the screen shows.
+
+- `_options` *{seat?: string, large?: boolean, tool?: Object, selected?: string\|null}* - a seat ('gm', 'ann', 'watcher'), the largest board, the tool in hand, the chosen piece
+
+### `Kit.boardShow.ping(_personId, _point, _pullsView)`
+
+Ping the board as one of the company.
+
+- `[_personId='di']` *string* - whose ping it is
+- `[_point]` *{x: number, y: number}* - where, in cells; default: by the nave's east wall
+- `[_pullsView=false]` *boolean* - true brings every view there
+
+### `Kit.boardShow.state()`
+
+What the screen shows now, for a script to assert on.
+
+**Returns** *Object\|null* { seat, tool, selected, isLarge, pieces, report, cost, camera }; null before the screen opens
+
+### `Kit.boardShow.land(_pieceId, _kind, _text)`
+
+Land something on a piece: a passing effect the board shows over it.
+
+- `_pieceId` *string* - the piece it lands on
+- `[_kind='hit']` *string* - a row of Kit.boardPicture.PIECE_EFFECTS: 'hit', 'miss', 'heal', 'note'
+- `[_text]` *string* - the words shown, such as '-7'; default: the kind's own
+
+### `Kit.boardShow.ask(_intent)`
+
+Ask the page for something as the board would report it, from the seat that is showing: the page answers
+as it answers a hand, and refuses what that seat may not ask.
+
+- `_intent` *{type: string}* - such as { type: 'pieceMoved', id: 'wren', to: { x: 12, y: 9 } }
+
+### `Kit.boardShow.handed()`
+
+Everything the showing seat's board is handed that says something of the table, for a script that checks
+nothing leaks.
+
+**Returns** *Object\|null* { board, light, pieces, marks, glows, overlays, selected, can, viewer, ... }; null before the screen opens
 
 ## ui/gallery.js
 

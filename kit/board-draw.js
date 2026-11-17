@@ -1,0 +1,1260 @@
+/**
+ * Kit board draw: paints the picture of a board (kit/board-picture.js) on 2D canvas contexts, in colours read from theme tokens.
+ *
+ * Owns:  the board's tokens and their defaults (BOARD_TOKEN_DEFAULTS: torch-lit stone in the dark), reading
+ *        them off an element as colours a canvas takes (`palette`), the textures of the ground (cobbles,
+ *        flags, dressed blocks, planks, rubble, water: each drawn once as a tile and laid as a pattern), and
+ *        one painter for each named layer a canvas holds: ground, art, grid, walls, overlays, fog,
+ *        marks, light and effects (rulers, pings, cursors, the preview of the tool in hand, the keyboard cursor, the
+ *        vignette).
+ * Does not own: what is in the picture (kit/board-picture.js decides, and leaves unseen cells out), the pieces
+ *        (kit/ui/board.js draws them as elements), the camera or input. A painter reads its frame and never
+ *        changes it.
+ *
+ * How it stays cheap: only the cells in view are painted; cells of one look are filled in one go, with one
+ * pattern; below a zoom where a texture could be seen it is not drawn (Kit.boardPicture.DETAIL_BANDS); the
+ * fog is one small image, a pixel a cell, scaled up with smoothing, which is also what makes its edge soft.
+ *
+ * @layer presentation
+ * @needs core board-camera board-geometry board-picture
+ */
+(() => {
+  /**
+   * The tokens the board reads, with the value used when the page sets none. Colours are any CSS colour. A
+   * page restyles the board by setting them on the board or anything above it.
+   * @type {Record<string, string>}
+   */
+  const BOARD_TOKEN_DEFAULTS = {
+    '--board-void': '#050507', // what lies behind the board and under ground never seen: night
+    // The darkness laid over ground by how little light it has. It is the void's own colour unless a page says
+    // otherwise: a fog of another hue shows as a box where the board's fog ends and the page begins.
+    '--board-fog': 'var(--board-void, #050507)',
+    '--board-floor': '#75634f', // the stones of plain ground
+    '--board-mortar': '#2a221b', // what lies between them
+    '--board-wall': '#443c34', // dressed stone: the top of a solid cell
+    '--board-rough': '#3d3023', // churned ground that is slow to cross
+    '--board-rough-detail': '#5a6a3c', // the moss and grass in it
+    '--board-water': '#1f4a5c',
+    '--board-wood': '#5b4330', // planks: a door, a crate, a dais
+    '--board-grass': '#3b4d2c',
+    '--board-grid': '#fff0d0', // the lines between cells, drawn faint
+    '--board-edge': '#8a7b68', // the lit top of a wall on a cell boundary
+    '--board-edge-shade': '#0f0b08', // its foot, and the outline of anything raised
+    '--board-door-leaf': '#9a7146', // a door
+    '--board-accent': 'var(--accent, #ffc27a)', // reach, paths, the chosen
+    '--board-turn': '#ffd596', // the halo of whoever's turn it is
+    '--board-danger': 'var(--hot, #ff7466)',
+    '--board-good': '#8fdca6',
+    '--board-bar': '#8fdca6', // a piece's bar
+    '--board-bar-low': '#f2a24e', // the bar when little is left
+    '--board-glow': '#ffb060', // a pool of torchlight
+    '--board-ink': '#f5ecdc', // text of labels on the board
+    '--board-label': '#120f0d', // the plate behind that text
+    '--board-readout': '#efe2c0', // the vellum a distance is read out on
+    '--board-readout-ink': '#2c2013',
+    '--board-piece': '#17110d', // the face of a piece with no picture
+    '--board-piece-rim': '#0b0806', // the dark rim a piece sits in
+    '--board-piece-ring': '#d6c8b0', // the ring of a piece with no colour of its own
+  };
+
+  /** A full turn, in radians. */
+  const FULL_TURN = Math.PI * 2;
+  const HALF = 0.5;
+  const QUARTER_TURN = Math.PI / 2;
+  /** A pixel of canvas image data is four bytes: red, green, blue, opacity. A colour is the first three. */
+  const BYTES_A_PIXEL = 4;
+  const COLOUR_CHANNELS = 3;
+  /** Pixels of a texture tile to one cell: enough that a stone's edge is crisp at the zooms a board is played at. */
+  const TEXTURE_PIXELS = 72;
+  /** The ground, in cells and shares of opacity. One table, so the floor is tuned in one place. */
+  const GROUND = {
+    /** Cells are painted this much larger than a cell, in device pixels, so no hairline of the void shows between them. */
+    overlapPixels: 0.6,
+    /** How far a cell's tone strays from its look's colour, as opacity of white or black laid over it, and in how many steps. */
+    toneSwing: 0.07,
+    toneSteps: 5,
+    /** The shadow a raised cell lays on open ground to its south and east: reach in cells, opacity. */
+    shadowReach: 0.3,
+    shadowAlpha: 0.42,
+    /** The lit rim along the top of a raised cell that faces open ground, in cells and opacity. */
+    rimWidth: 0.07,
+    rimAlpha: 0.2,
+    /** The dark outline of raised ground against open ground, in cells. */
+    outlineWidth: 0.05,
+    /** A texture is laid from this many CSS pixels a cell: below it a stone is under a pixel and only shimmers. */
+    textureFrom: 12,
+  };
+  /** Cobbles: rows of uneven stones. Sizes in cells; a stone's tone strays this far from the floor's colour. */
+  const COBBLES = { tileCells: 3, rowsPerCell: 3, leastWidth: 0.3, mostWidth: 0.56, gap: 0.05, roundness: 0.1, toneSwing: 0.2, seed: 7 };
+  /** Walls and doors on cell boundaries, in cells. */
+  const EDGE = { footWidth: 0.22, topWidth: 0.11, doorLength: 0.72, doorWidth: 0.16, doorOutline: 0.06, postLength: 0.14, lowWidth: 0.07, lowAlpha: 0.7, veilDash: [0.12, 0.1] };
+  /** A door filling a cell, in cells: its leaf's length and thickness, its dark outline, the iron bands across it, and how far an open leaf stands off the jamb. */
+  const DOOR = { length: 0.96, thickness: 0.3, outline: 0.03, band: 0.05, bandAt: [0.22, 0.78], openThickness: 0.14, jambGap: 0.02 };
+  /** Overlays, in cells and opacity. */
+  const OVERLAY = { reachFill: 0.1, reachRim: 0.32, reachDot: 0.06, reachDotAlpha: 0.5, rimWidth: 0.035, pathWidth: 0.1, pathDot: 0.09, targetCorner: 0.26, targetWidth: 0.06, targetInset: 0.06, targetFill: 0.12, templateFill: 0.18, templateRim: 0.7, auraFill: 0.07, auraRim: 0.45, brushFill: 0.28, outlinePixels: 1.5, outlineDash: [0.14, 0.1] };
+  /** Marks: default width in cells, text height in cells, dash of a private mark in cells, how much of a closed shape is filled. */
+  const INK = { width: 0.08, edge: 0.05, edgeAlpha: 0.55, textHeight: 0.42, textEdge: 0.09, dash: [0.18, 0.14], boxFill: 0.07 };
+  /** Rulers, pings, what lands on a piece, cursors and labels. Lengths in CSS pixels; the words of an effect are a share of a cell within a least and a most, and their dark edge a share of their size. */
+  const EFFECT = {
+    rulerWidth: 3, rulerEdge: 3, rulerDash: [9, 6], rulerDot: 5, labelFont: 13, labelPadX: 9, labelPadY: 4, labelGap: 15, labelAlpha: 0.94, labelMargin: 4,
+    pingWidth: 3, pingDot: 5, effectFont: { least: 18, share: 0.44, most: 38 }, effectEdge: 0.22, effectRing: 3, cursorSize: 14, cursorCellWidth: 3, cursorCellInset: 2, cursorCellRadius: 8, vignetteFrom: 0.6, vignetteAlpha: 0.55,
+  };
+  /** A pool of light: how strong, where its hot middle ends, and how it breathes (share of its radius, times a second). */
+  const POOL = { alpha: 0.62, coreAt: 0.18, coreAlpha: 0.95, midAt: 0.5, midAlpha: 0.42, flickerShare: 0.045, flickerRate: 2.3, driftRate: 1.3, apart: 1.7 };
+
+  /**
+   * The board's tokens as colours a canvas takes, read off an element. A token may be written with var() or
+   * any CSS colour; each is resolved through the browser, so the canvas is never handed text it cannot read.
+   * A page's own colours by key (the palette prop of Kit.ui.Board) are resolved the same way and returned
+   * beside the tokens, so anything the board is handed may name a colour by a key of either.
+   * @param {Element} element  the board, or anything inside the page's tokens
+   * @param {Object<string, string>} [named]  the page's colours: key -> any CSS colour
+   * @returns {Object<string, string>} token name or key -> a colour such as 'rgb(75, 66, 56)'
+   * @complexity O(tokens + keys): one style read each. Call it when the theme may have changed, not per frame.
+   */
+  const palette = (element, named = {}) => {
+    const probe = document.createElement('span');
+    probe.style.display = 'none';
+    element.appendChild(probe);
+    const read = (colour) => {
+      probe.style.color = '';
+      probe.style.color = colour;
+      return getComputedStyle(probe).color;
+    };
+    const ofPage = Object.keys(named).map((key) => [key, read(named[key])]);
+    const ofTokens = Object.keys(BOARD_TOKEN_DEFAULTS).map((token) => [token, read('var(' + token + ', ' + BOARD_TOKEN_DEFAULTS[token] + ')')]);
+    probe.remove();
+    // A token wins over a page's key of the same name: the tokens are how a theme restyles the board.
+    return Object.fromEntries([...ofPage, ...ofTokens]);
+  };
+
+  /** A colour for a canvas: a token or a key of the page's palette by name, else the text as it stands (any CSS colour), else a fallback token. */
+  const colourOf = (frame, nameOrColour, fallbackToken) => {
+    if (!nameOrColour) return frame.palette[fallbackToken];
+    return frame.palette[nameOrColour] || nameOrColour;
+  };
+  /** Black or white at some opacity: how a tone, a shadow or a highlight is laid over a colour. */
+  const shadeOf = (alpha) => 'rgba(0, 0, 0, ' + alpha + ')';
+  const tintOf = (alpha) => 'rgba(255, 255, 255, ' + alpha + ')';
+
+  /** The largest whole number the noise below divides by: 2 to the 32nd, less one. */
+  const NOISE_SPAN = 4294967295;
+  /**
+   * A number from 0 to 1 that is always the same for the same cell and salt: the grain of the ground, with no
+   * random source to seed and nothing to store.
+   * @param {number} x
+   * @param {number} y
+   * @param {number} [salt=0]  a different salt gives a different grain for the same cell
+   * @returns {number}
+   */
+  const cellNoise = (x, y, salt = 0) => {
+    const mixed = Math.imul(x + 7919 * salt, 374761393) ^ Math.imul(y, 668265263);
+    const stirred = Math.imul(mixed ^ (mixed >>> 13), 1274126177);
+    return ((stirred ^ (stirred >>> 16)) >>> 0) / NOISE_SPAN;
+  };
+  /** A run of such numbers, each call the next: for laying a tile the same way every time. */
+  const noiseRun = (seed) => {
+    let drawn = 0;
+    return () => cellNoise(drawn++, seed, seed);
+  };
+
+  /**
+   * Set a context to board coordinates: one unit is one cell, the origin is the board's top left corner.
+   * @param {CanvasRenderingContext2D} context
+   * @param {Object} frame  { camera, viewport, pixelRatio }
+   */
+  const toBoardSpace = (context, frame) => {
+    const origin = Kit.boardCamera.toScreen(frame.camera, frame.viewport, { x: 0, y: 0 });
+    const scale = frame.camera.zoom * frame.pixelRatio;
+    context.setTransform(scale, 0, 0, scale, origin.x * frame.pixelRatio, origin.y * frame.pixelRatio);
+  };
+  /** Set a context to CSS pixels of the board's box. */
+  const toScreenSpace = (context, frame) => context.setTransform(frame.pixelRatio, 0, 0, frame.pixelRatio, 0, 0);
+  /** Where a board point is in CSS pixels. */
+  const screenOf = (frame, point) => Kit.boardCamera.toScreen(frame.camera, frame.viewport, point);
+  /** A dot: a filled circle. */
+  const dot = (context, x, y, radius) => {
+    context.beginPath();
+    context.arc(x, y, radius, 0, FULL_TURN);
+    context.fill();
+  };
+  /** Stroke a list of segments ({x0, y0, x1, y1}) as one path. */
+  const strokeSegments = (context, segments) => {
+    context.beginPath();
+    segments.forEach((segment) => {
+      context.moveTo(segment.x0, segment.y0);
+      context.lineTo(segment.x1, segment.y1);
+    });
+    context.stroke();
+  };
+  /** One path holding every cell of a list (x0, y0, x1, y1...), each grown a little. Hot path: an index loop. */
+  const traceCells = (context, cells, grow) => {
+    context.beginPath();
+    for (let index = 0; index < cells.length; index += 2) context.rect(cells[index], cells[index + 1], 1 + grow, 1 + grow);
+  };
+
+  /** The stones of one tile of cobbles: rows of uneven stones, each a little lighter or darker than the floor. */
+  const cobbleStones = () => {
+    const next = noiseRun(COBBLES.seed), rowHeight = 1 / COBBLES.rowsPerCell, stones = [];
+    for (let row = 0; row < COBBLES.tileCells * COBBLES.rowsPerCell; row++) {
+      let x = -next() * COBBLES.leastWidth;
+      while (x < COBBLES.tileCells) {
+        const width = COBBLES.leastWidth + next() * (COBBLES.mostWidth - COBBLES.leastWidth);
+        const left = Math.max(0, x), right = Math.min(COBBLES.tileCells, x + width);
+        const lift = (next() - HALF) * COBBLES.gap, tone = next() * 2 - 1;
+        if (right - left > COBBLES.gap * 2) stones.push({ x: left + COBBLES.gap * HALF, y: row * rowHeight + COBBLES.gap * HALF + lift, width: right - left - COBBLES.gap, height: rowHeight - COBBLES.gap, tone });
+        x += width;
+      }
+    }
+    return stones;
+  };
+
+  /** Stroke lines given as [x0, y0, x1, y1] rows. */
+  const strokeLines = (context, lines) => strokeSegments(context, lines.map(([x0, y0, x1, y1]) => ({ x0, y0, x1, y1 })));
+
+  /**
+   * The textures of the ground, by detail id: the size of the tile in cells, and how it is drawn, in cells,
+   * over nothing (the tile is laid over cells already filled with their look's colour, so a texture is only
+   * joints, shadows and highlights, or stones that hide the fill).
+   * @type {Object<string, {tile: {w: number, h: number}, draw: function(CanvasRenderingContext2D, Object<string, string>): void}>}
+   */
+  const TEXTURES = {
+    /** Rows of rounded stones over mortar. */
+    cobbles: {
+      tile: { w: COBBLES.tileCells, h: COBBLES.tileCells },
+      draw: (context, colours) => {
+        context.fillStyle = colours['--board-mortar'];
+        context.fillRect(0, 0, COBBLES.tileCells, COBBLES.tileCells);
+        cobbleStones().forEach((stone) => {
+          context.beginPath();
+          context.roundRect(stone.x, stone.y, stone.width, stone.height, COBBLES.roundness);
+          context.fillStyle = colours['--board-floor'];
+          context.fill();
+          context.fillStyle = stone.tone > 0 ? tintOf(stone.tone * COBBLES.toneSwing) : shadeOf(-stone.tone * COBBLES.toneSwing);
+          context.fill();
+          // A lit top edge and a dark foot give each stone a little height.
+          context.fillStyle = tintOf(0.1);
+          context.fillRect(stone.x + COBBLES.roundness, stone.y, stone.width - 2 * COBBLES.roundness, 0.025);
+          context.fillStyle = shadeOf(0.22);
+          context.fillRect(stone.x + COBBLES.roundness, stone.y + stone.height - 0.03, stone.width - 2 * COBBLES.roundness, 0.03);
+        });
+      },
+    },
+    /** Flagstones the size of a cell, some split in two. */
+    flags: {
+      tile: { w: 2, h: 2 },
+      draw: (context) => {
+        context.strokeStyle = shadeOf(0.5);
+        context.lineWidth = 0.05;
+        strokeLines(context, [[0, 0, 2, 0], [0, 1, 2, 1], [0, 0, 0, 2], [1, 0, 1, 2], [0.5, 0, 0.5, 1], [1, 1.5, 2, 1.5]]);
+        context.strokeStyle = tintOf(0.09);
+        context.lineWidth = 0.03;
+        strokeLines(context, [[0.06, 0.06, 0.44, 0.06], [0.56, 0.06, 0.94, 0.06], [1.06, 0.06, 1.94, 0.06], [0.06, 1.06, 0.94, 1.06], [1.06, 1.06, 1.94, 1.06], [1.06, 1.56, 1.94, 1.56]]);
+      },
+    },
+    /** Dressed blocks in courses, their joints staggered: a wall seen from above. */
+    blocks: {
+      tile: { w: 1.6, h: 1 },
+      draw: (context) => {
+        context.strokeStyle = shadeOf(0.55);
+        context.lineWidth = 0.05;
+        strokeLines(context, [[0, 0, 1.6, 0], [0, 0.5, 1.6, 0.5], [0.4, 0, 0.4, 0.5], [1.2, 0, 1.2, 0.5], [0.8, 0.5, 0.8, 1], [0, 0.5, 0, 1]]);
+        context.strokeStyle = tintOf(0.13);
+        context.lineWidth = 0.03;
+        strokeLines(context, [[0.45, 0.06, 1.15, 0.06], [0.05, 0.56, 0.75, 0.56], [1.25, 0.06, 1.55, 0.06], [0.85, 0.56, 1.55, 0.56], [0.05, 0.06, 0.35, 0.06]]);
+      },
+    },
+    /** Planks with a seam and a little grain. */
+    planks: {
+      tile: { w: 1, h: 0.5 },
+      draw: (context) => {
+        context.strokeStyle = shadeOf(0.5);
+        context.lineWidth = 0.035;
+        strokeLines(context, [[0, 0, 1, 0], [0.6, 0, 0.6, 0.5]]);
+        context.strokeStyle = tintOf(0.12);
+        context.lineWidth = 0.025;
+        strokeLines(context, [[0.08, 0.16, 0.44, 0.16], [0.68, 0.34, 0.92, 0.34], [0.16, 0.38, 0.36, 0.38]]);
+      },
+    },
+    /** Churned ground: dark blots, and blades of moss and grass. */
+    rough: {
+      tile: { w: 2, h: 2 },
+      draw: (context, colours) => {
+        const next = noiseRun(COBBLES.seed + 1);
+        context.fillStyle = shadeOf(0.28);
+        [[0.6, 0.7, 0.5, 0.3], [1.5, 1.5, 0.4, 0.35], [1.5, 0.4, 0.3, 0.2], [0.4, 1.6, 0.3, 0.22]].forEach(([x, y, radiusX, radiusY]) => {
+          context.beginPath();
+          context.ellipse(x, y, radiusX, radiusY, 0, 0, FULL_TURN);
+          context.fill();
+        });
+        context.strokeStyle = colours['--board-rough-detail'];
+        context.lineWidth = 0.03;
+        context.lineCap = 'round';
+        const blades = [];
+        for (let tuft = 0; tuft < 9; tuft++) {
+          const x = 0.15 + next() * 1.7, y = 0.25 + next() * 1.6;
+          [-0.07, 0.01, 0.09].forEach((lean) => blades.push([x, y, x + lean, y - 0.13 - next() * 0.08]));
+        }
+        strokeLines(context, blades);
+      },
+    },
+    /** Grass: blades in tufts, some lit and some in shade. */
+    grass: {
+      tile: { w: 3, h: 3 },
+      draw: (context) => {
+        const next = noiseRun(COBBLES.seed + 3);
+        context.lineWidth = 0.028;
+        context.lineCap = 'round';
+        [tintOf(0.13), shadeOf(0.3)].forEach((colour) => {
+          const blades = [];
+          for (let tuft = 0; tuft < 26; tuft++) {
+            const x = 0.1 + next() * 2.8, y = 0.2 + next() * 2.7;
+            [-0.06, 0.01, 0.08].forEach((lean) => blades.push([x, y, x + lean + (next() - HALF) * 0.04, y - 0.1 - next() * 0.09]));
+          }
+          context.strokeStyle = colour;
+          strokeLines(context, blades);
+        });
+      },
+    },
+    /** Water: short ripples. */
+    water: {
+      tile: { w: 2, h: 2 },
+      draw: (context) => {
+        const next = noiseRun(COBBLES.seed + 2);
+        context.strokeStyle = tintOf(0.16);
+        context.lineWidth = 0.035;
+        context.lineCap = 'round';
+        context.beginPath();
+        for (let ripple = 0; ripple < 7; ripple++) {
+          const x = 0.1 + next() * 1.5, y = 0.2 + next() * 1.6;
+          context.moveTo(x, y);
+          context.quadraticCurveTo(x + 0.17, y - 0.08, x + 0.34, y);
+        }
+        context.stroke();
+      },
+    },
+  };
+
+  /** The patterns made for each palette, so a tile is drawn once and laid for as long as the theme stands. */
+  const patternsByPalette = new WeakMap();
+  /**
+   * The pattern of a texture, drawn once for a palette and scaled to the board when it is laid.
+   * @param {CanvasRenderingContext2D} context
+   * @param {Object} frame
+   * @param {string} detail  a row of TEXTURES
+   * @returns {CanvasPattern|null} null for a detail with no row
+   */
+  const patternOf = (context, frame, detail) => {
+    const texture = TEXTURES[detail];
+    if (!texture) return null;
+    const made = patternsByPalette.get(frame.palette) || {};
+    patternsByPalette.set(frame.palette, made);
+    if (!made[detail]) {
+      const tile = document.createElement('canvas');
+      tile.width = Math.round(texture.tile.w * TEXTURE_PIXELS);
+      tile.height = Math.round(texture.tile.h * TEXTURE_PIXELS);
+      const tileContext = tile.getContext('2d');
+      tileContext.scale(tile.width / texture.tile.w, tile.height / texture.tile.h);
+      texture.draw(tileContext, frame.palette);
+      made[detail] = { pattern: context.createPattern(tile, 'repeat'), scaleX: texture.tile.w / tile.width, scaleY: texture.tile.h / tile.height };
+    }
+    // The pattern is laid in board space: a tile pixel is this share of a cell, whatever the zoom.
+    made[detail].pattern.setTransform(new DOMMatrix().scale(made[detail].scaleX, made[detail].scaleY));
+    return made[detail].pattern;
+  };
+
+  /** Is the ground at a cell open: seen, and not raised? Shadows fall on it and rims face it. */
+  const isOpenGround = (frame, x, y) => {
+    if (!Kit.boardPicture.isSeen(frame.board, frame.light, x, y)) return false;
+    return !Kit.boardPicture.lookOf(frame.board.get(x, y), frame.looks).look.raised;
+  };
+  /** Can a step be taken onto this cell, as far as the viewer has seen? A door is turned across the way through it. */
+  const isWalkable = (frame, x, y) => {
+    if (!Kit.boardPicture.isSeen(frame.board, frame.light, x, y)) return false;
+    return !frame.board.get(x, y).blocksMove;
+  };
+
+  /** A door's leaf across a cell: planks with two iron bands, lying across the way through it. */
+  const paintDoorLeaf = (context, frame, x, y, thickness, along) => {
+    const isAcross = isWalkable(frame, x, y - 1) || isWalkable(frame, x, y + 1);
+    context.save();
+    context.translate(x + HALF, y + HALF);
+    if (!isAcross) context.rotate(QUARTER_TURN);
+    const left = -DOOR.length * HALF, top = along === 'jamb' ? -HALF + DOOR.jambGap : -thickness * HALF;
+    context.fillStyle = frame.palette['--board-edge-shade'];
+    context.fillRect(left - DOOR.outline, top - DOOR.outline, DOOR.length + 2 * DOOR.outline, thickness + 2 * DOOR.outline);
+    context.fillStyle = frame.palette['--board-door-leaf'];
+    context.fillRect(left, top, DOOR.length, thickness);
+    context.fillStyle = tintOf(0.14);
+    context.fillRect(left, top, DOOR.length, thickness * 0.2);
+    context.fillStyle = frame.palette['--board-edge-shade'];
+    DOOR.bandAt.forEach((share) => context.fillRect(left + DOOR.length * share - DOOR.band * HALF, top, DOOR.band, thickness));
+    context.restore();
+  };
+
+  /**
+   * Things that stand on a cell, in cells and shares of opacity: the dark outline and the shadow every one of
+   * them has, the line a lid or a plank is ruled with, and each thing's own size.
+   */
+  const OBJECT = {
+    outline: 0.035, shadowDrop: 0.07, shadowAlpha: 0.45, line: 0.045, lineAlpha: 0.55, lightAlpha: 0.14, lidShare: 0.7, litArc: 0.78,
+    barrel: 0.33, chest: { width: 0.66, height: 0.46 }, table: { width: 0.84, height: 0.6 }, cart: { width: 0.8, height: 0.5, wheel: { width: 0.3, height: 0.09 } },
+    well: { rim: 0.4, shaft: 0.25 }, statue: { plinth: 0.7, figure: 0.24 }, torch: 0.13, campfire: { log: 0.11, reach: 0.26, flame: 0.2 },
+  };
+  /** Where the seams between the planks of a table top or a cart bed lie, as shares of its span. */
+  const PLANK_SHARES = [0.25, 0.5, 0.75];
+  /** A box seen from above: its shadow, a dark outline, its top in a token's colour, and a lit edge along the top. */
+  const paintBox = (context, frame, left, top, width, height, token) => {
+    context.fillStyle = shadeOf(OBJECT.shadowAlpha);
+    context.fillRect(left + OBJECT.shadowDrop, top + OBJECT.shadowDrop, width, height);
+    context.fillStyle = frame.palette['--board-edge-shade'];
+    context.fillRect(left - OBJECT.outline, top - OBJECT.outline, width + 2 * OBJECT.outline, height + 2 * OBJECT.outline);
+    context.fillStyle = frame.palette[token];
+    context.fillRect(left, top, width, height);
+    context.fillStyle = tintOf(OBJECT.lightAlpha);
+    context.fillRect(left, top, width, OBJECT.line);
+  };
+  /** A flame seen from above: a dark cup, the fire in the glow's colour, and its white heart. */
+  const paintFlame = (context, frame, x, y, radius) => {
+    context.fillStyle = frame.palette['--board-edge-shade'];
+    dot(context, x + HALF, y + HALF, radius + OBJECT.outline * 2);
+    context.fillStyle = frame.palette['--board-glow'];
+    dot(context, x + HALF, y + HALF, radius);
+    context.fillStyle = tintOf(0.75);
+    dot(context, x + HALF, y + HALF, radius * HALF);
+  };
+  /**
+   * Things that stand on a cell, by prop id (what a terrain look's `prop` names). Each paints one cell at
+   * (x, y), in cells.
+   * @type {Object<string, function(CanvasRenderingContext2D, Object, number, number): void>}
+   */
+  const PROPS = {
+    pillar: (context, frame, x, y) => {
+      context.fillStyle = shadeOf(0.45);
+      dot(context, x + 0.57, y + 0.6, 0.38);
+      context.fillStyle = frame.palette['--board-edge-shade'];
+      dot(context, x + HALF, y + HALF, 0.39);
+      context.fillStyle = frame.palette['--board-wall'];
+      dot(context, x + HALF, y + HALF, 0.35);
+      context.fillStyle = frame.palette['--board-edge'];
+      context.globalAlpha = 0.5;
+      dot(context, x + 0.47, y + 0.46, 0.25);
+      context.globalAlpha = 1;
+    },
+    crate: (context, frame, x, y) => {
+      context.fillStyle = shadeOf(0.45);
+      context.fillRect(x + 0.2, y + 0.23, 0.72, 0.72);
+      context.fillStyle = frame.palette['--board-edge-shade'];
+      context.fillRect(x + 0.12, y + 0.12, 0.76, 0.76);
+      context.fillStyle = frame.palette['--board-wood'];
+      context.fillRect(x + 0.15, y + 0.15, 0.7, 0.7);
+      context.fillStyle = tintOf(0.1);
+      context.fillRect(x + 0.15, y + 0.15, 0.7, 0.08);
+      context.strokeStyle = shadeOf(0.5);
+      context.lineWidth = 0.05;
+      strokeLines(context, [[x + 0.17, y + 0.17, x + 0.83, y + 0.83], [x + 0.83, y + 0.17, x + 0.17, y + 0.83]]);
+    },
+    brazier: (context, frame, x, y) => {
+      context.fillStyle = frame.palette['--board-edge-shade'];
+      dot(context, x + HALF, y + HALF, 0.34);
+      context.fillStyle = frame.palette['--board-wall'];
+      dot(context, x + HALF, y + HALF, 0.29);
+      context.fillStyle = frame.palette['--board-glow'];
+      dot(context, x + HALF, y + HALF, 0.21);
+      context.fillStyle = tintOf(0.75);
+      dot(context, x + HALF, y + HALF, 0.1);
+    },
+    barrel: (context, frame, x, y) => {
+      context.fillStyle = shadeOf(OBJECT.shadowAlpha);
+      dot(context, x + HALF + OBJECT.shadowDrop, y + HALF + OBJECT.shadowDrop, OBJECT.barrel);
+      context.fillStyle = frame.palette['--board-edge-shade'];
+      dot(context, x + HALF, y + HALF, OBJECT.barrel + OBJECT.outline);
+      context.fillStyle = frame.palette['--board-wood'];
+      dot(context, x + HALF, y + HALF, OBJECT.barrel);
+      // The lid: a hoop, the round of staves inside it, and the seam across them.
+      context.strokeStyle = shadeOf(OBJECT.lineAlpha);
+      context.lineWidth = OBJECT.line;
+      context.beginPath();
+      context.arc(x + HALF, y + HALF, OBJECT.barrel * OBJECT.lidShare, 0, FULL_TURN);
+      context.stroke();
+      strokeLines(context, [[x + HALF - OBJECT.barrel * OBJECT.lidShare, y + HALF, x + HALF + OBJECT.barrel * OBJECT.lidShare, y + HALF]]);
+      context.strokeStyle = tintOf(OBJECT.lightAlpha);
+      context.beginPath();
+      context.arc(x + HALF, y + HALF, OBJECT.barrel - OBJECT.line, FULL_TURN * HALF, FULL_TURN * OBJECT.litArc);
+      context.stroke();
+    },
+    chest: (context, frame, x, y) => {
+      const { width, height } = OBJECT.chest;
+      paintBox(context, frame, x + HALF - width * HALF, y + HALF - height * HALF, width, height, '--board-wood');
+      context.fillStyle = frame.palette['--board-edge-shade'];
+      context.fillRect(x + HALF - width * HALF, y + HALF - OBJECT.line, width, 2 * OBJECT.line);
+      context.fillStyle = frame.palette['--board-accent'];
+      context.fillRect(x + HALF - OBJECT.line * 1.5, y + HALF - OBJECT.line * 1.5, 3 * OBJECT.line, 3 * OBJECT.line);
+    },
+    table: (context, frame, x, y) => {
+      const { width, height } = OBJECT.table, left = x + HALF - width * HALF, top = y + HALF - height * HALF;
+      paintBox(context, frame, left, top, width, height, '--board-wood');
+      context.strokeStyle = shadeOf(OBJECT.lineAlpha);
+      context.lineWidth = OBJECT.line * HALF;
+      strokeLines(context, PLANK_SHARES.map((share) => [left, top + height * share, left + width, top + height * share]));
+    },
+    cart: (context, frame, x, y) => {
+      const { width, height, wheel } = OBJECT.cart, left = x + HALF - width * HALF, top = y + HALF - height * HALF;
+      context.fillStyle = frame.palette['--board-edge-shade'];
+      [-1, 1].forEach((side) => context.fillRect(x + HALF - wheel.width * HALF, y + HALF + side * (height * HALF + wheel.height * HALF) - wheel.height * HALF, wheel.width, wheel.height));
+      paintBox(context, frame, left, top, width, height, '--board-wood');
+      context.strokeStyle = shadeOf(OBJECT.lineAlpha);
+      context.lineWidth = OBJECT.line * HALF;
+      strokeLines(context, PLANK_SHARES.map((share) => [left + width * share, top, left + width * share, top + height]));
+    },
+    well: (context, frame, x, y) => {
+      context.fillStyle = shadeOf(OBJECT.shadowAlpha);
+      dot(context, x + HALF + OBJECT.shadowDrop, y + HALF + OBJECT.shadowDrop, OBJECT.well.rim);
+      context.fillStyle = frame.palette['--board-edge-shade'];
+      dot(context, x + HALF, y + HALF, OBJECT.well.rim + OBJECT.outline);
+      context.fillStyle = frame.palette['--board-edge'];
+      dot(context, x + HALF, y + HALF, OBJECT.well.rim);
+      context.fillStyle = frame.palette['--board-edge-shade'];
+      dot(context, x + HALF, y + HALF, OBJECT.well.shaft + OBJECT.outline);
+      context.fillStyle = frame.palette['--board-water'];
+      dot(context, x + HALF, y + HALF, OBJECT.well.shaft);
+      context.fillStyle = shadeOf(OBJECT.shadowAlpha);
+      dot(context, x + HALF - OBJECT.outline, y + HALF - OBJECT.outline, OBJECT.well.shaft * HALF);
+    },
+    statue: (context, frame, x, y) => {
+      const { plinth, figure } = OBJECT.statue;
+      paintBox(context, frame, x + HALF - plinth * HALF, y + HALF - plinth * HALF, plinth, plinth, '--board-wall');
+      context.fillStyle = frame.palette['--board-edge-shade'];
+      dot(context, x + HALF, y + HALF, figure + OBJECT.outline);
+      context.fillStyle = frame.palette['--board-edge'];
+      dot(context, x + HALF, y + HALF, figure);
+      context.fillStyle = tintOf(OBJECT.lightAlpha * 2);
+      dot(context, x + HALF - figure * OBJECT.lidShare * HALF, y + HALF - figure * OBJECT.lidShare * HALF, figure * HALF);
+    },
+    torch: (context, frame, x, y) => paintFlame(context, frame, x, y, OBJECT.torch),
+    campfire: (context, frame, x, y) => {
+      context.strokeStyle = frame.palette['--board-edge-shade'];
+      context.lineWidth = OBJECT.campfire.log + OBJECT.outline;
+      context.lineCap = 'round';
+      const reach = OBJECT.campfire.reach;
+      const logs = [[x + HALF - reach, y + HALF - reach, x + HALF + reach, y + HALF + reach], [x + HALF + reach, y + HALF - reach, x + HALF - reach, y + HALF + reach]];
+      strokeLines(context, logs);
+      context.strokeStyle = frame.palette['--board-wood'];
+      context.lineWidth = OBJECT.campfire.log;
+      strokeLines(context, logs);
+      paintFlame(context, frame, x, y, OBJECT.campfire.flame);
+    },
+    door: (context, frame, x, y) => paintDoorLeaf(context, frame, x, y, DOOR.thickness, 'middle'),
+    'door-open': (context, frame, x, y) => paintDoorLeaf(context, frame, x, y, DOOR.openThickness, 'jamb'),
+  };
+
+  /** Lay the tone of each cell over a run: lighter and darker in a few goes, so a floor is not one flat sheet. */
+  const paintTones = (context, cells, grow) => {
+    const steps = Array.from({ length: GROUND.toneSteps }, () => []);
+    for (let index = 0; index < cells.length; index += 2) {
+      const step = Math.min(GROUND.toneSteps - 1, Math.floor(cellNoise(cells[index], cells[index + 1]) * GROUND.toneSteps));
+      steps[step].push(cells[index], cells[index + 1]);
+    }
+    steps.forEach((stepCells, step) => {
+      // From -1 (darkest) to 1 (lightest) across the steps; the middle step lays nothing.
+      const lean = (2 * step) / (GROUND.toneSteps - 1) - 1;
+      if (lean === 0 || !stepCells.length) return;
+      context.fillStyle = lean > 0 ? tintOf(lean * GROUND.toneSwing) : shadeOf(-lean * GROUND.toneSwing);
+      traceCells(context, stepCells, grow);
+      context.fill();
+    });
+  };
+
+  /** Raised ground against open ground: the shadow it lays to its south and east, a dark outline, and a lit rim on top. */
+  const paintRaised = (context, frame, cells) => {
+    const shadow = [], rim = [], outline = [];
+    for (let index = 0; index < cells.length; index += 2) {
+      const x = cells[index], y = cells[index + 1];
+      if (isOpenGround(frame, x, y + 1)) {
+        shadow.push([x, y + 1, 1, GROUND.shadowReach]);
+        outline.push({ x0: x, y0: y + 1, x1: x + 1, y1: y + 1 });
+      }
+      if (isOpenGround(frame, x + 1, y)) {
+        shadow.push([x + 1, y, GROUND.shadowReach * HALF, 1]);
+        outline.push({ x0: x + 1, y0: y, x1: x + 1, y1: y + 1 });
+      }
+      if (isOpenGround(frame, x, y - 1)) {
+        rim.push({ x0: x, y0: y + GROUND.rimWidth * HALF, x1: x + 1, y1: y + GROUND.rimWidth * HALF });
+        outline.push({ x0: x, y0: y, x1: x + 1, y1: y });
+      }
+      if (isOpenGround(frame, x - 1, y)) {
+        rim.push({ x0: x + GROUND.rimWidth * HALF, y0: y, x1: x + GROUND.rimWidth * HALF, y1: y + 1 });
+        outline.push({ x0: x, y0: y, x1: x, y1: y + 1 });
+      }
+    }
+    context.fillStyle = shadeOf(GROUND.shadowAlpha);
+    shadow.forEach(([x, y, width, height]) => context.fillRect(x, y, width, height));
+    context.lineCap = 'butt';
+    context.strokeStyle = tintOf(GROUND.rimAlpha);
+    context.lineWidth = GROUND.rimWidth;
+    strokeSegments(context, rim);
+    context.lineCap = 'square';
+    context.strokeStyle = frame.palette['--board-edge-shade'];
+    context.lineWidth = GROUND.outlineWidth;
+    strokeSegments(context, outline);
+  };
+
+  /**
+   * The ground: every seen cell in view in its look's colour, with tone, texture, raised ground's shadows and
+   * rims, and props, as the zoom allows. The void is painted first, so an unseen cell is simply not painted over.
+   */
+  const paintGround = (context, frame) => {
+    toScreenSpace(context, frame);
+    context.fillStyle = frame.palette['--board-void'];
+    context.fillRect(0, 0, frame.viewport.width, frame.viewport.height);
+    toBoardSpace(context, frame);
+    const grow = GROUND.overlapPixels / (frame.camera.zoom * frame.pixelRatio);
+    const detail = Kit.boardPicture.detailFor(frame.camera.zoom);
+    const runs = Kit.boardPicture.ground(frame.board, frame.light, frame.range, frame.looks);
+    runs.forEach((run) => {
+      traceCells(context, run.cells, grow);
+      context.fillStyle = colourOf(frame, run.look.fill, '--board-floor');
+      context.fill();
+      if (detail === 'flat') return;
+      const pattern = frame.camera.zoom >= GROUND.textureFrom ? patternOf(context, frame, run.look.detail) : null;
+      if (pattern) {
+        context.fillStyle = pattern;
+        context.fill();
+      }
+      paintTones(context, run.cells, grow);
+    });
+    if (detail === 'flat') return;
+    // Raised ground and props go on last, so a shadow falls over whatever floor lies beside it.
+    runs.filter((run) => run.look.raised).forEach((run) => paintRaised(context, frame, run.cells));
+    runs.forEach((run) => {
+      const prop = PROPS[run.look.prop];
+      if (!prop) return;
+      for (let index = 0; index < run.cells.length; index += 2) prop(context, frame, run.cells[index], run.cells[index + 1]);
+    });
+  };
+
+  /**
+   * Map pictures, each over the cells it was placed on. A picture is then painted out again over every unseen
+   * cell it covers, so no pixel of it shows where the viewer has not been.
+   */
+  const paintArt = (context, frame) => {
+    toBoardSpace(context, frame);
+    const grow = GROUND.overlapPixels / (frame.camera.zoom * frame.pixelRatio);
+    (frame.art || []).forEach((layer) => {
+      if (!layer.image) return;
+      context.globalAlpha = layer.opacity === undefined ? 1 : layer.opacity;
+      context.drawImage(layer.image, layer.x, layer.y, layer.w, layer.h);
+      context.globalAlpha = 1;
+      context.fillStyle = frame.palette['--board-void'];
+      const x0 = Math.max(frame.range.x0, Math.floor(layer.x)), x1 = Math.min(frame.range.x1, Math.ceil(layer.x + layer.w));
+      const y0 = Math.max(frame.range.y0, Math.floor(layer.y)), y1 = Math.min(frame.range.y1, Math.ceil(layer.y + layer.h));
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1; x++) {
+          if (!Kit.boardPicture.isSeen(frame.board, frame.light, x, y)) context.fillRect(x, y, 1 + grow, 1 + grow);
+        }
+      }
+    });
+  };
+
+  /** How the grid fades as cells shrink: gone at `from` pixels a cell, at full strength from `to`. */
+  const GRID_FADE = { from: 8, to: 26, alpha: 0.13 };
+  /** The grid: one line along each boundary in view, fainter as the cells get small. */
+  const paintGrid = (context, frame) => {
+    const strength = Kit.math.clamp((frame.camera.zoom - GRID_FADE.from) / (GRID_FADE.to - GRID_FADE.from));
+    if (!frame.showGrid || strength <= 0) return;
+    toBoardSpace(context, frame);
+    const { x0, y0, x1, y1 } = frame.range;
+    context.strokeStyle = frame.palette['--board-grid'];
+    context.globalAlpha = GRID_FADE.alpha * strength;
+    context.lineWidth = 1 / frame.camera.zoom;
+    context.beginPath();
+    for (let x = x0; x <= x1; x++) {
+      context.moveTo(x, y0);
+      context.lineTo(x, y1);
+    }
+    for (let y = y0; y <= y1; y++) {
+      context.moveTo(x0, y);
+      context.lineTo(x1, y);
+    }
+    context.stroke();
+    context.globalAlpha = 1;
+  };
+
+  /** The part of a segment between two shares of its length. */
+  const partOf = (segment, from, to) => ({
+    x0: segment.x0 + (segment.x1 - segment.x0) * from,
+    y0: segment.y0 + (segment.y1 - segment.y0) * from,
+    x1: segment.x0 + (segment.x1 - segment.x0) * to,
+    y1: segment.y0 + (segment.y1 - segment.y0) * to,
+  });
+  /** A door standing open: its leaf swung a quarter turn about the post at its start. */
+  const swungOpen = (segment) => {
+    const hinge = partOf(segment, EDGE.postLength, EDGE.postLength);
+    const alongX = segment.x1 - segment.x0, alongY = segment.y1 - segment.y0;
+    return { x0: hinge.x0, y0: hinge.y0, x1: hinge.x0 - alongY * EDGE.doorLength, y1: hinge.y0 + alongX * EDGE.doorLength };
+  };
+
+  /** Walls and doors on cell boundaries: a dark foot under a lit top, doors as a leaf between two posts. */
+  const paintWalls = (context, frame) => {
+    const segments = Kit.boardPicture.walls(frame.board, frame.light, frame.range);
+    if (!segments.length) return;
+    toBoardSpace(context, frame);
+    const ofKind = (kind) => segments.filter((segment) => segment.kind === kind);
+    const doors = [...ofKind('door'), ...ofKind('door-open')];
+    const posts = doors.flatMap((segment) => [partOf(segment, 0, EDGE.postLength), partOf(segment, 1 - EDGE.postLength, 1)]);
+    const solid = [...ofKind('wall'), ...posts];
+    context.lineCap = 'round';
+    context.strokeStyle = frame.palette['--board-edge-shade'];
+    context.lineWidth = EDGE.footWidth;
+    strokeSegments(context, solid);
+    context.strokeStyle = frame.palette['--board-edge'];
+    context.lineWidth = EDGE.topWidth;
+    strokeSegments(context, solid);
+    context.lineCap = 'butt';
+    const shut = ofKind('door').map((segment) => partOf(segment, (1 - EDGE.doorLength) * HALF, (1 + EDGE.doorLength) * HALF));
+    const leaves = [...shut, ...ofKind('door-open').map(swungOpen)];
+    context.strokeStyle = frame.palette['--board-edge-shade'];
+    context.lineWidth = EDGE.doorWidth + EDGE.doorOutline;
+    strokeSegments(context, leaves);
+    context.strokeStyle = frame.palette['--board-door-leaf'];
+    context.lineWidth = EDGE.doorWidth;
+    strokeSegments(context, leaves);
+    context.lineWidth = EDGE.lowWidth;
+    context.strokeStyle = frame.palette['--board-edge'];
+    context.globalAlpha = EDGE.lowAlpha;
+    strokeSegments(context, ofKind('low'));
+    context.setLineDash(EDGE.veilDash);
+    strokeSegments(context, ofKind('veil'));
+    context.setLineDash([]);
+    context.globalAlpha = 1;
+  };
+
+  /** Fill a list of cells ({x, y}) and stroke their rim, in one colour. */
+  const paintCells = (context, cells, rim, colour, fillAlpha, rimAlpha) => {
+    context.fillStyle = colour;
+    context.globalAlpha = fillAlpha;
+    cells.forEach((cell) => context.fillRect(cell.x, cell.y, 1, 1));
+    context.strokeStyle = colour;
+    context.globalAlpha = rimAlpha;
+    context.lineWidth = OVERLAY.rimWidth;
+    context.lineCap = 'round';
+    strokeSegments(context, rim);
+    context.globalAlpha = 1;
+  };
+
+  /** The true outline of a template, by shape: what the cells stand for. */
+  const TEMPLATE_OUTLINES = {
+    circle: (context, template) => context.arc(template.origin.x, template.origin.y, template.length, 0, FULL_TURN),
+    square: (context, template) => context.rect(template.origin.x - template.length * HALF, template.origin.y - template.length * HALF, template.length, template.length),
+    cone: (context, template) => {
+      const half = Kit.boardGeometry.CONE_OPENING * HALF;
+      context.moveTo(template.origin.x, template.origin.y);
+      context.arc(template.origin.x, template.origin.y, template.length, template.direction - half, template.direction + half);
+      context.closePath();
+    },
+    line: (context, template) => {
+      const alongX = Math.cos(template.direction), alongY = Math.sin(template.direction), aside = template.width * HALF;
+      const corner = (along, side) => ({ x: template.origin.x + alongX * along - alongY * side, y: template.origin.y + alongY * along + alongX * side });
+      const corners = [corner(0, -aside), corner(template.length, -aside), corner(template.length, aside), corner(0, aside)];
+      corners.forEach((point, index) => (index ? context.lineTo(point.x, point.y) : context.moveTo(point.x, point.y)));
+      context.closePath();
+    },
+  };
+
+  /** One area template: its cells, their rim, and the shape itself as a fine dashed line. */
+  const paintTemplate = (context, frame, template) => {
+    const colour = colourOf(frame, template.colour, '--board-danger');
+    paintCells(context, template.cells, template.rim, colour, OVERLAY.templateFill, OVERLAY.templateRim);
+    const outline = TEMPLATE_OUTLINES[template.shape];
+    if (!outline) return;
+    context.strokeStyle = colour;
+    context.lineWidth = OVERLAY.outlinePixels / frame.camera.zoom;
+    context.setLineDash(OVERLAY.outlineDash);
+    context.beginPath();
+    outline(context, template);
+    context.stroke();
+    context.setLineDash([]);
+  };
+
+  /** A path through points: a line with a dot at each cell it crosses and a larger one where it ends. */
+  const paintPath = (context, points, colour) => {
+    if (points.length < 2) return;
+    context.strokeStyle = colour;
+    context.fillStyle = colour;
+    context.lineWidth = OVERLAY.pathWidth;
+    context.lineJoin = 'round';
+    context.lineCap = 'round';
+    context.beginPath();
+    points.forEach((point, index) => (index ? context.lineTo(point.x, point.y) : context.moveTo(point.x, point.y)));
+    context.stroke();
+    points.forEach((point, index) => dot(context, point.x, point.y, index === points.length - 1 ? OVERLAY.pathDot * 2 : OVERLAY.pathDot));
+  };
+
+  /** A target: the cell tinted, and a bracket at each of its corners. */
+  const paintTarget = (context, frame, target) => {
+    const colour = colourOf(frame, target.colour, '--board-danger'), corner = OVERLAY.targetCorner, inset = OVERLAY.targetInset;
+    context.fillStyle = colour;
+    context.globalAlpha = OVERLAY.targetFill;
+    context.fillRect(target.x, target.y, 1, 1);
+    context.globalAlpha = 1;
+    context.strokeStyle = colour;
+    context.lineWidth = OVERLAY.targetWidth;
+    context.lineCap = 'round';
+    context.beginPath();
+    [[0, 0, 1, 1], [1, 0, -1, 1], [0, 1, 1, -1], [1, 1, -1, -1]].forEach(([cornerX, cornerY, signX, signY]) => {
+      const x = target.x + cornerX + signX * inset, y = target.y + cornerY + signY * inset;
+      context.moveTo(x + signX * corner, y);
+      context.lineTo(x, y);
+      context.lineTo(x, y + signY * corner);
+    });
+    context.stroke();
+  };
+
+  /** Where a piece may walk: the cells tinted, a dot in each, and a faint rim round them all. */
+  const paintReach = (context, frame, reach) => {
+    const colour = frame.palette['--board-accent'];
+    paintCells(context, reach.cells, reach.rim, colour, OVERLAY.reachFill, OVERLAY.reachRim);
+    context.fillStyle = colour;
+    context.globalAlpha = OVERLAY.reachDotAlpha;
+    context.beginPath();
+    reach.cells.forEach((cell) => {
+      context.moveTo(cell.x + HALF + OVERLAY.reachDot, cell.y + HALF);
+      context.arc(cell.x + HALF, cell.y + HALF, OVERLAY.reachDot, 0, FULL_TURN);
+    });
+    context.fill();
+    context.globalAlpha = 1;
+  };
+
+  /** How many numbers Kit.boardPicture.seenRuns gives for a run: its row, its first column, the column after its last. */
+  const RUN_NUMBERS = 3;
+  /**
+   * The overlay layer: auras, reach, the path preview, targets, templates, and what the hand is aiming, all
+   * clipped to the cells the viewer has seen. The fog over an unseen cell thins towards seen ground, so anything
+   * painted there would show through its edge: the clip is what keeps an unseen cell the void and nothing else.
+   */
+  const paintOverlays = (context, frame) => {
+    toBoardSpace(context, frame);
+    context.save();
+    const runs = Kit.boardPicture.seenRuns(frame.board, frame.light, frame.range);
+    context.beginPath();
+    for (let index = 0; index < runs.length; index += RUN_NUMBERS) context.rect(runs[index + 1], runs[index], runs[index + 2] - runs[index + 1], 1);
+    context.clip();
+    paintOverlayShapes(context, frame);
+    context.restore();
+  };
+
+  /** What the overlay layer holds, painted in board space inside the clip paintOverlays sets. */
+  const paintOverlayShapes = (context, frame) => {
+    const accent = frame.palette['--board-accent'];
+    (frame.auras || []).forEach((aura) => {
+      const colour = colourOf(frame, aura.colour, '--board-accent');
+      context.fillStyle = colour;
+      context.strokeStyle = colour;
+      context.lineWidth = OVERLAY.outlinePixels / frame.camera.zoom;
+      context.beginPath();
+      context.arc(aura.x, aura.y, aura.radius, 0, FULL_TURN);
+      context.globalAlpha = OVERLAY.auraFill;
+      context.fill();
+      context.globalAlpha = OVERLAY.auraRim;
+      context.stroke();
+      context.globalAlpha = 1;
+    });
+    const shapes = frame.overlay, preview = frame.preview;
+    if (shapes.reach) paintReach(context, frame, shapes.reach);
+    shapes.templates.forEach((template) => paintTemplate(context, frame, template));
+    shapes.targets.forEach((target) => paintTarget(context, frame, target));
+    if (shapes.path) paintPath(context, shapes.path.points, colourOf(frame, shapes.path.colour, '--board-accent'));
+    if (preview.template) paintTemplate(context, frame, preview.template);
+    if (preview.fog) {
+      const colour = preview.fog.reveal ? frame.palette['--board-good'] : frame.palette['--board-danger'];
+      paintCells(context, preview.fog.cells, Kit.boardPicture.rimOf(preview.fog.cells), colour, OVERLAY.brushFill, OVERLAY.templateRim);
+    }
+    if (preview.drag) paintPath(context, preview.drag.path.map(Kit.boardGeometry.centreOf), preview.drag.isOutOfReach ? frame.palette['--board-danger'] : accent);
+  };
+
+  /** How each kind of mark lays its path. Text is painted, not stroked, so it has no row here. */
+  const MARK_PATHS = {
+    stroke: (context, points) => {
+      context.moveTo(points[0].x, points[0].y);
+      // Through the middles of the points with each point as the bend, so a hand's corners come out round.
+      for (let index = 1; index < points.length - 1; index++) {
+        context.quadraticCurveTo(points[index].x, points[index].y, (points[index].x + points[index + 1].x) * HALF, (points[index].y + points[index + 1].y) * HALF);
+      }
+      context.lineTo(points[points.length - 1].x, points[points.length - 1].y);
+    },
+    line: (context, points) => {
+      context.moveTo(points[0].x, points[0].y);
+      context.lineTo(points[1].x, points[1].y);
+    },
+    box: (context, points) => context.rect(points[0].x, points[0].y, points[1].x - points[0].x, points[1].y - points[0].y),
+    circle: (context, points) => context.arc(points[0].x, points[0].y, Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y), 0, FULL_TURN),
+  };
+  /** The kinds of mark that enclose ground, and so are faintly filled. */
+  const CLOSED_MARKS = ['box', 'circle'];
+
+  /** A mark of words: the text in the mark's colour with a dark edge. */
+  const paintTextMark = (context, frame, mark, colour) => {
+    if (!mark.text || !mark.points || !mark.points.length) return;
+    context.font = '700 ' + INK.textHeight + 'px ' + frame.fontFamily;
+    context.textBaseline = 'top';
+    context.lineJoin = 'round';
+    context.lineWidth = INK.textEdge;
+    context.strokeStyle = frame.palette['--board-label'];
+    context.strokeText(mark.text, mark.points[0].x, mark.points[0].y);
+    context.fillStyle = colour;
+    context.fillText(mark.text, mark.points[0].x, mark.points[0].y);
+  };
+
+  /** One mark in its colour: ink with a dark edge so it reads on any ground; a private mark is dashed. */
+  const paintMark = (context, frame, mark) => {
+    const colour = colourOf(frame, mark.colour, '--board-accent'), width = mark.width || INK.width;
+    if (mark.kind === 'text') {
+      paintTextMark(context, frame, mark, colour);
+      return;
+    }
+    const path = MARK_PATHS[mark.kind];
+    if (!path || !mark.points || mark.points.length < 2) return;
+    context.lineCap = 'round';
+    context.lineJoin = 'round';
+    context.setLineDash(mark.layer === 'private' ? INK.dash : []);
+    context.beginPath();
+    path(context, mark.points);
+    context.strokeStyle = frame.palette['--board-label'];
+    context.globalAlpha = INK.edgeAlpha;
+    context.lineWidth = width + INK.edge;
+    context.stroke();
+    context.globalAlpha = 1;
+    context.strokeStyle = colour;
+    context.lineWidth = width;
+    context.stroke();
+    if (CLOSED_MARKS.includes(mark.kind)) {
+      context.fillStyle = colour;
+      context.globalAlpha = INK.boxFill;
+      context.fill();
+      context.globalAlpha = 1;
+    }
+    context.setLineDash([]);
+  };
+
+  /**
+   * The marks layer: every mark handed in but those the eraser has taken, then those just drawn, then the one
+   * being drawn; and over them the veil, so no drawing shows on ground the viewer has not seen.
+   */
+  const paintMarks = (context, frame) => {
+    toBoardSpace(context, frame);
+    const taken = [...frame.preview.erasedIds, ...frame.hiddenMarkIds];
+    (frame.marks || []).filter((mark) => !taken.includes(mark.id)).forEach((mark) => paintMark(context, frame, mark));
+    (frame.pendingMarks || []).forEach((mark) => paintMark(context, frame, mark));
+    if (frame.preview.stroke) paintMark(context, frame, frame.preview.stroke);
+    drawShade(context, frame, 'veil');
+  };
+
+  /**
+   * The red, green and blue of a palette colour.
+   * @param {string} colour  as `palette` returns it: 'rgb(4, 5, 10)' or 'rgba(...)'
+   * @returns {number[]} three bytes; black for text that holds no three numbers
+   * @complexity O(1): one short text match
+   */
+  const channelsOf = (colour) => {
+    const numbers = (colour.match(/[\d.]+/g) || []).slice(0, COLOUR_CHANNELS).map(Number);
+    return numbers.length === COLOUR_CHANNELS ? numbers : [0, 0, 0];
+  };
+  /** A colour at some opacity. A colour not written as rgb() (a glow given as '#a98cf0') is read through a canvas first. */
+  const withAlpha = (colour, alpha) => {
+    const channels = /^rgba?\(/.test(colour) ? channelsOf(colour) : channelsOf(resolved(colour));
+    return 'rgba(' + channels.join(', ') + ', ' + alpha + ')';
+  };
+  /** Any CSS colour as rgb() text, read back from a canvas pixel; kept, as a scene has few colours. */
+  const resolvedColours = new Map();
+  const resolved = (colour) => {
+    if (!resolvedColours.has(colour)) {
+      const scratch = document.createElement('canvas').getContext('2d');
+      scratch.fillStyle = colour;
+      scratch.fillRect(0, 0, 1, 1);
+      const pixel = scratch.getImageData(0, 0, 1, 1).data;
+      resolvedColours.set(colour, 'rgb(' + pixel[0] + ', ' + pixel[1] + ', ' + pixel[2] + ')');
+    }
+    return resolvedColours.get(colour);
+  };
+
+  /**
+   * The two darkness maps a frame is shaded by, each from Kit.boardPicture: the fog (how dark the ground is
+   * drawn) and the veil (black over what the viewer has not seen, which also cuts the drawings).
+   * @type {Object<string, function(Object): Object>}
+   */
+  const SHADES = {
+    fog: (frame) => Kit.boardPicture.fog(frame.board, frame.light, frame.range, { ambient: frame.ambient, glows: frame.glows }),
+    veil: (frame) => Kit.boardPicture.veil(frame.board, frame.light, frame.range),
+  };
+  /** For each shade: the small canvas it is written to before it is scaled up, the frame it was last written for, and its map. Kept, so a redraw allocates no canvas. */
+  const shadeScratch = { fog: { canvas: null, frame: null, map: null }, veil: { canvas: null, frame: null, map: null } };
+  /** Write a darkness map to a canvas as an image, a pixel a cell, in the fog's colour. Hot path: an index loop writing four bytes each. */
+  const writeShade = (canvas, map, channels) => {
+    if (canvas.width !== map.columns || canvas.height !== map.rows) {
+      canvas.width = map.columns;
+      canvas.height = map.rows;
+    }
+    const scratch = canvas.getContext('2d');
+    const image = scratch.createImageData(map.columns, map.rows);
+    for (let index = 0; index < map.darkness.length; index++) {
+      const first = BYTES_A_PIXEL * index;
+      image.data[first] = channels[0];
+      image.data[first + 1] = channels[1];
+      image.data[first + 2] = channels[2];
+      image.data[first + COLOUR_CHANNELS] = map.darkness[index];
+    }
+    scratch.putImageData(image, 0, 0);
+  };
+  /**
+   * Lay one of a frame's shades over its cells, scaled up with smoothing: that is what makes its edge soft.
+   * The image is made once for a frame however many layers ask for it (the fog itself, and the light it trims).
+   * @param {CanvasRenderingContext2D} context
+   * @param {Object} frame
+   * @param {string} kind  a row of SHADES
+   * @complexity O(cells in view + cells inside each pool of light) the first time in a frame, O(1) after
+   */
+  const drawShade = (context, frame, kind) => {
+    const kept = shadeScratch[kind];
+    if (kept.frame !== frame) {
+      kept.frame = frame;
+      kept.map = SHADES[kind](frame);
+      kept.canvas = kept.canvas || document.createElement('canvas');
+      if (!kept.map.isClear && kept.map.columns && kept.map.rows) writeShade(kept.canvas, kept.map, frame.fogChannels);
+    }
+    const map = kept.map;
+    if (map.isClear || !map.columns || !map.rows) return;
+    toBoardSpace(context, frame);
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = 'high';
+    // A pixel of the map is one cell, so its centre is the cell's centre and the dark falls off across the boundary.
+    context.drawImage(kept.canvas, map.x0, map.y0, map.columns, map.rows);
+  };
+  /** The fog: darkness over every cell by how little light it has. */
+  const paintFog = (context, frame) => drawShade(context, frame, 'fog');
+
+  /** A millisecond, in seconds. */
+  const SECONDS = 0.001;
+  /** How a pool's colour fades from its middle to its rim: [share of the radius, opacity]. One colour throughout, so its rim does not grey. */
+  const POOL_STOPS = [[0, POOL.coreAlpha], [POOL.coreAt, POOL.coreAlpha], [POOL.midAt, POOL.midAlpha], [1, 0]];
+  /**
+   * Pools of warm light, each only where its own cell is seen, breathing unless the viewer asked for
+   * stillness. The fog is then cut out of them, so no light lies on ground the viewer cannot see.
+   */
+  const paintLight = (context, frame) => {
+    toBoardSpace(context, frame);
+    const seconds = frame.time * SECONDS;
+    (frame.glows || []).forEach((glow, index) => {
+      if (!Kit.boardPicture.isSeen(frame.board, frame.light, Math.floor(glow.x), Math.floor(glow.y))) return;
+      // Two slow waves of different rates, multiplied, never repeat in step: a flame, not a pulse.
+      const breath = glow.flicker && !frame.isStill ? Math.sin(seconds * POOL.flickerRate * FULL_TURN + index * POOL.apart) * Math.sin(seconds * POOL.driftRate + index) : 0;
+      const radius = glow.radius * (1 + POOL.flickerShare * breath);
+      const colour = colourOf(frame, glow.colour, '--board-glow');
+      const pool = context.createRadialGradient(glow.x, glow.y, 0, glow.x, glow.y, radius);
+      POOL_STOPS.forEach(([at, alpha]) => pool.addColorStop(at, withAlpha(colour, alpha)));
+      context.globalAlpha = POOL.alpha * (1 + POOL.flickerShare * breath);
+      context.fillStyle = pool;
+      context.fillRect(glow.x - radius, glow.y - radius, 2 * radius, 2 * radius);
+    });
+    context.globalAlpha = 1;
+    context.globalCompositeOperation = 'destination-out';
+    drawShade(context, frame, 'fog');
+  };
+
+  /** The looks of a plate of text: a name on dark with a coloured edge, a distance on vellum. */
+  const PLATES = {
+    name: (frame, colour) => ({ fill: frame.palette['--board-label'], ink: frame.palette['--board-ink'], edge: colour }),
+    readout: (frame) => ({ fill: frame.palette['--board-readout'], ink: frame.palette['--board-readout-ink'], edge: frame.palette['--board-piece-rim'] }),
+  };
+  /** A plate of text centred on a pixel and kept inside the part of the board's box no panel covers: the label of a ruler, a ping, a cursor, a drag. */
+  const paintLabel = (context, frame, pixel, text, plate) => {
+    context.font = '700 ' + EFFECT.labelFont + 'px ' + frame.fontFamily;
+    const width = context.measureText(text).width + 2 * EFFECT.labelPadX, height = EFFECT.labelFont + 2 * EFFECT.labelPadY;
+    // Never under a panel: the plate is pushed in to the part of the board's box the page left uncovered.
+    const { x, y } = Kit.boardCamera.keptInOpening(frame.viewport, pixel, { width, height }, EFFECT.labelMargin);
+    context.globalAlpha = EFFECT.labelAlpha;
+    context.fillStyle = plate.fill;
+    context.beginPath();
+    context.roundRect(x, y, width, height, height * HALF);
+    context.fill();
+    context.globalAlpha = 1;
+    context.strokeStyle = plate.edge;
+    context.lineWidth = 1;
+    context.stroke();
+    context.fillStyle = plate.ink;
+    context.textBaseline = 'middle';
+    context.textAlign = 'left';
+    context.fillText(text, x + EFFECT.labelPadX, y + height * HALF + 1);
+  };
+
+  /** One ruler: a dashed line with a dark edge, a dot at each point, each run's distance, and the whole on vellum at the middle of its last run. */
+  const paintRuler = (context, frame, ruler) => {
+    if (ruler.points.length < 1) return;
+    const colour = colourOf(frame, ruler.colour, '--board-accent');
+    const pixels = ruler.points.map((point) => screenOf(frame, point));
+    const trace = () => {
+      context.beginPath();
+      pixels.forEach((pixel, index) => (index ? context.lineTo(pixel.x, pixel.y) : context.moveTo(pixel.x, pixel.y)));
+    };
+    context.lineCap = 'round';
+    context.lineJoin = 'round';
+    trace();
+    context.strokeStyle = frame.palette['--board-label'];
+    context.lineWidth = EFFECT.rulerWidth + EFFECT.rulerEdge;
+    context.stroke();
+    context.setLineDash(EFFECT.rulerDash);
+    trace();
+    context.strokeStyle = colour;
+    context.lineWidth = EFFECT.rulerWidth;
+    context.stroke();
+    context.setLineDash([]);
+    context.fillStyle = colour;
+    pixels.forEach((pixel) => dot(context, pixel.x, pixel.y, EFFECT.rulerDot));
+    if (pixels.length < 2) return;
+    const shape = Kit.boardPicture.rulerShape(ruler.points, frame.scale);
+    shape.runs.forEach((run) => paintLabel(context, frame, screenOf(frame, run.at), run.label, PLATES.name(frame, colour)));
+    const end = pixels[pixels.length - 1], before = pixels[pixels.length - 2];
+    const middle = { x: (end.x + before.x) * HALF, y: (end.y + before.y) * HALF };
+    // The distance rides the middle of the last run: clear of the hand at one end and of what is measured to at the other.
+    // Someone else's ruler says whose it is on the same plate, so one ruler is one label.
+    const distance = ruler.label || shape.label;
+    paintLabel(context, frame, middle, ruler.name ? ruler.name + ' · ' + distance : distance, PLATES.readout(frame));
+  };
+
+  /** Pings: rings that widen and fade about a dot, with whose it is. */
+  const paintPings = (context, frame) => {
+    Kit.boardPicture.pingRings(frame.pings || [], frame.time, frame.isStill).forEach((ping) => {
+      const centre = screenOf(frame, ping), colour = colourOf(frame, ping.colour, '--board-accent');
+      context.strokeStyle = colour;
+      context.fillStyle = colour;
+      context.lineWidth = EFFECT.pingWidth;
+      ping.rings.forEach((ring) => {
+        context.globalAlpha = ping.alpha * ring.alpha;
+        context.beginPath();
+        context.arc(centre.x, centre.y, ring.radius * frame.camera.zoom, 0, FULL_TURN);
+        context.stroke();
+      });
+      context.globalAlpha = ping.alpha;
+      dot(context, centre.x, centre.y, EFFECT.pingDot);
+      if (ping.name) paintLabel(context, frame, { x: centre.x, y: centre.y - EFFECT.labelGap * 1.6 }, ping.name, PLATES.name(frame, colour));
+      context.globalAlpha = 1;
+    });
+  };
+
+  /** Passing effects on pieces: the words of each in its colour with a dark edge, and the ring a hit sends out. */
+  const paintPieceEffects = (context, frame) => {
+    (frame.pieceEffects || []).forEach((effect) => {
+      const colour = colourOf(frame, effect.colour, '--board-accent');
+      if (effect.ring) {
+        const centre = screenOf(frame, effect.ring);
+        context.globalAlpha = effect.ring.alpha;
+        context.strokeStyle = colour;
+        context.lineWidth = EFFECT.effectRing;
+        context.beginPath();
+        context.arc(centre.x, centre.y, effect.ring.radius * frame.camera.zoom, 0, FULL_TURN);
+        context.stroke();
+      }
+      if (!effect.text) return;
+      const foot = screenOf(frame, effect);
+      context.globalAlpha = effect.alpha;
+      // The words grow with the cells, within what stays readable on a small board and modest on a large one.
+      const size = Kit.math.clamp(frame.camera.zoom * EFFECT.effectFont.share, EFFECT.effectFont.least, EFFECT.effectFont.most);
+      context.font = '800 ' + size + 'px ' + frame.fontFamily;
+      context.textAlign = 'center';
+      context.textBaseline = 'alphabetic';
+      context.lineJoin = 'round';
+      context.lineWidth = size * EFFECT.effectEdge;
+      context.strokeStyle = frame.palette['--board-label'];
+      context.strokeText(effect.text, foot.x, foot.y);
+      context.fillStyle = colour;
+      context.fillText(effect.text, foot.x, foot.y);
+    });
+    context.globalAlpha = 1;
+  };
+
+  /** The outline of a cursor's arrowhead from its tip, in shares of its size. */
+  const CURSOR_ARROW = [[0, 0], [0.36, 1], [0.58, 0.58], [1, 0.36]];
+  /** Other people's cursors: an arrowhead in their colour with their name beside it. */
+  const paintCursors = (context, frame) => {
+    (frame.cursors || []).forEach((cursor) => {
+      const tip = screenOf(frame, cursor), colour = colourOf(frame, cursor.colour, '--board-accent'), size = EFFECT.cursorSize;
+      context.fillStyle = colour;
+      context.strokeStyle = frame.palette['--board-label'];
+      context.lineWidth = 1.5;
+      context.lineJoin = 'round';
+      context.beginPath();
+      CURSOR_ARROW.forEach(([alongX, alongY], index) => (index ? context.lineTo(tip.x + size * alongX, tip.y + size * alongY) : context.moveTo(tip.x, tip.y)));
+      context.closePath();
+      context.fill();
+      context.stroke();
+      if (cursor.name) paintLabel(context, frame, { x: tip.x + size + EFFECT.labelGap, y: tip.y + size + EFFECT.labelGap * HALF }, cursor.name, PLATES.name(frame, colour));
+    });
+  };
+
+  /** The effects layer, in CSS pixels: the keyboard cursor, rulers, pings, what just landed on a piece, other people's cursors, what a drag has used, the vignette. */
+  const paintEffects = (context, frame) => {
+    toScreenSpace(context, frame);
+    const zoom = frame.camera.zoom;
+    const { width, height } = frame.viewport;
+    const shade = context.createRadialGradient(width * HALF, height * HALF, Math.min(width, height) * EFFECT.vignetteFrom, width * HALF, height * HALF, Math.hypot(width, height) * HALF);
+    shade.addColorStop(0, shadeOf(0));
+    shade.addColorStop(1, shadeOf(EFFECT.vignetteAlpha));
+    context.fillStyle = shade;
+    context.fillRect(0, 0, width, height);
+    if (frame.cursorCell) {
+      const corner = screenOf(frame, frame.cursorCell), inset = EFFECT.cursorCellInset;
+      context.strokeStyle = frame.palette['--board-ink'];
+      context.lineWidth = EFFECT.cursorCellWidth;
+      context.beginPath();
+      context.roundRect(corner.x + inset, corner.y + inset, zoom - 2 * inset, zoom - 2 * inset, Math.min(EFFECT.cursorCellRadius, zoom * 0.18));
+      context.stroke();
+    }
+    (frame.rulers || []).forEach((ruler) => paintRuler(context, frame, ruler));
+    if (frame.preview.ruler) paintRuler(context, frame, { points: frame.preview.ruler.points });
+    paintPings(context, frame);
+    paintPieceEffects(context, frame);
+    paintCursors(context, frame);
+    const drag = frame.preview.drag;
+    if (drag) {
+      const top = screenOf(frame, { x: drag.x + (frame.dragSize || 1) * HALF, y: drag.y });
+      paintLabel(context, frame, { x: top.x, y: top.y - EFFECT.labelGap * 1.4 }, drag.label, drag.isOutOfReach ? PLATES.name(frame, frame.palette['--board-danger']) : PLATES.readout(frame));
+    }
+  };
+
+  /**
+   * The painter of each layer a canvas holds, by layer name. `pieces` has none: the pieces are elements,
+   * drawn by kit/ui/board.js between the layers before it and after it.
+   * @type {Object<string, function(CanvasRenderingContext2D, Object): void>}
+   */
+  const PAINTERS = { ground: paintGround, art: paintArt, grid: paintGrid, walls: paintWalls, overlays: paintOverlays, fog: paintFog, marks: paintMarks, light: paintLight, effects: paintEffects };
+
+  /**
+   * Paint some of a board's layers on one canvas context, in order, with the page's own layers after the
+   * layer each names.
+   * @param {CanvasRenderingContext2D} context
+   * @param {Object} frame              what to paint, as kit/ui/board.js builds it (camera, viewport, pixelRatio,
+   *                                    range, board, light, looks, palette, overlay, marks, preview, time ...)
+   * @param {string[]} layerNames       which of Kit.boardPicture.LAYERS this canvas holds, in order
+   * @complexity O(cells in view + things drawn). Measured with the largest board (128 by 128, 441 pieces, 49
+   *   lights) whole in view: 2.2 to 2.9 ms for the ground canvas, 0.7 ms for the light (DECISIONS.md, "The 2D board").
+   */
+  const paint = (context, frame, layerNames) => {
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.clearRect(0, 0, context.canvas.width, context.canvas.height);
+    layerNames.forEach((name) => {
+      const painter = PAINTERS[name];
+      if (painter) {
+        context.save();
+        painter(context, frame);
+        context.restore();
+      }
+      (frame.extraLayers || []).filter((layer) => layer.over === name).forEach((layer) => {
+        context.save();
+        toBoardSpace(context, frame);
+        layer.draw(context, { camera: frame.camera, pixelsPerCell: frame.camera.zoom, cells: frame.range, time: frame.time, reducedMotion: frame.isStill });
+        context.restore();
+      });
+    });
+  };
+
+  Kit.boardDraw = { BOARD_TOKEN_DEFAULTS, TEXTURES, PROPS, GROUND, EDGE, OVERLAY, INK, EFFECT, POOL, PAINTERS, palette, paint, channelsOf, cellNoise };
+})();

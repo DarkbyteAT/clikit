@@ -2018,3 +2018,98 @@ never run the lint or the types, and debt built up unseen.
 - **Select ids.** An option id of the empty text stays refused: a native select holds '' for "nothing chosen", so '' would
   be two meanings at once. The refusal is in the docstring (`@throws`, the option's `id`) and names the fix.
 - **Revisit if.** A product needs to restyle a component the table does not list, which is a request to promise it.
+
+## The 2D board: canvases for the ground, elements for the pieces, darkness as one small map
+
+- **Options.** Draw everything as elements (an SVG rect a cell: every look is a style rule, and a board of 128 a
+  side is 16,384 nodes before a wall is drawn); draw everything on one canvas (cheap, but a piece is then not a
+  thing a keyboard, a screen reader or a style rule can reach, and a flickering torch repaints the floor); or
+  canvases for what is many and anonymous, elements for what is few and named.
+- **Chosen.** Three canvases and one layer of elements, in one stack: `under` (ground, map picture, grid, walls,
+  overlays, fog, drawings), `light` (pools of light, blended as light, the only canvas a flicker repaints), the
+  pieces (a `<button>` each: focus, a spoken name, states as CSS variables from a table, the browser's own hit
+  test), and `over` (rulers, pings, cursors, the tool's preview). A prop repaints only the canvases that show it
+  (`PROP_CANVASES`), a pan moves one transform and repaints, and only the cells in view are painted.
+- **The picture is pure and holds nothing unseen.** `Kit.boardPicture` turns a scene into draw lists with no
+  browser, and a cell whose light is 0 is in none of them, so no painter can leak what it was never given; `cut`
+  makes the board a server sends a player. The painter (`Kit.boardDraw`) only paints lists.
+- **Fog is a byte a cell, scaled up.** The darkness map is written to a canvas one pixel a cell and drawn over
+  the cells with smoothing, which is the soft edge, for the cost of one `drawImage`. The dark between a scene's
+  own lights (`ambient`, `glows`) is in the same map. Drawings lie over the fog so that dark does not dim them,
+  and a second map (the veil: black only over the unseen) cuts them at unseen ground. The fog's colour is the
+  void's, so its edge has no hue of its own (a blue-black fog on a warm-black page showed as a box).
+- **Ground textures are tiles.** Cobbles, flags, blocks, planks, rubble, grass and water are each drawn once
+  for a palette and laid as a canvas pattern over every cell of that look in one fill, so texture costs the same
+  at any zoom; under 12 pixels a cell it is not laid, under 9 the tone is flat.
+- **Input is a reducer.** `Kit.boardGestures.step(state, input, context)` gives the next state and the intents;
+  the component only feeds it events and shows `preview`. Every gesture in the contract is a unit test with no
+  browser. The board changes nothing itself: a move, a mark or an erasure is held as a preview for 1.5 seconds
+  and let go if the page does not answer.
+- **The camera follows the hand; the page may also move it.** A controlled-only camera made every page write the
+  same echo, and a page that forgot it had a board that would not pan. "Fit" means what the viewer has seen, and
+  stops at 72 pixels a cell so a small map is not blown up.
+- **Everything that varies is a row.** Terrain looks (fill, texture, a drawn object, a glow), piece states,
+  figures, tools, keys, tokens, stack slots: a product adds rows and hands the table in. A colour handed in may
+  be a key of the page's `palette`; an event carries back what the tool carried, never a resolved colour.
+- **The page's side is a piece too.** `kit/board-sample.js` is what a page does with a board (what each seat is
+  handed, the answer to each intent), pure and tested, so the screen is thin and a product has a worked example.
+- **Rejected: WebGL, or the 3D board with an overhead camera.** Text, soft fog and crisp lines are what 2D canvas
+  is good at, the cost below leaves room, and a 2D board must run where WebGL is slow or absent.
+- **Cost, measured** (headless Chromium, software rendering, 1440 by 900, 2026-11-17; `node tools/dev.js play board`):
+  with the largest board whole in view (128 a side, 16,384 cells, 441 pieces, 49 flickering lights) one paint of
+  `under` took 2.2 to 2.9 ms, `light` 0.6 to 0.7 ms and `over` under 0.1 ms; on the sample scene 0.4 to 2.0 ms,
+  0.1 ms and 0.1 ms. Those are the time of the canvas calls, not of the compositor. A frame while panning the
+  largest board came 42.0 ms after the last, against 38.8 ms on the sample scene in the same browser: the 3D
+  layer every screen runs sets that floor here, and the board adds about 3 ms to it. Not measured: a real GPU,
+  a real phone. Memory: three canvases the size of the board's box times the pixel ratio squared (capped at 3).
+- **Where a name sits is a rule, not a style.** A label under its piece covers whoever stands south of it, and
+  a page team met a cell that could not be walked to under a label. The label never takes the pointer (a piece
+  is hit on its disc only), and `Kit.boardGeometry.namePlaces` tries a short list of places (`NAME_PLACES`:
+  below, above, right, left) and takes the first whose label covers no other piece, no object and no other
+  name. The label's size is estimated from a table (`NAME_BOX`) that the style sheet is also written from, so
+  no element is measured. Rejected: measuring each label in the page (a layout read a piece, each render) and a
+  force-directed layout (names that drift as others move). Cost: an estimate, so a wide name in a narrow face
+  can still touch a neighbour; names are placed again when a cell changes size by 4 pixels.
+- **The view is the fit until someone moves it.** A fit made once, before a phone's panels had their size,
+  left the board under them. The board remembers that its view is still the fit and fits again on a new size,
+  new insets or new limits; any move by hand or by the page ends that. A page that wants the whole rectangle
+  rather than what its viewer has seen says `fitTo: 'board'`.
+- **What passes is stamped by the board.** A ping or an effect on a piece with no time of its own begins when
+  the board first sees its id, so a page need not agree a clock with it; the page drops the row when it likes.
+- **An unseen cell is the void and nothing else, whatever a page hands in.** The review found the sample page
+  handing a player's board a reach worked out on the whole map. Fixed at both ends: the page works a reach out
+  on the board its viewer is shown (`Kit.boardSample.reachOf`), and the board drops reach, path and target cells
+  its light does not show and clips the whole overlay layer to seen cells (the fog thins towards seen ground,
+  so anything painted on the near half of an unseen cell showed through). Rejected: painting the void over
+  unseen cells after the overlays (it needs the void's colour and paints twice) and trusting the page alone
+  (the board is where a mistake becomes visible). Cost: one pass over the cells in view on each repaint of the
+  ground canvas to find the runs, measured below.
+- **`cut` keeps what is in sight, not what is remembered.** A creature standing on remembered ground was kept
+  by `cut` and filtered by the sample in private, which no test held. The threshold is now `cut`'s own
+  (`pieceLight`, default fully lit) and the sample has no filter. A creature drawn where it was last seen is a
+  piece the page adds on purpose.
+- **Reach belongs to Kit.measure.** The sample had its own search with a fixed price for a diagonal.
+  `Kit.measure.reach` and `route` now share one walk (`spread`), so a cell is in reach exactly when a route
+  finds it within the budget, under every distance rule. `route`'s behaviour is held by its existing tests.
+- **Escape is the board's only while something is in hand.** One press puts everything away (gesture, ruler,
+  cell cursor, chosen piece); with nothing in hand the key is not touched, so a dialog round the board closes.
+  Rejected: one thing a press (a page cannot tell how many presses are left before the key is its own).
+- **A name is ground unless the tool says names are picked.** `tool.picksNames` rather than a prop: what a
+  press means is already the tool's to say. The label's box is the estimate names are placed by, not a
+  measured element, so the pick and the placement cannot disagree.
+- **No selection while a pointer is down on a board.** A class on the document's root, not a cancelled
+  mousedown: cancelling it would also stop the board taking focus, and keys need focus.
+- **A failed unit test is named.** `tools/dev/test-run.js` runs the tests of `test-kit.js` and `test-dev.js`:
+  it stops at the first failure, sets the exit code and lets the process end, because a process that exits
+  straight after writing to a pipe loses lines on macOS (measured: the last line of a 300 KB run was gone).
+- **A long press is judged a frame after its time is up.** A drag begun while the page was busy for longer
+  than the long press (a slow frame; in the gate, a machine three teams were testing on) was taken for a still
+  press and pinged, because the timer ran before the browser had handed over the move. The question now waits
+  for the next frame, which a browser starts by delivering waiting pointer moves. Cost: a ping answers up to a
+  frame later. Held by a browser check that runs the board's timer and its frame by hand, with a move between.
+- **The rail asks the gesture machine which tool is in hand.** `BoardTools` showed the options of whatever
+  tool it was handed, so a player's rail handed the fog brush showed the fog's options while the board
+  treated the tool as the plain one. Both now use `Kit.boardGestures.toolOf`.
+- **Revisit if.** A phone drops frames on the largest board (then paint `under` to a cached canvas larger than
+  the view and pan it), a product needs objects the kit does not draw (then `PROPS` becomes a prop), or pieces
+  number in the thousands (then pieces out of view stop being elements).
