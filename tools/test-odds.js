@@ -690,15 +690,30 @@ const walkedKeepSteps = (diceCount, faces, keepCount) => {
 };
 
 /**
+ * Steps of listing the make-ups of an exploding group, counted the way `explosions` loops: one chance for each
+ * make-up, and for each make-up at the cap one way of reaching the cap for every number of lower faces that can
+ * come before the cap is reached.
+ */
+const walkedListingSteps = (diceCount) => {
+  const cap = dice.LIMITS.EXPLOSIONS;
+  let steps = cap + diceCount + 1;
+  for (let laterTops = 0; laterTops <= diceCount; laterTops++) {
+    for (let othersFirst = 0; othersFirst < diceCount && diceCount - othersFirst >= laterTops; othersFirst++) steps += 1;
+  }
+  return steps;
+};
+
+/**
  * Steps of an exploding group, counted make-up by make-up: under the cap every die that began the roll ends on a
  * lower face; at the cap each die still unread may be a top face. Each distinct sum of lower dice is worked out
- * once, and every make-up adds its sum into the answer.
+ * once, and every make-up adds its sum into the answer. Before any of that the make-ups are listed, which is
+ * work of its own (`walkedListingSteps`).
  */
 const walkedExplodingSteps = (term) => {
   const cap = dice.LIMITS.EXPLOSIONS;
   const lowerFaces = term.sides - 1;
   const worked = new Set();
-  let steps = 0;
+  let steps = walkedListingSteps(term.count);
   const visit = (tops, others) => {
     const othersKept = !term.keep ? others : term.keep.highest ? term.keep.count - Math.min(tops, term.keep.count) : Math.min(others, term.keep.count);
     if (!worked.has(`${others}:${othersKept}`)) steps += term.keep ? walkedKeepSteps(others, lowerFaces, othersKept) : walkedPlainSteps(others, lowerFaces);
@@ -793,6 +808,10 @@ test('cost: the steps of working rolls out, adding them, comparing them and walk
   // The order of the rolls is part of what a walk costs: a wide roll first is carried through every level after it.
   assert.strictEqual(odds.cost(['d20', 1, 2, 3]).outcomes - odds.cost(['d20', 1, 2, 3]).of, 20 * (1 + 2 + 3 + 4) + STEPS_PER_COMBINATION * 20);
   assert.strictEqual(odds.cost([1, 2, 3, 'd20']).outcomes - odds.cost([1, 2, 3, 'd20']).of, 1 + 2 + 3 + 20 * 4 + STEPS_PER_COMBINATION * 20);
+  // One exploding d2 has 52 make-ups (none to 49 extra dice, then the cap with the die a lower or a top face).
+  // Listing them is a chance each and two ways of reaching the cap; the one lower die is summed once (a step),
+  // and each make-up adds a sum one total wide into the answer.
+  assert.strictEqual(odds.cost(['1d2!']).of, STEPS_PER_ROLL + 52 + 2 + 1 + 52);
   assert.ok(Object.isFrozen(odds.cost(['d6'])), 'the answer cannot be written to');
 });
 
@@ -855,6 +874,22 @@ test('cost: found from the sizes alone, so a plan that takes seconds to work out
   assert.ok(estimate.check.add > 30 * odds.cost([LARGE_CHECK.natural, LARGE_CHECK.bonuses[0]]).add);
   // An ordinary check costs next to nothing.
   assert.ok(odds.cost(['d20 adv', 5, 'd4']).outcomes < 5000);
+});
+
+test('cost: a long list of the slowest notation to price is priced in a moment', () => {
+  // Eight groups of exploding dice under a keep rule are the slowest notation found to price, and a message can
+  // carry many of them: these are 28,400 characters. Priced with the keep rule summed place by place and the
+  // make-ups laid out one by one, the list took 0.5 to 0.8 s here.
+  const slowest = new Array(8).fill('99d9!k98').join('+');
+  const rolls = new Array(400).fill(slowest);
+  let estimate;
+  const took = elapsedMs(() => {
+    estimate = odds.cost(rolls);
+  });
+  assert.ok(took < QUICK_MS, `pricing ${rolls.length} rolls took ${took.toFixed(0)} ms, over ${QUICK_MS}: the count is being walked, not found from sizes`);
+  // Accept arm: the price is the one a single roll has, once for each roll.
+  assert.strictEqual(estimate.of, rolls.length * odds.cost([slowest]).of);
+  assert.strictEqual(odds.cost([slowest]).of, walkedPlanSteps(slowest));
 });
 
 test('cost: mistakes are named, with the same words the calls use', () => {
