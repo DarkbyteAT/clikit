@@ -2054,6 +2054,32 @@ never run the lint or the types, and debt built up unseen.
   rather than what its viewer has seen says `fitTo: 'board'`.
 - **What passes is stamped by the board.** A ping or an effect on a piece with no time of its own begins when
   the board first sees its id, so a page need not agree a clock with it; the page drops the row when it likes.
+- **An unseen cell is the void and nothing else, whatever a page hands in.** The review found the sample page
+  handing a player's board a reach worked out on the whole map. Fixed at both ends: the page works a reach out
+  on the board its viewer is shown (`Kit.boardSample.reachOf`), and the board drops reach, path and target cells
+  its light does not show and clips the whole overlay layer to seen cells (the fog thins towards seen ground,
+  so anything painted on the near half of an unseen cell showed through). Rejected: painting the void over
+  unseen cells after the overlays (it needs the void's colour and paints twice) and trusting the page alone
+  (the board is where a mistake becomes visible). Cost: one pass over the cells in view on each repaint of the
+  ground canvas to find the runs, measured below.
+- **`cut` keeps what is in sight, not what is remembered.** A creature standing on remembered ground was kept
+  by `cut` and filtered by the sample in private, which no test held. The threshold is now `cut`'s own
+  (`pieceLight`, default fully lit) and the sample has no filter. A creature drawn where it was last seen is a
+  piece the page adds on purpose.
+- **Reach belongs to Kit.measure.** The sample had its own search with a fixed price for a diagonal.
+  `Kit.measure.reach` and `route` now share one walk (`spread`), so a cell is in reach exactly when a route
+  finds it within the budget, under every distance rule. `route`'s behaviour is held by its existing tests.
+- **Escape is the board's only while something is in hand.** One press puts everything away (gesture, ruler,
+  cell cursor, chosen piece); with nothing in hand the key is not touched, so a dialog round the board closes.
+  Rejected: one thing a press (a page cannot tell how many presses are left before the key is its own).
+- **A name is ground unless the tool says names are picked.** `tool.picksNames` rather than a prop: what a
+  press means is already the tool's to say. The label's box is the estimate names are placed by, not a
+  measured element, so the pick and the placement cannot disagree.
+- **No selection while a pointer is down on a board.** A class on the document's root, not a cancelled
+  mousedown: cancelling it would also stop the board taking focus, and keys need focus.
+- **A failed unit test is named.** `tools/dev/test-run.js` runs the tests of `test-kit.js` and `test-dev.js`:
+  it stops at the first failure, sets the exit code and lets the process end, because a process that exits
+  straight after writing to a pipe loses lines on macOS (measured: the last line of a 300 KB run was gone).
 - **Revisit if.** A phone drops frames on the largest board (then paint `under` to a cached canvas larger than
   the view and pan it), a product needs objects the kit does not draw (then `PROPS` becomes a prop), or pieces
   number in the thousands (then pieces out of view stop being elements).
