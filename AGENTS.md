@@ -175,8 +175,9 @@ The same rules for every document and comment in the repository.
 
 Adding or changing a kit module is described step by step in `kit/README.md`. A change is done when:
 
-- `node tools/dev.js check` prints CHECK OK (`--fast` skips the browser), and the tests you added for pure
-  logic would fail if that logic were wrong.
+- `node tools/dev.js check` prints CHECK OK (`--fast` skips the browser; a tool that is not installed fails its
+  row unless the caller accepts it by name with `--allow-missing`), and the tests you added for pure logic would
+  fail if that logic were wrong.
 - Costs are stated: complexity in the docstring where it scales, and a `DECISIONS.md` entry for any real choice.
 - What you added is easy to use correctly: sensible defaults, a clear error for the likely mistake, an example.
 - `kit/README.md` names any new file.

@@ -18,8 +18,8 @@ test: ## Unit tests for the pure kit modules, the dev tools, importing part of t
 smoke: ## Play one game headlessly: make smoke GAME=miner SECS=10
 	@$(RUN) tools/smoke.js $(GAME) --secs $(SECS)
 
-check: ## Everything that must be green, as one table: make check [ONLY="miner runner"] [FAST=1]
-	@$(RUN) tools/dev.js check $(ONLY) $(if $(FAST),--fast)
+check: ## Everything that must be green, as one table: make check [ONLY="miner runner"] [FAST=1] [ALLOW_MISSING=biome,types,playwright]
+	@$(RUN) tools/dev.js check $(ONLY) $(if $(FAST),--fast) $(if $(ALLOW_MISSING),--allow-missing $(ALLOW_MISSING))
 
 lint: ## Code-standard lint: make lint [FILES="games/miner.js"] [SUMMARY=1]
 	@$(RUN) tools/dev.js lint $(FILES) $(if $(SUMMARY),--summary)
