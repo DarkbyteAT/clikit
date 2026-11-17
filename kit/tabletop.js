@@ -419,6 +419,12 @@
 
   /** The two sides by which an edge is stored and named in keys; the south and east sides of a cell are the north and west sides of the next. */
   const STORED_SIDES = ['north', 'west'];
+  /**
+   * Whether a side names an edge the way keys do. A type guard, so a caller that checked it may pass the side on as one.
+   * @param {string} side
+   * @returns {side is 'north'|'west'}
+   */
+  const isStoredSide = (side) => STORED_SIDES.includes(side);
   /** The cell on the far side of an edge from the cell that names it. */
   const ACROSS = { north: { x: 0, y: -1 }, west: { x: -1, y: 0 } };
   /** In an edge row, the character for a boundary with nothing on it. */
@@ -567,12 +573,16 @@
   const isBeside = (first, second) => Math.max(Math.abs(first.x - second.x), Math.abs(first.y - second.y)) <= 1;
 
   /**
+   * @typedef {Read & {tokens: function(): Array<[string, Token]>}} RuleRead   what a rule reads the table with: a key's value,
+   *   and every token with its id (`tokens`)
+   */
+  /**
    * @typedef {Object} PlayerChange   one write by a player, as its rule sees it
    * @property {string} rest          the key after its kind ("t1" for "token/t1")
    * @property {*} value              the new value; undefined for a deletion
    * @property {*} previous           the value before; undefined when the key did not exist
    * @property {string} by            the player's user id, vouched for by the transport
-   * @property {Read} read
+   * @property {RuleRead} read
    * @property {Object} limits        the LIMITS of the table the rules are for
    */
   /**
@@ -602,7 +612,7 @@
       const board = boardOf(read, sceneId, limits);
       const isOpeningOrClosing = value === 1 || value === undefined;
       const hasOwnTokenWhere = (isPlace) => read.tokens().some(([, token]) => token.owner === by && token.scene === sceneId && isPlace(token));
-      if (STORED_SIDES.includes(side)) {
+      if (isStoredSide(side)) {
         // A door on a cell boundary: named exactly as its key builder names it, and worked from either cell it separates.
         const edge = !!board && !!board.edges && rest === splitKey(KEYS.edgeDoor(sceneId, x, y, side)).rest ? board.edges.at(x, y, side) : undefined;
         const isOnEitherSide = (token) => (token.x === x && token.y === y) || (token.x === x + ACROSS[side].x && token.y === y + ACROSS[side].y);
@@ -652,7 +662,7 @@
    * @property {Object} net                              the Kit.net session
    * @property {function(string): *} read                current value of a key
    * @property {function(string, *): boolean} mayPut     would this write be accepted from this participant?
-   * @property {function(string, *=): boolean} put       write (or delete, with undefined) if allowed; false when refused
+   * @property {function(string, *): boolean} put        write (or delete, with `undefined` as the value) if allowed; false when refused
    */
   /**
    * Sit at a table: run a session with the tabletop rules on a transport, and check this participant's own writes
@@ -667,8 +677,9 @@
    * seat.put(Kit.tabletop.KEYS.door(3, 5), 1) || showRefusal();
    */
   function seat(transport, identity, limits = LIMITS) {
+    /** @type {function(string, *, Object, Object): boolean} */
     let rules = () => false; // the session needs `validate` before the rules can read the session
-    const net = Kit.net.session(transport, { validate: (...change) => rules(...change), rate: transport.rate });
+    const net = Kit.net.session(transport, { validate: (key, value, sender, previousEntry) => rules(key, value, sender, previousEntry), rate: transport.rate });
     rules = rulesFor(net, limits);
     const own = Kit.net.checked(net, rules, () => ({ peer: transport.id, by: identity.by, admin: identity.isGm() }));
     return { net, read: (key) => net.get(key), mayPut: own.mayWrite, put: (key, value) => (value === undefined ? own.delete(key) : own.set(key, value)) };
@@ -997,6 +1008,14 @@
   }
 
   /**
+   * One key and its value as the pair a table is written with.
+   * @param {string} key
+   * @param {*} value
+   * @returns {[string, *]}
+   */
+  const entryOf = (key, value) => [key, value];
+
+  /**
    * Every [key, value] that puts a board made elsewhere (read from a map file, say) onto the table as a scene, ready
    * for a game master to write: the scene, a terrain row for each kind the kit does not already have, one map row per
    * board row, and one edge row per row that holds walls or doors on cell boundaries. `boardOf` reads them back as
@@ -1042,15 +1061,15 @@
     });
 
     // The scene's own kinds, in the order first met, each given the next legend character.
-    const ownKinds = new Map([...cellTerrains, ...edgeTerrains].map((terrain) => [kindNameOf(terrain), terrain]).filter(([kindName]) => !BUILT_IN_CHARACTER_BY_KIND.has(kindName)));
+    const ownKinds = new Map([...cellTerrains, ...edgeTerrains].map((terrain) => entryOf(kindNameOf(terrain), terrain)).filter(([kindName]) => !BUILT_IN_CHARACTER_BY_KIND.has(kindName)));
     if (ownKinds.size > LEGEND_CHARACTERS.length) failBoardEntries(`the board has ${ownKinds.size} kinds of terrain that are not built in, and a scene's legend holds at most ${LEGEND_CHARACTERS.length}; fix: give cells that play the same the same id and label`);
-    const characterByKind = new Map([...BUILT_IN_CHARACTER_BY_KIND, ...[...ownKinds.keys()].map((kindName, index) => [kindName, LEGEND_CHARACTERS[index]])]);
+    const characterByKind = new Map([...BUILT_IN_CHARACTER_BY_KIND, ...[...ownKinds.keys()].map((kindName, index) => entryOf(kindName, LEGEND_CHARACTERS[index]))]);
     const characterOf = (terrain) => characterByKind.get(kindNameOf(terrain));
 
-    const legend = [...ownKinds.values()].map((terrain) => [KEYS.terrain(sceneId, characterOf(terrain)), terrain]);
-    const mapRows = Array.from({ length: height }, (unused, y) => [KEYS.mapRow(sceneId, y), cellTerrains.slice(y * width, (y + 1) * width).map(characterOf).join('')]);
+    const legend = [...ownKinds.values()].map((terrain) => entryOf(KEYS.terrain(sceneId, characterOf(terrain)), terrain));
+    const mapRows = Array.from({ length: height }, (unused, y) => entryOf(KEYS.mapRow(sceneId, y), cellTerrains.slice(y * width, (y + 1) * width).map(characterOf).join('')));
     const placedEdges = storedEdges.map((edge, index) => ({ x: edge.x, y: edge.y, side: edge.side, character: characterOf(edgeTerrains[index]) }));
-    const edgeRows = [...edgesByRow(placedEdges)].sort(([firstRow], [secondRow]) => firstRow - secondRow).map(([y, sides]) => [KEYS.edgeRow(sceneId, y), { north: edgeSideText(sides.north), west: edgeSideText(sides.west) }]);
+    const edgeRows = [...edgesByRow(placedEdges)].sort(([firstRow], [secondRow]) => firstRow - secondRow).map(([y, sides]) => entryOf(KEYS.edgeRow(sceneId, y), { north: edgeSideText(sides.north), west: edgeSideText(sides.west) }));
     return [[KEYS.scene(sceneId), scene], ...legend, ...mapRows, ...edgeRows];
   }
 
