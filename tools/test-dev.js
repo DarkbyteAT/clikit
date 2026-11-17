@@ -21,7 +21,7 @@ const { parseStep, parseScript, resolvePoint, editDistance } = require('./dev/pl
 const { scriptSources, insertScriptTag, removeScriptTag, compareTags, belongsToGame, tagFor, orderFaults, describeOrderFault, reorderKitTags, renderLoadOrder, loadOrderBlockOf, withLoadOrderBlock, auditTags, repairTags, LOAD_ORDER_WIDTH } = require('./dev/project');
 const scaffold = require('./dev/scaffold');
 const { POLICIES, simulate, analyze, seededRandom, formatClock } = require('./dev/simulate');
-const { parseSmokeOutput, parseBiomeOutput, renderTable, scopedRows, parseAllowMissing, missingToolRow, biomeRows, typeRows, smokeRows, EXTERNAL_TOOLS } = require('./dev/check');
+const { parseSmokeOutput, parseBiomeOutput, renderTable, scopedRows, parseAllowMissing, missingToolRow, biomeRows, typeRows, smokeRows, pageTestRows, PAGE_TESTS, EXTERNAL_TOOLS } = require('./dev/check');
 const { checkBudgets, checkSculptBudgets, BUDGETS, SCREEN_BUDGETS, SCULPT_BUDGETS } = require('./dev/budgets');
 const { parseTscOutput, countByFile, compareWithBaseline } = require('./dev/typecheck');
 const { reuseRatio, appendLedgerRow, tokensByTier } = require('./dev/metrics');
@@ -32,12 +32,10 @@ const { parseSize, parseDensity } = require('./dev/browser');
 const { readTokens, auditTokens, tokensWithoutDefault, summarizeTokens } = require('./dev/tokens');
 const { readKit } = require('./dev/modules');
 
-let passed = 0;
-const test = (name, run) => {
-  run();
-  passed += 1;
-  console.log('  ok  ' + name);
-};
+// A test that fails is named, and the run ends with exit code 1: see tools/dev/test-run.js.
+const { createRunner } = require('./dev/test-run');
+const runner = createRunner();
+const test = runner.test;
 /** The rules a snippet breaks, as a sorted, comma-joined list. */
 const rulesBroken = (file, text) => [...new Set(lintSource(file, text).map((finding) => finding.rule))].sort().join(',');
 const HEADER = '/** Demo file: owns nothing much, and does not own the rest. */\n';
@@ -345,6 +343,31 @@ test('simulate: policies differ, time advances, and the analysis flags dead stre
   const first = seededRandom(5), second = seededRandom(5);
   assert.strictEqual(first(), second(), 'the same seed gives the same run');
   assert.strictEqual(formatClock(3725), '1:02:05');
+});
+
+test('check: the browser tests of a screen are a row that their exit code decides', () => {
+  const tests = [{ script: 'test-thing.js', screen: 'thing', timeoutMs: 1000 }];
+  const installed = () => true;
+  const ran = [];
+  const passing = (script, args, timeout) => {
+    ran.push([script, args, timeout]);
+    return { status: 0, output: '  ok   it opens\n  ok   it draws\nthing tests passed\n' };
+  };
+  const failing = () => ({ status: 1, output: '  ok   it opens\n  FAIL it draws (saw: 3)\n  FAIL it closes\nTHING TESTS FAILED: 2\n' });
+  const crashing = () => ({ status: null, output: 'Error: browser gone\n' });
+  // Given a test that passes, its row passes and says how many checks ran.
+  assert.deepStrictEqual(pageTestRows([], { isInstalled: installed, run: passing, tests }), [{ name: 'page tests (test-thing.js)', status: 'PASS', detail: '2 checks: thing tests passed' }]);
+  assert.deepStrictEqual(ran, [['test-thing.js', [], 1000]], 'it is run once, with its own time allowance');
+  // Given one that fails, the row fails and names the first check that failed; a crash with no verdict fails too.
+  assert.deepStrictEqual(pageTestRows([], { isInstalled: installed, run: failing, tests }), [{ name: 'page tests (test-thing.js)', status: 'FAIL', detail: 'FAIL it draws (saw: 3)' }]);
+  assert.deepStrictEqual(pageTestRows([], { isInstalled: installed, run: crashing, tests })[0], { name: 'page tests (test-thing.js)', status: 'FAIL', detail: 'no verdict (exit null): Error: browser gone' });
+  // A check scoped to other screens leaves it out; one that names its screen runs it.
+  assert.deepStrictEqual(pageTestRows(['miner'], { isInstalled: installed, run: passing, tests }), []);
+  assert.strictEqual(pageTestRows(['thing'], { isInstalled: installed, run: passing, tests }).length, 1);
+  // Without the browser it has not passed: a failure, or a SKIP that says NOT VERIFIED when accepted by name.
+  assert.strictEqual(pageTestRows([], { isInstalled: () => false, run: passing, tests })[0].status, 'FAIL');
+  assert.match(pageTestRows([], { allowMissing: ['playwright'], isInstalled: () => false, run: passing, tests })[0].detail, /NOT VERIFIED/);
+  assert.ok(PAGE_TESTS.some((row) => row.script === 'test-board.js' && row.screen === 'board'), 'the board is held by the gate');
 });
 
 test('check: a tool that is not installed fails its row unless the caller accepted it by name', () => {
@@ -930,4 +953,28 @@ test('promised surface: the README table is read, and every name it promises is 
   assert.deepStrictEqual(faults, [], 'kit/README.md promises only what the component files hold');
 });
 
-console.log(`${passed} tests passed`);
+runner.later('test runner: a failed test is named on the last line, the tests after it are not run, and the exit code is set without exiting', async () => {
+  const run = async (tests) => {
+    const lines = [], codes = [], ran = [];
+    const tried = createRunner({ log: (line) => lines.push(line), setExitCode: (code) => codes.push(code) });
+    tests.forEach(([kind, name, body]) => tried[kind](name, () => { ran.push(name); return body(); }));
+    const passedCount = await tried.done();
+    return { lines, codes, ran, passedCount };
+  };
+  const boom = () => assert.strictEqual(1, 2, 'one is not two');
+  // Given a test that fails between two that would pass, its name is the run's verdict and nothing after it runs.
+  const red = await run([['test', 'adds', () => {}], ['test', 'the sum that is wrong', boom], ['test', 'never reached', () => {}], ['later', 'nor this', async () => {}]]);
+  assert.deepStrictEqual(red.ran, ['adds', 'the sum that is wrong']);
+  assert.deepStrictEqual(red.codes, [1], 'the exit code is set once, and the process is left to end by itself so no line is lost in a pipe');
+  assert.strictEqual(red.lines[0], '  ok  adds');
+  assert.match(red.lines[1], /AssertionError.*one is not two/, 'the error and its stack are printed');
+  assert.deepStrictEqual(red.lines.slice(-2), ['  FAIL the sum that is wrong', 'FAILED: the sum that is wrong (after 1 passed)'], 'the last line names the test: it is what the check table shows for the row');
+  // A test that returns a promise is waited for, in order, and fails by rejecting.
+  const late = await run([['later', 'waits', () => new Promise((resolve) => setTimeout(resolve, 1))], ['later', 'rejects', () => Promise.reject(new Error('no answer'))], ['later', 'skipped', async () => {}]]);
+  assert.deepStrictEqual([late.ran, late.codes, late.lines[late.lines.length - 1]], [['waits', 'rejects'], [1], 'FAILED: rejects (after 1 passed)']);
+  // Control: with nothing failing, every test runs, no exit code is set and the count is the last line.
+  const green = await run([['test', 'one', () => {}], ['later', 'two', async () => {}]]);
+  assert.deepStrictEqual([green.ran, green.codes, green.lines, green.passedCount], [['one', 'two'], [], ['  ok  one', '  ok  two', '2 tests passed'], 2]);
+});
+
+runner.done();

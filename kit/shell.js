@@ -519,5 +519,8 @@
 
   resize();
   showMenu();
+  // An address that names a screen (`?play=board`) opens it straight away, so a screen can be linked to and photographed.
+  const askedScreen = /[?&]play=([\w-]+)/.exec(location.search);
+  if (askedScreen) Kit.play(askedScreen[1]);
   requestAnimationFrame(frame);
 })();

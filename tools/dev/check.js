@@ -2,9 +2,9 @@
  * Dev tools check: everything that must be green before a change is done, as one table.
  *
  * Owns:  running each check (unit tests, script tags, the kit module graph, the code-standard lint, Biome, the type ratchet, the
- *        smoke runs with their frame budgets), turning each tool's output into rows (pure parsers), scoping
+ *        smoke runs with their frame budgets, the browser tests of a screen), turning each tool's output into rows (pure parsers), scoping
  *        (`check miner` fails only on miner's own files; problems elsewhere are shown as warnings) and the table.
- * Does not own: the checks themselves (lint.js, typecheck.js, budgets.js, tools/smoke.js, tools/test-kit.js).
+ * Does not own: the checks themselves (lint.js, typecheck.js, budgets.js, tools/smoke.js, tools/test-kit.js, tools/test-board.js).
  */
 'use strict';
 
@@ -22,6 +22,13 @@ const BIOME = path.join(ROOT, 'node_modules', '.bin', 'biome');
 const DEFAULT_SMOKE_SECONDS = 6;
 /** Real-time allowance per smoked target before the run is abandoned (the machine is shared and slow). */
 const SMOKE_TIMEOUT_MS_PER_TARGET = 150000;
+/**
+ * The browser tests of one screen each: a script that opens the screen in a headless browser, drives it as a
+ * person would and reads what it drew. Each is a row beside the smoke rows (both need the browser), run when
+ * everything is checked or when its screen is named. `timeoutMs`: real time before the run is abandoned.
+ * @type {Array<{script: string, screen: string, timeoutMs: number}>}
+ */
+const PAGE_TESTS = [{ script: 'test-board.js', screen: 'board', timeoutMs: 900000 }];
 const DETAIL_WIDTH = 100;
 const MOST_FILES_NAMED = 3;
 
@@ -264,6 +271,27 @@ const smokeRows = (ids, seconds, { allowMissing = [], isInstalled = isPlaywright
 };
 
 /**
+ * One row per browser test of a screen (PAGE_TESTS): its exit code decides, and a failure names the first check
+ * that failed. Without the browser library each is a missing-tool row, as the smoke row is.
+ * @param {string[]} ids  the screens asked for; none: all
+ * @param {{allowMissing?: string[], isInstalled?: function(): boolean, run?: function(string, string[], number): {status: (number|null), output: string}, tests?: Array<{script: string, screen: string, timeoutMs: number}>}} [options]
+ *   `run` and `tests` are for this function's own test
+ * @returns {CheckRow[]}
+ */
+const pageTestRows = (ids, { allowMissing = [], isInstalled = isPlaywrightInstalled, run = runTool, tests = PAGE_TESTS } = {}) =>
+  tests
+    .filter((row) => (!ids.length || ids.includes(row.screen)) && (run !== runTool || fs.existsSync(path.join(ROOT, 'tools', row.script))))
+    .map((row) => {
+      const name = `page tests (${row.script})`;
+      if (!isInstalled()) return missingToolRow(name, 'playwright', allowMissing);
+      const { status, output } = run(row.script, [], row.timeoutMs);
+      const lines = output.split('\n').map((line) => line.trim());
+      const passed = lines.filter((line) => line.startsWith('ok ')).length, firstFailure = lines.find((line) => line.startsWith('FAIL '));
+      if (status === 0) return { name, status: 'PASS', detail: `${passed} checks: ${lastLine(output)}` };
+      return { name, status: 'FAIL', detail: firstFailure || `no verdict (exit ${status}): ${lastLine(output)}` };
+    });
+
+/**
  * Renders rows as a compact table.
  * @param {CheckRow[]} rows
  * @returns {string}
@@ -286,8 +314,8 @@ function runCheck({ ids = [], seconds = DEFAULT_SMOKE_SECONDS, withSmoke = true,
   const inScope = inScopeOf(ids);
   // Read once: the script-tag row and the module row both hold the page and the code against the same declarations.
   const kit = readKit();
-  const rows = [...unitTestRows(), ...tagRows(inScope, kit), ...moduleRows(kit), ...lintRows(inScope), ...biomeRows(inScope, { allowMissing }), ...typeRows(inScope, { allowMissing }), ...(withSmoke ? smokeRows(ids, seconds, { allowMissing }) : [{ name: 'smoke', status: 'SKIP', detail: 'skipped (--fast)' }])];
+  const rows = [...unitTestRows(), ...tagRows(inScope, kit), ...moduleRows(kit), ...lintRows(inScope), ...biomeRows(inScope, { allowMissing }), ...typeRows(inScope, { allowMissing }), ...(withSmoke ? [...smokeRows(ids, seconds, { allowMissing }), ...pageTestRows(ids, { allowMissing })] : [{ name: 'smoke', status: 'SKIP', detail: 'skipped (--fast)' }, { name: 'page tests', status: 'SKIP', detail: 'skipped (--fast)' }])];
   return { rows, passed: !rows.some((row) => row.status === 'FAIL') };
 }
 
-module.exports = { runCheck, renderTable, parseSmokeOutput, parseBiomeOutput, scopedRows, parseAllowMissing, missingToolRow, biomeRows, typeRows, smokeRows, EXTERNAL_TOOLS };
+module.exports = { runCheck, renderTable, parseSmokeOutput, parseBiomeOutput, scopedRows, parseAllowMissing, missingToolRow, biomeRows, typeRows, smokeRows, pageTestRows, PAGE_TESTS, EXTERNAL_TOOLS };

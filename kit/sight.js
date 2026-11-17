@@ -3,7 +3,8 @@
 // Owns:  Kit.edges   - thin blockers on the boundary between two cells (a wall, a window, a shut door) as plain rows,
 //                      indexed so that sight and routes can both ask about them
 //        Kit.sight   - field of view (fog of war) and line of sight between two cells
-//        Kit.measure - grid distance rules for rulers, and cheapest routes through terrain for movement previews
+//        Kit.measure - grid distance rules for rulers, cheapest routes through terrain for movement previews, and
+//                      the cells a walk can reach within a budget
 // Does not own: what a cell is. Callers say which cells block sight, which can be walked and what they cost,
 //               so the same functions serve walls, doors, smoke or deep water. An edge row says the same two
 //               things about a boundary (`blocksSight`, `blocksMove`), and nothing else is read from it.
@@ -556,6 +557,49 @@
   }
 
   /**
+   * The walk `route` and `reach` both make: outwards from a cell, cheapest first (Dijkstra over eight directions),
+   * until a destination is taken off the frontier or nothing cheaper than `maxCost` is left. A diagonal step is
+   * refused when either cell beside it is impassable, so a walk never cuts through wall corners; with edges, a step
+   * is also refused across one that blocks movement, and a diagonal step past the end of one. An orthogonal step
+   * costs one cell and a diagonal step what the distance rule counts for it (see `diagonalStepOf`), each multiplied
+   * by `costOf` the cell entered.
+   * @param {Object} grid                     a Kit.grid
+   * @param {{x: number, y: number}} from
+   * @param {{passable: CellTest, costOf?: CellTest, maxCost?: number, rule?: string, edges?: EdgeSet}} options  as `route` documents them
+   * @param {{x: number, y: number}|null} [to]  stop when this cell is reached; null: walk everywhere the cost allows
+   * @returns {{bestCost: Map<number, number>, cameFrom: Map<number, number>, isFound: boolean}} by cell index
+   *   (y * grid.w + x): the cheapest cost found to each cell reached and the cell each was stepped to from
+   * @complexity O(n log n) time and O(n) space, n = cells cheaper to reach than the destination or than `maxCost`
+   */
+  function spread(grid, from, { passable, costOf = () => 1, maxCost = Infinity, rule = 'alternating', edges }, to = null) {
+    const diagonalStep = diagonalStepOf(ruleOf(rule));
+    const hasEdgesInTheWay = !!edges && edges.stopsAnyStep;
+    const indexOf = (x, y) => y * grid.w + x;
+    const canEnter = (x, y) => grid.inside(x, y) && passable(grid.get(x, y), x, y);
+    const bestCost = new Map([[indexOf(from.x, from.y), 0]]);
+    const cameFrom = new Map();
+    const frontier = minHeap();
+    frontier.push(0, from);
+    while (frontier.size()) {
+      const cell = frontier.pop();
+      const cellCost = bestCost.get(indexOf(cell.x, cell.y));
+      if (to && cell.x === to.x && cell.y === to.y) return { bestCost, cameFrom, isFound: true };
+      for (const [stepX, stepY] of grid.DIRS8) {
+        const x = cell.x + stepX, y = cell.y + stepY;
+        const isDiagonal = stepX !== 0 && stepY !== 0;
+        if (!canEnter(x, y) || (isDiagonal && !(canEnter(cell.x + stepX, cell.y) && canEnter(cell.x, cell.y + stepY)))) continue;
+        if (hasEdgesInTheWay && edges.stopsStep(cell.x, cell.y, x, y)) continue;
+        const cost = cellCost + (isDiagonal ? diagonalStep : 1) * costOf(grid.get(x, y), x, y);
+        if (cost > maxCost || cost >= (bestCost.has(indexOf(x, y)) ? bestCost.get(indexOf(x, y)) : Infinity)) continue;
+        bestCost.set(indexOf(x, y), cost);
+        cameFrom.set(indexOf(x, y), indexOf(cell.x, cell.y));
+        frontier.push(cost, { x, y });
+      }
+    }
+    return { bestCost, cameFrom, isFound: false };
+  }
+
+  /**
    * Cheapest walk between two cells (Dijkstra over eight directions). A diagonal step is refused when either cell
    * beside it is impassable, so routes never cut through wall corners; with edges, a step is also refused across
    * one that blocks movement, and a diagonal step past the end of one. An orthogonal step costs one cell and a
@@ -579,37 +623,44 @@
    * @example
    * Kit.measure.route(grid, from, to, { passable: (cell) => cell !== '#', rule: 'equal', edges: Kit.edges(walls), maxCost: 12 });
    */
-  function route(grid, from, to, { passable, costOf = () => 1, maxCost = Infinity, rule = 'alternating', edges }) {
-    const diagonalStep = diagonalStepOf(ruleOf(rule));
-    const hasEdgesInTheWay = !!edges && edges.stopsAnyStep;
-    const indexOf = (x, y) => y * grid.w + x;
-    const canEnter = (x, y) => grid.inside(x, y) && passable(grid.get(x, y), x, y);
-    if (!canEnter(to.x, to.y)) return null;
-    const bestCost = new Map([[indexOf(from.x, from.y), 0]]);
-    const cameFrom = new Map();
-    const frontier = minHeap();
-    frontier.push(0, from);
-    while (frontier.size()) {
-      const cell = frontier.pop();
-      const cellCost = bestCost.get(indexOf(cell.x, cell.y));
-      if (cell.x === to.x && cell.y === to.y) {
-        const cells = [];
-        for (let index = indexOf(cell.x, cell.y); index !== undefined; index = cameFrom.get(index)) cells.unshift({ x: index % grid.w, y: Math.floor(index / grid.w) });
-        return cells;
-      }
-      for (const [stepX, stepY] of grid.DIRS8) {
-        const x = cell.x + stepX, y = cell.y + stepY;
-        const isDiagonal = stepX !== 0 && stepY !== 0;
-        if (!canEnter(x, y) || (isDiagonal && !(canEnter(cell.x + stepX, cell.y) && canEnter(cell.x, cell.y + stepY)))) continue;
-        if (hasEdgesInTheWay && edges.stopsStep(cell.x, cell.y, x, y)) continue;
-        const cost = cellCost + (isDiagonal ? diagonalStep : 1) * costOf(grid.get(x, y), x, y);
-        if (cost > maxCost || cost >= (bestCost.has(indexOf(x, y)) ? bestCost.get(indexOf(x, y)) : Infinity)) continue;
-        bestCost.set(indexOf(x, y), cost);
-        cameFrom.set(indexOf(x, y), indexOf(cell.x, cell.y));
-        frontier.push(cost, { x, y });
-      }
-    }
-    return null;
+  function route(grid, from, to, options) {
+    // An unknown rule is refused before anything else, whatever the destination.
+    ruleOf(options.rule === undefined ? 'alternating' : options.rule);
+    if (!(grid.inside(to.x, to.y) && options.passable(grid.get(to.x, to.y), to.x, to.y))) return null;
+    const { cameFrom, isFound } = spread(grid, from, options, to);
+    if (!isFound) return null;
+    const cells = [];
+    for (let index = to.y * grid.w + to.x; index !== undefined; index = cameFrom.get(index)) cells.unshift({ x: index % grid.w, y: Math.floor(index / grid.w) });
+    return cells;
+  }
+
+  /**
+   * Every cell a walk from `from` can end on within a budget, each with what the cheapest walk to it costs: the
+   * cells a piece may move to this turn. The same walk as `route` (same steps refused, same price a step), so a
+   * cell is listed exactly when `route` finds a way to it with `maxCost` set to the budget.
+   * @param {Object} grid                     a Kit.grid
+   * @param {{x: number, y: number}} from     where the walk starts; not listed
+   * @param {Object} options
+   * @param {CellTest} options.passable       true for cells that can be entered
+   * @param {number} options.budget           how far the walk may go, in cells of the rule in use
+   * @param {CellTest} [options.costOf]       multiplier for entering a cell (2 for difficult terrain); default 1
+   * @param {string} [options.rule='alternating']  a key of Kit.measure.RULES: what a diagonal step costs, as for `route`
+   * @param {EdgeSet} [options.edges]         from Kit.edges(): thin walls and shut doors on cell boundaries
+   * @returns {Array<{x: number, y: number, cost: number}>} nearest first; `cost` in cells of the rule ('alternating'
+   *   counts a diagonal as 1.5, so round a cost down for the 5-10-5 count of that walk)
+   * @throws when `rule` is not a key of Kit.measure.RULES
+   * @complexity O(n log n) time and O(n) space, n = cells within the budget, whatever the board's size: a turn's
+   *   walk of 6 cells on open ground is about 110 cells and a few hundred heap operations
+   * @example
+   * Kit.measure.reach(grid, { x: 4, y: 4 }, { passable: (cell) => cell !== '#', budget: 6, rule: 'equal' });
+   */
+  function reach(grid, from, { passable, budget, costOf, rule, edges }) {
+    const { bestCost } = spread(grid, from, { passable, costOf, maxCost: budget, rule, edges });
+    const start = from.y * grid.w + from.x;
+    return [...bestCost]
+      .filter(([index]) => index !== start)
+      .map(([index, cost]) => ({ x: index % grid.w, y: Math.floor(index / grid.w), cost }))
+      .sort((first, second) => first.cost - second.cost || first.y - second.y || first.x - second.x);
   }
 
   /**
@@ -645,5 +696,5 @@
     return offsets.flatMap((offsetY) => offsets.filter((offsetX) => shape.covers(offsetX, offsetY, radius, rule)).map((offsetX) => ({ x: centre.x + offsetX, y: centre.y + offsetY })));
   }
 
-  Kit.measure = { RULES, AREAS, between, along, label, route, area };
+  Kit.measure = { RULES, AREAS, between, along, label, route, reach, area };
 })();
