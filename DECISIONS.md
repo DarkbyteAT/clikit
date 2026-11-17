@@ -1957,3 +1957,20 @@ machine at load 20 to 40, so only the ratios mean anything.
   of `kit/shell.js` (`.card`). Those files look up elements only `index.html` has (`#stats`, `#actions`,
   `#modal`, `#floaters`, `#stick`, `#cards`), so an importer cannot draw them without that markup, and the rules
   belong beside it. Revisit if the legacy HUD is given a page of its own to draw into.
+
+## A missing tool fails the check unless the caller accepts it by name
+
+`check` leans on three tools that live outside the repository: Biome, the TypeScript checker and Playwright. When
+one was absent its row said SKIP and the command still printed CHECK OK, so two lanes reported a green gate that had
+never run the lint or the types, and debt built up unseen.
+
+- **Chosen: fail closed, accept by name.** A missing tool is a FAIL; `--allow-missing biome,types,playwright` (or
+  `make check ALLOW_MISSING=...`) turns the named tool's row into a SKIP that says NOT VERIFIED. Names are
+  validated, so a typo is refused. `--fast` keeps its meaning: the smoke row is skipped by choice and never needs
+  Playwright.
+- **Rejected: a `--strict` flag** that the Makefile and AGENTS.md's "done when" use. The command a contributor types
+  by habit would still pass quietly, and the safe form would be the one that has to be remembered.
+- **Rejected: a blanket `--lenient`.** It would accept every missing tool at once, including ones the caller never
+  meant to do without.
+- **Cost:** a machine without the tools must say so (`--allow-missing`) to run the rest. That is the point: the
+  accepted gap is in the command line and in the table, not in a reader's memory.

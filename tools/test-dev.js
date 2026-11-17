@@ -21,7 +21,7 @@ const { parseStep, parseScript, resolvePoint, editDistance } = require('./dev/pl
 const { scriptSources, insertScriptTag, removeScriptTag, compareTags, belongsToGame, tagFor, orderFaults, describeOrderFault, reorderKitTags, renderLoadOrder, loadOrderBlockOf, withLoadOrderBlock, auditTags, repairTags, LOAD_ORDER_WIDTH } = require('./dev/project');
 const scaffold = require('./dev/scaffold');
 const { POLICIES, simulate, analyze, seededRandom, formatClock } = require('./dev/simulate');
-const { parseSmokeOutput, parseBiomeOutput, renderTable, scopedRows } = require('./dev/check');
+const { parseSmokeOutput, parseBiomeOutput, renderTable, scopedRows, parseAllowMissing, missingToolRow, biomeRows, typeRows, smokeRows, EXTERNAL_TOOLS } = require('./dev/check');
 const { checkBudgets, checkSculptBudgets, BUDGETS, SCREEN_BUDGETS, SCULPT_BUDGETS } = require('./dev/budgets');
 const { parseTscOutput, countByFile, compareWithBaseline } = require('./dev/typecheck');
 const { reuseRatio, appendLedgerRow, tokensByTier } = require('./dev/metrics');
@@ -345,6 +345,32 @@ test('simulate: policies differ, time advances, and the analysis flags dead stre
   const first = seededRandom(5), second = seededRandom(5);
   assert.strictEqual(first(), second(), 'the same seed gives the same run');
   assert.strictEqual(formatClock(3725), '1:02:05');
+});
+
+test('check: a tool that is not installed fails its row unless the caller accepted it by name', () => {
+  const nothingAccepted = [];
+  const noBiome = '/nonexistent/biome';
+  const noTypes = () => ({ isInstalled: false, errors: [], counts: {}, worse: [], better: [] });
+  const noPlaywright = () => false;
+  const rowsWithEverythingMissing = (allowMissing) => [
+    ...biomeRows(() => true, { allowMissing, biomePath: noBiome }),
+    ...typeRows(() => true, { allowMissing, typecheck: noTypes }),
+    ...smokeRows([], 1, { allowMissing, isInstalled: noPlaywright }),
+  ];
+  // Given no tool at all and nothing accepted, every row fails, so the check cannot print CHECK OK.
+  const unaccepted = rowsWithEverythingMissing(nothingAccepted);
+  assert.deepStrictEqual(unaccepted.map((row) => row.status), ['FAIL', 'FAIL', 'FAIL']);
+  assert.ok(unaccepted.every((row) => /--allow-missing/.test(row.detail)), 'the failure names the flag that accepts it');
+  // Accepting a tool by name turns only that tool's row into a SKIP that says it is not verified.
+  const biomeAccepted = rowsWithEverythingMissing(['biome']);
+  assert.deepStrictEqual(biomeAccepted.map((row) => row.status), ['SKIP', 'FAIL', 'FAIL']);
+  assert.match(biomeAccepted[0].detail, /NOT VERIFIED/);
+  assert.deepStrictEqual(rowsWithEverythingMissing(Object.keys(EXTERNAL_TOOLS)).map((row) => row.status), ['SKIP', 'SKIP', 'SKIP']);
+  assert.strictEqual(missingToolRow('types', 'types', []).status, 'FAIL');
+  // A misspelt name is refused with the valid ones, instead of silently accepting nothing or everything.
+  assert.deepStrictEqual(parseAllowMissing('biome, playwright'), ['biome', 'playwright']);
+  assert.deepStrictEqual(parseAllowMissing(undefined), []);
+  assert.throws(() => parseAllowMissing('biom'), /biom.*fix: name any of biome, types, playwright/);
 });
 
 test('check: tool outputs parse into rows; scope separates my failures from other files', () => {

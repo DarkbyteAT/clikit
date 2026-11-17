@@ -77,7 +77,7 @@
    * @typedef {Object} Distribution  every total a roll can give and how likely each is; frozen plain data
    * @property {number} min          the lowest possible total
    * @property {number} max          the highest possible total
-   * @property {number[]} chances    chances[i] is the probability (0..1) of the total min + i; they sum to 1
+   * @property {ReadonlyArray<number>} chances    chances[i] is the probability (0..1) of the total min + i; they sum to 1
    */
   /**
    * @typedef {Distribution|string|number|Object} Source  anything that stands for a roll: a Distribution, dice
@@ -102,7 +102,7 @@
   /**
    * @typedef {Object} Raw  a distribution being built: not yet trimmed or frozen
    * @property {number} min
-   * @property {number[]} chances
+   * @property {ReadonlyArray<number>} chances
    */
   /**
    * @typedef {Object} Context  what an error should name
@@ -526,6 +526,16 @@
     return fail(caller, `cannot read ${source === null ? 'null' : typeof source} as a roll; fix: pass dice notation, a Kit.dice.parse plan, a whole number or a distribution`);
   }
 
+  /**
+   * Turn several sources into distributions, typed as the Raw rolls the arithmetic below takes (a Distribution is a Raw
+   * with its `max` worked out).
+   * @param {Source[]} sources
+   * @param {string} caller  the public function being served, for error messages
+   * @returns {Raw[]}
+   * @complexity O(sources) conversions, each as toDistribution states.
+   */
+  const rolls = (sources, caller) => sources.map((source) => toDistribution(source, caller));
+
   // ---- what a call would take ----------------------------------------------------------------------------------------
   //
   // A step is one chance worked out (a multiply-and-add, the unit of LIMITS.WORK). Each count here follows the loops
@@ -765,7 +775,7 @@
   function add(...sources) {
     if (!sources.length) fail('add', 'nothing to add; fix: pass at least one roll');
     const context = { caller: 'add', subject: 'these rolls' };
-    return finish(sources.map((source) => toDistribution(source, 'add')).reduce((total, next) => convolve(total, next, context)));
+    return finish(rolls(sources, 'add').reduce((total, next) => convolve(total, next, context)));
   }
 
   /**
@@ -812,7 +822,7 @@
    */
   function highest(...sources) {
     if (!sources.length) fail('highest', 'nothing to compare; fix: pass at least one roll');
-    return finish(sources.map((source) => toDistribution(source, 'highest')).reduce((best, next) => higherOfTwo(best, next)));
+    return finish(rolls(sources, 'highest').reduce((best, next) => higherOfTwo(best, next)));
   }
 
   /**
@@ -825,7 +835,7 @@
     if (!sources.length) fail('lowest', 'nothing to compare; fix: pass at least one roll');
     // The lowest roll is the highest of the mirrored rolls, mirrored back.
     const mirrored = sources.map((source) => finish(mirror(toDistribution(source, 'lowest'))));
-    return finish(mirror(mirrored.reduce((best, next) => higherOfTwo(best, next))));
+    return finish(mirror(rolls(mirrored, 'lowest').reduce((best, next) => higherOfTwo(best, next))));
   }
 
   /**

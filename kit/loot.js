@@ -33,15 +33,18 @@
    * @returns {Object<string, {add: number, mul: number}>} one entry per stat named in any spec ({} for no specs)
    * @example Kit.stats.merge([{ damage: { add: 4 } }, { damage: { mul: 1.2 } }]) // { damage: { add: 4, mul: 1.2 } }
    */
-  Kit.stats.merge = (specs) =>
-    specs.reduce((merged, spec) => {
+  Kit.stats.merge = (specs) => {
+    /** @type {Object<string, {add: number, mul: number}>} */
+    const merged = {};
+    specs.forEach((spec) => {
       Object.keys(spec).forEach((statName) => {
         const { add, mul } = Kit.stats.normalize(spec[statName]);
         const combined = merged[statName] || { add: 0, mul: 1 };
         merged[statName] = { add: combined.add + add, mul: combined.mul * mul };
       });
-      return merged;
-    }, {});
+    });
+    return merged;
+  };
 
   // ---- loot ----------------------------------------------------------------------------------------------------------
 
@@ -112,8 +115,8 @@
    * @param {BaseRow[]} definition.bases
    * @param {AffixRow[]} [definition.affixes=[]]
    * @param {*} [definition.power] curve spec (see Kit.curve.of): level -> strength multiplier (default 1 + 0.15 per level)
-   * @param {Rng} [definition.rng] defaults to a randomly seeded one
-   * @returns {{rarities: RarityRow[], bases: BaseRow[], affixes: AffixRow[], rng: Rng,
+   * @param {ReturnType<typeof Kit.rng>} [definition.rng] defaults to a randomly seeded one
+   * @returns {{rarities: RarityRow[], bases: BaseRow[], affixes: AffixRow[], rng: ReturnType<typeof Kit.rng>,
    *   roll: function({level?: number, luck?: number, slot?: string, rarity?: string}=): LootItem,
    *   describe: function(LootItem, Object<string, string>=): string[]}}
    * @complexity `roll` is O(bases + affixes * affixes rolled + stats on the item) time; an item is O(its stats) space
@@ -226,8 +229,8 @@
 
   /**
    * Creates an inventory: a bag of items plus one equipped item per slot.
-   * @param {Object} options
-   * @param {string[]} options.slots equipment slot names
+   * @param {Object} [options]
+   * @param {string[]} [options.slots] equipment slot names
    * @param {ReturnType<typeof Kit.stats>} [options.stats] receives the mods of equipped items
    * @param {{get: function, set: function}} [options.save] persists bag and equipment
    * @param {string} [options.key='inventory'] save key

@@ -26,6 +26,55 @@ const DETAIL_WIDTH = 100;
 const MOST_FILES_NAMED = 3;
 
 /**
+ * The tools `check` needs that live outside the repository, each with where its absence is fixed. A check that
+ * cannot run its tool has not passed, so a missing tool is a FAIL unless the caller names it in `--allow-missing`
+ * (see DECISIONS.md, "A missing tool fails the check unless the caller accepts it by name").
+ * @type {Object<string, string>}
+ */
+const EXTERNAL_TOOLS = {
+  biome: 'run `npm install` in the project root',
+  types: 'run `npm install` in the project root (TypeScript)',
+  playwright: 'run `npm install` in the project root, or put a Playwright package on NODE_PATH (the browser rows need it)',
+};
+
+/**
+ * Reads the `--allow-missing` value: the tools the caller accepts being absent, by name.
+ * @param {string|undefined} text comma-separated tool names, e.g. "biome,types"
+ * @returns {string[]} the names
+ * @throws {Error} naming the valid tools when one is not an external tool of `check`
+ * @example parseAllowMissing('biome,playwright') // ['biome', 'playwright']
+ */
+function parseAllowMissing(text) {
+  const names = String(text || '').split(',').map((name) => name.trim()).filter(Boolean);
+  const unknown = names.filter((name) => !(name in EXTERNAL_TOOLS));
+  if (unknown.length) throw new Error(`--allow-missing names ${unknown.join(', ')}, which check does not use; fix: name any of ${Object.keys(EXTERNAL_TOOLS).join(', ')}`);
+  return names;
+}
+
+/**
+ * The row for a tool that is not installed: FAIL, so the check cannot print CHECK OK without it, unless the caller
+ * accepted its absence by name, which shows as SKIP with that said.
+ * @param {string} rowName the row's name in the table
+ * @param {string} tool a key of EXTERNAL_TOOLS
+ * @param {string[]} allowMissing the tools the caller accepts being absent
+ * @returns {CheckRow}
+ */
+const missingToolRow = (rowName, tool, allowMissing) =>
+  allowMissing.includes(tool)
+    ? { name: rowName, status: 'SKIP', detail: `${tool} not installed, accepted by --allow-missing: NOT VERIFIED` }
+    : { name: rowName, status: 'FAIL', detail: `${tool} not installed: ${EXTERNAL_TOOLS[tool]}; or accept it by name with --allow-missing ${tool}` };
+
+/** Whether the browser library the smoke rows drive can be loaded by this process (tools/smoke.js requires it the same way). */
+const isPlaywrightInstalled = () => {
+  try {
+    require.resolve('playwright');
+    return true;
+  } catch (error) {
+    return false;
+  }
+};
+
+/**
  * @typedef {Object} CheckRow
  * @property {string} name what was checked
  * @property {'PASS'|'WARN'|'FAIL'|'SKIP'} status only FAIL makes `check` exit non-zero
@@ -141,9 +190,9 @@ const parseBiomeOutput = (output) =>
     .map((match) => ({ severity: match[1], rule: match[2], file: path.relative(ROOT, match[3]).replace(/\\/g, '/'), line: Number(match[4]), message: match[5] }));
 
 /** Biome: generic correctness lint (unused and undeclared names, use before declaration, accidental O(n^2) spreads). */
-const biomeRows = (inScope) => {
-  if (!fs.existsSync(BIOME)) return [{ name: 'biome', status: 'SKIP', detail: 'not installed: run `npm install` in the project root' }];
-  const result = spawnSync(BIOME, ['lint', '--max-diagnostics=none', '--reporter=github', 'kit', 'games', 'tools'], { cwd: ROOT, encoding: 'utf8' });
+const biomeRows = (inScope, { allowMissing = [], biomePath = BIOME } = {}) => {
+  if (!fs.existsSync(biomePath)) return [missingToolRow('biome', 'biome', allowMissing)];
+  const result = spawnSync(biomePath, ['lint', '--max-diagnostics=none', '--reporter=github', 'kit', 'games', 'tools'], { cwd: ROOT, encoding: 'utf8' });
   const diagnostics = parseBiomeOutput((result.stdout || '') + (result.stderr || ''));
   const errors = diagnostics.filter((diagnostic) => diagnostic.severity === 'error').map((diagnostic) => ({ file: diagnostic.file, text: `${diagnostic.file}:${diagnostic.line} ${diagnostic.rule}: ${diagnostic.message}` }));
   const warnings = diagnostics.filter((diagnostic) => diagnostic.severity !== 'error' && inScope(diagnostic.file));
@@ -151,9 +200,9 @@ const biomeRows = (inScope) => {
 };
 
 /** The type ratchet: a file may not have more type errors than its baseline. */
-const typeRows = (inScope) => {
-  const result = runTypecheck();
-  if (!result.isInstalled) return [{ name: 'types', status: 'SKIP', detail: 'TypeScript not installed: run `npm install` in the project root' }];
+const typeRows = (inScope, { allowMissing = [], typecheck = runTypecheck } = {}) => {
+  const result = typecheck();
+  if (!result.isInstalled) return [missingToolRow('types', 'types', allowMissing)];
   const problems = result.worse.map((row) => ({ file: row.file, text: `${row.file} has ${row.now} type errors, ${row.allowed} allowed (node tools/dev.js types ${row.file})` }));
   const improved = result.better.length ? `; ${result.better.length} files beat their baseline (node tools/dev.js types --update)` : '';
   return scopedRows('types (tsc --checkJs ratchet)', problems, inScope, `${result.errors.length} known errors, none new${improved}`);
@@ -189,7 +238,8 @@ function parseSmokeOutput(output) {
 }
 
 /** One row per smoked target: page errors, crashes and frame budgets fail; kit warnings are noted. */
-const smokeRows = (ids, seconds) => {
+const smokeRows = (ids, seconds, { allowMissing = [], isInstalled = isPlaywrightInstalled } = {}) => {
+  if (!isInstalled()) return [missingToolRow('smoke', 'playwright', allowMissing)];
   const targets = ids.length ? ['menu', ...ids] : ['all'];
   const expectedCount = ids.length ? targets.length : listScripts('games').length + 1;
   const { status, output } = runTool('smoke.js', [targets.join(','), '--secs', String(seconds)], expectedCount * SMOKE_TIMEOUT_MS_PER_TARGET);
@@ -227,16 +277,17 @@ function renderTable(rows) {
 
 /**
  * Runs every check.
- * @param {{ids?: string[], seconds?: number, withSmoke?: boolean}} [options] `ids`: games to check (default all);
- *   `withSmoke: false` runs only the static checks (seconds instead of minutes)
+ * @param {{ids?: string[], seconds?: number, withSmoke?: boolean, allowMissing?: string[]}} [options] `ids`: games to check
+ *   (default all); `withSmoke: false` runs only the static checks (seconds instead of minutes); `allowMissing`: tools
+ *   (keys of EXTERNAL_TOOLS) whose absence is accepted as SKIP instead of FAIL
  * @returns {{rows: CheckRow[], passed: boolean}}
  */
-function runCheck({ ids = [], seconds = DEFAULT_SMOKE_SECONDS, withSmoke = true } = {}) {
+function runCheck({ ids = [], seconds = DEFAULT_SMOKE_SECONDS, withSmoke = true, allowMissing = [] } = {}) {
   const inScope = inScopeOf(ids);
   // Read once: the script-tag row and the module row both hold the page and the code against the same declarations.
   const kit = readKit();
-  const rows = [...unitTestRows(), ...tagRows(inScope, kit), ...moduleRows(kit), ...lintRows(inScope), ...biomeRows(inScope), ...typeRows(inScope), ...(withSmoke ? smokeRows(ids, seconds) : [{ name: 'smoke', status: 'SKIP', detail: 'skipped (--fast)' }])];
+  const rows = [...unitTestRows(), ...tagRows(inScope, kit), ...moduleRows(kit), ...lintRows(inScope), ...biomeRows(inScope, { allowMissing }), ...typeRows(inScope, { allowMissing }), ...(withSmoke ? smokeRows(ids, seconds, { allowMissing }) : [{ name: 'smoke', status: 'SKIP', detail: 'skipped (--fast)' }])];
   return { rows, passed: !rows.some((row) => row.status === 'FAIL') };
 }
 
-module.exports = { runCheck, renderTable, parseSmokeOutput, parseBiomeOutput, scopedRows };
+module.exports = { runCheck, renderTable, parseSmokeOutput, parseBiomeOutput, scopedRows, parseAllowMissing, missingToolRow, biomeRows, typeRows, smokeRows, EXTERNAL_TOOLS };

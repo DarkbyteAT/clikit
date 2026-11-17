@@ -18,7 +18,7 @@
    * @param {THREE.Camera} camera the camera the scene is drawn with (ctx.camera).
    * @param {number} normalisedX pointer x in -1..1 (input.pointer.nx or a drag event's nx).
    * @param {number} normalisedY pointer y in -1..1, up positive (ny).
-   * @param {THREE.Plane} plane the surface, e.g. new THREE.Plane(new THREE.Vector3(0, 0, 1), 0) for the z = 0 wall.
+   * @param {InstanceType<typeof THREE.Plane>} plane the surface, e.g. new THREE.Plane(new THREE.Vector3(0, 0, 1), 0) for the z = 0 wall.
    * @returns {THREE.Vector3|null} the hit point, or null when the ray is parallel to or points away from the plane.
    */
   const pointerOnPlane = (camera, normalisedX, normalisedY, plane) => {

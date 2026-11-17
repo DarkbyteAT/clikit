@@ -194,11 +194,11 @@ function templateCode(template) {
   let index = 0;
   while (index < template.length) {
     const expression = template.indexOf('${', index);
-    const escape = template.indexOf('\\', index);
-    if (escape !== -1 && (expression === -1 || escape < expression)) {
+    const backslash = template.indexOf('\\', index);
+    if (backslash !== -1 && (expression === -1 || backslash < expression)) {
       // An escaped character is text, even when it is `\$` in front of a brace.
-      pieces.push(blank(template.slice(index, escape + 2)));
-      index = escape + 2;
+      pieces.push(blank(template.slice(index, backslash + 2)));
+      index = backslash + 2;
     } else if (expression === -1) {
       pieces.push(blank(template.slice(index)));
       index = template.length;
