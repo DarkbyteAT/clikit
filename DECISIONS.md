@@ -1996,3 +1996,50 @@ never run the lint or the types, and debt built up unseen.
   Setting the box of a `TextArea` to the cut text moves the caret to the end when a paste is cut.
 - **Revisit if.** A product needs a themed listbox (a searchable select, options with pictures), or a disclosure group
   with one open at a time (then a `DisclosureGroup` over one signal, not a change to `Disclosure`).
+
+## The 2D board: canvases for the ground, elements for the pieces, darkness as one small map
+
+- **Options.** Draw everything as elements (an SVG rect a cell: every look is a style rule, and a board of 128 a
+  side is 16,384 nodes before a wall is drawn); draw everything on one canvas (cheap, but a piece is then not a
+  thing a keyboard, a screen reader or a style rule can reach, and a flickering torch repaints the floor); or
+  canvases for what is many and anonymous, elements for what is few and named.
+- **Chosen.** Three canvases and one layer of elements, in one stack: `under` (ground, map picture, grid, walls,
+  overlays, fog, drawings), `light` (pools of light, blended as light, the only canvas a flicker repaints), the
+  pieces (a `<button>` each: focus, a spoken name, states as CSS variables from a table, the browser's own hit
+  test), and `over` (rulers, pings, cursors, the tool's preview). A prop repaints only the canvases that show it
+  (`PROP_CANVASES`), a pan moves one transform and repaints, and only the cells in view are painted.
+- **The picture is pure and holds nothing unseen.** `Kit.boardPicture` turns a scene into draw lists with no
+  browser, and a cell whose light is 0 is in none of them, so no painter can leak what it was never given; `cut`
+  makes the board a server sends a player. The painter (`Kit.boardDraw`) only paints lists.
+- **Fog is a byte a cell, scaled up.** The darkness map is written to a canvas one pixel a cell and drawn over
+  the cells with smoothing, which is the soft edge, for the cost of one `drawImage`. The dark between a scene's
+  own lights (`ambient`, `glows`) is in the same map. Drawings lie over the fog so that dark does not dim them,
+  and a second map (the veil: black only over the unseen) cuts them at unseen ground. The fog's colour is the
+  void's, so its edge has no hue of its own (a blue-black fog on a warm-black page showed as a box).
+- **Ground textures are tiles.** Cobbles, flags, blocks, planks, rubble, grass and water are each drawn once
+  for a palette and laid as a canvas pattern over every cell of that look in one fill, so texture costs the same
+  at any zoom; under 12 pixels a cell it is not laid, under 9 the tone is flat.
+- **Input is a reducer.** `Kit.boardGestures.step(state, input, context)` gives the next state and the intents;
+  the component only feeds it events and shows `preview`. Every gesture in the contract is a unit test with no
+  browser. The board changes nothing itself: a move, a mark or an erasure is held as a preview for 1.5 seconds
+  and let go if the page does not answer.
+- **The camera follows the hand; the page may also move it.** A controlled-only camera made every page write the
+  same echo, and a page that forgot it had a board that would not pan. "Fit" means what the viewer has seen, and
+  stops at 72 pixels a cell so a small map is not blown up.
+- **Everything that varies is a row.** Terrain looks (fill, texture, a drawn object, a glow), piece states,
+  figures, tools, keys, tokens, stack slots: a product adds rows and hands the table in. A colour handed in may
+  be a key of the page's `palette`; an event carries back what the tool carried, never a resolved colour.
+- **The page's side is a piece too.** `kit/board-sample.js` is what a page does with a board (what each seat is
+  handed, the answer to each intent), pure and tested, so the screen is thin and a product has a worked example.
+- **Rejected: WebGL, or the 3D board with an overhead camera.** Text, soft fog and crisp lines are what 2D canvas
+  is good at, the cost below leaves room, and a 2D board must run where WebGL is slow or absent.
+- **Cost, measured** (headless Chromium, software rendering, 1440 by 900, 2026-11-17; `node tools/dev.js play board`):
+  with the largest board whole in view (128 a side, 16,384 cells, 441 pieces, 49 flickering lights) one paint of
+  `under` took 2.2 to 2.9 ms, `light` 0.6 to 0.7 ms and `over` under 0.1 ms; on the sample scene 0.4 to 2.0 ms,
+  0.1 ms and 0.1 ms. Those are the time of the canvas calls, not of the compositor. A frame while panning the
+  largest board came 42.0 ms after the last, against 38.8 ms on the sample scene in the same browser: the 3D
+  layer every screen runs sets that floor here, and the board adds about 3 ms to it. Not measured: a real GPU,
+  a real phone. Memory: three canvases the size of the board's box times the pixel ratio squared (capped at 3).
+- **Revisit if.** A phone drops frames on the largest board (then paint `under` to a cached canvas larger than
+  the view and pan it), a product needs objects the kit does not draw (then `PROPS` becomes a prop), or pieces
+  number in the thousands (then pieces out of view stop being elements).

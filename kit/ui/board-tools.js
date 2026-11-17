@@ -41,7 +41,10 @@
     { id: 'line', label: 'Line' },
     { id: 'box', label: 'Box' },
     { id: 'circle', label: 'Circle' },
+    { id: 'text', label: 'Words' },
   ];
+  /** The most letters a note on the board holds: a label, not a letter. */
+  const MOST_NOTE_LETTERS = 40;
   /** The lengths an area steps through, in cells: 5 to 60 ft at five feet a cell. */
   const AREA_CELLS = [1, 2, 3, 4, 6, 8, 12];
   /** The fog brush sizes, in cells of radius. */
@@ -61,6 +64,8 @@
       background: var(--panel); border: var(--border) solid var(--line); border-radius: var(--radius-lg); backdrop-filter: blur(var(--blur)); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5); }
     .ui-board-tools[data-lying] .ui-board-tools-options { left: 0; top: auto; bottom: calc(100% + 8px); }
     .ui-board-tools-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+    .ui-board-tools-words { flex: 1; min-width: 150px; height: 32px; padding: 0 10px; border-radius: var(--radius); font: 500 13px var(--body); color: var(--ink); background: color-mix(in srgb, var(--ink) 8%, transparent); border: var(--border) solid var(--line); }
+    .ui-board-tools-words:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     .ui-board-tools-chip { min-width: 30px; height: 30px; padding: 0 9px; border-radius: 99px; font: 600 12px var(--body); color: var(--ink); background: color-mix(in srgb, var(--ink) 8%, transparent); border: var(--border) solid transparent; }
     .ui-board-tools-chip[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
     .ui-board-tools-ink { width: 26px; height: 26px; padding: 0; border-radius: 50%; background: var(--ink-colour); box-shadow: inset 0 0 0 2px rgba(0, 0, 0, 0.45); }
@@ -81,6 +86,10 @@
     draw: (tool, change) => [
       html`<div class="ui-board-tools-row" role="group" aria-label="Ink">${INKS.map((ink) => html`<button type="button" class="ui-board-tools-ink" style=${'--ink-colour: ' + ink.colour} aria-label=${ink.label} title=${ink.label} aria-pressed=${tool.colour === ink.colour ? 'true' : 'false'} onClick=${() => change({ colour: ink.colour })}></button>`)}</div>`,
       html`<div class="ui-board-tools-row" role="group" aria-label="Shape">${PEN_SHAPES.map((shape) => html`<${Chip} label=${shape.label} isOn=${tool.shape === shape.id} onPick=${() => change({ shape: shape.id })} />`)}</div>`,
+      // Words are typed here and then placed with a tap on the board.
+      tool.shape === 'text'
+        ? html`<div class="ui-board-tools-row"><input class="ui-board-tools-words" type="text" maxlength=${MOST_NOTE_LETTERS} placeholder="Type, then tap the board" aria-label="Words to place on the board" value=${tool.text || ''} onInput=${(event) => change({ text: event.target.value })} /></div>`
+        : null,
     ],
     template: (tool, change, scale) => [
       html`<div class="ui-board-tools-row" role="group" aria-label="Area shape">${Object.keys(TEMPLATE_SHAPES).map((id) => html`<${Chip} label=${TEMPLATE_SHAPES[id].label} isOn=${tool.shape === id} onPick=${() => change({ shape: id })} />`)}</div>`,

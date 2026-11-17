@@ -58,6 +58,10 @@ files by subject; a file's layer is the one its opening comment declares (see *D
 | `odds.js` | `Kit.odds`: how likely a roll is, exactly, for anything `Kit.dice.parse` accepts. A distribution is plain data (`of`, `uniform`) that combines (`add`, `negate`, `highest`, `lowest`, `branch`); `chance` of a total against a target or another roll, with the comparisons as a table (`COMPARISONS`) and `holds` for a landed total; `outcomes` for a rule that reads several rolls at once (one group's face beside the total: `outcomes(Kit.dice.terms('d20+5'), rule)`); `mean`, `summary` rows and `percent` text for a view. A chance is exactly 0 or 1 only when impossible or certain. `cost(rolls)` says how many steps a call would take before any is taken, and `configured({ mostSteps })` hands back the same names with each call refused by name when it would take more (the Error carries `overMostSteps`, which is how the refusal is told apart): for a product that answers rolls it did not write |
 | `sight.js` | `Kit.sight` (field of view by symmetric shadowcasting, line of sight), `Kit.measure` (distance rules, routes through terrain whose diagonal steps cost what the rule named counts for them, area templates, labels), `Kit.edges` (thin walls and doors on cell boundaries as plain rows `{ x, y, side, blocksSight, blocksMove }`; `fov`, `los` and `route` take the set as `edges`, sight stays symmetric across it, and a board without any runs the code it always ran) |
 | `scrub.js` | `Kit.scrub`: drive a CSS animation from the game clock |
+| `board-camera.js` | `Kit.boardCamera`: a board's camera as plain data (`{ x, y, zoom }`) and the maths between cells and pixels: `toScreen`, `toBoard`, `panned`, `zoomedAt`, `pinched`, `fit` (to a range, capped by `fitMax`), `held`, `cellsInView`, insets for floating panels |
+| `board-geometry.js` | `Kit.boardGeometry`: cells under points, snapping, a piece's footprint and hit test, pieces sharing a cell (`STACK_SLOTS`), ruler distance by the table's rule, area template cells (cone, circle, line, square), mark hit tests, who may erase what |
+| `board-picture.js` | `Kit.boardPicture`: a board's picture as plain draw lists per named layer (`LAYERS`), and its tables: `TERRAIN_LOOKS` (fill, texture, object, glow), `PIECE_STATES`, `FIGURES`, `LIGHT`. `fog` and `veil` (darkness maps), `ground`, `walls`, `pieceRows`, `seenRange`, `lookGlows`, `cut` (a scene reduced to what a light map shows). Nothing of an unseen cell is in any list |
+| `board-gestures.js` | `Kit.boardGestures`: pointer, wheel and key input in, intents and a local preview out, as a pure state machine (`initial`, `step`, `preview`); the tools (`TOOLS`), the keys (`KEYS`) and the tuning (`TUNING`: finger slop, long press) are tables |
 
 ### Generic subsystems behind `Kit.body` (pure; none knows about bodies)
 
@@ -133,6 +137,7 @@ Kit.pack.toText(catalog.encode(recipe));                              // an 8-ch
 | `place.js` | `Kit.placement`: drag-from-tray-to-grid as a pure state machine |
 | `touch.js` | finger-skill models: trace, stroke, lasso, zone, sweep, walker |
 | `tabletop.js` | `Kit.tabletop` (a shared tabletop as plain data over `Kit.net` keys: key scheme, value cleaning, who-may-change-what rules, `seat`, boards and fog, turn order, ink packing, scenes and travel, harm). Terrain is data: the seven built-in kinds, or any a scene supplies under `terrain/` keys. Walls and doors on cell boundaries travel as `edge/` rows and come back as `board.edges`, which fog, `walkRoute` and arrivals honour. `boardEntries` writes a board made elsewhere onto the table. `configured({ boardMax })` is a table that takes boards up to 128 cells a side (40 without it) |
+| `board-sample.js` | `Kit.boardSample`: the page's side of a board, as the `board` screen and its tests use it: a scene as plain data, what each seat is handed (`viewFor`: a player gets a cut board), who may do what (`capabilitiesFor`), where a piece can walk (`reachFor`), and the answer to each thing the board reports (`moved`, `doorToggled`, `marked`, `erased`, `veiled`); `large` builds the largest board |
 
 ### Presentation (needs a browser)
 
@@ -165,6 +170,7 @@ Kit.pack.toText(catalog.encode(recipe));                              // an 8-ch
 | `figure-detail.js` | pure. `Kit.figure.detailFor` (height drawn -> level of detail, with hysteresis), `pixelsTall`, `DETAIL_BANDS` |
 | `figure.js` | `Kit.figure.build` (a bake drawn through `Kit.look`, posed in one pass, updated incrementally), `geometryCache`, `crowd` (instanced, one bake) |
 | `figure-show.js` | the `figures` screen (`Kit.play('figures')`): the body samples in 3D, live edits, a debug pose and the binding probe |
+| `board-draw.js` | `Kit.boardDraw`: paints a board's picture on 2D canvas contexts, one painter a named layer (`PAINTERS`); the board's tokens and their defaults (`BOARD_TOKEN_DEFAULTS`, torch-lit stone in the dark); ground textures drawn once as tiles (`TEXTURES`); objects that stand on a cell (`PROPS`: barrel, crate, well, brazier ...); `palette` (tokens and a page's colour keys as colours a canvas takes) |
 
 ### Component library (`kit/ui/`, needs a browser)
 
@@ -198,6 +204,8 @@ const pick = await ctx.ui.dialog({ title: 'Bait', variant: 'sheet', body: (close
 | `ui/popover.js` | `Popover`, `Tooltip` |
 | `ui/gallery.js` | the component gallery screen |
 | `ui/menu.js` | loaded after the shell: the main menu's search field and scrolling list of cards |
+| `ui/board.js` | `Board`: a 2D tabletop board. It draws the scene it is handed (ground, walls and doors, a map picture, fog and light, pieces as medallions, marks on cells, drawings, rulers, pings, cursors) and reports what the person did as intents (`onPieceMoved`, `onPinged`, `onMarkAdded` ...); pan and zoom by mouse, touch and keys; every piece a named button, cells read out. Three canvases and one layer of elements; a prop repaints only the canvases that show it (`PROP_CANVASES`) |
+| `ui/board-tools.js` | `BoardTools`, `boardToolForKey`: the rail of board tools a person may use (select, pan, ruler, ping, draw with words, erase, area, fog) and each tool's options; upright or lying along the bottom of a phone |
 
 Checks: `bun tools/test-ui.js` (behaviour in a real browser: finger drags, focus, keys, 44px targets) and
 `bun tools/touch-scroll.js <selector>` ("this element scrolls under a real touch drag"; `--self-test` proves the check).
@@ -259,6 +267,7 @@ pieces first (unit-tested by `tools/test-creator.js`), then components (`tools/t
 | `views.js` | `Kit.views`: skill tree, inventory, reel, achievement and synergy screens generated from models; its stylesheet brings the theme's token defaults, resets its own buttons and sets each view's base text |
 | `dev.js` | `Kit.debug`, development checks and the developer overlay |
 | `shell.js` | loaded last: renderer, frame loop, the `ctx` each game gets, launch / restart / exit, quality governor, menu |
+| `board-show.js` | the `board` screen (`?play=board`, `&seat=ann`, `&seat=watcher`, `&seat=large`): the 2D board as a game master, a player with a cut board, a spectator and on a phone, with the rail, other people's cursors, rulers and pings, and the largest board for the drawing cost. `Kit.boardShow` drives it from a script. `shell.js` opens the screen an address names (`?play=<id>`) |
 
 ## Importing part of the kit
 

@@ -1185,7 +1185,8 @@
    * @param {Object} frame              what to paint, as kit/ui/board.js builds it (camera, viewport, pixelRatio,
    *                                    range, board, light, looks, palette, overlay, marks, preview, time ...)
    * @param {string[]} layerNames       which of Kit.boardPicture.LAYERS this canvas holds, in order
-   * @complexity O(cells in view + things drawn). Measured on the largest board (128 x 128): see METRICS.md.
+   * @complexity O(cells in view + things drawn). Measured with the largest board (128 by 128, 441 pieces, 49
+   *   lights) whole in view: 2.2 to 2.9 ms for the ground canvas, 0.7 ms for the light (DECISIONS.md, "The 2D board").
    */
   const paint = (context, frame, layerNames) => {
     context.setTransform(1, 0, 0, 1, 0, 0);

@@ -48,6 +48,8 @@
     pieces: ['under'], pieceStates: ['under'], glows: ['under', 'light'], ambient: ['under', 'light'],
     scale: ['under', 'over'], tool: ['under', 'over'], rulers: ['over'], pings: ['over'], cursors: ['over'],
   };
+  /** From this many CSS pixels a cell a name has room for what stands beside it (the bar's figures, a height); below it they show only on the piece pointed at, chosen or focused. */
+  const ROOMY_CELL_PIXELS = 44;
   /** A piece's bar is drawn as running low below this share of it. */
   const LOW_BAR_SHARE = 0.34;
   /** Times, in milliseconds. */
@@ -122,6 +124,7 @@
       padding: 0.12em 0.62em 0.2em; border-radius: 99px; font: 600 clamp(10px, calc(var(--board-cell) * 0.22), 13px) var(--body); letter-spacing: 0.01em; color: var(--board-ink);
       background: color-mix(in srgb, var(--board-label) 93%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--piece-colour) 50%, transparent), 0 2px 6px rgba(0, 0, 0, 0.55); }
     .ui-board-piece-name em { font-style: normal; font-weight: 500; opacity: 0.7; margin-left: 0.45em; font-variant-numeric: tabular-nums; }
+    .ui-board:not([data-roomy]) .ui-board-piece:not(.is-selected, .is-hovered, :focus-visible) .ui-board-piece-name em { display: none; }
     .ui-board-piece.is-name-above .ui-board-piece-name { top: auto; bottom: calc(50% + var(--piece-unit) * 0.52); }
     .ui-board-piece.is-name-held:not(.is-selected, .is-hovered, :focus-visible) .ui-board-piece-name { display: none; }
     .ui-board-piece.is-selected .ui-board-piece-name { box-shadow: 0 0 0 1.5px var(--board-accent), 0 2px 6px rgba(0, 0, 0, 0.55); }
@@ -301,6 +304,7 @@
       const origin = toScreen(local.camera, local.viewport, { x: 0, y: 0 });
       local.root.style.setProperty('--board-cell', local.camera.zoom + 'px');
       local.root.dataset.detail = detailFor(local.camera.zoom);
+      local.root.toggleAttribute('data-roomy', local.camera.zoom >= ROOMY_CELL_PIXELS);
       const layer = /** @type {HTMLElement} */ (local.root.querySelector('.ui-board-pieces'));
       layer.style.transform = 'translate(' + origin.x + 'px, ' + origin.y + 'px)';
       invalidateAll();

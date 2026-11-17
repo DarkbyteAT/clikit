@@ -35,6 +35,8 @@ const DRAG = { cells: 2, steps: 8, slack: 3 };
 /** The pan tried on a piece that is not the player's: how far the hand goes, CSS pixels, and how close the board must follow. */
 const PAN = { x: 60, y: 10, slack: 4 };
 /** Two fingers on the board, CSS pixels from its corner: where each starts, how far each then moves apart, in steps of how many pixels. */
+/** Where the note is placed: this many cells south of Wren, on the open floor of the nave's door. */
+const NOTE_CELLS_SOUTH = 5;
 const PINCH = { first: { id: 11, x: 600 }, second: { id: 12, x: 700 }, y: 700, spread: 100, step: 10 };
 
 const args = process.argv.slice(2);
@@ -192,6 +194,20 @@ async function main() {
     const outside = rim.slice(1);
     check('off the board the canvas is the void exactly, with no box where the fog stops', outside.every((pixel) => isNear(pixel, voidColour, 0)), { outside, voidColour });
     await shot('board-gm');
+
+    // ---- words typed on the rail are placed with a tap, and typing them changes no tool
+    await page.evaluate(() => Kit.boardShow.set({ tool: { id: 'draw', shape: 'text', colour: '#e8b65a', layer: 'shared' } }));
+    await settle();
+    await page.focus('.ui-board-tools-words');
+    await page.keyboard.type('dead end');
+    await settle();
+    check('letters typed into the note field are letters, not tool keys', (await state()).tool === 'draw', (await state()).tool);
+    const from = await page.evaluate(middleOf, 'wren');
+    await page.mouse.click(from.x, from.y + NOTE_CELLS_SOUTH * from.cell);
+    await settle();
+    check('a tap with words in hand places them on the board', (await state()).report === 'Wrote "dead end"', (await state()).report);
+    await shot('board-note');
+    await page.evaluate(() => Kit.boardShow.set({ tool: { id: 'select' } }));
 
     // ---- stillness when asked for
     await page.emulateMedia({ reducedMotion: 'reduce' });

@@ -94,7 +94,7 @@
     doorToggled: (intent) => (intent.isOpen ? 'Shut' : 'Opened') + ' the door at ' + cellWords(intent),
     rulerEnded: (intent, table) => (intent.points.length > 1 ? 'Measured ' + intent.distance + ' ' + table.unit : 'Put the ruler away'),
     pinged: (intent) => 'Pinged ' + cellWords(intent) + (intent.pullsView ? ', bringing every view there' : ''),
-    markAdded: (intent) => 'Drew a ' + intent.mark.kind,
+    markAdded: (intent) => (intent.mark.kind === 'text' ? 'Wrote "' + intent.mark.text + '"' : 'Drew a ' + intent.mark.kind),
     marksErased: (intent) => 'Erased ' + intent.ids.length + (intent.ids.length === 1 ? ' drawing' : ' drawings'),
     templatePlaced: (intent, table) => 'Laid a ' + intent.size + ' ' + table.unit + ' ' + intent.shape + ' over ' + intent.cells.length + ' cells',
     fogPainted: (intent) => (intent.reveal ? 'Showed ' : 'Kept ') + intent.cells.length + ' cells ' + (intent.reveal ? 'to' : 'from') + ' the players',
@@ -180,6 +180,8 @@
     /** The rail's shortcuts: a letter picks its tool wherever the focus is on the screen. */
     const onKeyDown = (event) => {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
+      // A letter typed into a field (the words of a note) is a letter, not a tool.
+      if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]')) return;
       const id = boardToolForKey(event.key, view.value.can);
       if (id) tool.value = { ...(Kit.boardGestures.TOOLS[id].defaults || {}), id };
     };
