@@ -1,0 +1,793 @@
+/**
+ * modules: the kit as a graph of files that say what they need, so any part of it can be imported alone.
+ *
+ * A kit file declares itself in its opening comment:
+ *
+ *     @layer models          one of the layers in kit/layers.json
+ *     @needs core rng        the kit files it uses directly (names are paths under kit/ without ".js")
+ *     @optional theme        files it uses only when the page happens to have loaded them, and works without;
+ *                            they are never loaded on its behalf and may sit in any layer
+ *
+ * A name many files add to (`Kit.body`, `Kit.ui`, `Kit.figure`) belongs to no one file, so a use is resolved by
+ * what it names:
+ *   a member (`Kit.ui.Meter`)        resolves to the file that adds that member, whoever else defines the name
+ *   the name itself (`!Kit.ui`,      is satisfied by a declared need that defines any part of it: such a file
+ *   `Kit.ui(ctx)`, adding to it)     creates the name or itself rests on one that does. When no need does, the
+ *                                    check reports `undeclared-use` and names every file that defines part of it
+ * A member no file adds by name (it is made inside a value the check cannot read) counts as a use of the name itself.
+ *
+ * Owns:  reading those declarations (`readKit`), the load order of any selection (`loadOrder`), the repair of an
+ *        order that already exists (`needsOrder`), the rules that keep the graph honest (`checkKit`), one
+ *        self-contained script for a selection (`bundle`) and running that script in this process (`load`).
+ * Does not own: what a layer means (kit/layers.json and kit/README.md), the demo page's script tags
+ *        (tools/dev/project.js) or the kit's own unit tests, which load files into a shared sandbox.
+ *
+ * Runs on Node or Bun and needs no browser. Tested by tools/test-modules.js.
+ */
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { tokenize, readSource, valueAt, objectMembers, functionAt, bodyEndIndex } = require('./source');
+
+/** The kit folder of this checkout: the default for every function that takes `kitDirectory`. */
+const DEFAULT_KIT_DIRECTORY = path.join(__dirname, '..', '..', 'kit');
+/** The ordered layer table, lowest first, relative to the kit folder. */
+const LAYERS_FILE = 'layers.json';
+/** The file that creates the `Kit` object every other file adds to. */
+const ROOT_MODULE = 'core';
+/** The interface name of the `Kit` object itself: what a file uses merely by adding to the kit. */
+const ROOT_INTERFACE = 'Kit';
+
+/** A JavaScript identifier, as regular expression source. */
+const IDENTIFIER = '[A-Za-z_$][\\w$]*';
+/** A string literal that spells exactly the kit's name: the one string kept readable in a file's code (see `codeOnly`). */
+const KIT_NAME_STRING = /^(['"`])Kit\1$/;
+/** Everything before the first line of code: the comment a file opens with, where declarations live. */
+const OPENING_COMMENT = /^(?:\s*(?:\/\/[^\n]*|\/\*[\s\S]*?\*\/))*/;
+/** Every mention of the kit object in code: `Kit` alone, `Kit.name` or `Kit.name.member` (a chain may break across lines at a dot). */
+const KIT_MENTION = new RegExp(`\\bKit\\b(?:\\s*\\.\\s*(${IDENTIFIER})(?:\\s*\\.\\s*(${IDENTIFIER}))?)?`, 'g');
+/** An assignment that follows a mention (`= value`), never a comparison or an arrow. */
+const ASSIGNMENT_AFTER = /^\s*=(?![=>])/;
+/** A property name given as a plain string literal, at the start of the text. */
+const QUOTED_IDENTIFIER = new RegExp(`^(['"])(${IDENTIFIER})\\1`);
+/** A whole string token that spells an identifier: the name in `Object.defineProperty(Kit, 'name', ...)`. */
+const QUOTED_IDENTIFIER_TOKEN = new RegExp(`^(['"])(${IDENTIFIER})\\1$`);
+/**
+ * One entry of a destructuring pattern the check can read: `name`, `name: local` or either with a simple default.
+ * Captures the name taken and the local name it is held under, when that differs.
+ */
+const PATTERN_ENTRY = new RegExp(`^(${IDENTIFIER})(?:\\s*:\\s*(${IDENTIFIER}))?(?:\\s*=[^{}()\\[\\]]*)?$`);
+/** The tokens that spell a call of a method of `Object`, before its `(`: `Object.assign`, `Object.freeze`. */
+const OBJECT_METHOD_TOKENS = 3;
+/** The tokens of `Kit.name`: the word, the dot and the name. */
+const NAME_CHAIN_TOKENS = 3;
+/**
+ * How many characters either side of a mention are read to tell what form it is. Longer than the longest prefix
+ * a form has (`Object.defineProperty(` and the spacing around it); bounded so that reading a file stays linear.
+ */
+const CONTEXT_CHARACTERS = 80;
+/** The rule that refuses a spelling the check cannot follow. */
+const INDIRECT_USE = 'indirect-use';
+
+/**
+ * @typedef {Object} KitModule
+ * @property {string} name        path under kit/ without ".js" (`dice`, `ui/logic`)
+ * @property {string} file        absolute path
+ * @property {string} source      the file's text
+ * @property {?string} layer      the declared layer, or null when the file has not declared itself
+ * @property {string[]} needs     the kit files it declares it uses directly
+ * @property {string[]} optional  the kit files it uses only when they happen to be loaded
+ * @property {string[]} provides  the interface names it defines: `Kit.dice` when it assigns the name, `Kit.net.guarded`
+ *                                when it adds that member to a name (its own or another file's)
+ * @property {string[]} creates   the names it assigns outright and does not take hold of first: the file a bare use
+ *                                rests on. `Kit.x = Object.assign(Kit.x || {}, ...)` creates only when absent, and a
+ *                                wrapper replaces what another file created, so neither is listed
+ * @property {string[]} uses      the interface names its code refers to: `Kit.name.member` for a member read,
+ *                                `Kit.name` for the name itself (asked about, called, added to or taken whole)
+ * @property {string} code        the source, same length, with comments and the text of strings blanked (see `codeOnly`)
+ * @property {Unfollowed[]} unfollowed  the places it reaches the kit by a spelling the check cannot follow
+ * @property {TakenWhole[]} takenWhole  the places it takes hold of a whole `Kit.name`
+ */
+
+/**
+ * @typedef {Object} TakenWhole
+ * @property {number} line        1-based line in the file
+ * @property {string} namespace   the name taken, as `Kit.name`
+ * @property {?string} heldAs     the local name it is held under when it was destructured from Kit
+ *                                (`const { ui: plainUi } = Kit`); null when it is stored or passed along
+ */
+
+/**
+ * @typedef {Object} Unfollowed
+ * @property {number} line      1-based line in the file
+ * @property {string} spelling  what was written, in words a reader can search the line for
+ * @property {string} fix       what to write instead
+ */
+
+/**
+ * @typedef {Object} Layer
+ * @property {string} id            the name files declare
+ * @property {string} says          what the layer's vocabulary is, in one line
+ * @property {boolean} needsBrowser false when every file in the layer must run without a browser
+ */
+
+/**
+ * @typedef {Object} Kit
+ * @property {string} directory
+ * @property {Layer[]} layers                    lowest first
+ * @property {Object<string, KitModule>} modules  by name
+ */
+
+/** Lists every script under a folder, as paths relative to it without ".js", sorted. */
+function listModuleNames(directory, prefix = '') {
+  return fs
+    .readdirSync(path.join(directory, prefix), { withFileTypes: true })
+    .flatMap((entry) => {
+      if (entry.isDirectory()) return listModuleNames(directory, `${prefix}${entry.name}/`);
+      return entry.name.endsWith('.js') ? [`${prefix}${entry.name.slice(0, -'.js'.length)}`] : [];
+    })
+    .sort();
+}
+
+/** Reads one tag's words from a file's opening comment: `declared(comment, 'needs')` -> ['core', 'rng']. */
+function declared(openingComment, tag) {
+  const match = new RegExp(`@${tag}[ \\t]+([^\\n*]*)`).exec(openingComment);
+  return match ? match[1].trim().split(/[\s,]+/).filter(Boolean) : [];
+}
+
+/** Replaces every character but line breaks with a space, so offsets and line numbers survive the blanking. */
+const blank = (text) => text.replace(/[^\n]/g, ' ');
+
+/** Offset of the `}` that closes a template expression whose code starts at `from` (the text's end when it never closes). */
+function endOfTemplateExpression(text, from) {
+  let depth = 1;
+  // The tokenizer keeps strings, comments and nested templates whole, so only real braces are counted.
+  const closing = tokenize(text.slice(from)).find((token) => {
+    if (token.type === 'punct' && token.value === '{') depth += 1;
+    if (token.type === 'punct' && token.value === '}') depth -= 1;
+    return depth === 0;
+  });
+  return closing ? from + closing.start : text.length;
+}
+
+/** A template literal with its text blanked and the code inside each `${ ... }` kept, however deeply templates nest. */
+function templateCode(template) {
+  const pieces = [];
+  let index = 0;
+  while (index < template.length) {
+    const expression = template.indexOf('${', index);
+    const escape = template.indexOf('\\', index);
+    if (escape !== -1 && (expression === -1 || escape < expression)) {
+      // An escaped character is text, even when it is `\$` in front of a brace.
+      pieces.push(blank(template.slice(index, escape + 2)));
+      index = escape + 2;
+    } else if (expression === -1) {
+      pieces.push(blank(template.slice(index)));
+      index = template.length;
+    } else {
+      const end = endOfTemplateExpression(template, expression + 2);
+      pieces.push(blank(template.slice(index, expression + 2)), codeOnly(template.slice(expression + 2, end)));
+      index = end;
+    }
+  }
+  return pieces.join('');
+}
+
+/**
+ * A file's code and nothing else, at the same offsets: comments, regular expressions and the text of strings are
+ * blanked, so a name mentioned in prose or in an error message is not counted as a use. Two things stay readable
+ * because they reach the kit: the code inside a template literal's `${ ... }`, and a string that spells exactly
+ * `Kit` (as in `window['Kit']`), which `kitMentions` then refuses.
+ * @param {string} source
+ * @returns {string} the same length as `source`, line breaks kept
+ * @complexity O(length), plus the length of a template once more for each expression in it
+ */
+function codeOnly(source) {
+  const KEPT = { ident: (text) => text, punct: (text) => text, number: (text) => text, template: (text) => (KIT_NAME_STRING.test(text) ? text : templateCode(text)), string: (text) => (KIT_NAME_STRING.test(text) ? text : blank(text)) };
+  let end = 0;
+  const pieces = tokenize(source).flatMap((token) => {
+    const gap = source.slice(end, token.start);
+    end = token.end;
+    return [gap, (KEPT[token.type] || blank)(token.value)];
+  });
+  return [...pieces, source.slice(end)].join('');
+}
+
+/**
+ * The forms of a mention that are not a plain `Kit.name` read, first match wins. `before` and `after` are the code
+ * either side of the mention; `isRoot` says the file is the one that creates Kit.
+ *   sound: the form needs no finding (`definitionsIn` or the mention itself already accounts for it)
+ *   else:  the spelling cannot be followed, with what to write instead
+ */
+const BARE_KIT_FORMS = [
+  { is: (before, after) => /['"`]$/.test(before) && /^['"`]/.test(after), spelling: "the string 'Kit' (as in window['Kit'])", fix: 'write Kit.name' },
+  { is: (before, after, isRoot) => isRoot && /^\s*=(?![=>])/.test(after), sound: true },
+  { is: (before, after) => /^\s*=(?![=>])/.test(after), spelling: 'an assignment to Kit itself (a second kit object)', fix: 'only kit/core.js creates Kit; add to it with Kit.name = ...' },
+  { is: (before, after) => /Object\.assign\(\s*$/.test(before) && /^\s*,\s*\{/.test(after), sound: true },
+  { is: (before) => /Object\.assign\(\s*$/.test(before), spelling: 'Object.assign(Kit, ...) with something other than an object literal', fix: 'write Object.assign(Kit, { name, ... }) or Kit.name = ...' },
+  { is: (before, after, isRoot, sourceAfter) => /Object\.defineProperty\(\s*$/.test(before) && QUOTED_IDENTIFIER.test(sourceAfter.replace(/^\s*,\s*/, '')), sound: true },
+  { is: (before) => /Object\.defineProperty\(\s*$/.test(before), spelling: 'Object.defineProperty(Kit, ...) with a name that is not a plain string', fix: "give the name as a string literal, as in Object.defineProperty(Kit, 'name', ...)" },
+  { is: (before, after) => /^\s*\[/.test(after), spelling: 'computed access (Kit[...])', fix: 'write Kit.name' },
+  { is: (before, after) => /^\s*\?\./.test(after), spelling: 'optional access (Kit?.name)', fix: 'write Kit.name; Kit always exists once core has loaded' },
+  { is: (before) => /\}\s*=\s*$/.test(before), spelling: 'a destructuring pattern the check cannot read ({ ... } = Kit)', fix: 'list plain names, as in const { name } = Kit, or write Kit.name' },
+  { is: () => true, spelling: 'bare Kit (stored under another name, or passed along)', fix: 'write Kit.name at each use, or const { name } = Kit' },
+];
+
+/**
+ * Code that can reach the kit without the word `Kit` appearing where the check can read it: the text is built or
+ * run at run time. No kit file needs either, so they are refused outright instead of guessed at.
+ */
+const OPAQUE_FORMS = [
+  { pattern: /\beval\b|\bFunction\s*\(/g, spelling: 'code run from a string (eval or Function)', fix: 'write the code as code, so the check can read what it uses' },
+  { pattern: /\b(?:window|globalThis|self)\s*\[/g, spelling: 'computed access to the global object (window[...])', fix: 'write window.name, so the check can see the name is not Kit' },
+];
+
+/** Where a file's code uses one of the `OPAQUE_FORMS`. @returns {Unfollowed[]} */
+const opaqueUses = (code) => OPAQUE_FORMS.flatMap(({ pattern, spelling, fix }) => [...code.matchAll(pattern)].map((match) => ({ line: code.slice(0, match.index).split('\n').length, spelling, fix })));
+
+/** Is a whole `Kit.name` only being asked about (is it there, what is it), called, defined or added to, and not taken away? */
+const isNamespaceLeftInPlace = (before, after) =>
+  /^\s*\(/.test(after) || // called
+  /^\s*=(?![=>])/.test(after) || // defined
+  /Object\.(?:assign|defineProperty)\(\s*$/.test(before) || // added to
+  /(?:!|\btypeof\s)\s*$/.test(before) || // `!Kit.name`, `typeof Kit.name`
+  /^\s*(?:&&|\?(?!\.)|[!=]==?)/.test(after) || // `Kit.name && ...`, `Kit.name ? ...`, `Kit.name === ...`
+  (/\b(?:if|while)\s*\(\s*$/.test(before) && /^\s*\)/.test(after)); // `if (Kit.name)`
+
+/**
+ * The entries of a destructuring pattern, when the mention at `index` is the value of one (`{ a, b: c } = Kit`).
+ * @returns {?{name: string, local: string}[]} what is taken and the local name each is held under; null when the
+ *   mention is not destructured or the pattern is one the check cannot read
+ */
+function destructuredEntries(code, index) {
+  const assignment = /\}\s*=\s*$/.exec(code.slice(Math.max(0, index - CONTEXT_CHARACTERS), index));
+  if (!assignment) return null;
+  const close = Math.max(0, index - CONTEXT_CHARACTERS) + assignment.index;
+  // The nearest `{` opens the pattern unless patterns nest, and then a `}` is left inside and no entry reads.
+  const texts = code.slice(code.lastIndexOf('{', close) + 1, close).split(',').map((entry) => entry.trim()).filter(Boolean);
+  const entries = texts.map((entry) => PATTERN_ENTRY.exec(entry)).map((match) => match && { name: match[1], local: match[2] || match[1] });
+  return texts.length && entries.every(Boolean) ? entries : null;
+}
+
+/** Escapes a name for use inside a regular expression (a JavaScript identifier may hold `$`). */
+const escapeForPattern = (name) => name.replace(/[$]/g, '\\$&');
+
+/**
+ * Is this mention the read inside `Kit.name = Kit.name || {}` or `Kit.name = Object.assign(Kit.name || {}, ...)`?
+ * That read asks for nothing: the statement makes the name when it is absent, so it is a definition, not a use.
+ */
+const isCreatedWhenAbsent = (name, before, after) => /^\s*\|\|/.test(after) && new RegExp(`\\bKit\\.${escapeForPattern(name)}\\s*=\\s*(?:Object\\.assign\\(\\s*)?$`).test(before);
+
+/** Members copied onto a name from something other than an object literal: what they are is not in the text. */
+const UNREAD_ADDITION = {
+  is: (before, after) => /Object\.assign\(\s*$/.test(before) && !/^\s*,\s*\{/.test(after),
+  spelling: 'Object.assign(Kit.name, ...) with something other than an object literal',
+  fix: 'write Object.assign(Kit.name, { member, ... }) or Kit.name.member = ...',
+};
+
+/**
+ * Reads every mention of the kit in a file's code: which interface names it uses, and where it reaches the kit
+ * by a spelling that cannot be followed to a name. A definition is not a use: `Kit.name = ...` is read by
+ * `definitionsIn`, and `Kit.name.member = ...` uses only the name it adds to, which has to exist.
+ * @param {string} code    from `codeOnly`
+ * @param {string} source  the file's text, for the one thing read from a string: a defined property's name
+ * @param {boolean} isRoot is this the file that creates Kit?
+ * @returns {{uses: string[], unfollowed: Unfollowed[], takenWhole: TakenWhole[]}}
+ * @complexity O(mentions x CONTEXT_CHARACTERS)
+ */
+function kitMentions(code, source, isRoot) {
+  const uses = [];
+  const unfollowed = [];
+  const takenWhole = [];
+  [...code.matchAll(KIT_MENTION)].forEach((mention) => {
+    const [text, name, member] = mention;
+    const end = mention.index + text.length;
+    const before = code.slice(Math.max(0, mention.index - CONTEXT_CHARACTERS), mention.index);
+    const after = code.slice(end, end + CONTEXT_CHARACTERS);
+    // Counted only for the few mentions that are reported: counting for every mention would re-read the file each time.
+    const lineOfMention = () => code.slice(0, mention.index).split('\n').length;
+    const whole = name ? `Kit.${name}` : ROOT_INTERFACE;
+    const isAssigned = ASSIGNMENT_AFTER.test(after);
+    if (member) return uses.push(isAssigned ? whole : `${whole}.${member}`);
+    if (name && (isAssigned || isCreatedWhenAbsent(name, before, after))) return null;
+    // Destructuring names what it takes, so each name is a use of its own and the whole is not.
+    const entries = name && isNamespaceLeftInPlace(before, after) ? null : destructuredEntries(code, mention.index);
+    if (entries && name) return uses.push(...entries.map((entry) => `${whole}.${entry.name}`));
+    if (entries) {
+      // A name destructured from Kit is that whole name, held under a local name from here on.
+      uses.push(...entries.map((entry) => `Kit.${entry.name}`));
+      return takenWhole.push(...entries.map((entry) => ({ line: lineOfMention(), namespace: `Kit.${entry.name}`, heldAs: entry.local })));
+    }
+    if (name) {
+      uses.push(whole);
+      if (UNREAD_ADDITION.is(before, after)) unfollowed.push({ line: lineOfMention(), spelling: UNREAD_ADDITION.spelling, fix: UNREAD_ADDITION.fix });
+      return isNamespaceLeftInPlace(before, after) || takenWhole.push({ line: lineOfMention(), namespace: whole, heldAs: null });
+    }
+    const form = BARE_KIT_FORMS.find((candidate) => candidate.is(before, after, isRoot, source.slice(end, end + CONTEXT_CHARACTERS)));
+    return form.sound || unfollowed.push({ line: lineOfMention(), spelling: form.spelling, fix: form.fix });
+  });
+  return { uses, unfollowed, takenWhole };
+}
+
+/**
+ * Reads the kit name that starts at a code token: `Kit`, `Kit.name` or `Kit.name.member`.
+ * @param {Object[]} tokens  the file's code tokens, from `readSource`
+ * @param {number} index
+ * @returns {?{name: ?string, member: ?string, next: number}} `next` is the index of the token after the chain;
+ *   null when the token is not the word `Kit`
+ */
+function kitChainAt(tokens, index) {
+  const token = tokens[index];
+  if (!token || token.type !== 'ident' || token.value !== ROOT_INTERFACE) return null;
+  const partAfter = (at) => (valueAt(tokens, at) === '.' && tokens[at + 1] && tokens[at + 1].type === 'ident' ? tokens[at + 1].value : null);
+  const name = partAfter(index + 1);
+  const member = name ? partAfter(index + NAME_CHAIN_TOKENS) : null;
+  return { name, member, next: index + 1 + (name ? 2 : 0) + (member ? 2 : 0) };
+}
+
+/**
+ * The arguments of the call whose `(` is at `openIndex`.
+ * @returns {number[][]} one `[first token, one past the last token]` pair per argument; none when the call never closes
+ */
+function callArguments(tokens, openIndex) {
+  const closeIndex = tokens[openIndex].mate;
+  if (closeIndex === undefined) return [];
+  const inside = Array.from({ length: closeIndex - openIndex - 1 }, (unused, offset) => openIndex + 1 + offset);
+  // Only commas directly inside this call separate its arguments; one inside a nested bracket belongs to that bracket.
+  const edges = [openIndex, ...inside.filter((index) => tokens[index].value === ',' && tokens[index].parent === openIndex), closeIndex];
+  return edges.slice(0, -1).map((edge, position) => [edge + 1, edges[position + 1]]).filter(([start, finish]) => start < finish);
+}
+
+/** The top-level keys of every object literal among some call arguments: what `Object.assign(target, { a, b })` adds. */
+const literalKeys = (tokens, callArgumentList) =>
+  callArgumentList.filter(([start]) => tokens[start].value === '{' && tokens[start].mate !== undefined).flatMap(([start]) => objectMembers(tokens, start).map((member) => member.name));
+
+/** Is the token at `index` the `(` of a call of `Object.<method>`? */
+const isObjectMethodCall = (tokens, index, method) => valueAt(tokens, index) === '(' && valueAt(tokens, index - 1) === method && valueAt(tokens, index - 2) === '.' && valueAt(tokens, index - OBJECT_METHOD_TOKENS) === 'Object';
+
+/**
+ * Reads the value assigned to `Kit.name`: the members it brings, and whether it makes the name outright.
+ * @param {Object[]} tokens
+ * @param {number} valueIndex  index of the value's first token
+ * @param {string} name        the name being assigned
+ * @returns {{isOutright: boolean, keys: string[]}} `isOutright` is false for `Kit.name || {}` and
+ *   `Object.assign(Kit.name || {}, ...)`, which keep what is already there
+ */
+function assignedValue(tokens, valueIndex, name) {
+  const keepsWhatIsThere = (at) => {
+    const chain = kitChainAt(tokens, at);
+    return Boolean(chain) && chain.name === name && !chain.member && valueAt(tokens, chain.next) === '||';
+  };
+  if (keepsWhatIsThere(valueIndex)) return { isOutright: false, keys: [] };
+  if (valueAt(tokens, valueIndex) === '{') return { isOutright: true, keys: literalKeys(tokens, [[valueIndex]]) };
+  const callOpen = valueIndex + OBJECT_METHOD_TOKENS;
+  if (isObjectMethodCall(tokens, callOpen, 'freeze')) return { isOutright: true, keys: literalKeys(tokens, callArguments(tokens, callOpen).slice(0, 1)) };
+  if (!isObjectMethodCall(tokens, callOpen, 'assign')) return { isOutright: true, keys: [] };
+  const [target, ...sources] = callArguments(tokens, callOpen);
+  return { isOutright: !(target && keepsWhatIsThere(target[0])), keys: literalKeys(tokens, sources) };
+}
+
+/**
+ * The interface names a file defines, read from its tokens so that an object literal is followed to its own
+ * closing brace however many lines and nested literals it holds:
+ *
+ *     Kit.name = { a, b }                              Kit.name (outright), Kit.name.a, Kit.name.b
+ *     Kit.name = Object.assign(Kit.name || {}, { a })  Kit.name (only when absent), Kit.name.a
+ *     Kit.name = Object.assign(wrapper, original)      Kit.name (outright)
+ *     Kit.name.a = ...                                 Kit.name.a
+ *     Object.assign(Kit.name, { a })                   Kit.name.a
+ *     Object.assign(Kit, { name })                     Kit.name (outright)
+ *     Object.defineProperty(Kit, 'name', ...)          Kit.name (outright); on `Kit.name`, Kit.name.<property>
+ *
+ * @param {string} source  the file's text
+ * @returns {{provides: string[], outright: string[]}} every name defined, in source order, and those of them
+ *   (`Kit.name` only) the file makes outright
+ * @complexity O(tokens), plus the tokens of each defining call once more
+ */
+function definitionsIn(source) {
+  const tokens = readSource(source).code;
+  const provides = new Set();
+  const outright = new Set();
+  const define = (name, isOutright) => {
+    provides.add(name);
+    if (isOutright) outright.add(name);
+  };
+  tokens.forEach((token, index) => {
+    const chain = kitChainAt(tokens, index);
+    if (!chain) return;
+    const whole = chain.name ? `Kit.${chain.name}` : ROOT_INTERFACE;
+    // A member of Kit itself is a name of its own; a member of `Kit.name` is one more level down.
+    const memberOf = (key) => `${whole}.${key}`;
+    if (valueAt(tokens, chain.next) === '=' && chain.member) return define(memberOf(chain.member), false);
+    if (valueAt(tokens, chain.next) === '=' && chain.name) {
+      const value = assignedValue(tokens, chain.next + 1, chain.name);
+      define(whole, value.isOutright);
+      return value.keys.forEach((key) => define(memberOf(key), false));
+    }
+    // From here on the mention is the first argument of a call that adds to it, or it defines nothing.
+    if (chain.member || valueAt(tokens, chain.next) !== ',') return null;
+    if (isObjectMethodCall(tokens, index - 1, 'assign')) return literalKeys(tokens, callArguments(tokens, index - 1).slice(1)).forEach((key) => define(memberOf(key), !chain.name));
+    const property = isObjectMethodCall(tokens, index - 1, 'defineProperty') && tokens[chain.next + 1] && tokens[chain.next + 1].type === 'string' && QUOTED_IDENTIFIER_TOKEN.exec(tokens[chain.next + 1].value);
+    return property ? define(memberOf(property[2]), !chain.name) : null;
+  });
+  return { provides: [...provides], outright: [...outright] };
+}
+
+/**
+ * Describes one kit file: what it declares, what it defines and what it refers to.
+ * @param {string} name       path under the kit folder without ".js"
+ * @param {string} directory  the kit folder
+ * @returns {KitModule}
+ */
+function describeModule(name, directory) {
+  const file = path.join(directory, `${name}.js`);
+  const source = fs.readFileSync(file, 'utf8');
+  const openingComment = OPENING_COMMENT.exec(source)[0];
+  const code = codeOnly(source);
+  const isRoot = name === ROOT_MODULE;
+  const definitions = definitionsIn(source);
+  const mentions = kitMentions(code, source, isRoot);
+  const { uses: referenced, takenWhole } = mentions;
+  const unfollowed = [...mentions.unfollowed, ...opaqueUses(code)];
+  const provides = isRoot ? [...definitions.provides, ROOT_INTERFACE] : definitions.provides;
+  // A file that takes hold of a name and then assigns it is replacing what another file made, not making it.
+  const taken = new Set(takenWhole.map((take) => take.namespace));
+  const creates = [...definitions.outright.filter((defined) => !taken.has(defined)), ...(isRoot ? [ROOT_INTERFACE] : [])];
+  // Any file that touches the kit at all uses the object itself, which the root file creates.
+  const uses = [...new Set(/\bKit\b/.test(code) ? [ROOT_INTERFACE, ...referenced] : referenced)];
+  return { name, file, source, layer: declared(openingComment, 'layer')[0] || null, needs: declared(openingComment, 'needs'), optional: declared(openingComment, 'optional'), provides, creates, uses, code, unfollowed, takenWhole };
+}
+
+/**
+ * Reads a kit folder: its layer table and every file's declarations.
+ * @param {string} [kitDirectory]
+ * @returns {Kit}
+ * @complexity O(total source length)
+ */
+function readKit(kitDirectory = DEFAULT_KIT_DIRECTORY) {
+  const layers = JSON.parse(fs.readFileSync(path.join(kitDirectory, LAYERS_FILE), 'utf8'));
+  const modules = Object.fromEntries(listModuleNames(kitDirectory).map((name) => [name, describeModule(name, kitDirectory)]));
+  return { directory: kitDirectory, layers, modules };
+}
+
+/**
+ * Walks files depth first so that each is listed after everything it needs, and after whatever else `placedFirst`
+ * asks to have ahead of it.
+ * @param {Kit} kit
+ * @param {string[]} names  the files to start from, in the order they are walked
+ * @param {function(KitModule, function(string): boolean): string[]} placedFirst  the files, beyond its needs, to
+ *   list ahead of a file; it is handed a test for "is this file being walked right now"
+ * @returns {string[]} lowest first
+ * @throws when a name is unknown, a file has not declared its layer, or files need each other in a circle
+ * @complexity O(files + needs) walked, plus what `placedFirst` costs per file
+ */
+function restingOrder(kit, names, placedFirst) {
+  const ordered = [];
+  const state = new Map(); // name -> 'visiting' | 'done'
+  const isBeingWalked = (name) => state.get(name) === 'visiting';
+  const visit = (name, trail) => {
+    const module = kit.modules[name];
+    if (!module) throw new Error(`modules: there is no kit file "${name}"${trail.length ? ` (needed by ${trail[trail.length - 1]})` : ''}. Names are paths under kit/ without ".js".`);
+    if (state.get(name) === 'done') return;
+    if (isBeingWalked(name)) throw new Error(`modules: files need each other in a circle: ${[...trail.slice(trail.indexOf(name)), name].join(' -> ')}. Move what both use into a file beneath them.`);
+    if (!module.layer) throw new Error(`modules: kit/${name}.js has not declared itself${trail.length ? ` (needed by ${trail[trail.length - 1]})` : ''}. Add "@layer <layer>" and "@needs <files>" to its opening comment.`);
+    state.set(name, 'visiting');
+    module.needs.forEach((need) => visit(need, [...trail, name]));
+    placedFirst(module, isBeingWalked).forEach((first) => visit(first, [...trail, name]));
+    state.set(name, 'done');
+    ordered.push(name);
+  };
+  names.forEach((name) => visit(name, []));
+  return ordered;
+}
+
+/**
+ * An order that already exists (a page's script tags), repaired by needs alone: the same files, plus any file
+ * they need that the order left out, each moved only as far as it must to come after everything it needs. An
+ * order that is already sound comes back unchanged. Optional files stay where the order put them: a page has
+ * reasons of its own for its order (the shell lists the games loaded before it) that no declaration states.
+ * @param {Kit} kit
+ * @param {string[]} names  the files in their present order
+ * @returns {string[]}
+ * @throws when a name is unknown, a file has not declared its layer, or files need each other in a circle
+ * @complexity O(files + needs) in the result
+ * @example needsOrder(kit, ['core', 'dice', 'rng']) // ['core', 'rng', 'dice']
+ */
+const needsOrder = (kit, names) => restingOrder(kit, names, () => []);
+
+/**
+ * The files a selection needs, in an order where each comes after everything it needs. A file's `@optional`
+ * files are never added, but one the selection holds anyway is placed before the file that optionally uses it,
+ * so that file finds it however early it looks; needs win where the two disagree (an optional file that itself
+ * rests on its user loads after it). Beyond that the files come in the order asked for.
+ * @param {Kit} kit
+ * @param {string[]} names  the files asked for
+ * @returns {string[]}      those files and everything beneath them, lowest first
+ * @throws when a name is unknown, a file in the selection has not declared its layer, or files need each other in a circle
+ * @complexity O(files x needs) in the selection: each optional file's own needs are walked once
+ * @example loadOrder(kit, ['dice']) // ['core', 'rng', 'dice']
+ */
+function loadOrder(kit, names) {
+  const selected = new Set(needsOrder(kit, names));
+  const beneath = new Map(); // name -> the file and everything it needs
+  const restsOn = (name) => beneath.get(name) || beneath.set(name, needsOrder(kit, [name])).get(name);
+  // Walking an optional file walks its needs. If one of them is still being walked, the optional file rests on
+  // a file that has to finish first, so it cannot go ahead of it and keeps the place its own needs give it.
+  const canGoFirst = (optional, isBeingWalked) => selected.has(optional) && !restsOn(optional).some(isBeingWalked);
+  return restingOrder(kit, names, (module, isBeingWalked) => module.optional.filter((optional) => canGoFirst(optional, isBeingWalked)));
+}
+
+/** The names of every file that has declared its layer. */
+const declaredNames = (kit) => Object.keys(kit.modules).filter((name) => kit.modules[name].layer);
+
+/** The name a use belongs to: `Kit.net.guarded` -> `Kit.net`; `Kit.net` and `Kit` are their own. */
+const wholeOf = (interfaceName) => interfaceName.split('.').slice(0, 2).join('.');
+
+/**
+ * @typedef {Object} DefinerIndex
+ * @property {function(string): string[]} adding    interface name -> the files that define exactly that name
+ *                                                  (`Kit.ui.Meter` -> ui/meter; `Kit.ui` -> ui, dev), sorted
+ * @property {function(string): string[]} partOf    `Kit.name` -> the files that define the name or any member of it, sorted
+ * @property {function(string): string[]} creating  `Kit.name` -> the files that make it outright, sorted
+ */
+
+/**
+ * Who defines what, across the kit.
+ * @param {Kit} kit
+ * @returns {DefinerIndex}
+ * @complexity O(interface names defined) to build; each lookup O(1)
+ */
+function definerIndex(kit) {
+  const collect = (entriesOf) => {
+    const filesByName = new Map();
+    Object.values(kit.modules).forEach((module) => entriesOf(module).forEach((defined) => filesByName.set(defined, (filesByName.get(defined) || new Set()).add(module.name))));
+    return (interfaceName) => [...(filesByName.get(interfaceName) || [])].sort();
+  };
+  return { adding: collect((module) => module.provides), partOf: collect((module) => module.provides.map(wholeOf)), creating: collect((module) => module.creates) };
+}
+
+/**
+ * @typedef {Object} MissingNeed
+ * @property {string} used          the interface name the code refers to
+ * @property {string[]} candidates  the files that could satisfy it, none of which is declared
+ * @property {boolean} isMember     true when `used` is a member some file adds by name
+ */
+
+/**
+ * Resolves what one file's code refers to against what it declares.
+ *
+ * A member some file adds by name resolves to the files that add it. Anything else is a use of the name itself
+ * (asked about, called, added to, taken whole, or a member made where the check cannot read): the file's own
+ * definition satisfies it unless the file took hold of the name first, and otherwise a declared need or optional
+ * file that defines any part of the name does. Such a use is counted to the declared file that creates the name;
+ * when none does, to the declared files that define part of it, unless a member use already counts one of them.
+ *
+ * @param {KitModule} module
+ * @param {DefinerIndex} definers
+ * @returns {{credited: Map<string, string>, missing: MissingNeed[]}} `credited`: each declared file the code
+ *   uses, with the first interface name that led to it; `missing`: uses no declared file satisfies, one per set of candidates
+ * @complexity O(interface names the file uses x files that define each)
+ */
+function resolveUses(module, definers) {
+  const isDeclared = (file) => module.needs.includes(file) || module.optional.includes(file);
+  const held = new Set(module.takenWhole.map((take) => take.namespace));
+  const credited = new Map();
+  const credit = (files, used) => files.forEach((file) => credited.has(file) || credited.set(file, used));
+  const missingByCandidates = new Map();
+  const reportMissing = (used, candidates, isMember) => missingByCandidates.has(candidates.join(' ')) || missingByCandidates.set(candidates.join(' '), { used, candidates, isMember });
+  const usesOfTheName = [];
+
+  module.uses.forEach((used) => {
+    const whole = wholeOf(used);
+    const adders = used === whole ? [] : definers.adding(used);
+    if (adders.includes(module.name)) return;
+    if (adders.length) {
+      const declaredAdders = adders.filter(isDeclared);
+      if (declaredAdders.length) credit(declaredAdders, used);
+      else reportMissing(used, adders, true);
+      return;
+    }
+    if (definers.adding(whole).includes(module.name) && !held.has(whole)) return;
+    const others = definers.partOf(whole).filter((file) => file !== module.name);
+    const declaredOthers = others.filter(isDeclared);
+    if (declaredOthers.length) usesOfTheName.push({ used, whole, files: declaredOthers });
+    else if (others.length) reportMissing(used, others, false);
+  });
+
+  // After every member use is counted, so that a guard beside a member use adds nothing of its own.
+  usesOfTheName.forEach(({ used, whole, files }) => {
+    const creators = files.filter((file) => definers.creating(whole).includes(file));
+    if (creators.length) credit(creators, used);
+    else if (!files.some((file) => credited.has(file))) credit(files, used);
+  });
+  return { credited, missing: [...missingByCandidates.values()] };
+}
+
+/** The message of an `undeclared-use` finding: what is used, who defines it, and what to add. */
+function describeMissing({ used, candidates, isMember }, definers) {
+  if (candidates.length === 1) return `refers to ${used}, defined in kit/${candidates[0]}.js, without declaring it: add "${candidates[0]}" to @needs (or stop using it)`;
+  if (isMember) return `refers to ${used}, which ${candidates.join(', ')} each define, and declares none of them: add the one it uses to @needs`;
+  const creators = definers.creating(wholeOf(used));
+  const hint = creators.length ? ` (${creators.map((creator) => `kit/${creator}.js`).join(' and ')} create${creators.length === 1 ? 's' : ''} it)` : '';
+  return `refers to ${wholeOf(used)}, which ${candidates.join(', ')} each define part of, and declares none of them: add the one it rests on to @needs${hint}`;
+}
+
+/** Does a file's code read a member through a local name (`local.member`, `local[...]`, `{ ... } = local`)? */
+const readsMemberThrough = (code, local) => new RegExp(`(?<![\\w$.])${escapeForPattern(local)}\\s*(?:\\?\\.|\\.|\\[)|\\}\\s*=\\s*${escapeForPattern(local)}(?![\\w$])`).test(code);
+
+/**
+ * The places a file takes hold of a whole name that several other files define parts of, in a way that hides
+ * which of them it uses: stored or passed along, or held under a local name that a member is then read through.
+ * A name held under a local name and only called or handed on is a use of the name itself (`resolveUses`).
+ * @returns {{line: number, message: string}[]}
+ */
+function hiddenTakes(module, definers) {
+  return module.takenWhole.flatMap(({ line, namespace, heldAs }) => {
+    const others = definers.partOf(namespace).filter((definer) => definer !== module.name);
+    if (others.length <= 1) return [];
+    const where = `kit/${module.name}.js:${line}`;
+    const why = `${others.join(', ')} each define part of it, so the check cannot tell which it uses: write ${namespace}.member at each use, or const { member } = ${namespace}`;
+    if (!heldAs) return [{ line, message: `takes ${namespace} whole at ${where} (stores it under another name, or passes it along), and ${why}` }];
+    return readsMemberThrough(module.code, heldAs) ? [{ line, message: `holds ${namespace} under the name "${heldAs}" at ${where} and reads a member through it, and ${why}` }] : [];
+  });
+}
+
+/** Identifiers that only exist in a browser page (or come from the page's 3D and physics libraries). */
+const BROWSER_ONLY = new Set(['document', 'navigator', 'requestAnimationFrame', 'THREE', 'CANNON']);
+/** The names of the global object: a browser-only name reached through one of them is still the page's. */
+const GLOBAL_OBJECTS = new Set(['window', 'globalThis', 'self']);
+/** The tokens a name being bound sits between, in a parameter list: `(a, { b, c: d }, [e], ...f) =>`. */
+const BEFORE_A_BINDING = new Set(['(', ',', '{', '[', ':', '...']);
+const AFTER_A_BINDING = new Set([')', ',', '}', ']', '=']);
+
+/**
+ * The names a function's parameters bind, read from its tokens.
+ * @param {Object[]} tokens
+ * @param {Object} shape  from `functionAt`
+ * @returns {string[]}
+ */
+function parameterNames(tokens, shape) {
+  if (shape.paramsOpen === shape.paramsClose) return [tokens[shape.paramsOpen].value]; // `name => ...`
+  return callArguments(tokens, shape.paramsOpen).flatMap(([start, finish]) => {
+    const indexes = Array.from({ length: finish - start }, (unused, offset) => start + offset);
+    // A default value (`title = document.title`) reads names, it binds none: stop at the parameter's own `=`.
+    const defaultAt = indexes.find((index) => tokens[index].value === '=' && tokens[index].parent === shape.paramsOpen);
+    return indexes
+      .filter((index) => defaultAt === undefined || index < defaultAt)
+      .filter((index) => tokens[index].type === 'ident' && BEFORE_A_BINDING.has(valueAt(tokens, index - 1)) && AFTER_A_BINDING.has(valueAt(tokens, index + 1)))
+      .map((index) => tokens[index].value);
+  });
+}
+
+/**
+ * Where a file's code reads a browser-only global. A parameter that happens to carry such a name (a database
+ * row called `document`) is the function's own, for as far as that function reaches, and a property of
+ * something else (`entry.document`) is not the page's.
+ * @param {string} source  the file's text
+ * @returns {{name: string, line: number}[]} in source order
+ * @complexity O(tokens x functions whose parameters carry a browser-only name)
+ */
+function browserGlobalsRead(source) {
+  const tokens = readSource(source).code;
+  const isBrowserOnly = (token) => token.type === 'ident' && BROWSER_ONLY.has(token.value);
+  if (!tokens.some(isBrowserOnly)) return [];
+  const shadows = tokens.flatMap((token, index) => {
+    const shape = functionAt(tokens, index);
+    if (!shape) return [];
+    const reach = { from: shape.paramsOpen, to: bodyEndIndex(tokens, shape) };
+    return parameterNames(tokens, shape).filter((name) => BROWSER_ONLY.has(name)).map((name) => ({ name, ...reach }));
+  });
+  return tokens.flatMap((token, index) => {
+    if (!isBrowserOnly(token)) return [];
+    const isPropertyOfSomethingElse = valueAt(tokens, index - 1) === '.' && !GLOBAL_OBJECTS.has(valueAt(tokens, index - 2));
+    const isParameter = shadows.some((shadow) => shadow.name === token.value && index >= shadow.from && index < shadow.to);
+    return isPropertyOfSomethingElse || isParameter ? [] : [{ name: token.value, line: token.line }];
+  });
+}
+
+/**
+ * Checks every declared file against the rules of the graph.
+ *
+ *   unknown-layer    the layer is not in kit/layers.json
+ *   unknown-need     a need names no file, or a file that has not declared itself
+ *   reaches-upward   a need lives in a higher layer than the file
+ *   undeclared-use   the code refers to an interface that no declared file defines. A member resolves to the file
+ *                    that adds it; the name itself (`!Kit.ui`, `Kit.ui(ctx)`, `Object.assign(Kit.ui, ...)`) is
+ *                    satisfied by a declared file that defines any part of it, or by the file's own definition
+ *   unused-need      a need (or an optional file) that the code never uses: it adds no member the code reads, and
+ *                    no use of a name itself is counted to it (see `resolveUses`)
+ *   needs-browser    a file in a layer that must run without a browser reads a browser-only global
+ *   indirect-use     the code reaches the kit by a spelling that cannot be followed to a name: `Kit[...]`, `Kit`
+ *                    stored or passed along, `'Kit'` as a string, `window[...]`, code run from a string, members
+ *                    added from a variable, or a whole `Kit.name` that several files define parts of stored,
+ *                    passed along, or read through a local name. Uses are counted from `Kit.name`,
+ *                    `Kit.name.member`, `const { name } = Kit` and `const { member } = Kit.name`, in code and
+ *                    inside `${ ... }`
+ *   circle           files need each other in a circle
+ *
+ * @param {Kit} kit
+ * @returns {{findings: {rule: string, module: string, message: string}[], declared: number, total: number}}
+ * @complexity O(files x interface names used per file)
+ */
+function checkKit(kit) {
+  const rank = new Map(kit.layers.map((layer, index) => [layer.id, index]));
+  const layerOf = new Map(kit.layers.map((layer) => [layer.id, layer]));
+  const definers = definerIndex(kit);
+  const names = declaredNames(kit);
+  const finding = (rule, module, message) => ({ rule, module, message });
+
+  const perModule = names.flatMap((name) => {
+    const module = kit.modules[name];
+    if (!rank.has(module.layer)) return [finding('unknown-layer', name, `declares layer "${module.layer}"; kit/${LAYERS_FILE} has: ${kit.layers.map((layer) => layer.id).join(', ')}`)];
+    const { credited, missing } = resolveUses(module, definers);
+    const where = (line) => `kit/${name}.js:${line}`;
+    const pageGlobals = layerOf.get(module.layer).needsBrowser === false ? browserGlobalsRead(module.source) : [];
+    return [
+      ...module.needs.flatMap((need) => {
+        const needed = kit.modules[need];
+        if (!needed) return [finding('unknown-need', name, `needs "${need}", and there is no kit/${need}.js`)];
+        if (!needed.layer) return [finding('unknown-need', name, `needs "${need}", which has not declared its layer yet`)];
+        if (rank.get(needed.layer) > rank.get(module.layer)) return [finding('reaches-upward', name, `is in layer "${module.layer}" and needs "${need}" from the higher layer "${needed.layer}": move what it uses down a layer, or have the caller pass it in`)];
+        return credited.has(need) ? [] : [finding('unused-need', name, `declares it needs "${need}" and never refers to anything that file defines: remove it from @needs`)];
+      }),
+      ...module.optional.filter((optional) => !credited.has(optional)).map((optional) => finding('unused-need', name, `declares "${optional}" optional and never refers to anything that file defines: remove it from @optional`)),
+      ...missing.map((need) => finding('undeclared-use', name, describeMissing(need, definers))),
+      ...pageGlobals.slice(0, 1).map((read) => finding('needs-browser', name, `is in layer "${module.layer}", which runs without a browser, and refers to "${read.name}" at ${where(read.line)}`)),
+      ...module.unfollowed.map(({ line, spelling, fix }) => finding(INDIRECT_USE, name, `reaches the kit at ${where(line)} by ${spelling}, which the check cannot follow to a name: ${fix}`)),
+      ...hiddenTakes(module, definers).map((take) => finding(INDIRECT_USE, name, take.message)),
+    ];
+  });
+
+  // Circles are looked for among declared files only: a need that is missing or undeclared is already a finding above.
+  const circles = [];
+  const state = new Map(); // name -> 'visiting' | 'done'
+  const visit = (name, trail) => {
+    if (state.get(name) === 'done' || circles.length) return;
+    if (state.get(name) === 'visiting') {
+      circles.push(finding('circle', '(graph)', `files need each other in a circle: ${[...trail.slice(trail.indexOf(name)), name].join(' -> ')}. Move what both use into a file beneath them.`));
+      return;
+    }
+    state.set(name, 'visiting');
+    kit.modules[name].needs.filter((need) => kit.modules[need] && kit.modules[need].layer).forEach((need) => visit(need, [...trail, name]));
+    state.set(name, 'done');
+  };
+  names.forEach((name) => visit(name, []));
+  return { findings: [...perModule, ...circles], declared: names.length, total: Object.keys(kit.modules).length };
+}
+
+/**
+ * One self-contained script holding a selection of the kit and everything beneath it, and nothing else.
+ *
+ * The kit's files are classic scripts that add to a global `Kit` through `window`. The script gives them a
+ * private `window` of their own, so nothing is added to the real global object and two selections on one page
+ * do not see each other.
+ *
+ * @param {Kit} kit
+ * @param {string[]} names
+ * @param {{format?: ('module'|'function')}} [options]  `module`: an ES module whose default export is `Kit`
+ *        (for a page or an `import`); `function`: a function body that returns `Kit` (what `load` runs)
+ * @returns {string}
+ * @complexity O(source length of the selection)
+ * @example fs.writeFileSync('web/kit.js', bundle(kit, ['dice', 'sight', 'net-trust']));
+ */
+function bundle(kit, names, options = {}) {
+  const format = options.format || 'module';
+  const order = loadOrder(kit, names);
+  if (order[0] !== ROOT_MODULE) throw new Error(`modules: a selection must rest on "${ROOT_MODULE}", which creates Kit; "${order[0]}" does not declare that it needs it.`);
+  const parts = order.map((name) => `// ---- kit/${name}.js\n${kit.modules[name].source}${name === ROOT_MODULE ? '\nKit = window.Kit;' : ''}`);
+  return [`// Generated by clikit from: ${names.join(', ')}. Holds: ${order.join(', ')}. Do not edit.`, 'const window = {};', 'let Kit;', ...parts, format === 'module' ? 'export { Kit };\nexport default Kit;' : 'return Kit;', ''].join('\n');
+}
+
+/**
+ * Loads a selection of the kit into this process and returns its own `Kit`. Nothing is added to the global object.
+ * @param {string[]} names
+ * @param {string} [kitDirectory]
+ * @returns {Object} the `Kit` object holding exactly the selection and what it needs
+ * @example const Kit = load(['dice']); Kit.dice.roll('2d6+3', Kit.rng(7)).total
+ */
+function load(names, kitDirectory = DEFAULT_KIT_DIRECTORY) {
+  return new Function(bundle(readKit(kitDirectory), names, { format: 'function' }))();
+}
+
+module.exports = { readKit, loadOrder, needsOrder, checkKit, bundle, load, declaredNames, DEFAULT_KIT_DIRECTORY };

@@ -1,11 +1,20 @@
 #!/usr/bin/env node
 // Unit tests for the pure kit modules (core, model, flow). Run: node tools/test-kit.js
 const fs = require('fs'), path = require('path'), vm = require('vm'), assert = require('assert');
+const { readKit, loadOrder } = require('./dev/modules');
 const store = {};
 const sandbox = { setInterval, clearInterval, localStorage: { getItem: (k) => store[k] || null, setItem: (k, v) => (store[k] = v) }, console, performance };
 sandbox.window = sandbox; // in a browser the global object is window
 vm.createContext(sandbox);
-for (const f of ['core', 'model', 'flow', 'space', 'hash', 'loot', 'net']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', f + '.js'), 'utf8'), sandbox, { filename: f + '.js' });
+/**
+ * The kit files the opening sections exercise that no other file in this first group needs. What they declare
+ * they need (core, rng, model) is loaded with them, each after what it needs, so a file that gains a need
+ * cannot be forgotten here. Later sections add their own files to the same sandbox.
+ */
+const FIRST_KIT_FILES = ['flow', 'space', 'hash', 'loot', 'net'];
+for (const kitFileName of loadOrder(readKit(), FIRST_KIT_FILES)) {
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', `${kitFileName}.js`), 'utf8'), sandbox, { filename: `${kitFileName}.js` });
+}
 const Kit = sandbox.Kit;
 const near = (a, b, m) => assert.ok(Math.abs(a - b) < 1e-9, `${m}: ${a} != ${b}`);
 const mem = () => { const d = {}; return { get: (k, def) => (k in d ? d[k] : def), set: (k, v) => (d[k] = JSON.parse(JSON.stringify(v))), d }; };

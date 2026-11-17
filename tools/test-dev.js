@@ -3,17 +3,22 @@
  * Unit tests for the pure parts of the dev tools (tools/dev/*.js, tools/bench.js). Run: node tools/test-dev.js
  *
  * Owns:  cases that would fail if the lint, the docs generator, the play step language, the script-tag
- *        editing, the scaffolder, the simulator, the check parsers or the metrics maths were wrong.
+ *        editing, the page's load order and the README block that restates it, the scaffolder, the simulator,
+ *        the check parsers or the metrics maths were wrong.
  * Does not own: anything that needs a browser (exercised by `node tools/dev.js check` and `play`).
  */
 'use strict';
 
 const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
 const { tokenize, readSource, kitExports, parseJsdoc } = require('./dev/source');
 const { RULES, lintSource, summarize } = require('./dev/lint');
 const { describeModule, renderApi } = require('./dev/docs');
 const { parseStep, parseScript, resolvePoint, editDistance } = require('./dev/play');
-const { scriptSources, insertScriptTag, removeScriptTag, compareTags, belongsToGame } = require('./dev/project');
+const { scriptSources, insertScriptTag, removeScriptTag, compareTags, belongsToGame, tagFor, orderFaults, describeOrderFault, reorderKitTags, renderLoadOrder, loadOrderBlockOf, withLoadOrderBlock, auditTags, repairTags, LOAD_ORDER_WIDTH } = require('./dev/project');
 const scaffold = require('./dev/scaffold');
 const { POLICIES, simulate, analyze, seededRandom, formatClock } = require('./dev/simulate');
 const { parseSmokeOutput, parseBiomeOutput, renderTable, scopedRows } = require('./dev/check');
@@ -22,6 +27,7 @@ const { parseTscOutput, countByFile, compareWithBaseline } = require('./dev/type
 const { reuseRatio, appendLedgerRow, tokensByTier } = require('./dev/metrics');
 const { judge } = require('./bench');
 const { parseArgs } = require('./dev');
+const { COMMANDS } = require('./dev');
 const { parseSize, parseDensity } = require('./dev/browser');
 
 let passed = 0;
@@ -318,6 +324,295 @@ test('play --size reads <width>x<height> and names what it rejects', () => {
   assert.throws(() => parseSize('1200x'), /not a viewport size/);
   assert.throws(() => parseSize('50x900'), /from 100 to 2400/, 'too small to hold the page');
   assert.throws(() => parseSize('1200x9000'), /from 100 to 2400/, 'software GL would take seconds per frame');
+});
+
+/** A kit small enough to read at a glance: `coin` and `purse` each rest on `core`, and neither uses the other. */
+const FIXTURE_KIT = {
+  'layers.json': JSON.stringify([
+    { id: 'primitives', says: 'the kit object', needsBrowser: false },
+    { id: 'models', says: 'plain data', needsBrowser: false },
+  ]),
+  'core.js': '// The kit object.\n// @layer primitives\n(() => {\n  const Kit = (window.Kit = { games: [] });\n  Kit.flip = () => 1;\n})();\n',
+  'coin.js': '// A coin.\n// @layer models\n// @needs core\n(() => {\n  Kit.coin = { toss: () => Kit.flip() };\n})();\n',
+  'purse.js': '// A purse.\n// @layer models\n// @needs core\n(() => {\n  Kit.purse = { holds: () => Kit.flip() };\n})();\n',
+};
+const DEV_TOOL = path.join(__dirname, 'dev.js');
+
+/**
+ * Runs one of the kit-graph commands against a kit written to a throwaway folder, never the working tree (which
+ * other work may have left red).
+ * @param {string} command  `modules`, `order` or `bundle`
+ * @param {string[]} args   what would follow the command on the command line
+ * @param {Object<string, string>} [files]  the kit folder's files by name
+ * @returns {{code: number, printed: string[]}} what the command returned (its exit code) and each line it printed
+ */
+const runOnFixtureKit = (command, args, files = FIXTURE_KIT) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'clikit-dev-'));
+  Object.entries(files).forEach(([name, text]) => fs.writeFileSync(path.join(directory, name), text));
+  const modules = require('./dev/modules');
+  const readWorkingTree = modules.readKit;
+  const print = console.log;
+  const printed = [];
+  // The commands read the kit through `modules.readKit()` and print with console.log: both are borrowed for one call.
+  modules.readKit = () => readWorkingTree(directory);
+  console.log = (line) => printed.push(line);
+  try {
+    return { code: COMMANDS[command].run(parseArgs(args)), printed };
+  } finally {
+    console.log = print;
+    modules.readKit = readWorkingTree;
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+};
+/** The fixture with one statement added to the coin file. */
+const fixtureWithCoinRunning = (statement) => ({ ...FIXTURE_KIT, 'coin.js': FIXTURE_KIT['coin.js'].replace('  Kit.coin =', `  ${statement}\n  Kit.coin =`) });
+
+test('dev modules: exit code 0 for a clean graph, 1 with each finding printed', () => {
+  assert.deepStrictEqual(runOnFixtureKit('modules', []), { code: 0, printed: ['modules: OK (3 of 3 files declared)'] });
+  const undeclared = runOnFixtureKit('modules', [], fixtureWithCoinRunning('const spends = () => Kit.purse.holds();'));
+  assert.strictEqual(undeclared.code, 1);
+  assert.match(undeclared.printed[0], /^ {2}UNDECLARED-USE {2}kit\/coin\.js refers to Kit\.purse\.holds, defined in kit\/purse\.js, without declaring it: add "purse" to @needs/);
+  assert.strictEqual(undeclared.printed[1], 'modules: 1 finding(s) (3 of 3 files declared)');
+  const indirect = runOnFixtureKit('modules', [], fixtureWithCoinRunning("const spends = () => Kit['purse'].holds();"));
+  assert.strictEqual(indirect.code, 1);
+  assert.match(indirect.printed[0], /^ {2}INDIRECT-USE {4}kit\/coin\.js reaches the kit at kit\/coin\.js:5 by computed access \(Kit\[\.\.\.\]\), which the check cannot follow to a name: write Kit\.name$/);
+});
+
+test('dev order: prints a selection lowest first; exit code 0; says how to name a selection', () => {
+  assert.deepStrictEqual(runOnFixtureKit('order', ['coin']), { code: 0, printed: ['core', 'coin'] });
+  assert.deepStrictEqual(runOnFixtureKit('order', ['purse', 'coin']).printed, ['core', 'purse', 'coin'], 'what is shared is listed once');
+  assert.throws(() => runOnFixtureKit('order', []), /name at least one kit file \(a path under kit\/ without "\.js"\), e\.g\. node tools\/dev\.js order dice sight/);
+  assert.throws(() => runOnFixtureKit('order', ['wallet']), /there is no kit file "wallet"/);
+});
+
+test('dev bundle: writes the selection and nothing else; exit code 0; refuses without --out', () => {
+  const outFolder = fs.mkdtempSync(path.join(os.tmpdir(), 'clikit-dev-out-'));
+  const outFile = path.join(outFolder, 'nested', 'kit.js');
+  try {
+    const { code, printed } = runOnFixtureKit('bundle', ['coin', '--out', outFile]);
+    const script = fs.readFileSync(outFile, 'utf8');
+    assert.strictEqual(code, 0);
+    assert.match(printed[0], /^bundle: .*kit\.js \(\d+\.\d kB\) holds core, coin$/);
+    assert.ok(script.includes('// ---- kit/coin.js') && script.includes('export default Kit;'), 'the selection, as an ES module');
+    assert.ok(!script.includes('kit/purse.js'), 'a file outside the selection is left out');
+    assert.throws(() => runOnFixtureKit('bundle', ['coin']), /say where to write the script: add --out <file>, e\.g\. node tools\/dev\.js bundle coin --out web\/kit\.js/);
+    assert.throws(() => runOnFixtureKit('bundle', ['coin', '--out']), /add --out <file>/, '--out with no file is still missing');
+    assert.throws(() => runOnFixtureKit('bundle', ['--out', outFile]), /name at least one kit file/);
+  } finally {
+    fs.rmSync(outFolder, { recursive: true, force: true });
+  }
+});
+
+test('dev on the command line: a refusal is exit code 1 with the fix on stderr; a result is exit code 0', () => {
+  const runDev = (...args) => spawnSync(process.execPath, [DEV_TOOL, ...args], { encoding: 'utf8' });
+  // These two are refused before the kit is read, and the third reads only core, so the state of the working tree does not decide them.
+  const withoutOut = runDev('bundle', 'dice');
+  assert.strictEqual(withoutOut.status, 1);
+  assert.match(withoutOut.stderr, /^dev bundle: say where to write the script: add --out <file>/);
+  const withoutNames = runDev('order');
+  assert.strictEqual(withoutNames.status, 1);
+  assert.match(withoutNames.stderr, /^dev order: name at least one kit file/);
+  const rootAlone = runDev('order', 'core');
+  assert.deepStrictEqual([rootAlone.status, rootAlone.stdout], [0, 'core\n']);
+});
+
+/** The fixture kit with one need between its files (`coin` rests on `purse`) and a shell, so a page of it has an order that matters. */
+const PAGE_KIT = {
+  ...FIXTURE_KIT,
+  'coin.js': FIXTURE_KIT['coin.js'].replace('@needs core', '@needs core purse'),
+  'shell.js': '// The shell.\n// @layer models\n// @needs core\n(() => {\n  Kit.menu = () => Kit.games.length;\n})();\n',
+};
+/** What `readKit` would say of PAGE_KIT, as far as the page checks read it: each file's needs. */
+const PAGE_KIT_NEEDS = { core: { needs: [] }, purse: { needs: ['core'] }, coin: { needs: ['core', 'purse'] }, shell: { needs: ['core'] } };
+/** A sound page of PAGE_KIT: every file after what it needs, the game before the shell. */
+const SOUND_SOURCES = ['kit/core.js', 'kit/purse.js', 'kit/coin.js', 'games/toss.js', 'kit/shell.js'];
+/** The same files with `coin` ahead of the `purse` it needs. */
+const COIN_FIRST_SOURCES = ['kit/core.js', 'kit/coin.js', 'kit/purse.js', 'games/toss.js', 'kit/shell.js'];
+/** The page with no tag at all for `purse`. */
+const PURSE_UNLOADED_SOURCES = ['kit/core.js', 'kit/coin.js', 'games/toss.js', 'kit/shell.js'];
+/** `purse` on the far side of a game from the `coin` that needs it: no reorder among neighbouring kit tags can mend it. */
+const PURSE_PAST_GAME_SOURCES = ['kit/core.js', 'kit/coin.js', 'games/toss.js', 'kit/purse.js', 'kit/shell.js'];
+/** The load-order block that restates SOUND_SOURCES. */
+const SOUND_BLOCK = 'core  purse  coin\ngames/*.js\nshell\n';
+
+/** A page that loads the given scripts in order, between a library tag and markup that the `tags` command must leave alone. */
+const pageLoading = (sources) => ['<!doctype html>', '<body>', '<main id="stage"></main>', '<script src="https://cdn.example/three.min.js"></script>', ...sources.map(tagFor), '</body>', ''].join('\n');
+/** A kit README whose load-order block holds the given lines, with prose and another fenced block around it. */
+const readmeListing = (block) => `# The kit\n\nA map.\n\n## Script load order\n\nThe page loads:\n\n\`\`\`\n${block}\`\`\`\n\nMore prose.\n\n## What a game gets\n\n\`\`\`js\nKit.coin.toss();\n\`\`\`\n`;
+
+test('page order: a sound page has no faults; a file ahead of, or without, a file it needs is named with that file', () => {
+  assert.deepStrictEqual(orderFaults(SOUND_SOURCES, PAGE_KIT_NEEDS), [], 'accept arm: every need is loaded first');
+  const ahead = orderFaults(COIN_FIRST_SOURCES, PAGE_KIT_NEEDS);
+  assert.deepStrictEqual(ahead, [{ file: 'kit/coin.js', need: 'kit/purse.js', isLoaded: true }]);
+  assert.strictEqual(describeOrderFault(ahead[0]), 'index.html loads kit/coin.js before kit/purse.js, which it needs');
+  const without = orderFaults(PURSE_UNLOADED_SOURCES, PAGE_KIT_NEEDS);
+  assert.deepStrictEqual(without, [{ file: 'kit/coin.js', need: 'kit/purse.js', isLoaded: false }]);
+  assert.strictEqual(describeOrderFault(without[0]), 'index.html loads kit/coin.js without kit/purse.js, which it needs');
+  assert.deepStrictEqual(orderFaults(['kit/ghost.js', ...SOUND_SOURCES], PAGE_KIT_NEEDS), [], 'a tag the kit has no file for is the missing-file check, not an order fault');
+});
+
+test('page order: kit tags are refilled where they stand, the rest of the page byte for byte; a move past a game is refused', () => {
+  const repaired = ['kit/core.js', 'kit/purse.js', 'kit/coin.js', 'kit/shell.js'];
+  assert.strictEqual(reorderKitTags(pageLoading(COIN_FIRST_SOURCES), repaired), pageLoading(SOUND_SOURCES), 'only the two tags change places');
+  assert.strictEqual(reorderKitTags(pageLoading(SOUND_SOURCES), repaired), pageLoading(SOUND_SOURCES), 'accept arm: a sound page comes back unchanged');
+  assert.throws(() => reorderKitTags(pageLoading(PURSE_PAST_GAME_SOURCES), repaired), /kit\/purse\.js would move past a games\/ tag.*Move a tag by hand so that every file loads after what it needs/);
+  assert.throws(() => reorderKitTags(pageLoading(['kit/core.js', ...SOUND_SOURCES]), repaired), /index\.html loads kit\/core\.js twice: remove one of its tags/);
+  assert.throws(() => reorderKitTags(pageLoading(PURSE_UNLOADED_SOURCES), repaired), /kit\/purse\.js has no tag in index\.html/);
+});
+
+test('load-order block: rendered from the page, wrapped, read from and written to its section and nowhere else', () => {
+  assert.strictEqual(renderLoadOrder(pageLoading(SOUND_SOURCES)), SOUND_BLOCK, 'neighbouring kit tags share a line; each run of game tags is one games/*.js');
+  assert.strictEqual(renderLoadOrder(pageLoading(['kit/ui/logic.js', 'games/a.js', 'games/b.js', 'kit/ui/menu.js'])), 'ui/logic\ngames/*.js\nui/menu\n', 'names are paths under kit/ without .js');
+  const manyNames = Array.from({ length: 40 }, (_unused, index) => `module-number-${index}`);
+  const wrapped = renderLoadOrder(pageLoading(manyNames.map((name) => `kit/${name}.js`))).trimEnd().split('\n');
+  assert.ok(wrapped.length > 1 && wrapped.every((line) => line.length <= LOAD_ORDER_WIDTH), 'a long run wraps at the width');
+  assert.deepStrictEqual(wrapped.join('  ').split('  '), manyNames, 'wrapping keeps every name, in order');
+  assert.strictEqual(loadOrderBlockOf(readmeListing(SOUND_BLOCK)), SOUND_BLOCK);
+  assert.strictEqual(loadOrderBlockOf(readmeListing('')), '', 'an empty block is still the block');
+  assert.strictEqual(loadOrderBlockOf('# The kit\n\n## What a game gets\n\n```js\nKit.coin.toss();\n```\n'), null, 'a fenced block under another heading is not it');
+  assert.strictEqual(withLoadOrderBlock(readmeListing('core  coin\n'), SOUND_BLOCK), readmeListing(SOUND_BLOCK), 'only the block changes');
+  assert.strictEqual(withLoadOrderBlock(readmeListing(SOUND_BLOCK), SOUND_BLOCK), readmeListing(SOUND_BLOCK));
+});
+
+test('tags audit and repair: what is wrong with a page and its README block, and the two files put right', () => {
+  const files = [...SOUND_SOURCES];
+  const sound = { html: pageLoading(SOUND_SOURCES), readme: readmeListing(SOUND_BLOCK), files, kitModules: PAGE_KIT_NEEDS };
+  assert.deepStrictEqual(auditTags(sound), { missingFiles: [], untagged: [], orderFaults: [], blockProblem: null }, 'accept arm: a sound page with a fresh block');
+  assert.match(auditTags({ ...sound, readme: readmeListing('core  coin\n') }).blockProblem, /block under "## Script load order" in kit\/README\.md lists a different order from index\.html/);
+  assert.match(auditTags({ ...sound, readme: '# The kit\n' }).blockProblem, /kit\/README\.md has no fenced block under "## Script load order"/);
+  const broken = { ...sound, html: pageLoading(PURSE_UNLOADED_SOURCES), readme: readmeListing('core  coin\ngames/*.js\nshell\n') };
+  assert.deepStrictEqual(auditTags(broken), { missingFiles: [], untagged: ['kit/purse.js'], orderFaults: [{ file: 'kit/coin.js', need: 'kit/purse.js', isLoaded: false }], blockProblem: null });
+  const asked = [];
+  const orderByNeeds = (names) => {
+    asked.push(names);
+    return ['core', 'purse', 'coin', 'shell'];
+  };
+  assert.deepStrictEqual(repairTags(broken, orderByNeeds), { html: pageLoading(SOUND_SOURCES), readme: readmeListing(SOUND_BLOCK) }, 'the tag is added, moved ahead of its user, and the block follows the page');
+  assert.deepStrictEqual(asked, [['core', 'coin', 'purse', 'shell']], 'the order to repair is the kit files of the page, as the page has them once every file is tagged');
+  assert.deepStrictEqual(repairTags(sound, orderByNeeds), { html: sound.html, readme: sound.readme }, 'accept arm: nothing to repair, nothing changed');
+});
+
+/** The dev tool's own code, copied into each fixture project so that the real command line runs against the fixture. */
+const DEV_TOOL_PARTS = ['dev.js', 'dev'];
+
+/**
+ * Runs `node tools/dev.js <args>` in a throwaway project: a copy of the dev tool beside the files given, never the
+ * working tree. `tools/dev.js` takes its project root from where it sits, so the copy sees only the fixture.
+ * @param {Object<string, string>} files  the project's files by root-relative path
+ * @param {string[][]} runs               the argument list of each command to run, in order
+ * @returns {{results: Array<{code: number, printed: string[], errors: string}>, read: function(string): string}}
+ *   what each run returned and printed, and a reader of the project's files as the last run left them
+ */
+const runInFixtureProject = (files, runs) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'clikit-project-'));
+  try {
+    DEV_TOOL_PARTS.forEach((part) => fs.cpSync(path.join(__dirname, part), path.join(directory, 'tools', part), { recursive: true }));
+    Object.entries(files).forEach(([file, text]) => {
+      fs.mkdirSync(path.dirname(path.join(directory, file)), { recursive: true });
+      fs.writeFileSync(path.join(directory, file), text);
+    });
+    const results = runs.map((args) => {
+      const { status, stdout, stderr } = spawnSync(process.execPath, [path.join(directory, 'tools', 'dev.js'), ...args], { encoding: 'utf8' });
+      return { code: status, printed: stdout.split('\n').filter(Boolean), errors: stderr };
+    });
+    const contents = Object.fromEntries(Object.keys(files).map((file) => [file, fs.readFileSync(path.join(directory, file), 'utf8')]));
+    return { results, read: (file) => contents[file] };
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+};
+
+/** A whole fixture project: PAGE_KIT, one game, a page that loads the given scripts and a README with the given block. */
+const pageProject = (sources, block) => ({
+  ...Object.fromEntries(Object.entries(PAGE_KIT).map(([name, text]) => [`kit/${name}`, text])),
+  'games/toss.js': '// A game.\nKit.games.push({ id: "toss" });\n',
+  'index.html': pageLoading(sources),
+  'kit/README.md': readmeListing(block),
+});
+/** The lines a command printed that start with a label, e.g. `UNMET NEED`. */
+const labelled = (printed, label) => printed.filter((line) => line.trimStart().startsWith(label));
+
+test('dev tags: exit 0 on a sound page; exit 1 naming the file and the need it is loaded before, or without', () => {
+  const sound = runInFixtureProject(pageProject(SOUND_SOURCES, SOUND_BLOCK), [['tags']]);
+  assert.deepStrictEqual(sound.results[0], { code: 0, printed: ['tags: OK'], errors: '' }, 'accept arm');
+  const ahead = runInFixtureProject(pageProject(COIN_FIRST_SOURCES, 'core  coin  purse\ngames/*.js\nshell\n'), [['tags']]).results[0];
+  assert.strictEqual(ahead.code, 1);
+  assert.deepStrictEqual(labelled(ahead.printed, 'UNMET NEED'), ['  UNMET NEED    index.html loads kit/coin.js before kit/purse.js, which it needs: load kit/purse.js first (or run with --fix)']);
+  assert.strictEqual(ahead.printed[ahead.printed.length - 1], 'tags: 0 missing file(s), 0 untagged file(s), 1 unmet need(s)');
+  const without = runInFixtureProject(pageProject(PURSE_UNLOADED_SOURCES, 'core  coin\ngames/*.js\nshell\n'), [['tags']]).results[0];
+  assert.strictEqual(without.code, 1);
+  assert.deepStrictEqual(labelled(without.printed, 'UNMET NEED'), ['  UNMET NEED    index.html loads kit/coin.js without kit/purse.js, which it needs: load kit/purse.js first (or run with --fix)']);
+  assert.strictEqual(labelled(without.printed, 'NO TAG').length, 1, 'and the file with no tag is still listed');
+});
+
+test('dev tags --fix: the kit tags are reordered and nothing else in the page changes; afterwards tags is green', () => {
+  const ahead = runInFixtureProject(pageProject(COIN_FIRST_SOURCES, 'core  coin  purse\ngames/*.js\nshell\n'), [['tags', '--fix'], ['tags']]);
+  assert.deepStrictEqual(ahead.results.map((result) => result.code), [0, 0], 'the fix succeeds, and the check that failed before now passes');
+  assert.strictEqual(ahead.read('index.html'), pageLoading(SOUND_SOURCES), 'byte-identical to the sound page: the two tags changed places and nothing else moved');
+  assert.strictEqual(ahead.read('kit/README.md'), readmeListing(SOUND_BLOCK), 'the block follows the page');
+  assert.ok(ahead.results[0].printed.includes('  REORDERED     kit/coin.js now loads after kit/purse.js'), ahead.results[0].printed.join(' | '));
+  assert.deepStrictEqual(ahead.results[1].printed, ['tags: OK']);
+  const without = runInFixtureProject(pageProject(PURSE_UNLOADED_SOURCES, 'core  coin\ngames/*.js\nshell\n'), [['tags', '--fix'], ['tags']]);
+  assert.deepStrictEqual(without.results.map((result) => result.code), [0, 0]);
+  assert.strictEqual(without.read('index.html'), pageLoading(SOUND_SOURCES), 'the missing tag is added ahead of the file that needs it');
+  const sound = runInFixtureProject(pageProject(SOUND_SOURCES, SOUND_BLOCK), [['tags', '--fix']]);
+  assert.deepStrictEqual(sound.results[0], { code: 0, printed: ['tags: OK'], errors: '' }, 'accept arm: nothing to fix');
+  assert.deepStrictEqual([sound.read('index.html'), sound.read('kit/README.md')], [pageLoading(SOUND_SOURCES), readmeListing(SOUND_BLOCK)], 'and nothing rewritten');
+  const pastGame = runInFixtureProject(pageProject(PURSE_PAST_GAME_SOURCES, 'core  coin\ngames/*.js\npurse  shell\n'), [['tags', '--fix']]);
+  assert.strictEqual(pastGame.results[0].code, 1);
+  assert.match(pastGame.results[0].errors, /^dev tags: cannot reorder index\.html: kit\/purse\.js would move past a games\/ tag/);
+  assert.strictEqual(pastGame.read('index.html'), pageLoading(PURSE_PAST_GAME_SOURCES), 'a refused fix writes nothing');
+});
+
+test('dev tags: the README load-order block is red when stale, green when fresh, and --fix rewrites only the block', () => {
+  const stale = runInFixtureProject(pageProject(SOUND_SOURCES, 'core  coin  purse\ngames/*.js\nshell\n'), [['tags'], ['tags', '--fix'], ['tags']]);
+  assert.deepStrictEqual(stale.results.map((result) => result.code), [1, 0, 0], 'red on the stale block, fixed, then green');
+  assert.deepStrictEqual(labelled(stale.results[0].printed, 'README BLOCK'), ['  README BLOCK  the block under "## Script load order" in kit/README.md lists a different order from index.html: `node tools/dev.js tags --fix` rewrites it']);
+  assert.strictEqual(stale.results[0].printed[stale.results[0].printed.length - 1], 'tags: 0 missing file(s), 0 untagged file(s), 0 unmet need(s), load-order block out of step');
+  assert.strictEqual(stale.read('kit/README.md'), readmeListing(SOUND_BLOCK), 'the prose and the other fenced block are untouched');
+  assert.strictEqual(stale.read('index.html'), pageLoading(SOUND_SOURCES), 'the page was sound and is not rewritten');
+  assert.deepStrictEqual(stale.results[2].printed, ['tags: OK']);
+});
+
+test('dev tags: a tag without a file still fails, and a file without a tag is still listed and added by --fix', () => {
+  const ghost = runInFixtureProject(pageProject(['kit/ghost.js', ...SOUND_SOURCES], `ghost  ${SOUND_BLOCK}`), [['tags']]).results[0];
+  assert.strictEqual(ghost.code, 1);
+  assert.deepStrictEqual(labelled(ghost.printed, 'MISSING FILE'), ['  MISSING FILE  index.html loads kit/ghost.js, which does not exist: remove the tag or add the file']);
+  const untagged = runInFixtureProject({ ...pageProject(SOUND_SOURCES, SOUND_BLOCK), 'games/flip.js': '// Another game.\n' }, [['tags'], ['tags', '--fix'], ['tags']]);
+  assert.deepStrictEqual(untagged.results.map((result) => result.code), [0, 0, 0], 'a file nothing loads may be deliberate, so it is listed and not failed');
+  assert.match(labelled(untagged.results[0].printed, 'NO TAG')[0], /games\/flip\.js is never loaded: add <script src="games\/flip\.js"><\/script> \(or run with --fix\)/);
+  assert.deepStrictEqual(scriptSources(untagged.read('index.html')), ['kit/core.js', 'kit/purse.js', 'kit/coin.js', 'games/toss.js', 'games/flip.js', 'kit/shell.js'], 'a game goes last before the shell');
+  assert.deepStrictEqual(untagged.results[2].printed, ['tags: OK']);
+});
+
+/** The row of a `check` table with this name: its status and detail. */
+const checkRow = (printed, name) => {
+  const row = printed.find((line) => line.startsWith(`${name} `));
+  const [, status, detail] = /^.*? {2}(PASS|WARN|FAIL|SKIP) +(.*)$/.exec(row || '') || [];
+  return { status, detail };
+};
+
+test('dev check: the script-tags row fails on a page-order fault and passes on a sound page', () => {
+  const sound = runInFixtureProject(pageProject(SOUND_SOURCES, SOUND_BLOCK), [['check', '--fast']]).results[0];
+  assert.strictEqual(checkRow(sound.printed, 'script tags').status, 'PASS', sound.printed.join('\n') + sound.errors);
+  const ahead = runInFixtureProject(pageProject(COIN_FIRST_SOURCES, 'core  coin  purse\ngames/*.js\nshell\n'), [['check', '--fast']]).results[0];
+  assert.deepStrictEqual(checkRow(ahead.printed, 'script tags'), { status: 'FAIL', detail: '1: index.html loads kit/coin.js before kit/purse.js, which it needs (node tools/dev.js tags --fix)' });
+  assert.strictEqual(ahead.code, 1);
+  assert.ok(ahead.printed[ahead.printed.length - 1].startsWith('CHECK FAILED:') && ahead.printed[ahead.printed.length - 1].includes('script tags'), 'the fault is among the reasons the check failed');
+  const stale = runInFixtureProject(pageProject(SOUND_SOURCES, 'core  coin\n'), [['check', '--fast']]).results[0];
+  assert.strictEqual(checkRow(stale.printed, 'script tags').status, 'FAIL', 'a README block out of step with the page fails the same row');
+});
+
+test('the dice odds tests run as a unit-test row of dev check and in make test', () => {
+  const withOddsTests = (script) => ({ ...pageProject(SOUND_SOURCES, SOUND_BLOCK), 'tools/test-odds.js': script });
+  const green = runInFixtureProject(withOddsTests("console.log('test-odds: 2 passed, 0 failed');\n"), [['check', '--fast']]).results[0];
+  assert.deepStrictEqual(checkRow(green.printed, 'unit tests (test-odds.js)'), { status: 'PASS', detail: 'test-odds: 2 passed, 0 failed' });
+  const red = runInFixtureProject(withOddsTests("console.log('test-odds: 1 passed, 1 failed');\nprocess.exit(1);\n"), [['check', '--fast']]).results[0];
+  assert.deepStrictEqual(checkRow(red.printed, 'unit tests (test-odds.js)'), { status: 'FAIL', detail: 'test-odds: 1 passed, 1 failed' });
+  // `make -n` prints the commands a target would run without running them.
+  const dryRun = spawnSync('make', ['-n', 'test'], { cwd: path.join(__dirname, '..'), encoding: 'utf8' });
+  assert.strictEqual(dryRun.status, 0, dryRun.stderr);
+  assert.match(dryRun.stdout, /tools\/test-kit\.js && \S+ tools\/test-dev\.js && .*tools\/test-odds\.js/, 'make test runs the odds tests after the others');
 });
 
 console.log(`${passed} tests passed`);

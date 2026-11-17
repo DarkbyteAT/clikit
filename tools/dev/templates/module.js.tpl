@@ -6,6 +6,9 @@
  * Does not own: what it leaves to other modules (name them).
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer models
+ * @needs core
  */
 (() => {
   /**

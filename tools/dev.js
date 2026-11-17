@@ -16,6 +16,11 @@ const { spawnSync } = require('child_process');
 const project = require('./dev/project');
 
 const { ROOT } = project;
+/** Width of the rule column in `modules` output: the longest rule name, "undeclared-use". */
+const RULE_COLUMN_WIDTH = 14;
+/** Width of the label column in `tags` output: the longest label, "MISSING FILE". */
+const TAG_LABEL_WIDTH = 12;
+const BYTES_PER_KILOBYTE = 1024;
 /** Flags that take no value; every other `--flag` consumes the next argument. */
 const BOOLEAN_FLAGS = new Set(['landscape', 'summary', 'fast', 'force', 'fix', 'update', 'strict', 'all', 'smoke', 'totals', 'touch', 'rigid']);
 
@@ -45,6 +50,24 @@ const applyPlan = (plan) => {
   plan.deletes.forEach((file) => console.log(`  removed ${file}`));
 };
 
+/**
+ * Rewrites the load-order block of kit/README.md from the page as it now stands. A scaffold adds or removes a
+ * script tag, and the block restates the tags, so it is kept in step in the same command.
+ */
+const refreshLoadOrderBlock = () => {
+  const readme = project.readProjectFile(project.LOAD_ORDER_DOCUMENT);
+  const refreshed = project.withLoadOrderBlock(readme, project.renderLoadOrder(project.readProjectFile('index.html')));
+  if (refreshed === readme) return;
+  project.writeProjectFile(project.LOAD_ORDER_DOCUMENT, refreshed);
+  console.log(`  wrote   ${project.LOAD_ORDER_DOCUMENT} (its load-order block)`);
+};
+
+/** Applies a scaffold plan and brings the README's load-order block into step with the page it changed. */
+const applyScaffold = (plan) => {
+  applyPlan(plan);
+  refreshLoadOrderBlock();
+};
+
 /** Reads a project file, or null when it does not exist. */
 const readIfPresent = (file) => (fs.existsSync(path.join(ROOT, file)) ? project.readProjectFile(file) : null);
 
@@ -66,12 +89,12 @@ function commandNew({ positionals, flags }) {
   const [kind, name] = positionals;
   const context = { files: project.listPageFiles(), indexHtml: project.readProjectFile('index.html') };
   if (kind === 'game') {
-    applyPlan(scaffold.planGame(name, { ...context, skin: flags.skin, name: flags.name, skins: skinNames() }));
+    applyScaffold(scaffold.planGame(name, { ...context, skin: flags.skin, name: flags.name, skins: skinNames() }));
     console.log(`\nNext:\n  1. make it yours: games/${name}.js (rules, tables, theme, the depth plan in its header)\n  2. node tools/dev.js check ${name}            everything that must be green\n  3. node tools/dev.js play ${name} --script scratch/${name}/play.json   scripted playtest with screenshots\n  4. node tools/sim.js ${name} --hours 2          the long arc, simulated\n  5. node tools/dev.js skins ${name}              the game under every skin`);
     return 0;
   }
   if (kind === 'module') {
-    applyPlan(scaffold.planModule(name, { ...context, testKit: project.readProjectFile('tools/test-kit.js') }));
+    applyScaffold(scaffold.planModule(name, { ...context, testKit: project.readProjectFile('tools/test-kit.js') }));
     console.log(`\nNext:\n  1. replace the example function in kit/${name}.js and its test in tools/test-kit.js\n  2. node tools/test-kit.js                    the test stub already passes\n  3. node tools/dev.js docs                    regenerate kit/API.md`);
     return 0;
   }
@@ -82,8 +105,8 @@ function commandRemove({ positionals, flags }) {
   const scaffold = require('./dev/scaffold');
   const [kind, name] = positionals;
   const indexHtml = project.readProjectFile('index.html');
-  if (kind === 'game') applyPlan(scaffold.planRemoveGame(name, { gameSource: readIfPresent(`games/${name}.js`), indexHtml, force: flags.force }));
-  else if (kind === 'module') applyPlan(scaffold.planRemoveModule(name, { moduleSource: readIfPresent(`kit/${name}.js`), indexHtml, testKit: project.readProjectFile('tools/test-kit.js'), force: flags.force }));
+  if (kind === 'game') applyScaffold(scaffold.planRemoveGame(name, { gameSource: readIfPresent(`games/${name}.js`), indexHtml, force: flags.force }));
+  else if (kind === 'module') applyScaffold(scaffold.planRemoveModule(name, { moduleSource: readIfPresent(`kit/${name}.js`), indexHtml, testKit: project.readProjectFile('tools/test-kit.js'), force: flags.force }));
   else throw new Error('remove what? Usage: node tools/dev.js remove game <id>   or   remove module <name>   (only untouched scaffolds, unless --force)');
   return 0;
 }
@@ -178,17 +201,92 @@ function commandDocs() {
   return 0;
 }
 
+/** One line of `tags` output: a label, then what it is about. */
+const tagLine = (label, text) => `  ${label.padEnd(TAG_LABEL_WIDTH)}  ${text}`;
+
+/**
+ * Applies everything `tags --fix` can put right and writes the files it changed.
+ * @param {Object} inputs  the page, the README, the files on disk and the kit's needs (`project.readTagInputs`)
+ * @param {function(string[]): string[]} orderByNeeds  kit names in page order -> the order that follows their needs
+ * @returns {string[]} one line per tag added, need now met and file rewritten
+ * @throws {Error} when the page cannot be repaired without a person; nothing is written then
+ */
+function fixTags(inputs, orderByNeeds) {
+  const { untagged, orderFaults } = project.auditTags(inputs);
+  const repaired = project.repairTags(inputs, orderByNeeds);
+  const isReadmeChanged = repaired.readme !== inputs.readme;
+  if (repaired.html !== inputs.html) project.writeProjectFile('index.html', repaired.html);
+  if (isReadmeChanged) project.writeProjectFile(project.LOAD_ORDER_DOCUMENT, repaired.readme);
+  return [
+    ...untagged.map((file) => tagLine('ADDED TAG', `${project.tagFor(file)} to index.html`)),
+    ...orderFaults.map((fault) => tagLine('REORDERED', `${fault.file} now loads after ${fault.need}`)),
+    ...(isReadmeChanged ? [tagLine('REWROTE', `the load-order block of ${project.LOAD_ORDER_DOCUMENT}`)] : []),
+  ];
+}
+
+/**
+ * What is wrong with the page's tags, one line each, then the verdict.
+ * @param {Object} audit    from `project.auditTags`
+ * @param {string} fixHint  appended to what `--fix` would put right; empty once it has run
+ * @returns {string[]}
+ */
+function tagAuditLines(audit, fixHint) {
+  const { missingFiles, untagged, orderFaults, blockProblem } = audit;
+  const problems = [
+    ...missingFiles.map((file) => tagLine('MISSING FILE', `index.html loads ${file}, which does not exist: remove the tag or add the file`)),
+    ...untagged.map((file) => tagLine('NO TAG', `${file} is never loaded: add ${project.tagFor(file)}${fixHint}`)),
+    ...orderFaults.map((fault) => tagLine('UNMET NEED', `${project.describeOrderFault(fault)}: load ${fault.need} first${fixHint}`)),
+    ...(blockProblem ? [tagLine('README BLOCK', blockProblem)] : []),
+  ];
+  const counts = `${missingFiles.length} missing file(s), ${untagged.length} untagged file(s), ${orderFaults.length} unmet need(s)`;
+  return [...problems, problems.length ? `tags: ${counts}${blockProblem ? ', load-order block out of step' : ''}` : 'tags: OK'];
+}
+
 function commandTags({ flags }) {
-  const html = project.readProjectFile('index.html');
-  const { missingFiles, untagged } = project.compareTags(html, project.listPageFiles());
-  missingFiles.forEach((file) => console.log(`  MISSING FILE  index.html loads ${file}, which does not exist: remove the tag or add the file`));
-  untagged.forEach((file) => console.log(`  NO TAG        ${file} is never loaded: add ${project.tagFor(file)}${flags.fix ? '' : ' (or run with --fix)'}`));
-  if (flags.fix && untagged.length) {
-    project.writeProjectFile('index.html', untagged.reduce((page, file) => project.insertScriptTag(page, file), html));
-    console.log(`  added ${untagged.length} tag(s) to index.html`);
-  }
-  console.log(missingFiles.length || untagged.length ? `tags: ${missingFiles.length} missing file(s), ${untagged.length} untagged file(s)` : 'tags: OK');
-  return missingFiles.length ? 1 : 0;
+  const { modules, kit } = readKitGraph();
+  if (flags.fix) fixTags(project.readTagInputs(kit.modules), (names) => modules.needsOrder(kit, names)).forEach((line) => console.log(line));
+  const audit = project.auditTags(project.readTagInputs(kit.modules));
+  tagAuditLines(audit, flags.fix ? '' : ' (or run with --fix)').forEach((line) => console.log(line));
+  // A file nothing loads may be deliberate (a node-only module, a headless model), so it is listed and not failed.
+  return audit.missingFiles.length || audit.orderFaults.length || audit.blockProblem ? 1 : 0;
+}
+
+/** Reads the kit graph once for the `tags`, `modules`, `order` and `bundle` commands. */
+const readKitGraph = () => {
+  const modules = require('./dev/modules');
+  return { modules, kit: modules.readKit() };
+};
+
+function commandModules() {
+  const { modules, kit } = readKitGraph();
+  const { findings, declared, total } = modules.checkKit(kit);
+  findings.forEach((finding) => console.log(`  ${finding.rule.toUpperCase().padEnd(RULE_COLUMN_WIDTH)}  ${finding.module.startsWith('(') ? finding.module : `kit/${finding.module}.js`} ${finding.message}`));
+  console.log(findings.length ? `modules: ${findings.length} finding(s) (${declared} of ${total} files declared)` : `modules: OK (${declared} of ${total} files declared)`);
+  return findings.length ? 1 : 0;
+}
+
+/** The selection named on the command line, or an error that says how to name one. */
+const selectionOf = (positionals, command) => {
+  if (!positionals.length) throw new Error(`name at least one kit file (a path under kit/ without ".js"), e.g. node tools/dev.js ${command} dice sight`);
+  return positionals;
+};
+
+function commandOrder({ positionals }) {
+  const { modules, kit } = readKitGraph();
+  modules.loadOrder(kit, selectionOf(positionals, 'order')).forEach((name) => console.log(name));
+  return 0;
+}
+
+function commandBundle({ positionals, flags }) {
+  const names = selectionOf(positionals, 'bundle');
+  if (typeof flags.out !== 'string') throw new Error(`say where to write the script: add --out <file>, e.g. node tools/dev.js bundle ${names.join(' ')} --out web/kit.js`);
+  const { modules, kit } = readKitGraph();
+  const script = modules.bundle(kit, names);
+  const file = path.resolve(flags.out);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, script);
+  console.log(`bundle: ${file} (${(Buffer.byteLength(script) / BYTES_PER_KILOBYTE).toFixed(1)} kB) holds ${modules.loadOrder(kit, names).join(', ')}`);
+  return 0;
 }
 
 function commandTypes({ positionals, flags }) {
@@ -295,7 +393,10 @@ const COMMANDS = {
   skins: { usage: 'skins <id>', about: 'one game under every kit skin into shots/skins-<id>.png', example: 'node tools/dev.js skins miner', run: (parsed) => commandSheet(parsed, true) },
   lint: { usage: 'lint [paths] [--summary] | lint rules', about: 'the mechanical parts of the code standard: file:line, rule, fix', example: 'node tools/dev.js lint games/miner.js', run: commandLint },
   docs: { usage: 'docs', about: 'regenerate kit/API.md from the JSDoc in kit/*.js', example: 'node tools/dev.js docs', run: commandDocs },
-  tags: { usage: 'tags [--fix]', about: 'compare the script tags in index.html with the files in kit/ and games/', example: 'node tools/dev.js tags', run: commandTags },
+  tags: { usage: 'tags [--fix]', about: 'check that every script tag in index.html has its file, every kit file loads after the files it declares it needs, and kit/README.md lists the same order; --fix adds missing tags, reorders the kit tags and rewrites that list', example: 'node tools/dev.js tags', run: commandTags },
+  modules: { usage: 'modules', about: 'check what each kit file declares (@layer, @needs) against what its code uses; no file may need a higher layer', example: 'node tools/dev.js modules', run: commandModules },
+  order: { usage: 'order <name...>', about: 'the generated load order of a selection of kit files and everything beneath them', example: 'node tools/dev.js order dice sight', run: commandOrder },
+  bundle: { usage: 'bundle <name...> --out <file>', about: 'one ES module holding a selection of the kit and nothing else, for another project to import', example: 'node tools/dev.js bundle dice sight space net-trust --out web/kit.js', run: commandBundle },
   types: { usage: 'types [file...] [--update]', about: 'tsc --checkJs over the JSDoc; a file may not exceed its baseline of errors', example: 'node tools/dev.js types games/miner.js', run: commandTypes },
   format: { usage: 'format <file...>', about: 'format the files you own with Biome (never the whole shared tree)', example: 'node tools/dev.js format games/miner.js', run: commandFormat },
   sim: { usage: 'sim <id> [--hours n] [--policy names]', about: "play a game's headless model for simulated hours and print the progression curve", example: 'node tools/dev.js sim miner --hours 3', run: ({ raw }) => delegate('sim.js', raw) },

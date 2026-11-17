@@ -31,6 +31,7 @@ const KIT_FILES = [
   'model',
   'flow',
   'space',
+  'rng',
   'loot',
   'net',
   'blend',

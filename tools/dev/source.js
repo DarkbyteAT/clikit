@@ -508,7 +508,9 @@ function parseJsdoc(comment) {
 module.exports = {
   tokenize,
   readSource,
+  valueAt,
   functionAt,
+  bodyEndIndex,
   parameterText,
   declarationsOf,
   resolveDeclaration,

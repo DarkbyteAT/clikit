@@ -1,7 +1,7 @@
 /**
  * Dev tools check: everything that must be green before a change is done, as one table.
  *
- * Owns:  running each check (unit tests, script tags, the code-standard lint, Biome, the type ratchet, the
+ * Owns:  running each check (unit tests, script tags, the kit module graph, the code-standard lint, Biome, the type ratchet, the
  *        smoke runs with their frame budgets), turning each tool's output into rows (pure parsers), scoping
  *        (`check miner` fails only on miner's own files; problems elsewhere are shown as warnings) and the table.
  * Does not own: the checks themselves (lint.js, typecheck.js, budgets.js, tools/smoke.js, tools/test-kit.js).
@@ -11,10 +11,11 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { ROOT, compareTags, belongsToGame, listPageFiles, listScripts, readProjectFile } = require('./project');
+const { ROOT, LOAD_ORDER_DOCUMENT, auditTags, readTagInputs, describeOrderFault, belongsToGame, listPageFiles, listScripts, readProjectFile } = require('./project');
 const { RULES, lintSource } = require('./lint');
 const { runTypecheck } = require('./typecheck');
 const { checkBudgets } = require('./budgets');
+const { readKit, checkKit } = require('./modules');
 
 const BIOME = path.join(ROOT, 'node_modules', '.bin', 'biome');
 /** Seconds each game is played in a check: long enough to leave the title state and exercise restart. */
@@ -64,23 +65,50 @@ function scopedRows(name, problems, inScope, passDetail) {
   ];
 }
 
-/** Unit tests: the kit's and the dev tools' own. */
+/** Unit tests: the kit's, the dev tools' own, importing part of the kit, and the dice odds. */
 const unitTestRows = () =>
-  ['test-kit.js', 'test-dev.js']
-    .filter((script) => fs.existsSync(path.join(ROOT, 'tools', script)))
-    .map((script) => {
-      const { status, output } = runTool(script, []);
+  [
+    ['test-kit.js', []],
+    ['test-dev.js', []],
+    // The page half of the module tests needs a browser; the static checks here must not.
+    ['test-modules.js', ['--no-page']],
+    ['test-odds.js', []],
+  ]
+    .filter(([script]) => fs.existsSync(path.join(ROOT, 'tools', script)))
+    .map(([script, args]) => {
+      const { status, output } = runTool(script, args);
       return { name: `unit tests (${script})`, status: status === 0 ? 'PASS' : 'FAIL', detail: status === 0 ? lastLine(output) : lastLine(output.split('\n').filter((line) => !/^\s+at /.test(line)).join('\n')) };
     });
 
-/** Script tags: a tag without a file is a failure for whoever owns it; a file without a tag never runs in the page. */
-const tagRows = (inScope) => {
-  const { missingFiles, untagged } = compareTags(readProjectFile('index.html'), listPageFiles());
-  const problems = missingFiles.map((file) => ({ file, text: `index.html loads ${file}, which does not exist (remove the tag or add the file)` }));
+/**
+ * Script tags: a tag without a file, a kit file loaded before or without a file it needs, and a README block that
+ * lists another order than the page are failures for whoever owns the file; a file without a tag never runs in the page.
+ * @param {function(string): boolean} inScope
+ * @param {Object} kit  from `readKit`
+ * @returns {CheckRow[]}
+ */
+const tagRows = (inScope, kit) => {
+  const { missingFiles, untagged, orderFaults, blockProblem } = auditTags(readTagInputs(kit.modules));
+  const problems = [
+    ...missingFiles.map((file) => ({ file, text: `index.html loads ${file}, which does not exist (remove the tag or add the file)` })),
+    ...orderFaults.map((fault) => ({ file: fault.file, text: `${describeOrderFault(fault)} (node tools/dev.js tags --fix)` })),
+    ...(blockProblem ? [{ file: LOAD_ORDER_DOCUMENT, text: blockProblem }] : []),
+  ];
   return [
-    ...scopedRows('script tags', problems, inScope, 'every script tag has its file'),
+    ...scopedRows('script tags', problems, inScope, 'every tag has its file, every kit file loads after what it needs, the README lists the same order'),
     // An untagged file may be deliberate (a node-only module or a headless model), so it is shown, not failed.
     ...(untagged.length ? [{ name: 'script tags (untagged)', status: 'WARN', detail: `never loaded by the page: ${nameSome(untagged)} (node tools/dev.js tags)` }] : []),
+  ];
+};
+
+/** The kit graph: what each file declares it needs against what its code uses, and no file needing a higher layer. */
+const moduleRows = (kit) => {
+  const { findings, declared, total } = checkKit(kit);
+  const first = findings[0];
+  return [
+    first
+      ? { name: 'kit modules', status: 'FAIL', detail: `${findings.length}: ${first.rule} kit/${first.module}.js ${first.message} (node tools/dev.js modules)` }
+      : { name: 'kit modules', status: 'PASS', detail: `${declared} of ${total} files declared, no findings` },
   ];
 };
 
@@ -205,7 +233,9 @@ function renderTable(rows) {
  */
 function runCheck({ ids = [], seconds = DEFAULT_SMOKE_SECONDS, withSmoke = true } = {}) {
   const inScope = inScopeOf(ids);
-  const rows = [...unitTestRows(), ...tagRows(inScope), ...lintRows(inScope), ...biomeRows(inScope), ...typeRows(inScope), ...(withSmoke ? smokeRows(ids, seconds) : [{ name: 'smoke', status: 'SKIP', detail: 'skipped (--fast)' }])];
+  // Read once: the script-tag row and the module row both hold the page and the code against the same declarations.
+  const kit = readKit();
+  const rows = [...unitTestRows(), ...tagRows(inScope, kit), ...moduleRows(kit), ...lintRows(inScope), ...biomeRows(inScope), ...typeRows(inScope), ...(withSmoke ? smokeRows(ids, seconds) : [{ name: 'smoke', status: 'SKIP', detail: 'skipped (--fast)' }])];
   return { rows, passed: !rows.some((row) => row.status === 'FAIL') };
 }
 
