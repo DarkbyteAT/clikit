@@ -11,6 +11,10 @@
  *        pose this hands back into the figure).
  *
  * The two pure parts are unit-tested in tools/test-act.js; the picker in the browser (tools/test-creator-ui.js).
+ *
+ * @layer adapters
+ * @needs core ui ui/logic ui/core ui/collection motion gait act act-life creator-icons
+ * @optional act-moves
  */
 (() => {
   if (!Kit.act || !Kit.act.character) return;

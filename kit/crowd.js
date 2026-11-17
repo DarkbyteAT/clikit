@@ -10,6 +10,9 @@
 // Owns: crowd pathing, circle-versus-cell collision, neighbour queries and entity-to-view bookkeeping.
 // Does not own: the grid (kit/space.js), single-walker routes (grid.path, Kit.measure), steering feel (speeds, separation,
 //               knockback: the game's), or what a view is (the acquire / release callbacks decide).
+//
+// @layer compositions
+// @needs core
 (() => {
   /**
    * @callback CrowdCellTest

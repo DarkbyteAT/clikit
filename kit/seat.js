@@ -16,6 +16,9 @@
  * down or up. Screen rectangles are CSS pixels, y down: `{ left, top, right, bottom }`.
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer models
+ * @needs core
  */
 (() => {
   const RADIANS = Math.PI / 180;

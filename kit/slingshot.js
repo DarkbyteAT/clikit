@@ -12,6 +12,9 @@
  * Angle 0 aims straight up the screen and grows to the right; pulling down and to the left aims to the right.
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer models
+ * @needs core
  */
 (() => {
   /**

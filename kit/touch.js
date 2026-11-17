@@ -9,6 +9,9 @@
 //
 // Owns: the rules and numbers of these interactions. Does not own: input events, drawing or sound. Feed a model pointer
 // positions and dt, then draw what it returns. A hold-and-release gauge is a zone plus any Kit.curve ramp of the held time.
+//
+// @layer compositions
+// @needs core space
 (() => {
   const { clamp, damp } = Kit.math;
   const distance = Kit.line.dist;

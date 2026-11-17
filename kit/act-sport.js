@@ -21,6 +21,9 @@
  * in seconds; `Kit.act.play(motion, 'dive', { target, reach: { mark: 'contact', in: seconds } })` meets it on time.
  *
  * Pure (no DOM, no THREE): data only; unit-tested by tools/test-act.js.
+ *
+ * @layer compositions
+ * @needs core act
  */
 (() => {
   const AHEAD = Math.PI / 2;

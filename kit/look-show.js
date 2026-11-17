@@ -10,11 +10,13 @@
  *
  * It is registered like a game, so the shell gives it a HUD, a back button and clean-up, and the smoke and
  * play tools reach it like any other. It draws its own frame (see `render` in kit/shell.js).
+ *
+ * @layer screens
+ * @needs core ui/core ui/layout ui/field palette look-settings look-view look-panel
  */
 (() => {
   if (!Kit.ui.html) return;
   const { html, signal, Cluster, Toggle } = Kit.ui;
-  const look = Kit.look;
   const { Choice, LookControls, Panel, lookControls, freeArea } = Kit.look.panel;
 
   // ---- tunables --------------------------------------------------------------------------------------------------------
@@ -153,7 +155,7 @@
    * The showcase's hand-built figures, for a screen that sets other characters beside them (`Kit.play('portrait')`).
    * `build(view, FIGURES[index])` adds one to the view; the caller disposes the geometries of `root`.
    */
-  look.standIns = { FIGURES, STAGE, build: buildFigure };
+  Kit.look.standIns = { FIGURES, STAGE, build: buildFigure };
 
   /**
    * Fits the orthographic camera so the stage rectangle fills the part of the screen the panel leaves free.
@@ -216,7 +218,7 @@
    */
   const createShowcase = (ctx) => {
     const { renderer, size } = ctx;
-    const view = look.view({ renderer, preset: 'toon' });
+    const view = Kit.look.view({ renderer, preset: 'toon' });
     const figures = FIGURES.map((figure) => ({ ...figure, ...buildFigure(view, figure) }));
     const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, CAMERA.near, CAMERA.far);
     const pitch = (CAMERA.pitchDegrees * Math.PI) / 180;
@@ -258,7 +260,7 @@
     const poseFigures = () => {
       const { yawSteps } = view.settings();
       figures.forEach((figure) => {
-        figure.root.rotation.y = look.stepYaw(figure.facing + figure.spin * yaw, yawSteps);
+        figure.root.rotation.y = Kit.look.stepYaw(figure.facing + figure.spin * yaw, yawSteps);
         figure.root.position.x = figure.at + swayOffset + nudge;
       });
     };

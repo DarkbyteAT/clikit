@@ -6,6 +6,9 @@
  * Does not own: any element or event (the component files beside this one apply these decisions to the DOM).
  *
  * Pure: runs in node and is unit-tested by tools/test-kit.js. It loads before kit/ui.js and needs nothing.
+ *
+ * @layer models
+ * @needs core
  */
 (() => {
   /**

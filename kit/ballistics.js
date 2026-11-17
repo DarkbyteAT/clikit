@@ -8,6 +8,9 @@
 //
 // Owns: aim geometry, trajectory prediction and explosion falloff. Does not own: bodies, collisions or rendering
 // (Kit.physics applies blastKick to cannon bodies; the game decides how to draw a trace).
+//
+// @layer models
+// @needs core
 (() => {
   /**
    * @typedef {{ x: number, y: number, z: number }} Vector A point, velocity or acceleration in world units (metres, seconds).

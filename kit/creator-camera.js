@@ -11,6 +11,9 @@
  *        measuring of the body (`figure.measured`), or pointer events (kit/creator.js reads those).
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-creator.js.
+ *
+ * @layer compositions
+ * @needs core
  */
 (() => {
   /** The whole body in view, centred. */

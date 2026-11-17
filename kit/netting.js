@@ -15,6 +15,9 @@
  * Conventions: metres, seconds, +Y up; positions are x, y, z per knot, row by row from the `origin` corner.
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer models
+ * @needs core
  */
 (() => {
   /** @typedef {{x: number, y: number, z: number}} Vector */

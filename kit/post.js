@@ -11,6 +11,9 @@
  * Where HDR render targets or the three.js post-processing addons are missing, every method is a
  * no-op and `render` draws the scene directly, so callers never need to check.
  * Needs WebGL, so it is exercised by tools/smoke.js rather than unit tests.
+ *
+ * @layer presentation
+ * @needs core
  */
 (() => {
   /**

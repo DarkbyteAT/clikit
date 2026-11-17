@@ -16,6 +16,9 @@
  * back first, 'settle' overshoots and returns, 'out' decelerates against gravity and 'in' falls with it.
  *
  * Pure (no DOM, no THREE): data only; unit-tested by tools/test-act.js.
+ *
+ * @layer compositions
+ * @needs core act
  */
 (() => {
   const AHEAD = Math.PI / 2;

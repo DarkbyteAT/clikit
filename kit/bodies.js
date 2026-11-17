@@ -12,6 +12,9 @@
 // Owns: body construction beyond a single axis-aligned box, planar and speed constraints, contact filtering and safe removal.
 // Does not own: the world, stepping or mesh sync (kit/physics.js), or what a contact means (the game's onHit handlers).
 // Needs the CANNON global (cannon.js 0.6.2). Unit-tested against real cannon in tools/test-kit.js.
+//
+// @layer presentation
+// @needs core physics
 (() => {
   const AXES = ['x', 'y', 'z'];
   /** cannon.js collision groups are bits of a 32-bit integer; the sign bit is left alone. */

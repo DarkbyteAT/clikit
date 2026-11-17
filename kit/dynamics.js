@@ -12,6 +12,9 @@
  *        rotations use `Kit.reach.follow`.
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer models
+ * @needs core
  */
 (() => {
   /** Seconds per simulation step. 120 Hz keeps a stiff spring stable and divides evenly into 60 and 30 fps frames. */

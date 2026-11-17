@@ -24,6 +24,9 @@
 //     ruler: [x0, y0, x1, y1] | null, area: [shapeId, x, y, radius] | null }       board coordinates in cells
 // A campaign is simply the set of keys: any durable transport store (the hosted database, or a loopback hub kept in
 // browser storage with Kit.net.remember) persists and reloads it whole.
+//
+// @layer compositions
+// @needs core space net net-trust dice sight
 (() => {
   // ---- tables ------------------------------------------------------------------------------------------------------
 

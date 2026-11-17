@@ -9,6 +9,9 @@
  * Why native: the browser's scroller is the only one that gets momentum, rubber-banding, accessibility and
  * 120 Hz for free. Nothing here listens to touch events; the one listener is a passive `scroll` that keeps the
  * fade edges honest. tools/touch-scroll.js proves a pane moves under a real finger drag.
+ *
+ * @layer presentation
+ * @needs core ui ui/core
  */
 (() => {
   if (!Kit.ui.html) return;

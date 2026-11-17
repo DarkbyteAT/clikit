@@ -21,6 +21,9 @@
  * scale that is not inherited, plus an inherited one-number size).
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer compositions
+ * @needs core flags rig
  */
 (() => {
   // ---- tables ---------------------------------------------------------------------------------------------------------

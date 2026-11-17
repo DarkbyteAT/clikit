@@ -10,6 +10,9 @@
  *        shape), items or enemies; any table of "kinds of thing" with shared ancestry can use it.
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer models
+ * @needs core
  */
 (() => {
   /** Separator of the path strings used in `limits`, `exclusive` and error messages ('dials.height.max'). */

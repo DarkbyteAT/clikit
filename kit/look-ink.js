@@ -13,6 +13,9 @@
  * beyond WebGL1, one colour attachment and five texture reads per texel. What it gives up: normal-based
  * crease lines (there is no normal target), and anti-aliasing (indices cannot be averaged).
  * Needs THREE and WebGL, so it is exercised in the browser (Kit.play('look')) rather than by unit tests.
+ *
+ * @layer presentation
+ * @needs core palette look-settings look-toon
  */
 (() => {
   // ---- tunables --------------------------------------------------------------------------------------------------------

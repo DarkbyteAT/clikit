@@ -11,6 +11,9 @@
 //   3d6!       exploding: a die showing its top face adds another die
 //   d20 adv    advantage: roll two, keep the highest  d20 dis    disadvantage: roll two, keep the lowest
 //   d%         a hundred-sided die                    4dF        fudge dice showing -1, 0 or +1
+//
+// @layer models
+// @needs core rng
 (() => {
   /**
    * Upper bounds on what a notation may ask for. Notation arrives from other players, so every size is capped:

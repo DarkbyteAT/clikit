@@ -17,6 +17,10 @@
  * for a bake that has a `surface`; anything else with the same shapes can fill them too.
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-figure.js.
+ *
+ * @layer compositions
+ * @needs core body-plan body-parts figure-shapes
+ * @optional body-surface
  */
 (() => {
   // ---- tunables -------------------------------------------------------------------------------------------------------

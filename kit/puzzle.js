@@ -9,6 +9,9 @@
 // Owns: how light moves between cells and what the stock optics do to it, state-space search, star maths, unlock order.
 // Does not own: what a level contains, which moves a game allows, or how anything is drawn. The one function that touches
 // the DOM is Kit.levels.select, and it only does so through the ctx.ui object passed to it.
+//
+// @layer compositions
+// @needs core model space
 (() => {
   const { DIRS4 } = Kit.grid;
 

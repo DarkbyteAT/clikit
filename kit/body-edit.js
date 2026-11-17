@@ -12,6 +12,9 @@
  *        recipes as they are plain data).
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer compositions
+ * @needs core rig body-plan body-parts body-recipe
  */
 (() => {
   /** The two sides `mirror` knows, and which role each one swaps with. */

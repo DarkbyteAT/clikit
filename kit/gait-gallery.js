@@ -13,6 +13,9 @@
  * It is registered like a game, so the shell gives it a HUD, a back button and clean-up, and the smoke and
  * play tools reach it like any other. Its `debugState` reports the furthest any planted foot has slid, measured
  * in the page.
+ *
+ * @layer screens
+ * @needs core ui ui/core rig body-plan body-recipe body-samples body-debug motion gait swim
  */
 (() => {
   if (!Kit.ui || !Kit.ui.html) return;

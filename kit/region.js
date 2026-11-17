@@ -12,6 +12,9 @@
  *        bone's are in kit/body-surface.js), what a layer paints, or drawing.
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer models
+ * @needs core
  */
 (() => {
   const DEGREES_TO_RADIANS = Math.PI / 180;

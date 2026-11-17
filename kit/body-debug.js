@@ -12,6 +12,9 @@
  *
  * Runs in node too: `draw` only calls the 2D-context methods listed in CONTEXT_METHODS, so a test passes a
  * recorder object instead of a canvas.
+ *
+ * @layer compositions
+ * @needs core rig body-plan body-surface
  */
 (() => {
   /** Drawing tunables, in CSS pixels unless noted. */

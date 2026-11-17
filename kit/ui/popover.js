@@ -5,6 +5,9 @@
  *        Escape closes it; the native popover API, so it sits above everything, dialogs included) and
  *        `Kit.ui.Tooltip` (a short description shown on hover, on keyboard focus and on a touch press).
  * Does not own: menus of commands (use a Sheet with a List on a phone) or modal questions (dialog.js).
+ *
+ * @layer presentation
+ * @needs core ui ui/logic ui/core
  */
 (() => {
   if (!Kit.ui.html) return;

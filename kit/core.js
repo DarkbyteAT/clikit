@@ -5,10 +5,13 @@
  *        number / time formatting, the event bus, the object pool, the game clock (timers and
  *        tweens that run on game time) and the per-game persistent store.
  * Does not own: anything that touches the DOM, THREE or the frame loop (see shell.js), seeded
- *        randomness (Kit.rng in loot.js) or progression models (model.js).
+ *        randomness (Kit.rng in rng.js) or progression models (model.js).
  *
  * Pure enough to run in node: the only browser global it reads is `localStorage`, and it copes
  * when that is missing or blocked. Unit-tested by tools/test-kit.js.
+ *
+ * @layer primitives
+ * @optional theme
  */
 (() => {
   const Kit = (window.Kit = { games: [] });
@@ -142,7 +145,7 @@
 
   /**
    * Builds the list-randomising helpers over any source of random numbers, so the unseeded
-   * Kit.math versions and the seeded Kit.rng versions (loot.js) share one implementation.
+   * Kit.math versions and the seeded Kit.rng versions (rng.js) share one implementation.
    * @param {function(): number} random returns a number in [0, 1)
    * @returns {RandomTools}
    * @complexity `pick` is O(1); `pickWeighted` is O(rows) time (two passes: total, then walk), O(1) space;

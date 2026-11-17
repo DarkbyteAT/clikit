@@ -1,0 +1,9 @@
+[
+  { "id": "primitives", "says": "numbers, events, pools, clocks, storage, seeded randomness", "needsBrowser": false },
+  { "id": "models", "says": "plain data and the maths over it: boards, dice, sight, shared state, rigs, solids, palettes", "needsBrowser": false },
+  { "id": "compositions", "says": "models built from other models: loot, crowds, the shared tabletop, bodies and how they move", "needsBrowser": false },
+  { "id": "presentation", "says": "the page: input, drawing, sound, components", "needsBrowser": true },
+  { "id": "adapters", "says": "a model in, a view out, redrawn on change", "needsBrowser": true },
+  { "id": "screens", "says": "whole screens registered like a game: galleries, workbenches, the character creator", "needsBrowser": true },
+  { "id": "shell", "says": "the frame loop, the menu, the developer overlay and the screen a game runs in", "needsBrowser": true }
+]

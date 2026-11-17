@@ -10,6 +10,9 @@
 //
 // Owns: the decisions those screens show. Does not own: drawing them (kit/views.js), the models themselves
 //       (kit/model.js, kit/loot.js) or any game's meaning of a power, an item or a fusion.
+//
+// @layer compositions
+// @needs core rng loot
 (() => {
   /**
    * How one upgrade stands for the player right now, most restrictive first:

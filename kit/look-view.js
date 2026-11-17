@@ -12,6 +12,9 @@
  * Colour: the view writes palette bytes straight to the screen, so it must be drawn outside the kit's HDR
  * post chain (a game does that by returning `render` from create(); see kit/shell.js).
  * Needs THREE and WebGL, so it is exercised in the browser (Kit.play('look')) rather than by unit tests.
+ *
+ * @layer presentation
+ * @needs core palette look-settings look-toon look-ink figure-detail
  */
 (() => {
   /** The fitted depth range is widened by this share of the figures' radius, for limbs that swing past the rest pose. */

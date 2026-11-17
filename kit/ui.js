@@ -14,6 +14,10 @@
  *        themselves (model.js) or canvas input (input.js).
  *
  * Needs the DOM, so it is exercised by tools/smoke.js rather than unit tests.
+ *
+ * @layer presentation
+ * @needs core scrub sfx
+ * @optional ui/core ui/scroll ui/dialog ui/notice
  */
 (() => {
   /** Default lifetime of a toast, milliseconds; matches the `toast` CSS animation in index.html. */

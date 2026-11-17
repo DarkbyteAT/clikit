@@ -12,6 +12,9 @@
  * Public surface: `Kit.play(id)`, `Kit.menu()`, `Kit.current` (the live ctx, for tests and
  * tools), `Kit.lastCrash` and `Kit.post_` (test hook).
  * Needs the DOM and WebGL, so it is exercised by tools/smoke.js rather than unit tests.
+ *
+ * @layer shell
+ * @needs core input fx sfx make theme ui post
  */
 (() => {
   // ---- tunables ------------------------------------------------------------------------------------------------------

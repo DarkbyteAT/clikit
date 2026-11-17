@@ -10,6 +10,9 @@
  *        than columns, `Kit.pool`.
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer models
+ * @needs core
  */
 (() => {
   /** `spawn` returns this when every slot is taken. */

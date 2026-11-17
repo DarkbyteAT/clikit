@@ -9,6 +9,9 @@
 //
 // Owns: note names, equal-temperament tuning and scale degrees. Does not own: making sound (pass the frequency to
 // Kit.sfx.tone({ freq })), rhythm or sequencing.
+//
+// @layer models
+// @needs core
 (() => {
   /** Semitones above C of each natural note letter. */
   const LETTER_SEMITONES = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };

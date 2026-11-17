@@ -14,6 +14,9 @@
  * const body = phys.box(mesh, [width, height, depth], { mass: 1 });   // or phys.sphere(mesh, radius, { mass }) / phys.add(mesh, body)
  * phys.onHit(body, (speed, other, event) => speed > 4 && sfx.play('thud'));
  * // in update(dt): phys.step(dt);
+ *
+ * @layer presentation
+ * @needs core ballistics
  */
 (() => {
   // ---- tunables ------------------------------------------------------------------------------------------------------

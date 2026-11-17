@@ -14,6 +14,9 @@
  * solving, run `Kit.rig.worldTransforms` over whatever hangs from the chain (or over everything).
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer models
+ * @needs core rig
  */
 (() => {
   const { VECTOR_STRIDE, QUATERNION_STRIDE, QUATERNION_W } = Kit.rig;

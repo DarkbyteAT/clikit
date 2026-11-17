@@ -18,6 +18,9 @@
  * every screen. The sender is stamped by the transport, never read from the message.
  *
  * No DOM: runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer models
+ * @needs core
  */
 (() => {
   /**

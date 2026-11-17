@@ -4,6 +4,9 @@
  * Owns:  `Kit.ui.Tabs`: a tab list (arrow keys, Home and End move between tabs; only the selected tab is in the
  *        Tab order) and the panel of the selected tab.
  * Does not own: what the panels hold. A panel that should scroll wraps its content in a ScrollPane.
+ *
+ * @layer presentation
+ * @needs core sfx ui/logic ui/core
  */
 (() => {
   if (!Kit.ui.html) return;

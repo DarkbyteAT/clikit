@@ -11,6 +11,9 @@
  *        says so per feature; kit/figure-sculpt.js gathers them per bone), or what a face is (kit/body-face.js).
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-faces.js.
+ *
+ * @layer models
+ * @needs core sculpt
  */
 (() => {
   /** Tunables, metres. */

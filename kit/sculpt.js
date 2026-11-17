@@ -27,6 +27,9 @@
  * pose). Distances are negative inside. Triangles wind counter-clockwise seen from outside.
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-sculpt.js.
+ *
+ * @layer models
+ * @needs core figure-shapes
  */
 (() => {
   // ---- tunables -------------------------------------------------------------------------------------------------------

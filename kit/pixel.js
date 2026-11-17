@@ -14,6 +14,9 @@
 // Colour: sprites are unlit and sRGB-correct. While the kit's post pass is on they pre-invert its ACES curve, so palette
 // colours reach the screen as written; paper whites then sit near 2.3 in HDR, so use ctx.post.bloom(0), or a bloom
 // threshold of 2.5 or more, to keep them matte.
+//
+// @layer presentation
+// @needs core
 (() => {
   /** Paper colour of the border around every cut-out, and the darker tone used directly under the art (a cut edge). */
   const PAPER = 0xfbf3df, PAPER_EDGE = 0xd9c8a5;

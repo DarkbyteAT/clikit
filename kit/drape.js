@@ -19,6 +19,9 @@
  * from outside.
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-drape.js.
+ *
+ * @layer models
+ * @needs core
  */
 (() => {
   /** Tunables, metres unless noted. */

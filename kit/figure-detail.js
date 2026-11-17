@@ -13,6 +13,9 @@
  * figure 100 texels tall is drawn at the level of 100 pixels however large the texels are shown.
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-sculpt.js.
+ *
+ * @layer models
+ * @needs core figure-shapes
  */
 (() => {
   /** A figure up to this many target pixels tall is drawn at `far`: a face is then a few pixels and a hem under one. */

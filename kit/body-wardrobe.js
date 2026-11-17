@@ -18,6 +18,9 @@
  * Nothing here copies an existing product: names, shapes and outfits are generic descriptions.
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer compositions
+ * @needs core palette surface body-face body-hair
  */
 (() => {
   const { ellipse } = Kit.surface;

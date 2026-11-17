@@ -56,6 +56,9 @@
  * body's left, tilt positive leans to the body's left.
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-act.js.
+ *
+ * @layer compositions
+ * @needs core blend seeded rig reach body-plan body-surface motion gait
  */
 (() => {
   const { VECTOR_STRIDE, QUATERNION_STRIDE, QUATERNION_W } = Kit.rig;

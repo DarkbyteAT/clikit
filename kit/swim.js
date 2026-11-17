@@ -15,6 +15,9 @@
  * the chain's bones must not be rolled at rest.
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-gait.js.
+ *
+ * @layer compositions
+ * @needs core rig dynamics body-plan motion
  */
 (() => {
   const { VECTOR_STRIDE, AXES } = Kit.rig;

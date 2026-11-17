@@ -1,6 +1,6 @@
 /**
  * Kit seeded: values that depend only on (seed, field name), not on how many values were read before them. Where
- * `Kit.rng` (kit/loot.js) is a stream - the third number depends on the first two having been drawn - this is a
+ * `Kit.rng` (kit/rng.js) is a stream - the third number depends on the first two having been drawn - this is a
  * lookup: add a field to a record next month and every old seed keeps its old value for every old field.
  *
  * Owns:  `Kit.seeded.hashText` (a stable 32-bit id for a name), `bits` / `unit` (the counter-based hash),
@@ -11,6 +11,9 @@
  *        these hashes are for variety and cache keys, never for secrets.
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer models
+ * @needs core
  */
 (() => {
   const UINT32_RANGE = 4294967296;

@@ -8,6 +8,9 @@
  *        share codes for levels, loadouts or replays fit the same shape), compression, or checksums.
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer models
+ * @needs core
  */
 (() => {
   const BYTE_RANGE = 256;

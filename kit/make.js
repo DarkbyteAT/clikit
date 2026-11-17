@@ -13,6 +13,9 @@
  * `new THREE.Color(hex)` looks washed out.
  *
  * Needs the DOM and THREE, so it is exercised by tools/smoke.js rather than unit tests.
+ *
+ * @layer presentation
+ * @needs core span
  */
 (() => {
   // ---- tunables ------------------------------------------------------------------------------------------------------

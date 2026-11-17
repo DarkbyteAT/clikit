@@ -13,6 +13,9 @@
 // sends a huge counter would win its keys forever and drag everyone's counter towards the number range's end. Honest
 // counters never exceed the current time in milliseconds by much (they start at zero and grow by one per write), so a
 // horizon of "now plus a few minutes" rejects the attack without any clock synchronisation.
+//
+// @layer models
+// @needs core net
 (() => {
   /** How far past the local clock a version counter may be, in milliseconds. Covers badly set device clocks. */
   const CLOCK_SKEW_MS = 5 * 60 * 1000;

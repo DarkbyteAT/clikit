@@ -12,6 +12,9 @@
  *        (look-toon.js, look-ink.js), or the frame (look-view.js).
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer models
+ * @needs core palette
  */
 (() => {
   const { MIN_TONES, MAX_TONES } = Kit.palette;

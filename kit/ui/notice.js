@@ -6,6 +6,9 @@
  *        dismissed or acted on, the next one following it). Both are live regions, so screen readers speak them.
  * Does not own: the legacy centred callout `ui.toast` (kit/ui.js, an animation themed per game) or modal
  *        results (`ui.banner`). The queue's rules are pure (kit/ui/logic.js) and unit-tested.
+ *
+ * @layer presentation
+ * @needs core ui ui/logic ui/core ui/button
  */
 (() => {
   if (!Kit.ui.html) return;

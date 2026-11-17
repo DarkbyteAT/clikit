@@ -18,6 +18,9 @@
  * and costs draw calls that matter only past a few dozen figures, where `Kit.figure.crowd` is the answer.
  *
  * Needs THREE, so it is exercised in the browser (`Kit.play('figures')`); its decisions are pure and tested.
+ *
+ * @layer presentation
+ * @needs core rig body-plan figure-shapes figure-layout figure-detail figure-sculpt
  */
 (() => {
   if (typeof THREE === 'undefined') return;

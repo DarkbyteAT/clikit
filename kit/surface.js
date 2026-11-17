@@ -18,6 +18,9 @@
  * Every primitive may add `at` (an offset) and `scale` ([x, y, z], about `at`).
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer models
+ * @needs core
  */
 (() => {
   const DEGREES_TO_RADIANS = Math.PI / 180;

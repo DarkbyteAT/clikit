@@ -17,6 +17,9 @@
  * that solves the legs (`Kit.gait.walk({ before })`); `gaze` and `blink` go after whatever poses the head.
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-act.js.
+ *
+ * @layer compositions
+ * @needs core seeded rig dynamics motion gait swim act act-moves
  */
 (() => {
   const { VECTOR_STRIDE } = Kit.rig;

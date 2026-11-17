@@ -15,6 +15,9 @@
  *        colours (`Kit.theme`), or which ramps exist (a catalogue's `palettes` table, kit/body-recipe.js).
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer models
+ * @needs core blend
  */
 (() => {
   /** Defaults of a generated ramp: five shades from deep shadow to highlight, the hue drifting 4% of the wheel. */

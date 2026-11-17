@@ -5,6 +5,9 @@
  *        `Kit.ui.List` and `Kit.ui.Grid` (items with single or multiple selection, a listbox to assistive
  *        technology: arrows move, Home and End jump, Enter or Space selects).
  * Does not own: scrolling (wrap a long list in a ScrollPane) or where the items come from.
+ *
+ * @layer presentation
+ * @needs core sfx ui ui/logic ui/core
  */
 (() => {
   if (!Kit.ui.html) return;

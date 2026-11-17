@@ -17,6 +17,9 @@
  * says where that edge is (`edge`, a z) and which way the surface lies from it (`toward`, 1 for +z or -1).
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer compositions
+ * @needs core paint
  */
 (() => {
   const { TONE } = Kit.paint;

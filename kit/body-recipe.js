@@ -23,6 +23,9 @@
  * of the catalogue: a seed gives the same individual for as long as the catalogue's tables are unchanged.
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer compositions
+ * @needs core lineage flags seeded pack palette body-plan body-parts body-surface
  */
 (() => {
   // ---- tunables -------------------------------------------------------------------------------------------------------

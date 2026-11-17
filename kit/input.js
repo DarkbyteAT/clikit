@@ -9,6 +9,9 @@
  *
  * Needs the DOM and THREE, so it is exercised by tools/smoke.js rather than unit tests; the
  * gesture maths is kept in the small pure functions at the top.
+ *
+ * @layer presentation
+ * @needs core
  */
 (() => {
   // ---- tunables (CSS pixels and milliseconds) ------------------------------------------------------------------------

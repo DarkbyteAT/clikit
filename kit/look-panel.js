@@ -12,6 +12,9 @@
  *        screen passes in as children.
  *
  * Needs the DOM and kit/ui, so it is exercised in the browser (`Kit.play('look')`, `Kit.play('figures')`).
+ *
+ * @layer adapters
+ * @needs core ui ui/core ui/scroll ui/button ui/layout ui/field look-settings
  */
 (() => {
   if (!Kit.ui || !Kit.ui.html) return;

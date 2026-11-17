@@ -19,6 +19,9 @@
  * counter-clockwise seen from outside; normals are unit length and point out.
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-figure.js.
+ *
+ * @layer models
+ * @needs core
  */
 (() => {
   // ---- tunables -------------------------------------------------------------------------------------------------------

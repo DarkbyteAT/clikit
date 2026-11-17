@@ -9,6 +9,9 @@
  * Does not own: the keyframes (the stylesheet), the clock (pass ctx.tween or Kit.clock().tween), or removing the element.
  *
  * Touches only `element.style`, so it runs in node with a stand-in element and is unit-tested by tools/test-kit.js.
+ *
+ * @layer models
+ * @needs core
  */
 (() => {
   /**

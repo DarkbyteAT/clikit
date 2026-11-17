@@ -10,6 +10,9 @@
  *        rebuilt on this.)
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer models
+ * @needs core
  */
 (() => {
   /** Bitwise operators work on 32-bit integers, so that is the most flags one set can hold. */

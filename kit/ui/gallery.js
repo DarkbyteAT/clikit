@@ -8,12 +8,14 @@
  *
  * It is registered like a game (last on the menu), so the shell gives it a HUD, a back button and clean-up, and
  * `bun tools/smoke.js gallery` and the play tools reach it like any other.
+ *
+ * @layer screens
+ * @needs core theme ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/dialog ui/notice ui/popover
  */
 (() => {
   if (!Kit.ui.html) return;
-  const ui = Kit.ui;
-  const { html, signal, computed, css } = ui;
-  const { ScrollPane, Button, Stack, Cluster, Empty, Meter, Progress, Stat, Pips, Tabs, Card, List, Grid, TextField, Toggle, Slider, Dialog, Sheet, Popover, Tooltip } = ui;
+  const { html, signal, computed, css } = Kit.ui;
+  const { ScrollPane, Button, Stack, Cluster, Empty, Meter, Progress, Stat, Pips, Tabs, Card, List, Grid, TextField, Toggle, Slider, Dialog, Sheet, Popover, Tooltip } = Kit.ui;
 
   const BACKDROP_COLOR = 0x1b2440;
   const DEMO_ROW_COUNT = 14;
@@ -177,7 +179,7 @@
               <//>
             <//>
             <${Stack} rowAt="medium">
-              <${Card} mark="7" title="Pressable card" text="A real button: it has a pressed state and a focus ring" tag="Tag line" onClick=${() => ui.notify('Card pressed')} />
+              <${Card} mark="7" title="Pressable card" text="A real button: it has a pressed state and a focus ring" tag="Tag line" onClick=${() => Kit.ui.notify('Card pressed')} />
               <${Card} title="Plain card" text="An article: nothing to press" color="#4de2c5" tag="With its own colour" />
               <${Card} mark="x" title="Disabled card" text="Cannot be pressed" disabled onClick=${() => {}} />
             <//>
@@ -185,9 +187,9 @@
 
           <${Section} title="Toasts and banners" note="Toasts queue three at a time and leave by themselves; banners show one at a time until dismissed.">
             <${Cluster}>
-              <${Button} id="gallery-toast" onClick=${() => ui.notify(`Saved slot ${++toastCount}`)}>Toast<//>
-              <${Button} onClick=${() => ['good', 'warn', 'bad', undefined, 'good'].forEach((tone, index) => ui.notify(`Burst ${index + 1} of 5`, { tone }))}>Burst of five<//>
-              <${Button} id="gallery-banner" onClick=${() => ui.announce({ title: 'Table closed', text: 'The host left the table.', tone: 'warn', action: { label: 'Rejoin', onClick: () => ui.notify('Rejoining', { tone: 'good' }) } })}>Banner<//>
+              <${Button} id="gallery-toast" onClick=${() => Kit.ui.notify(`Saved slot ${++toastCount}`)}>Toast<//>
+              <${Button} onClick=${() => ['good', 'warn', 'bad', undefined, 'good'].forEach((tone, index) => Kit.ui.notify(`Burst ${index + 1} of 5`, { tone }))}>Burst of five<//>
+              <${Button} id="gallery-banner" onClick=${() => Kit.ui.announce({ title: 'Table closed', text: 'The host left the table.', tone: 'warn', action: { label: 'Rejoin', onClick: () => Kit.ui.notify('Rejoining', { tone: 'good' }) } })}>Banner<//>
             <//>
           <//>
 

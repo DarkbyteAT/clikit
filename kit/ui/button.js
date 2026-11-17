@@ -4,6 +4,9 @@
  * Owns:  `Kit.ui.Button`: a native <button> with variants (default, primary, quiet, danger) and the states a
  *        button can be in: pressed (a toggle), disabled, busy.
  * Does not own: what a press does. Menus of buttons are a `Cluster` (layout.js); a row of exclusive choices is `Tabs`.
+ *
+ * @layer presentation
+ * @needs core sfx ui/core
  */
 (() => {
   if (!Kit.ui.html) return;

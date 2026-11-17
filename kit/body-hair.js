@@ -16,6 +16,9 @@
  * the reference head; a catalogue scales them with its other head-worn parts.
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-faces.js.
+ *
+ * @layer compositions
+ * @needs core
  */
 (() => {
   const DEGREES_TO_RADIANS = Math.PI / 180;

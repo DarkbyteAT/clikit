@@ -13,6 +13,9 @@
  *
  * Registered like a game, so the shell gives it a HUD, a back button and clean-up, and the play tool reaches it:
  *   node tools/dev.js play portrait --size 1400x800 "log (Kit.currentGame.apply({framing:'head',preset:'pixel'}),1)" "wait 1" "shot head-pixel"
+ *
+ * @layer screens
+ * @needs core ui ui/core body-recipe body-edit body-wardrobe look-settings look-view look-panel look-show figure
  */
 (() => {
   if (!Kit.ui || !Kit.ui.html || !Kit.body.wardrobe || !Kit.figure || !Kit.figure.build || !Kit.look.panel || !Kit.look.standIns) return;

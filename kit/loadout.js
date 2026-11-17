@@ -7,6 +7,9 @@
  *
  * This is the "decision with a trade-off" model: three shots and five points buy one bomb and two plain balls, or two
  * splitters and nothing else. The same shape fits ability bars, squad pickers and deck slots.
+ *
+ * @layer compositions
+ * @needs core
  */
 (() => {
   /**

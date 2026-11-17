@@ -8,6 +8,9 @@
 //
 // Use it for anything that changes gradually between authored rows: biomes by distance, moods by time of day, difficulty looks by level.
 // Owns the mixing only; what a row means (a sky, a light rig, a palette) stays with the caller.
+//
+// @layer models
+// @needs core model
 (() => {
   const { lerp, clamp } = Kit.math;
 

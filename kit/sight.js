@@ -4,6 +4,9 @@
 //        Kit.measure - grid distance rules for rulers, and cheapest routes through terrain for movement previews
 // Does not own: what a cell is. Callers say which cells block sight, which can be walked and what they cost,
 //               so the same functions serve walls, doors, smoke or deep water.
+//
+// @layer models
+// @needs core
 (() => {
   // ---- Kit.sight ---------------------------------------------------------------------------------------------------
 

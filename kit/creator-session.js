@@ -13,6 +13,9 @@
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-creator.js. Time and randomness are
  * passed in, so a test controls both.
+ *
+ * @layer compositions
+ * @needs core space pack creator-rows
  */
 (() => {
   /**

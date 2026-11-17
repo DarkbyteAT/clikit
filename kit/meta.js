@@ -8,6 +8,9 @@
  *
  * Depth comes from three timescales. Upgrades and goals cover the session; this module covers the long arc
  * (what is different on run ten) and build identity (why two players' runs differ).
+ *
+ * @layer compositions
+ * @needs core model
  */
 (() => {
   /** How many finished runs the profile remembers for "recent runs" screens. */

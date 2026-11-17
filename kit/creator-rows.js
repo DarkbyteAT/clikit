@@ -11,6 +11,9 @@
  *        edit does (kit/creator-session.js).
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-creator.js.
+ *
+ * @layer compositions
+ * @needs core body-parts
  */
 (() => {
   /** The two sides of a sided dial, in the order their sliders are shown. */

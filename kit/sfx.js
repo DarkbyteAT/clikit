@@ -8,6 +8,9 @@
  *
  * A singleton rather than a per-game factory: `Kit.sfx` is the same object as `ctx.sfx`.
  * Needs WebAudio, so it is exercised by tools/smoke.js rather than unit tests.
+ *
+ * @layer presentation
+ * @needs core
  */
 (() => {
   // ---- tunables ------------------------------------------------------------------------------------------------------

@@ -10,6 +10,9 @@
  *        all of that works on it unchanged), nor which parts an individual wears (kit/body-recipe.js).
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer compositions
+ * @needs core body-plan
  */
 (() => {
   /** Separates the steps of a nested socket path and prefixes the bones of an attached part: 'handRight/gem'. */

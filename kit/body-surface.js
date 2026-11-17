@@ -14,6 +14,10 @@
  *        and regions travel with parts (kit/body-parts.js), or drawing them (renderers; kit/body-debug.js marks them).
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer compositions
+ * @needs core surface region body-plan
+ * @optional figure-shapes figure-layout sculpt sculpt-relief
  */
 (() => {
   const DEGREES_TO_RADIANS = Math.PI / 180;

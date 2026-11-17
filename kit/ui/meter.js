@@ -8,6 +8,9 @@
  *
  * Each takes a plain value or a signal. With a signal only the text node or the one style property that shows
  * the value is written when it changes: O(1) per changed value, no re-render.
+ *
+ * @layer presentation
+ * @needs core ui ui/logic ui/core
  */
 (() => {
   if (!Kit.ui.html) return;

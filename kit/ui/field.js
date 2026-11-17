@@ -8,6 +8,9 @@
  *
  * `value` / `checked` may be a signal you own: the control writes to it as the person changes it, and shows it
  * when you change it. Key presses inside a control never reach the game underneath.
+ *
+ * @layer presentation
+ * @needs core sfx ui ui/core
  */
 (() => {
   if (!Kit.ui.html) return;

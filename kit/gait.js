@@ -23,6 +23,9 @@
  * left; "body frame" is left, up, forward. A leg's phase runs 0..1: on the ground for the first `duty` of it.
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-gait.js.
+ *
+ * @layer compositions
+ * @needs core blend rig reach dynamics body-plan motion
  */
 (() => {
   const { VECTOR_STRIDE, QUATERNION_STRIDE, QUATERNION_W, AXES } = Kit.rig;

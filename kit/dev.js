@@ -11,6 +11,10 @@
  * Cost: in a published page nothing here is installed except the two small `Kit.debug` readers and `Kit.dev`;
  * the checks wrap kit factories only when Kit.isDevelopment() is true, and the overlay builds its DOM and starts
  * its timers only while it is open. Loaded after the other kit modules and before the games and the shell.
+ *
+ * @layer shell
+ * @needs core make theme ui
+ * @optional shell
  */
 (() => {
   // ---- tunables --------------------------------------------------------------------------------------------------------
@@ -279,9 +283,8 @@
 
   /** Installs the development checks by wrapping the factories the shell calls for every game. */
   const installChecks = () => {
-    const originalUi = Kit.ui;
-    const originalMake = Kit.make;
-    const originalClock = Kit.clock;
+    // Taken from Kit by name, so the module check (tools/dev/modules.js) reads three uses of the names themselves: each is only called and copied below.
+    const { ui: originalUi, make: originalMake, clock: originalClock } = Kit;
     // Object.assign keeps what hangs off the factory itself (Kit.ui.h).
     Kit.ui = Object.assign((ctx) => {
       const ui = checkArguments('ui', originalUi(ctx), ARGUMENT_RULES.ui);

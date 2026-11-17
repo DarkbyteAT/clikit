@@ -8,6 +8,9 @@
  *
  * Use it instead of comparing every pair: with n things spread over an area, all-pairs is O(n^2) per frame while
  * insert-everything-then-query-each is O(n + n * k), k being the few things that share the queried cells.
+ *
+ * @layer models
+ * @needs core
  */
 (() => {
   /**

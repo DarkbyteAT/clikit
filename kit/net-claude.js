@@ -46,6 +46,9 @@
 //   is asked to send at most 20 a second and presence is flushed at most 10 times a second. Fast messages may be dropped
 //   and are never replayed. Everyone in the room receives everything: fog of war and hidden tokens are a courtesy of
 //   honest clients, not secrecy. Up to 60 players' subtrees are followed per table (the 64-listener cap).
+//
+// @layer compositions
+// @needs core net net-trust
 (() => {
   /** Room topics. Only OPEN is declared in the capabilities; an undeclared topic stays admin-only, which is the point. */
   const TOPICS = { ADMIN: 'kn.a', OPEN: 'kn.p' };

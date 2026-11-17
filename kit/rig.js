@@ -18,6 +18,9 @@
  * inherited, and a one-number `uniform` scale that IS inherited by its whole subtree. Nothing ever shears.
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer models
+ * @needs core
  */
 (() => {
   /** Floats per joint in each transform array. */

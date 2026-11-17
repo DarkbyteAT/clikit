@@ -22,6 +22,9 @@
  *   });
  *
  * Everything is optional: a game with no `theme` gets the default "glass" skin.
+ *
+ * @layer presentation
+ * @needs core
  */
 (() => {
   /**

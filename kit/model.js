@@ -14,6 +14,9 @@
  *        (loot.js) or where saves are stored (any `{ get(key, fallback), set(key, value) }`, usually ctx.save).
  *
  * No DOM, no THREE: runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer models
+ * @needs core
  */
 (() => {
   const { lerp } = Kit.math;

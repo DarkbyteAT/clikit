@@ -16,6 +16,9 @@
  * back of the head for an ear), +Y up the face, +Z out of the surface. Every solid is original and generic.
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-faces.js.
+ *
+ * @layer compositions
+ * @needs core surface
  */
 (() => {
   /** The head the numbers below were drawn for, metres. */

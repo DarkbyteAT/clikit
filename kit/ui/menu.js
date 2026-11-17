@@ -10,6 +10,9 @@
  * Loaded after kit/shell.js. The shell has already filled `#cards` with plain buttons; this file replaces them,
  * keeping each card's id (`card-<game id>`), which the smoke and play tools press. If the component library did
  * not load, this file does nothing and the shell's cards stay, inside a plain native scroller.
+ *
+ * @layer shell
+ * @needs core sfx ui/logic ui/core ui/scroll ui/button ui/layout ui/collection ui/field shell
  */
 (() => {
   if (!Kit.ui.html) return;

@@ -21,6 +21,9 @@
  * body's left. "Body frame" means left, up, forward.
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-gait.js.
+ *
+ * @layer compositions
+ * @needs core rig reach dynamics body-plan
  */
 (() => {
   const { FIXED_STEP } = Kit.dynamics;

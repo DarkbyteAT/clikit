@@ -9,6 +9,9 @@
  *        `ui.banner`, `ui.panel` in kit/ui.js, which share the native element but keep their own markup).
  *
  * The body is a ScrollPane, so content taller than the screen scrolls inside the dialog and never behind it.
+ *
+ * @layer presentation
+ * @needs core ui ui/core ui/scroll ui/button
  */
 (() => {
   if (!Kit.ui.html) return;

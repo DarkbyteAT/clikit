@@ -10,6 +10,9 @@
  *
  * It is registered like a game (near the end of the menu), so the shell gives it a HUD, a back button and
  * clean-up, and the smoke and play tools reach it like any other.
+ *
+ * @layer screens
+ * @needs core ui ui/core rig reach dynamics body-plan body-recipe body-samples body-debug
  */
 (() => {
   if (!Kit.ui || !Kit.ui.html) return;

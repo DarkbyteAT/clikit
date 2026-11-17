@@ -9,6 +9,9 @@
  *        list's interface (kit/creator-sheets.js).
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-creator.js.
+ *
+ * @layer compositions
+ * @needs core creator-session
  */
 (() => {
   /** The store key the slot list lives under. */

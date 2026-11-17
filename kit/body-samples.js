@@ -15,6 +15,9 @@
  * `ground` bone at the origin, so a `size` dial on the root scales the whole body about the point it stands on.
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer compositions
+ * @needs core palette body-face
  */
 (() => {
   /**

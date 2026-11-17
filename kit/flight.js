@@ -18,6 +18,9 @@
  * rule), and the bend is `lift x (spin x velocity)`: spin about +Y bends a ball flying along -Z towards -X.
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer models
+ * @needs core
  */
 (() => {
   /** @typedef {{x: number, y: number, z: number}} Vector */

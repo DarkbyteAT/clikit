@@ -21,6 +21,9 @@
  *   heat.value = 0.8;        // the bar moves; nothing else is touched
  *
  * Needs the DOM; exercised by tools/test-ui.js (in a browser) and the component gallery (Kit.play('gallery')).
+ *
+ * @layer presentation
+ * @needs core ui
  */
 (() => {
   const STYLE_ID = 'kit-ui-css';

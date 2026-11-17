@@ -12,6 +12,9 @@
  *        anything visual. A path only returns numbers; the game decides what moves along it.
  *
  * No DOM, no THREE: runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer models
+ * @needs core
  */
 (() => {
   const { TAU, wrap, clamp, lerp, ease } = Kit.math;

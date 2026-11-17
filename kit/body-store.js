@@ -9,6 +9,9 @@
  *        drawing them, or finding neighbours (`Kit.spatialHash`).
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer compositions
+ * @needs core columns
  */
 (() => {
   /** The columns of a body instance. Adding a fact about every instance means adding a row. */

@@ -19,6 +19,9 @@
 //   .kv-inventory  .kv-slot  .kv-item (its rarity colour is the CSS variable --c)  .kv-compare .is-better / .is-worse
 //   .kv-roll  .kv-reel  .kv-reel-row (colour --c)  .kv-roll[data-landed]  .kv-roll-result
 //   .kv-list  .kv-entry[data-done]  .kv-entry-bar (its fill is the CSS variable --progress, 0..1)
+//
+// @layer adapters
+// @needs core craft sfx
 (() => {
   const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
   const STYLE_ID = 'kit-views-css';

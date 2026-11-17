@@ -9,6 +9,9 @@
  *        (kit/creator-controls.js).
  *
  * Needs the DOM and kit/ui/, so it is exercised in the browser (tools/test-creator-ui.js).
+ *
+ * @layer adapters
+ * @needs core ui ui/core ui/button look-settings creator-camera creator-icons creator-perform
  */
 (() => {
   if (!Kit.ui || !Kit.ui.html || !Kit.creator || !Kit.creator.Icon) return;

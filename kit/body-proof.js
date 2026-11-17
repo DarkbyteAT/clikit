@@ -12,6 +12,9 @@
  *
  * Used by `node tools/dev.js proof <suite> [--catalog wardrobe] [--preset toon]`, which writes shots/proof/*.png.
  * The suites are pure and unit-tested by tools/test-kit.js; the screen needs THREE.
+ *
+ * @layer screens
+ * @needs core ui ui/core rig body-plan body-recipe body-edit body-samples body-wardrobe look-settings look-view figure-shapes figure-layout figure motion gait swim act act-life
  */
 (() => {
   /** Directions of a turnaround, in turns of a full circle; 0 faces the camera and the figure turns to its left. */

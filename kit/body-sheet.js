@@ -11,6 +11,9 @@
  *
  * Registered like a game (after the bodies and figures screens), so the shell gives it a HUD, a back button and
  * clean-up, and the smoke and play tools reach it like any other. It draws its own frame (`render`).
+ *
+ * @layer screens
+ * @needs core ui ui/core body-surface body-recipe body-edit body-wardrobe look-view figure
  */
 (() => {
   if (!Kit.ui || !Kit.ui.html || !Kit.body.wardrobe || !Kit.figure || !Kit.figure.build) return;

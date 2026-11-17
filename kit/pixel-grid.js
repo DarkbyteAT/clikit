@@ -13,6 +13,9 @@
  *        or how big a subject is on screen (the caller measures: `Kit.seat.span` for a seated camera).
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer models
+ * @needs core look-settings
  */
 (() => {
   const RADIANS = Math.PI / 180;

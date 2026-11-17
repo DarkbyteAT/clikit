@@ -13,6 +13,9 @@
  *
  * Registered like a game, so the shell gives it a HUD, a back button and clean-up, and the smoke and play
  * tools reach it like any other. It draws its own frame (see `render` in kit/shell.js).
+ *
+ * @layer screens
+ * @needs core ui ui/core ui/button ui/layout ui/field palette rig reach dynamics body-plan body-recipe body-edit body-samples look-settings look-view look-panel figure-shapes figure-layout figure
  */
 (() => {
   if (!Kit.ui || !Kit.ui.html || !Kit.figure || !Kit.figure.build) return;

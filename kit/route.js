@@ -6,6 +6,9 @@
 // Owns: stroke clean-up, anchor snapping, stop detection, ribbon outlines and follower stepping.
 // Does not own: the polyline maths itself (Kit.line in space.js), rendering, input, or what a stop means to a game.
 // Points are { x, y } exactly like Kit.line (use the ground plane's x / z as x / y).
+//
+// @layer compositions
+// @needs core space
 (() => {
   const line = Kit.line;
 

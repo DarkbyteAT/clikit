@@ -10,6 +10,9 @@
  *
  * Every piece of text a person might paste or type (a name, a code) is shown as text, never as markup. Needs the
  * DOM and kit/ui/, so it is exercised in the browser (tools/test-creator-ui.js).
+ *
+ * @layer adapters
+ * @needs core ui ui/core ui/scroll ui/button ui/layout ui/field look-panel creator-session creator-icons creator-controls
  */
 (() => {
   if (!Kit.ui || !Kit.ui.html || !Kit.creator || !Kit.creator.ChoiceStrip) return;

@@ -6,6 +6,9 @@
 //   span.wrap    - fold a value into [0, length):          span.wrap(scroll, 48)                    (endless scrolling layers)
 //
 // Owns interval arithmetic only. It knows nothing about axes, meshes or scores: a caller maps its own x or z onto a span.
+//
+// @layer models
+// @needs core
 (() => {
   /** Overhangs thinner than this are rounding noise from the edge arithmetic, not real cuts. */
   const EPSILON = 1e-9;

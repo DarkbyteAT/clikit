@@ -5,6 +5,9 @@
  *        query, so it responds to the space it is given, not to the screen), `Kit.ui.Cluster` (a row that wraps),
  *        and `Kit.ui.Empty` (the empty state of a list, search or inventory).
  * Does not own: scrolling (scroll.js) or surfaces (collection.js).
+ *
+ * @layer presentation
+ * @needs core ui ui/core
  */
 (() => {
   if (!Kit.ui.html) return;

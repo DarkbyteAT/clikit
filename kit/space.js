@@ -10,6 +10,9 @@
  *        (input.ground in input.js) or continuous physics (physics.js).
  *
  * No DOM, no THREE: runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer models
+ * @needs core
  */
 (() => {
   // ---- grid ----------------------------------------------------------------------------------------------------------

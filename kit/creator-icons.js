@@ -7,6 +7,9 @@
  * Does not own: the names (the catalogue's `icon` fields and the creator's own buttons) or any layout.
  *
  * Every icon is an original, simple stroke drawing. Needs the DOM (kit/ui/), so it is exercised in the browser.
+ *
+ * @layer presentation
+ * @needs core ui ui/core
  */
 (() => {
   if (!Kit.ui || !Kit.ui.html) return;

@@ -8,6 +8,9 @@
 //
 // Owns: the arithmetic of patience, cooldowns and repeating production. Does not own: scheduling callbacks (ctx.after /
 // ctx.every do that) or what happens on expiry - timers live inside a game's own state and the game decides.
+//
+// @layer models
+// @needs core
 (() => {
   /**
    * @typedef {Object} Timer

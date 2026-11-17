@@ -8,6 +8,9 @@
  *
  * Fonts come from Google Fonts only (the one font host the published page allows); every stack falls back to a
  * system face, so the screen is complete without them.
+ *
+ * @layer presentation
+ * @needs core
  */
 (() => {
   /**

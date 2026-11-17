@@ -8,6 +8,9 @@
  *        (sfx.js), post-processing such as bloom (post.js) or lasting scene objects (make.js).
  *
  * Needs the DOM and THREE, so it is exercised by tools/smoke.js rather than unit tests.
+ *
+ * @layer presentation
+ * @needs core scrub
  */
 (() => {
   // ---- tunables ------------------------------------------------------------------------------------------------------

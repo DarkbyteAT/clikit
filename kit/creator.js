@@ -18,13 +18,15 @@
  * stage element's box, so it follows the layout.
  *
  * Registered like a game, so the shell gives it a HUD, a back button and clean-up. It draws its own frame (`render`).
+ *
+ * @layer screens
+ * @needs core ui ui/core ui/layout ui/dialog ui/notice rig body-recipe body-edit body-wardrobe look-settings look-view look-panel figure act creator-session creator-slots creator-camera creator-perform creator-controls creator-stage creator-panels creator-theme
  */
 (() => {
   if (!Kit.ui || !Kit.ui.html || !Kit.body || !Kit.body.wardrobe || !Kit.figure || !Kit.figure.build || !Kit.creator || !Kit.creator.ControlTabs || !Kit.creator.SetupView || !Kit.creator.THEME)
     return;
   const { html, signal, css } = Kit.ui;
   const { lookControls } = Kit.look.panel;
-  const creator = Kit.creator;
 
   /**
    * The character a first visit opens on: the catalogue's default person with every dial at its default (a
@@ -89,7 +91,7 @@
    */
   const restoreDraft = (save, catalog) => {
     const draft = save.get(DRAFT_KEY, null);
-    const parsed = draft && typeof draft.code === 'string' ? creator.parseShareCode(catalog, draft.code) : { ok: false };
+    const parsed = draft && typeof draft.code === 'string' ? Kit.creator.parseShareCode(catalog, draft.code) : { ok: false };
     const preset = draft && Kit.look.PRESETS[draft.preset] ? draft.preset : OPENING_PRESET;
     return { recipe: parsed.ok ? parsed.recipe : null, name: draft && typeof draft.name === 'string' ? draft.name : null, preset };
   };
@@ -98,18 +100,18 @@
   const CreatorRoot = ({ app }) =>
     html`<div class="cr-root" id="cr-root">
       <section class="cr-stage" aria-label="Character stage" ref=${(element) => (app.stageElement = element)}>
-        <${creator.StageGestures} director=${app.director} label="Character preview" />
-        <${creator.StageTitle} status=${app.status} held=${app.held} />
-        <${creator.StageRails} director=${app.director} status=${app.status} held=${app.held} performance=${app.performing} choices=${app.choices} onUndo=${app.actions.undo} onRedo=${app.actions.redo} />
-        <${creator.LookChips} controls=${app.look} />
+        <${Kit.creator.StageGestures} director=${app.director} label="Character preview" />
+        <${Kit.creator.StageTitle} status=${app.status} held=${app.held} />
+        <${Kit.creator.StageRails} director=${app.director} status=${app.status} held=${app.held} performance=${app.performing} choices=${app.choices} onUndo=${app.actions.undo} onRedo=${app.actions.redo} />
+        <${Kit.creator.LookChips} controls=${app.look} />
       </section>
       <section class="cr-panel" id="cr-panel" aria-label="Character controls">
-        <${creator.ControlTabs}
+        <${Kit.creator.ControlTabs}
           host=${app.host}
           selected=${app.tab}
           onSelect=${app.actions.selectTab}
           onRandomize=${app.actions.randomizeGroup}
-          setupView=${() => html`<${creator.SetupView} app=${app} />`}
+          setupView=${() => html`<${Kit.creator.SetupView} app=${app} />`}
         />
       </section>
     </div>`;
@@ -139,9 +141,9 @@
     // The session's clock is the screen's own: it advances with drawn frames, never by more than `CLOCK_STEP_MS` a
     // frame, so a renderer that stalls is not mistaken for the person pausing between two nudges of a control.
     let screenMs = 0;
-    const session = creator.session({ catalog, editor, recipe: draft.recipe || openingRecipe(catalog, editor), name: draft.name || undefined, now: () => screenMs });
-    const slots = creator.slots(ctx.save);
-    const director = creator.camera.director();
+    const session = Kit.creator.session({ catalog, editor, recipe: draft.recipe || openingRecipe(catalog, editor), name: draft.name || undefined, now: () => screenMs });
+    const slots = Kit.creator.slots(ctx.save);
+    const director = Kit.creator.camera.director();
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
     // ---- the 3D view ----
@@ -156,10 +158,10 @@
 
     // ---- state the interface reads ----
     const held = signal(false);
-    const tab = signal(creator.SETUP_TAB);
+    const tab = signal(Kit.creator.SETUP_TAB);
     const speciesSignal = signal(session.recipe().species);
     const nameSignal = signal(session.name());
-    const performing = creator.stagePlayer ? signal(creator.IDLE_PERFORMANCE) : null;
+    const performing = Kit.creator.stagePlayer ? signal(Kit.creator.IDLE_PERFORMANCE) : null;
     const titleCase = (id) => id.charAt(0).toUpperCase() + id.slice(1);
     const statusNow = () => {
       const { canUndo, canRedo, isChanged } = session.summary();
@@ -181,15 +183,15 @@
       quietSeconds = 0;
       if (!lastInputAt) lastInputAt = performance.now();
     };
-    const host = creator.controlHost({ session, onEdit: afterEdit, onInput: () => (lastInputAt = lastInputAt || performance.now()) });
+    const host = Kit.creator.controlHost({ session, onEdit: afterEdit, onInput: () => (lastInputAt = lastInputAt || performance.now()) });
 
     // ---- what the buttons do ----
     const describeSlot = (slot) => {
-      const parsed = creator.parseShareCode(catalog, slot.code);
-      return parsed.ok ? { chips: creator.chipColors(editor, parsed.recipe), speciesLabel: titleCase(parsed.recipe.species), problem: null } : { chips: [], speciesLabel: '', problem: parsed.message };
+      const parsed = Kit.creator.parseShareCode(catalog, slot.code);
+      return parsed.ok ? { chips: Kit.creator.chipColors(editor, parsed.recipe), speciesLabel: titleCase(parsed.recipe.species), problem: null } : { chips: [], speciesLabel: '', problem: parsed.message };
     };
     const openSlot = (slot) => {
-      const parsed = creator.parseShareCode(catalog, slot.code);
+      const parsed = Kit.creator.parseShareCode(catalog, slot.code);
       if (!parsed.ok) return Kit.ui.notify(parsed.message, { tone: 'bad' });
       host.act(() => session.load(parsed.recipe, slot.name));
       nameSignal.value = session.name();
@@ -226,9 +228,9 @@
         Kit.ui.openDialog({
           title: 'Saved characters',
           variant: 'sheet',
-          body: (close) => html`<${creator.SavesBody} slots=${slots} describe=${describeSlot} current=${() => ({ name: session.name(), code: session.code() })} onOpen=${openSlot} close=${close} />`,
+          body: (close) => html`<${Kit.creator.SavesBody} slots=${slots} describe=${describeSlot} current=${() => ({ name: session.name(), code: session.code() })} onOpen=${openSlot} close=${close} />`,
         }),
-      openShare: () => Kit.ui.openDialog({ title: 'Share code', body: (close) => html`<${creator.ShareBody} code=${() => session.code()} onImport=${importCode} close=${close} />` }),
+      openShare: () => Kit.ui.openDialog({ title: 'Share code', body: (close) => html`<${Kit.creator.ShareBody} code=${() => session.code()} onImport=${importCode} close=${close} />` }),
     };
     const app = {
       session,
@@ -238,7 +240,7 @@
       status,
       held,
       performing,
-      choices: () => creator.performanceChoices(bake),
+      choices: () => Kit.creator.performanceChoices(bake),
       tab,
       look,
       speciesSignal,
@@ -286,7 +288,7 @@
     };
 
     /** The character is never still: the stage's player idles, and plays whatever the picker has chosen. */
-    const player = performing ? creator.stagePlayer() : null;
+    const player = performing ? Kit.creator.stagePlayer() : null;
     const perform = (dt) => {
       performing.value = player.advance(dt, bake, performing.value);
       const motion = player.motion();
@@ -300,7 +302,7 @@
 
     const fitCamera = () => {
       const window3d = director.windowFor(figure.measured, stageBox.width / stageBox.height);
-      Object.assign(camera, creator.camera.boundsFor(window3d, stageBox, size));
+      Object.assign(camera, Kit.creator.camera.boundsFor(window3d, stageBox, size));
       camera.updateProjectionMatrix();
       const pitch = (CAMERA.pitchDegrees * Math.PI) / 180;
       camera.position.set(window3d.centerX, window3d.centerY + Math.sin(pitch) * CAMERA.distance, Math.cos(pitch) * CAMERA.distance);
@@ -387,7 +389,7 @@
     hook: 'Sliders, swatches and parts generated from the catalogue; randomise, lock, save and share',
     color: '#86d9c3',
     order: 990,
-    theme: creator.THEME,
+    theme: Kit.creator.THEME,
     create: createCreator,
   });
 })();

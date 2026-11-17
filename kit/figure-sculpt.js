@@ -15,6 +15,10 @@
  * attached parts (a sword, a hat: thin and hard-edged, which a grid would blur) and flat stamps (a face).
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-sculpt.js.
+ *
+ * @layer compositions
+ * @needs core surface rig body-plan figure-shapes figure-layout sculpt drape sculpt-relief
+ * @optional body-surface
  */
 (() => {
   /** Tunables, metres unless noted. */

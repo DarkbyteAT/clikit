@@ -10,6 +10,9 @@
  * Does not own: what makes a lane open (the caller decides which obstacles block), timing, or anything visual.
  *
  * No DOM, no THREE: runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer models
+ * @needs core
  */
 (() => {
   /**

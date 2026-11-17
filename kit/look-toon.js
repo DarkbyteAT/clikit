@@ -18,6 +18,9 @@
  * GLSL here is WebGL1-safe (constant loop bounds, no integer bit operations, no MRT); three.js converts it for
  * WebGL2. Skinned and instanced meshes are supported through three.js's own vertex chunks; morph targets are not.
  * Needs THREE, so it is exercised in the browser (Kit.play('look')) rather than by unit tests.
+ *
+ * @layer presentation
+ * @needs core palette look-settings
  */
 (() => {
   // ---- tunables --------------------------------------------------------------------------------------------------------

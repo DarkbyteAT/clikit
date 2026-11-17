@@ -15,6 +15,9 @@
  * sockets, a pair unlinked, a body type), and then only the open pane redraws.
  *
  * Needs the DOM and kit/ui/, so it is exercised in the browser (tools/test-creator-ui.js).
+ *
+ * @layer adapters
+ * @needs core ui ui/logic ui/core ui/scroll ui/button ui/layout ui/tabs ui/collection ui/field creator-rows creator-icons
  */
 (() => {
   if (!Kit.ui || !Kit.ui.html || !Kit.creator || !Kit.creator.Icon) return;
