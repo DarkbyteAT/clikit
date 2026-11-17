@@ -1776,3 +1776,47 @@ machine at load 20 to 40, so only the ratios mean anything.
   at a time, instead of afresh for each count, makes `sumOfHighest` O(sides^2 x keep^2) with the same answers
   (about nine times faster at `kh28`), and `keepSteps` must then follow it. Or a product needs one budget across
   several calls: `cost` is the piece to build it from.
+
+## A bundle in a page: the page's `window` for every file but the one that creates `Kit`
+
+- **Met.** A selection holding `sfx` or `ui/core` could not be used in a page: every file was handed one empty
+  `window`, so `window.addEventListener` threw and the component libraries on the page were never found.
+- **Options.** Make `window` the page's global object and take `Kit` off it again once `core.js` has run (the
+  kit sees the page as it does under script tags; but `Kit` is on the page for a moment, a page whose own `Kit`
+  is read-only or an accessor breaks the import or is handed the kit, and every bundle on a local page turns
+  `Kit.isDevelopment()` on). A `Proxy` that reads through to the page and keeps the writes (a browser refuses
+  a native method called on a stand-in, binding every function to the page breaks `htm`, which reads its own
+  `this`, and the kit would run in a world no other test runs). Rewrite the first line of `core.js` in the
+  generated text (a second reader of one spelling). Have `core.js` ask where to put `Kit` (a piece that knows
+  who loads it). Give `core.js` alone a `window` of its own, and every other file the page's.
+- **Chosen.** The last. `core.js` is the only file that writes to `window`, and writes only `Kit`; it is a
+  primitives file, bound to run without a browser, so it gives up nothing it may rely on. Its two reads of
+  `window` (in `Kit.isDevelopment`) stay private, so a bundle is not in development: what it was before.
+- **Cost.** `window.Kit.name` in any other file would find the page's `Kit`, or none. No kit file spelt it, and
+  `checkKit` now refuses it (`indirect-use`), with `globalThis.Kit.name`, which no bundle ever served.
+- **Evidence.** `tools/test-modules.js`: a real page that counts every write of `window.Kit` imports the bundle
+  of dice, tabletop, sfx and ui/core with none, draws a view through the page's libraries and is left without a
+  `Kit`; the same holds without a browser, on a stand-in page.
+- **Revisit if.** An importer wants the kit's development warnings in a bundle: `Kit.isDevelopment` then has to
+  be told by the page some other way than through `window`.
+
+## A selection with page files: one script for a page and for Node, and `@page` on a file that cannot load without one
+
+- **Met.** In Node, `load` and an imported bundle threw for any selection that reached `sfx`, which 32 of the 47
+  files in the browser layers do, and the pure files of the selection went down with them.
+- **Options, which files wait for a page.** Every file of a layer that needs a browser (no declaration; but 15
+  of them load without a page today, `theme` and its token table among them, and would vanish from every Node
+  load). Catch whatever throws (hides real errors and leaves names half made). Guard each read of the page
+  inside the files (`shell` cannot be guarded: it is the page). A declaration, `@page`, on a file that cannot
+  load without a page, with every file that needs one waiting beside it.
+- **Options, what `load` promises.** Refuse a selection that holds a page file, by name (a project that keeps
+  one selection for its page and its tests could not load it). Run what a page runs, less the files that wait.
+- **Chosen.** `@page`, on `sfx`, `shell` and `ui/core`: reached alone, each throws or defines nothing. `load`
+  runs the script `bundle` writes, so the two promise one thing: where there is no page the waiting files are
+  not run, their names are absent, and the script's opening lines say which they are.
+- **Evidence.** `tools/test-modules.js`: every kit file, alone and all together, loads in Node without a throw
+  or a warning; each of the three declarations, taken away with the page files beneath it stood in for, makes
+  its file throw or warn; `@page` in a layer that runs without a browser is a `needs-browser` finding.
+- **Not held.** That a file declares `@page` only when it must, beyond those three.
+- **Revisit if.** A view is to be tested without a page (`Kit.ui.html` needs none itself): `sfx` then guards
+  its two listeners, and `ui/core` takes the libraries from wherever a test puts them.

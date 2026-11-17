@@ -4946,6 +4946,7 @@ Clears floating text when the game is left (the scene's meshes are disposed by t
 >
 > @layer presentation
 > @needs core
+> @page listens on window, as it loads, for the first touch or key press
 
 ### `Kit.sfx.tone({ freq = 440, to, dur = 0.1, type = 'triangle', vol = 0.3, delay = 0 } = {})`
 
@@ -5767,6 +5768,7 @@ Pure geometry: boxes in, a position out.
 >
 > @layer presentation
 > @needs core ui
+> @page reads the component libraries off window as it loads, and puts the shared stylesheet in the document
 
 ### `Kit.ui.html`
 
@@ -17031,6 +17033,7 @@ everyone jumps in a wave.
 >
 > @layer shell
 > @needs core input fx sfx make theme ui post
+> @page finds the stage and the menu in the document as it loads, and starts the frame loop
 
 ### `Kit.play(id)`
 

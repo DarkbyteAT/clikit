@@ -241,10 +241,10 @@ selection's order comes from what each file declares (see *Declaring a file*), s
 
 | Call | Gives |
 |---|---|
-| `load(names)` | a `Kit` of its own in this process, holding exactly the selection |
+| `load(names)` | a `Kit` of its own in this process, holding exactly the selection (less, where there is no page, the files that wait for one: see *With and without a page*) |
 | `readKit()` | the kit graph the calls below take as `kit` |
 | `loadOrder(kit, names)` | the files a selection loads, lowest first |
-| `bundle(kit, names)` | the selection as the text of one ES module whose default export is `Kit` |
+| `bundle(kit, names)` | the selection as the text of one ES module whose default export is `Kit`, for a page to load and for Node to import |
 | `declarations(kit, names, typescript)` | the type declarations of that module, as the text of a `.d.ts` to put beside it |
 | `checkKit(kit)`, `needsOrder(kit, names)`, `declaredNames(kit)` | the graph check and its helpers, for a project that keeps its own copy of `kit/` |
 | `importsOf(text)`, `readSource(text)`, `tokenize(text)` | what one of the project's own ES modules imports, read from tokens, and the reader beneath it |
@@ -273,6 +273,26 @@ Kit.dice.roll('4d6kh3', Kit.rng(7)).total;
 
 Two selections loaded side by side are separate kits and do not see each other. Every file under `kit/` declares
 itself, so any of them can be selected, alone or as something another file needs.
+
+### With and without a page
+
+`bundle` writes one script for both, and `load` runs that same script in this process, so the two promise the same:
+
+| Where the script runs | `window`, as the kit's files see it | Files that run |
+|---|---|---|
+| A page loaded it (its global object has a `document`) | the page's own: listeners go on it, and libraries, sizes and settings are read from it | every file of the selection |
+| No page: Node, a worker | an empty object | every file except those that cannot load without a page (`@page`, see *Declaring a file*) and the files that need one. The names they define are absent: `load(['dice', 'sfx'])` has `Kit.dice` and no `Kit.sfx` |
+
+So one selection serves a project's page and its tests: `import Kit from './kit.js'` works in both, and a test
+has every name that needs no page. The script's opening lines name the files that wait for a page. The
+declarations (`kit.d.ts`) describe the selection as a page runs it, so they list those names either way.
+
+Nothing is written to the page, in a page or out of one. `Kit` is a variable of the script: `core.js` creates
+it on a `window` of that file's own, the one file that does not see the page's. `Kit.isDevelopment()` therefore
+reads no page, and is false in a bundle wherever it is served.
+
+`ui/core` reads Preact, its hooks, htm and the two signals libraries off the page as it loads, so a page loads
+them before the script, in the order `index.html` lists them (this repository keeps copies in `vendor/ui/`).
 
 ### Types for a bundle
 
@@ -308,11 +328,16 @@ A file says where it sits and what it uses in its opening comment. Names are pat
 | `@layer models` | the layer the file belongs to. The layers, lowest first, and which of them run without a browser are in [`layers.json`](layers.json) |
 | `@needs core rng` | the kit files it uses directly. They are loaded before it |
 | `@optional theme` | files it uses only when the page happens to have loaded them, and works without. They are never loaded on its behalf and may sit in any layer |
+| `@page listens on window as it loads` | the file cannot load without a page: reached where there is none, it throws or defines nothing. The words after the tag say what it reads. A script made from a selection runs it, and every file that needs it, only where a page loaded the script (see *With and without a page*). Only a file in a layer that needs a browser may say so |
 
 A reach is optional only when the file works without it: its guard runs where the name is used
 (`Kit.theme ? ... : null` inside a function). A guard that ends the file as it loads (`if (!Kit.ui) return;` at
 its top) is a need, because without that file this one defines nothing. When a selection holds both a file and
 one of its optional files, the optional file is loaded first, unless it rests on the file that uses it.
+
+Most files of the browser layers define their names without touching the page and reach it only when called, so
+they load anywhere and need no `@page`. `tools/test-modules.js` loads every kit file where there is no page: one
+that throws or warns there must declare `@page`, or stop reading the page as it loads.
 
 ### A name many files add to
 
@@ -344,8 +369,8 @@ The check (`node tools/dev.js modules`) reads the code as well as the declaratio
 | `reaches-upward` | a need lives in a higher layer than the file |
 | `undeclared-use` | the code refers to a `Kit` name that no declared file defines (see *A name many files add to*) |
 | `unused-need` | a need, or an optional file, that defines nothing the code refers to |
-| `needs-browser` | a file in a layer that runs without a browser reads a browser-only global (`document`, `navigator`, `requestAnimationFrame`, `THREE`, `CANNON`). A parameter of that name (of an arrow, a function or a method written in shorthand), or a property of something else (`entry.document`), is not the global |
-| `indirect-use` | the code reaches the kit by a spelling the check cannot follow to a name |
+| `needs-browser` | a file in a layer that runs without a browser reads a browser-only global (`document`, `navigator`, `requestAnimationFrame`, `THREE`, `CANNON`), or declares `@page`. A parameter of that name (of an arrow, a function or a method written in shorthand), or a property of something else (`entry.document`), is not the global |
+| `indirect-use` | the code reaches the kit by a spelling the check cannot follow to a name, or by one a bundle cannot serve |
 | `circle` | files need each other in a circle |
 
 A file may need a file in its own layer or a lower one. When the check says a file reaches upward, move what it
@@ -364,6 +389,7 @@ The check learns what a file uses from how the code spells it, so only spellings
 | `!Kit.name`, `Kit.name && ...`, `if (Kit.name)`, `typeof Kit.name`, `Kit.name(...)` | counts a use of `Kit.name` itself |
 | `Kit[...]`, `Kit?.name`, `'Kit'` as a string, `Kit` stored under another name or passed along, a pattern with `...rest` or nesting | refuses (`indirect-use`): write `Kit.name` |
 | `window[...]` (also `globalThis`, `self`), `eval`, `Function(...)` | refuses (`indirect-use`): write the name, or the code, out |
+| `window.Kit.name` (also `globalThis`, `self`) | counts the use and refuses the spelling (`indirect-use`): only a page's own script tags leave `Kit` on the global object, and a bundle keeps it to itself. Write `Kit.name` |
 | a whole `Kit.name` stored or passed along (`const ui = Kit.ui`) when several files define parts of it | refuses (`indirect-use`): write `Kit.name.member`, or `const { member } = Kit.name` |
 
 ## Script load order
