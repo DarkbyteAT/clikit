@@ -2,15 +2,17 @@
  * Kit board picture: what is drawn of a flat tabletop board, as plain data, before anything draws it.
  *
  * Owns:  the named layers and their order (LAYERS); the tables of looks a product adds rows to (LIGHT levels,
- *        TERRAIN_LOOKS, PIECE_STATES, PIECE_EFFECTS, TARGET_LOOKS, FIGURES, DETAIL_BANDS, PING); and the draw lists made from a
+ *        TERRAIN_LOOKS, PIECE_STATES, PIECE_EFFECTS, REGION_LOOKS, TARGET_LOOKS, FIGURES, DETAIL_BANDS, PING); and the draw lists made from a
  *        board's data: ground runs, wall and door segments, the fog's darkness map, reach and template cells with
  *        their rims, marks, rulers, ping rings, passing effects on pieces, the rows of the piece layer with what a screen reader is told
- *        of each, and the words for one cell. Also `cut`: a scene reduced to what a light map shows, for a
+ *        of each, the rows of the region layer (named sets of cells, each with its outline, its look and where
+ *        its label may ride), and the words for one cell. Also `cut`: a scene reduced to what a light map shows, for a
  *        server that must not send a viewer what their character does not know.
  * Does not own: painting (kit/board-draw.js runs these lists on a canvas), input, the camera, or any rule of
  *        sight: the light map is handed in. The one rule this file keeps is the leak rule: a cell whose light
  *        is 0, or that holds no terrain, puts nothing in any list but the fog's, so no later stage has anything
- *        of it to show.
+ *        of it to show. Regions are the one thing that rule does not cut: a region is drawn on every cell it
+ *        names, seen or not, because what a page hands as a region is what it wants shown (see regionRows).
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
  *
@@ -45,6 +47,31 @@
    * @property {string} [text]     the words shown when the effect brings none
    */
   /**
+   * @typedef {Object} RegionLook   how one kind of region is drawn. Looks differ in colour and in pattern, so two that lie over each other are told apart without telling colours apart
+   * @property {string} stroke       the outline's colour: a --board-* token name, a key of the page's palette or any CSS colour
+   * @property {'solid'|'dashed'|'dotted'|'dash-dot'} line   how the outline is drawn
+   * @property {string} fill         the colour of the tint and of the hatching, named as `stroke` is
+   * @property {number} fillOpacity  0 to 1: how strongly the region tints the ground under it
+   * @property {'none'|'rising'|'falling'|'level'|'upright'} hatch  thin lines across the region: rising to the right, falling to the right, lying level, standing upright, or none
+   */
+  /**
+   * @typedef {Object} Region   a named set of cells drawn over the board: who sees what, a hazard, claimed ground, a zone
+   * @property {string} id
+   * @property {Cell[]} cells     any cells, in any order: the set need not be one piece or a shape with a name
+   * @property {string} [look]    a row of the region looks; absent or unknown: the kit's look for this region's place in the list, so regions handed with no look still differ
+   * @property {string} [label]   shown on a chip at the region's edge, and read out with a cell it holds
+   * @property {string} [colour]  overrides the look's stroke and fill colour: a --board-* token name, a key of the page's palette or any CSS colour
+   */
+  /**
+   * @typedef {Object} RegionRow   one region ready to draw
+   * @property {string} id
+   * @property {string} label       '' when the region has none
+   * @property {RegionLook} look    the look in force, with the region's own colour laid over it
+   * @property {number} order       its place in the list: later regions are drawn over earlier ones, each with its line a step further inside its edge
+   * @property {Point[][]} loops    its outline (Kit.boardGeometry.outline)
+   * @property {Point[]} anchors    where its label chip may ride, best first: the middle of each straight run of its outline, topmost first
+   */
+  /**
    * @typedef {Object} GroundRun    every seen cell of one look, to be painted in one go
    * @property {string} lookId
    * @property {TerrainLook} look
@@ -63,10 +90,11 @@
    * The layers of a board, in drawing order. A page adds its own over any of them by name. Fog lies over the
    * ground. Drawings lie over the fog, so the dark between lights does not dim them, and are then cut by the
    * veil wherever the viewer has not seen the ground: a drawing that runs onto unseen ground stops there. Light
-   * is laid over both and trimmed by the fog. Pieces and their names stand above all of it and are never cut by
-   * the dark at the edge of what is seen (a page hands a viewer only the pieces they may see).
+   * is laid over both and trimmed by the fog. Regions lie over the fog and the dark, uncut: a set of cells a page
+   * names must read where the ground is dark for the viewer too. Pieces and their names stand above all of it
+   * and are never cut by the dark at the edge of what is seen (a page hands a viewer only the pieces they may see).
    */
-  const LAYERS = ['ground', 'art', 'grid', 'walls', 'overlays', 'fog', 'marks', 'light', 'pieces', 'effects'];
+  const LAYERS = ['ground', 'art', 'grid', 'walls', 'overlays', 'fog', 'marks', 'light', 'regions', 'pieces', 'effects'];
 
   /**
    * Named light levels, as brightness from 0 (never seen: nothing of the cell is drawn) to 1 (seen now).
@@ -129,6 +157,25 @@
     heal: { colour: '--board-good', ring: true },
     note: { colour: '--board-accent' },
   };
+  /**
+   * How a region is drawn, by look: six that differ in colour AND in pattern (the outline's line and the
+   * hatching), so two regions lying over each other are told apart by someone who cannot tell their colours
+   * apart. The colours are the board's region tokens (kit/board-draw.js: the Okabe and Ito set, chosen to stay
+   * apart for the common kinds of colour blindness); any two of them that come close for some viewer differ in
+   * both line and hatching here, which tools/test-kit.js holds. `fifth` and `sixth` have no hatching: for a set
+   * that holds others (a whole party's sight under each character's). A product adds or replaces rows by
+   * handing `regionLooks`, which is laid over this table.
+   * @type {Object<string, RegionLook>}
+   */
+  const REGION_LOOKS = {
+    first: { stroke: '--board-region-1', line: 'solid', fill: '--board-region-1', fillOpacity: 0.1, hatch: 'rising' },
+    second: { stroke: '--board-region-2', line: 'dashed', fill: '--board-region-2', fillOpacity: 0.1, hatch: 'falling' },
+    third: { stroke: '--board-region-3', line: 'dotted', fill: '--board-region-3', fillOpacity: 0.1, hatch: 'level' },
+    fourth: { stroke: '--board-region-4', line: 'dash-dot', fill: '--board-region-4', fillOpacity: 0.1, hatch: 'upright' },
+    fifth: { stroke: '--board-region-5', line: 'solid', fill: '--board-region-5', fillOpacity: 0.07, hatch: 'none' },
+    sixth: { stroke: '--board-region-6', line: 'dash-dot', fill: '--board-region-6', fillOpacity: 0.07, hatch: 'none' },
+  };
+
   /**
    * How a passing effect moves. Times in milliseconds, lengths in spans of the piece it is on.
    *   lifeMs         how long its words show
@@ -631,6 +678,57 @@
   };
 
   /**
+   * The middle of every straight run of some outline loops, topmost first and leftmost among those: the places
+   * a label chip may ride an outline, in the order they are tried.
+   * @param {Point[][]} loops  from Kit.boardGeometry.outline
+   * @returns {Point[]}
+   * @complexity O(c log c), c = corners of the loops
+   */
+  const outlineAnchors = (loops) =>
+    loops
+      .flatMap((loop) => loop.map((corner, index) => ({ x: (corner.x + loop[(index + 1) % loop.length].x) / 2, y: (corner.y + loop[(index + 1) % loop.length].y) / 2 })))
+      .sort((first, second) => first.y - second.y || first.x - second.x);
+
+  /**
+   * The rows of the region layer: each region with the look in force, its outline and where its label may ride.
+   * A region is drawn on every cell it names, whether or not the viewer's light shows that cell: nothing here
+   * reads a light map. That is the point of the layer (a game master is shown what a character sees on ground
+   * that is dark on her own board), and it is why the page, not the board, decides who is handed a region.
+   * A region with no cells has no row.
+   * @param {Region[]|null|undefined} regions   drawn in this order
+   * @param {Object} [options]
+   * @param {Object<string, RegionLook>} [options.looks]  rows laid over REGION_LOOKS
+   * @param {function(Cell[]): Point[][]} [options.outlineOf=Kit.boardGeometry.outline]  a caller that draws often hands one that remembers
+   * @returns {RegionRow[]}
+   * @complexity O(total cells) for the outlines, plus O(c log c) to order each region's anchors, c = its outline's corners
+   * @example Kit.boardPicture.regionRows([{ id: 'sees', cells: [{ x: 2, y: 3 }], label: 'Wren sees' }])[0].look.hatch // 'rising'
+   */
+  const regionRows = (regions, { looks = {}, outlineOf = Kit.boardGeometry.outline } = {}) => {
+    const table = { ...REGION_LOOKS, ...looks }, byPlace = Object.keys(REGION_LOOKS);
+    return (regions || [])
+      .map((region, order) => {
+        const named = Kit.boardGeometry.isRow(table, region.look) ? table[region.look] : REGION_LOOKS[byPlace[order % byPlace.length]];
+        const look = region.colour ? { ...named, stroke: region.colour, fill: region.colour } : named;
+        const loops = outlineOf(region.cells || []);
+        return { id: region.id, label: region.label || '', look, order, loops, anchors: outlineAnchors(loops) };
+      })
+      .filter((row) => row.loops.length > 0);
+  };
+
+  /**
+   * The words for the regions a cell lies in, to follow a cell's own words when a keyboard cursor lands on it:
+   * the way someone who does not see the board tells the regions apart.
+   * @param {Region[]|null|undefined} regions
+   * @param {Cell} cell
+   * @returns {string} for example " In: Wren sees, The party sees." or '' when the cell is in no labelled region
+   * @complexity O(total cells of the regions)
+   */
+  const regionWords = (regions, cell) => {
+    const holding = (regions || []).filter((region) => region.label && (region.cells || []).some((held) => held.x === cell.x && held.y === cell.y));
+    return holding.length ? ' In: ' + holding.map((region) => region.label).join(', ') + '.' : '';
+  };
+
+  /**
    * The words for one cell, as read out when a keyboard cursor lands on it: where it is, what the ground is and
    * who stands there. A cell that is not seen says only that.
    * @param {{w: number, h: number, get: function(number, number): *}} board
@@ -717,7 +815,7 @@
   };
 
   Kit.boardPicture = {
-    LAYERS, LIGHT, TERRAIN_LOOKS, PIECE_STATES, PIECE_EFFECTS, PIECE_EFFECT, TARGET_LOOKS, FIGURES, DETAIL_BANDS, PING,
-    lightAt, isSeen, lookOf, lookGlows, detailFor, ground, walls, fog, veil, rimOf, seenRuns, seenOverlays, overlayShapes, rulerShape, pingRings, effectRows, pieceRows, cellLabel, seenRange, cut,
+    LAYERS, LIGHT, TERRAIN_LOOKS, PIECE_STATES, PIECE_EFFECTS, PIECE_EFFECT, REGION_LOOKS, TARGET_LOOKS, FIGURES, DETAIL_BANDS, PING,
+    lightAt, isSeen, lookOf, lookGlows, detailFor, ground, walls, fog, veil, rimOf, seenRuns, seenOverlays, overlayShapes, rulerShape, pingRings, effectRows, pieceRows, regionRows, regionWords, cellLabel, seenRange, cut,
   };
 })();
