@@ -46,8 +46,12 @@
     '--ui-speed': '0.16s', // duration of state transitions; 0s under reduced motion
     '--ui-title-size': '15px', // the first line of a banner and the summary line of a disclosure
     '--ui-detail-size': '13px', // the second line of a banner
-    '--ui-panel-size': '14px', // the text of a disclosure's panel
+    '--ui-panel-size': '14px', // the text of a disclosure's panel and of a popover
     '--ui-note-size': '12px', // the line of help, error or count under a field
+    '--ui-button-size': '15px', // the label of a button
+    '--ui-tab-size': '14px', // the label of a tab
+    '--ui-heading-size': '22px', // the title of a dialog or sheet
+    '--ui-subtitle-size': '17px', // the title line of a card and of an empty state
   };
 
   const libraries = { preact: window.preact, preactHooks: window.preactHooks, htm: window.htm, preactSignals: window.preactSignals };

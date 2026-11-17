@@ -61,9 +61,9 @@
       display: flex; flex-direction: column; align-items: center; gap: var(--ui-gap); padding: 24px var(--ui-pad); text-align: center;
       border: var(--border) dashed var(--line); border-radius: var(--radius-lg); color: var(--dim);
     }
-    .ui-empty b { font: 700 17px var(--display); color: var(--ink); }
+    .ui-empty b { font: 700 var(--ui-subtitle-size) var(--display); color: var(--ink); }
     .ui-empty p { margin: 0; max-width: 34ch; }
-  `);
+  `, { lowSpecificity: true });
 
   Object.assign(Kit.ui, { Stack, Cluster, Empty, ROW_BREAKPOINTS });
 })();

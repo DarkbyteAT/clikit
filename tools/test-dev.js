@@ -923,8 +923,9 @@ test('promised surface: the README table is read, and every name it promises is 
   assert.deepStrictEqual(surfaceFaults(readPromisedSurface(sample), () => whole.replace('ui-thing-part', 'ui-thing-other')), [{ component: 'Thing', kind: 'class', name: 'ui-thing-part' }], 'a part renamed in the source is a fault, named');
   assert.deepStrictEqual(surfaceFaults(readPromisedSurface(sample), () => whole.replace('--ink', '--other')).map((fault) => fault.kind), ['token'], 'a token no longer read is a fault');
   assert.deepStrictEqual(surfaceFaults(readPromisedSurface(sample), () => whole.replace('ui-thing-part', 'ui-thing-parts')).map((fault) => fault.name), ['ui-thing-part'], 'a name found only inside a longer one is not held');
+  const ROW_NAMES = ['Button', 'Tabs', 'Dialog', 'Meter', 'Stat', 'Pips', 'Popover', 'Tooltip', 'Card', 'List', 'Stack', 'Cluster', 'Empty'];
   const real = readPromisedSurface(fs.readFileSync(path.join(__dirname, '..', 'kit', 'README.md'), 'utf8'));
-  assert.deepStrictEqual(real.map((row) => row.component), ['TextArea', 'Select', 'FileField', 'Banner', 'Disclosure', 'ScrollPane'], 'the six pieces of the form lane are promised');
+  assert.deepStrictEqual(real.map((row) => row.component), ['TextArea', 'Select', 'FileField', 'Banner', 'Disclosure', 'ScrollPane', ...ROW_NAMES], 'every component that installs rules through ui.css is promised');
   const faults = surfaceFaults(real, (file) => fs.readFileSync(path.join(__dirname, '..', 'kit', file), 'utf8'));
   assert.deepStrictEqual(faults, [], 'kit/README.md promises only what the component files hold');
 });

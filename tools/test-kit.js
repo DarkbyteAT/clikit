@@ -3754,10 +3754,10 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     assert.ok(library.startsWith(defaultsCss({ ...page.Kit.ui.UI_TOKEN_DEFAULTS })), 'the --ui-* defaults yield to the page the same way');
     assert.ok(library.includes(buttonResetCss(['button[class^="ui-"]', 'button[class*=" ui-"]', '[class^="ui-"] button', '[class*=" ui-"] button'])), 'the reset reaches a button that is a component and a button inside one');
     assert.ok(library.includes(baseTextCss(['.ui-host'])), 'what mount renders into has the theme\'s ink and body face, so text a component leaves inherited is not the page\'s black serif');
-    assert.match(library, /\.ui-button \{/, 'control: the Button rules are in the same stylesheet');
-    assert.match(library, /\.ui-tablist \[role="tab"\] \{/, 'control: so are the Tabs rules');
+    assert.match(library, /:where\(\.ui-button\) \{/, 'control: the Button rules are in the same stylesheet');
+    assert.match(library, /:where\(\.ui-tablist \[role="tab"\]\) \{/, 'control: so are the Tabs rules');
     // Every selector of every rule, one per comma; a bare button is `button` alone, with or without a pseudo-class.
-    const selectors = library.match(/[^{}]+(?=\{)/g).flatMap((list) => list.split(',')).map((selector) => selector.trim());
+    const selectors = library.match(/[^{}]+(?=\{)/g).flatMap((list) => list.split(',')).map((selector) => selector.trim().replace(/^html body :where\((.*)\)$/, '$1'));
     assert.ok(selectors.includes('.ui-button') && selectors.length > 20, 'control: the rules were read');
     assert.deepStrictEqual(selectors.filter((selector) => /^button(:[^\s]*)?$/.test(selector)), [], 'no rule selects a bare button, so a page\'s own buttons are never restyled');
   });
@@ -3962,7 +3962,8 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     assert.strictEqual(lowSpecificityCss('.ui-file::file-selector-button { a: 1; }'), 'html body :where(.ui-file)::file-selector-button { a: 1; }', 'a pseudo-element is not allowed inside :where()');
     assert.strictEqual(lowSpecificityCss('.a::after { content: "{x}"; }'), 'html body :where(.a)::after { content: "{x}"; }', 'braces in a string do not end a rule');
     assert.strictEqual(lowSpecificityCss('@keyframes spin { from { opacity: 0; } }\n.a { b: 1; }'), '@keyframes spin { from { opacity: 0; } }\nhtml body :where(.a) { b: 1; }', 'a keyframes block is copied as it is');
-    assert.strictEqual(lowSpecificityCss('@media (width < 10px) { .a { b: 1; } }'), '@media (width < 10px) { .a { b: 1; } }', 'at-rules are copied whole');
+    assert.strictEqual(lowSpecificityCss('@media (width < 10px) { .a { b: 1; } .c, .d { e: 2; } }'), '@media (width < 10px) { html body :where(.a) { b: 1; } html body :where(.c), html body :where(.d) { e: 2; } }', 'the rules inside a media or container query get the same weight, or they would beat a page class when the query matches');
+    assert.strictEqual(lowSpecificityCss('@container (min-width: 5px) { .a > .b { c: 1; } }'), '@container (min-width: 5px) { html body :where(.a > .b) { c: 1; } }');
   });
   test('uiLogic select: an option whose id is the empty text is refused with the reason and the fix', () => {
     const refusal = (() => { try { Kit.uiLogic.selectRules([{ id: '', label: 'None' }], undefined); return ''; } catch (error) { return error.message; } })();

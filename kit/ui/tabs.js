@@ -85,13 +85,13 @@
     .ui-tablist { display: flex; gap: 4px; padding: 3px; background: var(--panel); border: var(--border) solid var(--line); border-radius: var(--radius-lg); overflow-x: auto; scrollbar-width: none; }
     .ui-tablist [role="tab"] {
       flex: 1 0 auto; min-height: var(--ui-hit); padding: 4px 12px; border-radius: calc(var(--radius-lg) - 3px); color: var(--dim);
-      font: 700 14px var(--display); transition: background var(--ui-speed), color var(--ui-speed);
+      font: 700 var(--ui-tab-size) var(--display); transition: background var(--ui-speed), color var(--ui-speed);
     }
     .ui-tablist [role="tab"][aria-selected="true"] { background: var(--accent); color: var(--accent-ink); }
     .ui-tablist [role="tab"]:disabled { opacity: .4; cursor: not-allowed; }
     .ui-tabpanel { min-height: 0; min-width: 0; display: flex; flex-direction: column; }
     .ui-tabs.ui-fill > .ui-tabpanel { flex: 1 1 0; }
-  `);
+  `, { lowSpecificity: true });
 
   // Written as an object literal so a bundle's type declarations follow it to Tabs' docstring (a member assigned from a local name is typed any).
   Object.assign(Kit.ui, { Tabs });

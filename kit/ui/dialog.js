@@ -132,7 +132,7 @@
       background: var(--panel); border: var(--border) solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow); backdrop-filter: blur(var(--blur));
     }
     .ui-dialog-card > header { display: flex; align-items: center; justify-content: space-between; gap: var(--ui-gap); }
-    .ui-dialog-card h2 { margin: 0; font: 700 22px var(--display); text-wrap: balance; }
+    .ui-dialog-card h2 { margin: 0; font: 700 var(--ui-heading-size) var(--display); text-wrap: balance; }
     .ui-dialog-x { flex: none; font-size: 13px; }
     .ui-dialog-body { display: flex; flex-direction: column; gap: var(--ui-gap); color: var(--dim); }
     .ui-dialog-card > footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--ui-gap); }
@@ -145,7 +145,7 @@
     }
     .ui-dialog[data-variant="sheet"][open] { animation-name: ui-sheet-in; }
     @keyframes ui-sheet-in { from { transform: translateY(40%); opacity: 0; } }
-  `);
+  `, { lowSpecificity: true });
 
   Object.assign(Kit.ui, { Dialog, Sheet, openDialog, closeDialogs });
 })();
