@@ -37,8 +37,8 @@ const BLUE_SLACK = 2;
 const PIECES = { player: 10, gameMaster: 12 };
 /** The drag of a piece: how many cells east, in how many mouse moves, and how close to the cell it must land (CSS pixels). */
 const DRAG = { cells: 2, steps: 8, slack: 3 };
-/** How long the page is made to spin after a press, in milliseconds: well past the half second of a long press. */
-const STALL_MS = 800;
+/** How long a press is held before the test says its time is up, in milliseconds: past the half second of a long press. */
+const LONG_PRESS_WAIT_MS = 650;
 /** The pan tried on a piece that is not the player's: how far the hand goes, CSS pixels, and how close the board must follow. */
 const PAN = { x: 60, y: 10, slack: 4 };
 /** Where the note is placed: this many cells south of Wren, on the open floor of the nave's door. */
@@ -258,6 +258,36 @@ const pressAndDrag = async (page, from, to, steps) => {
   await page.mouse.move(from.x, from.y);
   await Promise.all([page.mouse.down(), page.mouse.move(at(1).x, at(1).y)]);
   for (let step = 2; step <= steps; step++) await page.mouse.move(at(step).x, at(step).y);
+};
+/**
+ * Runs in the page: takes a board's long-press timer, and the frame that timer asks for, out of the browser's
+ * hands. `window.heldPress.timeIsUp()` runs the timer the board last set; `frameComes()` runs what it asked
+ * of the next frame; `release()` gives the browser its own functions back. Every other timer and frame runs
+ * as ever.
+ */
+const holdLongPress = () => {
+  const real = { setTimeout: window.setTimeout, requestAnimationFrame: window.requestAnimationFrame };
+  const longPressMs = Kit.boardGestures.TUNING.longPressMs + 1;
+  const held = { timer: null, asked: [] };
+  window.setTimeout = (callback, delay, ...rest) => {
+    if (delay !== longPressMs) return real.setTimeout.call(window, callback, delay, ...rest);
+    held.timer = callback;
+    return 0;
+  };
+  window.heldPress = {
+    timeIsUp: () => {
+      // Whatever the timer asks of the next frame is kept, not run.
+      window.requestAnimationFrame = (callback) => held.asked.push(callback);
+      if (held.timer) held.timer();
+      held.timer = null;
+      window.requestAnimationFrame = real.requestAnimationFrame;
+    },
+    frameComes: () => held.asked.splice(0).forEach((callback) => callback(performance.now())),
+    release: () => {
+      window.setTimeout = real.setTimeout;
+      delete window.heldPress;
+    },
+  };
 };
 /** Runs in the page: the sum of every byte of one of the screen's board canvases, to tell whether it changed. */
 const canvasSum = (canvasName) => {
@@ -573,23 +603,28 @@ async function bareChecks({ page, settle, shot }) {
   await page.keyboard.press('Escape');
   check('and with the hand empty again the page hears Escape again', (await heard()).length === 2, await heard());
 
-  // a move the page was too busy to hear yet is heard before a still press is judged to be a long one
+  // a still press is judged to be a long one a frame after its time is up, so a move the page had not heard
+  // yet (a slow frame, a loaded machine) is heard first. The test takes the board's long-press timer and the
+  // frame it asks for into its own hands, so the order is the test's and not the machine's.
   await page.evaluate(mountBare, [BARE.desk, BARE, { can: { movePieces: 'all', ping: true } }]);
   await settle();
-  const pressedThroughStall = async (isMoved) => {
+  await bare(holdLongPress);
+  const pressedLong = async (isMovedBeforeTheFrame) => {
     await bare(() => window.bare.intents.splice(0));
     const disc = (await bare(bareLayout)).alone.disc, start = { x: (disc.left + disc.right) / 2, y: (disc.top + disc.bottom) / 2 };
     await page.mouse.move(start.x, start.y);
-    // The page does nothing but spin from just after the press until well past the long press.
-    await page.evaluate((stallMs) => document.addEventListener('pointerdown', () => setTimeout(() => { const until = performance.now() + stallMs; while (performance.now() < until); }, 0), { once: true, capture: true }), STALL_MS);
-    await Promise.all([page.mouse.down(), isMoved ? page.mouse.move(start.x + ESCAPE_DRAG, start.y) : Promise.resolve()]);
-    await page.waitForTimeout(STALL_MS + BRIEF_MS);
+    await page.mouse.down();
+    await page.waitForTimeout(LONG_PRESS_WAIT_MS);
+    await bare(() => window.heldPress.timeIsUp());
+    if (isMovedBeforeTheFrame) await page.mouse.move(start.x + ESCAPE_DRAG, start.y);
+    await bare(() => window.heldPress.frameComes());
     await page.mouse.up();
     await settle();
     return bare(() => window.bare.intents.map((intent) => intent.type).filter((type) => type === 'pinged' || type === 'pieceMoved'));
   };
-  const busyDrag = await pressedThroughStall(true), busyHold = await pressedThroughStall(false);
-  check('a drag begun while the page is too busy to hear it move is a drag, not a long press; a press that stays still through the same wait is a ping', String(busyDrag) === 'pieceMoved' && String(busyHold) === 'pinged', { busyDrag, busyHold });
+  const lateDrag = await pressedLong(true), stillHold = await pressedLong(false);
+  await bare(() => window.heldPress.release());
+  check('a drag whose first move is heard after the long press\'s time is up, but before the next frame, is a drag; a press still unmoved at that frame is a ping', String(lateDrag) === 'pieceMoved' && String(stillHold) === 'pinged', { lateDrag, stillHold });
 
   // (page team d) a press on a name label picks its piece only while the tool says names are being picked
   const nameOf = async (id) => {

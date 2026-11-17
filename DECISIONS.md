@@ -2084,7 +2084,7 @@ never run the lint or the types, and debt built up unseen.
   than the long press (a slow frame; in the gate, a machine three teams were testing on) was taken for a still
   press and pinged, because the timer ran before the browser had handed over the move. The question now waits
   for the next frame, which a browser starts by delivering waiting pointer moves. Cost: a ping answers up to a
-  frame later. Held by a browser check that stalls the page for 800 ms after a press.
+  frame later. Held by a browser check that runs the board's timer and its frame by hand, with a move between.
 - **The rail asks the gesture machine which tool is in hand.** `BoardTools` showed the options of whatever
   tool it was handed, so a player's rail handed the fog brush showed the fog's options while the board
   treated the tool as the plain one. Both now use `Kit.boardGestures.toolOf`.
