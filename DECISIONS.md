@@ -2040,6 +2040,20 @@ never run the lint or the types, and debt built up unseen.
   largest board came 42.0 ms after the last, against 38.8 ms on the sample scene in the same browser: the 3D
   layer every screen runs sets that floor here, and the board adds about 3 ms to it. Not measured: a real GPU,
   a real phone. Memory: three canvases the size of the board's box times the pixel ratio squared (capped at 3).
+- **Where a name sits is a rule, not a style.** A label under its piece covers whoever stands south of it, and
+  a page team met a cell that could not be walked to under a label. The label never takes the pointer (a piece
+  is hit on its disc only), and `Kit.boardGeometry.namePlaces` tries a short list of places (`NAME_PLACES`:
+  below, above, right, left) and takes the first whose label covers no other piece, no object and no other
+  name. The label's size is estimated from a table (`NAME_BOX`) that the style sheet is also written from, so
+  no element is measured. Rejected: measuring each label in the page (a layout read a piece, each render) and a
+  force-directed layout (names that drift as others move). Cost: an estimate, so a wide name in a narrow face
+  can still touch a neighbour; names are placed again when a cell changes size by 4 pixels.
+- **The view is the fit until someone moves it.** A fit made once, before a phone's panels had their size,
+  left the board under them. The board remembers that its view is still the fit and fits again on a new size,
+  new insets or new limits; any move by hand or by the page ends that. A page that wants the whole rectangle
+  rather than what its viewer has seen says `fitTo: 'board'`.
+- **What passes is stamped by the board.** A ping or an effect on a piece with no time of its own begins when
+  the board first sees its id, so a page need not agree a clock with it; the page drops the row when it likes.
 - **Revisit if.** A phone drops frames on the largest board (then paint `under` to a cached canvas larger than
   the view and pan it), a product needs objects the kit does not draw (then `PROPS` becomes a prop), or pieces
   number in the thousands (then pieces out of view stop being elements).
