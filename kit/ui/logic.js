@@ -2,7 +2,8 @@
  * Kit ui logic: the decisions the components make, as pure functions.
  *
  * Owns:  `Kit.uiLogic`: the notice queue (what is showing, what waits), roving focus (which item an arrow key
- *        lands on), selection (single and multiple), text search over rows, fraction clamping and where a popover goes.
+ *        lands on), selection (single and multiple), text search over rows, fraction clamping, where a popover goes
+ *        and which ends of a scroll pane have more beyond them. The form controls' own decisions are in ui/form-logic.js.
  * Does not own: any element or event (the component files beside this one apply these decisions to the DOM).
  *
  * Pure: runs in node and is unit-tested by tools/test-kit.js. It loads before kit/ui.js and needs nothing.
@@ -130,5 +131,19 @@
     return { left, top: fitsBelow ? below : Math.max(EDGE_MARGIN_PX, anchor.top - EDGE_MARGIN_PX - panel.height) };
   };
 
-  Kit.uiLogic = { createQueue, enqueue, dismiss, rovingIndex, toggleSelection, isSelected, searchRows, clampFraction, placePanel };
+  /**
+   * Which ends of one scrolling direction have more content beyond them.
+   * @param {{offset: number, extent: number, viewport: number}} measure how far the pane is scrolled, the full
+   *   length of its content and the length of its visible window, all in CSS pixels along one direction
+   * @param {number} tolerance pixels from an end that still count as "at the end" (sub-pixel layouts never land on 0)
+   * @returns {{canScroll: boolean, before: boolean, after: boolean}} `before`: content lies above or to the left;
+   *   `after`: below or to the right. Both are false when the content fits
+   * @example edgesBeyond({ offset: 0, extent: 500, viewport: 200 }, 2) // { canScroll: true, before: false, after: true }
+   */
+  const edgesBeyond = ({ offset, extent, viewport }, tolerance) => {
+    const canScroll = extent - viewport > tolerance;
+    return { canScroll, before: canScroll && offset > tolerance, after: canScroll && offset < extent - viewport - tolerance };
+  };
+
+  Kit.uiLogic = { createQueue, enqueue, dismiss, rovingIndex, toggleSelection, isSelected, searchRows, clampFraction, placePanel, edgesBeyond };
 })();

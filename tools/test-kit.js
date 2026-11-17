@@ -3929,4 +3929,24 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     assert.strictEqual((await takeFile(broken, fileRules({}), decodeUtf8)).refusal.reason, 'unreadable', 'a read that throws at once is a refusal too, never an exception');
   });
 }
+// ---- kit/ui/logic.js: which ends of a scroll pane have more beyond them ----
+{
+  const { edgesBeyond } = Kit.uiLogic;
+  const TOLERANCE_PX = 2;
+  const edgesAt = (offset, extent = 500, viewport = 200) => JSON.parse(JSON.stringify(edgesBeyond({ offset, extent, viewport }, TOLERANCE_PX)));
+  test('uiLogic edgesBeyond: more lies after at the start, before at the end, both in the middle', () => {
+    assert.deepStrictEqual(edgesAt(0), { canScroll: true, before: false, after: true }, 'at the start only the far end has more');
+    assert.deepStrictEqual(edgesAt(150), { canScroll: true, before: true, after: true }, 'in the middle both ends have more');
+    assert.deepStrictEqual(edgesAt(300), { canScroll: true, before: true, after: false }, 'scrolled to the end only the near end has more (500 - 200)');
+    assert.deepStrictEqual(edgesAt(0, 200, 200), { canScroll: false, before: false, after: false }, 'control: content that fits has nothing beyond');
+  });
+  test('uiLogic edgesBeyond: a sub-pixel miss of an end still counts as at the end, and one pixel more does not', () => {
+    assert.strictEqual(edgesAt(TOLERANCE_PX).before, false, 'within the tolerance of the start');
+    assert.strictEqual(edgesAt(TOLERANCE_PX + 1).before, true, 'just past the tolerance');
+    assert.strictEqual(edgesAt(300 - TOLERANCE_PX).after, false, 'within the tolerance of the end');
+    assert.strictEqual(edgesAt(300 - TOLERANCE_PX - 1).after, true, 'just short of the tolerance');
+    assert.strictEqual(edgesAt(0, 200 + TOLERANCE_PX, 200).canScroll, false, 'overflow within the tolerance is not scrollable');
+    assert.strictEqual(edgesAt(0, 200 + TOLERANCE_PX + 1, 200).canScroll, true, 'one pixel more is');
+  });
+}
 pending.then(() => console.log(`${n} tests passed`)).catch((e) => { console.error(e); process.exit(1); });
