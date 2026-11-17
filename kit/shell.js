@@ -15,6 +15,7 @@
  *
  * @layer shell
  * @needs core input fx sfx make theme ui post
+ * @page finds the stage and the menu in the document as it loads, and starts the frame loop
  */
 (() => {
   // ---- tunables ------------------------------------------------------------------------------------------------------

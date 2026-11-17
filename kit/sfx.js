@@ -11,6 +11,7 @@
  *
  * @layer presentation
  * @needs core
+ * @page listens on window, as it loads, for the first touch or key press
  */
 (() => {
   // ---- tunables ------------------------------------------------------------------------------------------------------
