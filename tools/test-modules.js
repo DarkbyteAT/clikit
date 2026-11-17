@@ -147,11 +147,14 @@ function exercise(Kit, ticks, tickSeconds) {
   const gameMaster = Kit.net.session(Kit.net.guarded(hub.join('gm')));
   const player = Kit.net.session(Kit.net.guarded(hub.join('player')));
   gameMaster.set('token/1', { x: 3, y: 4 });
+  // Two separate rolls from two generators given one seed: they must agree, which a roll compared with itself would not show.
+  const firstRoll = Kit.dice.roll('2d20', Kit.rng(11));
+  const secondRoll = Kit.dice.roll('2d20', Kit.rng(11));
   for (let tick = 0; tick < ticks; tick++) [gameMaster, player].forEach((session) => session.tick(tickSeconds));
   return {
     names: Object.keys(Kit).sort(),
     roll: Kit.dice.describe(Kit.dice.roll('4d6kh3+2', Kit.rng(7))),
-    sameSeedSameRoll: Kit.dice.roll('2d20', Kit.rng(11)).total === Kit.dice.roll('2d20', Kit.rng(11)).total,
+    sameSeedSameRoll: firstRoll.total === secondRoll.total,
     sightThroughWall: Kit.sight.los(corridor, { x: 0, y: 0 }, { x: 4, y: 0 }, isWall),
     sightAroundWall: Kit.sight.los(corridor, { x: 0, y: 1 }, { x: 4, y: 1 }, isWall),
     playerSees: player.get('token/1'),
