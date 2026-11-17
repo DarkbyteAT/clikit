@@ -136,6 +136,64 @@ const ASKED = { wardenTo: { x: 2, y: 2 }, wrenTo: { x: 19, y: 3 } };
 /** Real milliseconds for one paint to land after a prop changes. */
 const BRIEF_MS = 300;
 
+/**
+ * The region checks, on the bare board. The looks are in the test's own colours (pure green and pure blue, which
+ * no token of the board is near) with a solid line, so a painted pixel can be told by rule.
+ */
+const REGIONS = {
+  looks: {
+    plain: { stroke: 'seat-green', line: 'solid', fill: 'seat-green', fillOpacity: 0.1, hatch: 'none' },
+    green: { stroke: 'seat-green', line: 'solid', fill: 'seat-green', fillOpacity: 0.1, hatch: 'rising' },
+    blue: { stroke: 'seat-blue', line: 'solid', fill: 'seat-blue', fillOpacity: 0.1, hatch: 'falling' },
+    blueRising: { stroke: 'seat-blue', line: 'solid', fill: 'seat-blue', fillOpacity: 0.1, hatch: 'rising' },
+  },
+  /** Two cells side by side: the edge between them is at column `innerEdge`. */
+  pair: { cells: [{ x: 7, y: 5 }, { x: 8, y: 5 }], innerEdge: { x: 8, y: 5 }, outerCell: { x: 7, y: 5 } },
+  /** A row of cells that runs from seen ground into the fog (see BARE.fog). */
+  intoDark: { cells: [{ x: 9, y: 6 }, { x: 10, y: 6 }, { x: 11, y: 6 }], unseen: { x: 11, y: 6 } },
+  /** Two blocks that lie over each other, with a pair of cells only in the first, in both, and only in the second (none on an edge of either block). */
+  first: { from: { x: 1, y: 0 }, to: { x: 6, y: 4 } },
+  second: { from: { x: 4, y: 1 }, to: { x: 10, y: 5 } },
+  onlyFirst: [{ x: 2, y: 2 }, { x: 2, y: 3 }],
+  both: [{ x: 5, y: 2 }, { x: 5, y: 3 }],
+  onlySecond: [{ x: 9, y: 2 }, { x: 9, y: 3 }],
+  /** A block whose top edge runs under the piece 'above' and its name: the first place its label would take. */
+  room: { from: { x: 4, y: 3 }, to: { x: 6, y: 4 }, firstAnchor: { x: 5.5, y: 3 } },
+  /** A block at the top of the map, for the label that must keep out from under a panel. */
+  top: { from: { x: 4, y: 0 }, to: { x: 7, y: 1 }, edgeMiddle: { x: 6, y: 0 } },
+  /** CSS pixels: kept off a cell's rim when only its inside is read (the outlines run there), half the width of the strip read across an edge, and how far below a panel's edge the top of the block is put. */
+  rim: 16,
+  strip: 5,
+  belowPanel: 3,
+  /**
+   * A pixel of hatching is at least this solid: a tint alone is about 25 and two tints about 50, and a thin
+   * slanted line covers few pixels whole, so the bar is set between a tint and a line. A label's plate covers
+   * at least `chipPixels`.
+   */
+  hatchAlpha: 70,
+  chipPixels: 400,
+  /** Half the size of the smallest label chip, CSS pixels: what is taken as covered at its first place. */
+  chipHalf: { x: 20, y: 9 },
+  /** The sight switches turned on for the seat checks, and how many a game master has. */
+  sight: ['wren', 'bram', 'players'],
+  switches: 5,
+};
+/** Every cell of a block of the map. */
+const blockCells = ({ from, to }) => {
+  const cells = [];
+  for (let y = from.y; y <= to.y; y += 1) for (let x = from.x; x <= to.x; x += 1) cells.push({ x, y });
+  return cells;
+};
+/** Runs in the page: what the regions canvas of a board holds: its size in pixels and the sum of its alpha. */
+const regionsCanvas = (selector) => {
+  const canvas = document.querySelector(selector + ' .ui-board-regions');
+  if (!canvas.width || !canvas.height) return { width: canvas.width, height: canvas.height, painted: 0 };
+  const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+  let painted = 0;
+  for (let index = 3; index < data.length; index += 4) painted += data[index];
+  return { width: canvas.width, height: canvas.height, painted };
+};
+
 const args = process.argv.slice(2);
 const shotsDir = args.includes('--shots') ? path.resolve(args[args.indexOf('--shots') + 1]) : null;
 const failures = [];
@@ -703,6 +761,147 @@ async function bareChecks({ page, settle, shot }) {
 }
 
 /**
+ * Regions: named sets of cells drawn over the dark and under the pieces. On the bare board, the pixels; on the
+ * board screen, who is handed one.
+ * @param {{page: Object, settle: function(): Promise<void>, shot: function(string): Promise<*>}} tools
+ */
+async function regionChecks({ page, settle, shot }) {
+  const bare = (expression, argument) => page.evaluate(expression, argument);
+  const painted = (area, rule, alpha = SOLID_ALPHA) => page.evaluate(countOver, [area, rule, alpha, CHANNEL_ON, CHANNEL_OFF, 'regions']);
+  const boxOf = (from, to = from) => page.evaluate(cellsBox, [from, to]);
+  const within = (box, rim) => ({ left: box.left + rim, top: box.top + rim, right: box.right - rim, bottom: box.bottom - rim });
+  const meets = (first, second) => first.left < second.right && second.left < first.right && first.top < second.bottom && second.top < first.bottom;
+  const fogLight = BARE.map.flatMap((row) => Array.from(row, (_terrain, x) => (x >= BARE.fog.darkFrom ? 0 : 1)));
+  await page.evaluate(mountBare, [BARE.desk, BARE, { light: fogLight, regions: [], regionLooks: REGIONS.looks }]);
+  await settle();
+
+  // (a) no region, no pixels; the canvas lies over the light and under the pieces and takes no press
+  const empty = await bare(regionsCanvas, '#bare-board');
+  await bare(setBare, { regions: [{ id: 'pair', cells: REGIONS.pair.cells, look: 'plain' }] });
+  await settle();
+  const drawn = await bare(regionsCanvas, '#bare-board');
+  check('a board handed no region holds no pixels for them; handed one, its canvas is the size of the others and painted', empty.width === 0 && empty.painted === 0 && drawn.width > 0 && drawn.painted > 0, { empty, drawn });
+  const stack = await bare(() => {
+    const root = document.querySelector('#bare-board .ui-board'), canvas = root.querySelector('.ui-board-regions');
+    const follows = (first, second) => !!(root.querySelector(first).compareDocumentPosition(root.querySelector(second)) & Node.DOCUMENT_POSITION_FOLLOWING);
+    return { overLight: follows('.ui-board-light', '.ui-board-regions'), underPieces: follows('.ui-board-regions', '.ui-board-pieces'), presses: getComputedStyle(canvas).pointerEvents, blend: getComputedStyle(canvas).mixBlendMode };
+  });
+  check('the regions canvas lies over the light and the dark and under the pieces, is not blended with them, and takes no press', stack.overLight && stack.underPieces && stack.presses === 'none' && stack.blend === 'normal', stack);
+
+  // (b) an edge between two cells of one region carries no line; its outer edge does
+  const inner = await boxOf(REGIONS.pair.innerEdge), outer = await boxOf(REGIONS.pair.outerCell);
+  const strip = (box) => ({ left: box.left - REGIONS.strip, right: box.left + REGIONS.strip, top: box.top + REGIONS.rim, bottom: box.bottom - REGIONS.rim });
+  const lines = { between: await painted(strip(inner), 'green'), outside: await painted(strip(outer), 'green') };
+  check('the edge between two cells of one region carries no line, and the region\'s outer edge does', lines.between === 0 && lines.outside > 0, lines);
+
+  // (c) a press on a region is a press on the ground under it
+  const pressAt = { x: (inner.left + inner.right) / 2, y: (inner.top + inner.bottom) / 2 };
+  const under = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y).className, pressAt);
+  await bare(() => (window.bare.intents.length = 0));
+  await page.mouse.click(pressAt.x, pressAt.y);
+  await settle();
+  const pressed = await bare(() => window.bare.intents.filter((intent) => intent.type === 'cellChosen').map((intent) => [intent.x, intent.y]));
+  check('a press on a cell of a region reports the cell, as it does with no region there', !/canvas/.test(under) && pressed.length === 1 && pressed[0][0] === REGIONS.pair.innerEdge.x && pressed[0][1] === REGIONS.pair.innerEdge.y, { under, pressed });
+
+  // (d) a region is drawn on a cell this viewer has not seen
+  await bare(setBare, { regions: [{ id: 'dark', cells: REGIONS.intoDark.cells, look: 'green' }] });
+  await settle();
+  const unseenBox = await boxOf(REGIONS.intoDark.unseen);
+  const unseen = {
+    isSeen: await bare((cell) => Kit.boardPicture.isSeen(window.bare.signals.board.value, window.bare.signals.light.value, cell.x, cell.y), REGIONS.intoDark.unseen),
+    line: await painted(unseenBox, 'green'),
+    hatching: await painted(within(unseenBox, REGIONS.rim), 'green', REGIONS.hatchAlpha),
+  };
+  check('a region is drawn, line and hatching, on a cell the viewer has not seen', unseen.isSeen === false && unseen.line > 0 && unseen.hatching > 0, unseen);
+
+  // (e) two regions that overlap keep both patterns, whether their hatchings differ or are the same
+  const overlapOf = async (secondLook) => {
+    await bare(setBare, { regions: [{ id: 'first', cells: blockCells(REGIONS.first), look: 'green' }, { id: 'second', cells: blockCells(REGIONS.second), look: secondLook }] });
+    await settle();
+    const read = async ([from, to]) => {
+      const box = within(await boxOf(from, to), REGIONS.rim);
+      return [await painted(box, 'green', REGIONS.hatchAlpha), await painted(box, 'blue', REGIONS.hatchAlpha)];
+    };
+    return { onlyFirst: await read(REGIONS.onlyFirst), both: await read(REGIONS.both), onlySecond: await read(REGIONS.onlySecond) };
+  };
+  const crossed = await overlapOf('blue');
+  await shot('board-regions-overlap');
+  check('where two regions overlap both hatchings are drawn; where only one lies, only its own', crossed.both[0] > 0 && crossed.both[1] > 0 && crossed.onlyFirst[0] > 0 && crossed.onlyFirst[1] === 0 && crossed.onlySecond[0] === 0 && crossed.onlySecond[1] > 0, crossed);
+  const alike = await overlapOf('blueRising');
+  check('two overlapping regions with the same hatching still show both: the later one\'s lines lie between the earlier one\'s', alike.both[0] > 0 && alike.both[1] > 0, alike);
+
+  // (f) a label chip rides its region's edge clear of pieces, of names and of another region's chip
+  const layout = await page.evaluate(bareLayout);
+  const everyBox = Object.values(layout).flatMap((piece) => [piece.disc, piece.name]);
+  const board = await bare(() => { const box = document.querySelector('#bare-board .ui-board').getBoundingClientRect(); return { left: box.left, top: box.top, right: box.right, bottom: box.bottom }; });
+  const chipOver = async (boxes) => (await Promise.all(boxes.map((box) => painted(box, 'dark')))).reduce((total, count) => total + count, 0);
+  await bare(setBare, { regions: [{ id: 'room', cells: blockCells(REGIONS.room), look: 'plain', label: 'Wren sees' }] });
+  await settle();
+  const firstAt = await bare((point) => window.bare.handle.toClient(point), REGIONS.room.firstAnchor);
+  const firstPlace = { left: firstAt.x - REGIONS.chipHalf.x, right: firstAt.x + REGIONS.chipHalf.x, top: firstAt.y - REGIONS.chipHalf.y, bottom: firstAt.y + REGIONS.chipHalf.y };
+  const chip = { firstPlaceIsTaken: everyBox.some((box) => meets(firstPlace, box)), onPieces: await chipOver(everyBox), anywhere: await painted(board, 'dark') };
+  await shot('board-regions-label');
+  check('a region\'s label keeps off every piece and every name, moving along its edge when the first place is taken', chip.firstPlaceIsTaken && chip.onPieces === 0 && chip.anywhere > REGIONS.chipPixels, chip);
+  const twin = (id, label) => ({ id, cells: REGIONS.pair.cells, look: 'plain', label });
+  await bare(setBare, { regions: [twin('one', 'One')] });
+  await settle();
+  const single = await painted(board, 'dark');
+  await bare(setBare, { regions: [twin('one', 'One'), twin('two', 'Two')] });
+  await settle();
+  const pairOfChips = await painted(board, 'dark');
+  check('two regions with one edge get a label each, side by side and not one over the other', single > REGIONS.chipPixels && pairOfChips > single * 1.7, { single, pairOfChips });
+
+  // (g) a label keeps inside the room the panels leave
+  const panel = BARE.phoneInsets.top;
+  await bare(setBare, { pieces: [], insets: { top: panel }, regions: [{ id: 'top', cells: blockCells(REGIONS.top), look: 'plain', label: 'Wren sees' }] });
+  await settle();
+  // The view is moved so the block's top edge lies just below the panel: its label, centred on that edge, would reach under it.
+  await bare(([point, opening, below]) => {
+    const zoom = window.bare.handle.camera().zoom;
+    window.bare.handle.centreOn({ x: point.x, y: ((opening.top + opening.bottom) / 2 - opening.top - below) / zoom }, zoom);
+  }, [REGIONS.top.edgeMiddle, { top: panel, bottom: BARE.desk.height }, REGIONS.belowPanel]);
+  await settle();
+  await settle();
+  const edgeAt = (await bare((point) => window.bare.handle.toClient(point), REGIONS.top.edgeMiddle)).y - board.top;
+  const kept = { edgeBelowPanel: edgeAt - panel, underPanel: await painted({ ...board, bottom: board.top + panel + REGIONS.strip }, 'dark'), anywhere: await painted(board, 'dark') };
+  check('a label on an edge at the rim of a panel is moved out from under it', kept.edgeBelowPanel >= 0 && kept.edgeBelowPanel < REGIONS.chipHalf.y && kept.underPanel === 0 && kept.anywhere > REGIONS.chipPixels, kept);
+  await bare(() => window.bare.dispose());
+
+  // (h) on the board screen: a game master's switches are off until she turns one on, and no other seat is handed a region
+  const seatHolds = async () => {
+    const canvas = await page.evaluate(regionsCanvas, '.board-show');
+    const shown = await page.evaluate(() => ({ handed: Kit.boardShow.handed().regions.length, switches: document.querySelectorAll('.board-show-sight-switch').length, on: document.querySelectorAll('.board-show-sight-switch[aria-pressed="true"]').length }));
+    return { ...shown, width: canvas.width, painted: canvas.painted };
+  };
+  await page.evaluate(() => Kit.boardShow.set({ seat: 'gm', sight: [] }));
+  await settle();
+  const atFirst = await seatHolds();
+  check('the game master has a switch for each hero and one for the players, all off, and her board holds no region', atFirst.switches === REGIONS.switches && atFirst.on === 0 && atFirst.handed === 0 && atFirst.width === 0, atFirst);
+  await page.locator('.board-show-sight-switch').first().click();
+  await settle();
+  const oneOn = await seatHolds();
+  await page.evaluate((sight) => Kit.boardShow.set({ sight }), REGIONS.sight);
+  await settle();
+  const gameMaster = await seatHolds();
+  await shot('board-regions-gm');
+  check('a switch she presses shows that hero\'s region; with three on her board is handed three and paints them', oneOn.on === 1 && oneOn.handed === 1 && oneOn.painted > 0 && gameMaster.on === REGIONS.sight.length && gameMaster.handed === REGIONS.sight.length && gameMaster.painted > oneOn.painted, { oneOn, gameMaster });
+  const others = {};
+  for (const seat of ['ann', 'watcher']) {
+    await page.evaluate((id) => Kit.boardShow.set({ seat: id }), seat);
+    await settle();
+    others[seat] = await seatHolds();
+  }
+  const holdsNone = (held) => held.handed === 0 && held.switches === 0 && held.width === 0 && held.painted === 0;
+  check('with the switches still on, a player\'s and a spectator\'s board are handed no region: no switch in their page, no pixel on their canvas', holdsNone(others.ann) && holdsNone(others.watcher), others);
+  await page.evaluate(() => Kit.boardShow.set({ seat: 'gm' }));
+  await settle();
+  const back = await seatHolds();
+  check('back in the game master\'s seat the three regions are drawn again (the reader can see one)', back.handed === REGIONS.sight.length && back.painted > 0, back);
+  await page.evaluate(() => Kit.boardShow.set({ sight: [] }));
+  await settle();
+}
+
+/**
  * Stillness when asked for, on the board screen.
  * @param {{page: Object, settle: function(): Promise<void>, shot: function(string): Promise<*>}} tools
  */
@@ -739,6 +938,7 @@ async function main() {
   try {
     await showChecks(tools);
     await bareChecks(tools);
+    await regionChecks(tools);
     await stillChecks(tools);
     check('no page error and no console error', session.errors.length === 0, session.errors);
   } finally {

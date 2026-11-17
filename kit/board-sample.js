@@ -296,12 +296,12 @@
    * The switches a game master has for showing who sees what: one a hero, then one for what the players are
    * shown. Each names the look its region is drawn with, so a page can draw the switch to match.
    * @param {SampleScene} scene
-   * @returns {Array<{id: string, label: string, look: string}>}
+   * @returns {Array<{id: string, label: string, look: string, says: string}>} `label` is the switch's word, `says` the label of its region on the board
    * @complexity O(pieces)
    */
   const sightSwitches = (scene) => [
-    ...heroesOf(scene).map((hero, index) => ({ id: hero.id, label: hero.name, look: SIGHT_LOOKS.heroes[index % SIGHT_LOOKS.heroes.length] })),
-    { id: PLAYERS_SWITCH, label: 'Players', look: SIGHT_LOOKS.players },
+    ...heroesOf(scene).map((hero, index) => ({ id: hero.id, label: hero.name, look: SIGHT_LOOKS.heroes[index % SIGHT_LOOKS.heroes.length], says: hero.name + ' sees' })),
+    { id: PLAYERS_SWITCH, label: 'Players', look: SIGHT_LOOKS.players, says: 'Players see' },
   ];
 
   /**
@@ -336,7 +336,7 @@
       },
     };
     const on = sightSwitches(scene).filter((row) => shown.includes(row.id));
-    const rows = on.map((row) => ({ id: 'sees-' + row.id, cells: cellsOf(row.id === PLAYERS_SWITCH ? masks.players() : masks.hero(row.id)), look: row.look, label: row.label }));
+    const rows = on.map((row) => ({ id: 'sees-' + row.id, cells: cellsOf(row.id === PLAYERS_SWITCH ? masks.players() : masks.hero(row.id)), look: row.look, label: row.says }));
     return [...rows.filter((row) => row.id === 'sees-' + PLAYERS_SWITCH), ...rows.filter((row) => row.id !== 'sees-' + PLAYERS_SWITCH)];
   };
 

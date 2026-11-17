@@ -2623,6 +2623,137 @@ test('loot.augment: merges a curse into a rolled item without touching the origi
   const stats = Kit.stats({ damage: 10, maxHp: 100 }); stats.mod('eq', cursed.mods);
   near(stats.get('damage'), (10 + item.mods.damage.add) * 2, 'plugs into Kit.stats'); near(stats.get('maxHp'), 40, 'drawback applies');
 });
+// ---- regions on the board: the outline of a set of cells, where its label rides, the six looks, and who is handed one ----
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', 'board-draw.js'), 'utf8'), sandbox, { filename: 'board-draw.js' });
+{
+  const { boardGeometry, boardPicture, boardSample, boardDraw } = Kit;
+  const same = (actual, expected, message) => assert.strictEqual(JSON.stringify(actual), JSON.stringify(expected), message);
+  const cellsOf = (rows) => rows.flatMap((row, y) => [...row].map((character, x) => (character === '#' ? { x, y } : null)).filter(Boolean));
+  const written = (loops) => loops.map((loop) => loop.map((corner) => corner.x + ',' + corner.y).join(' '));
+
+  test('region outline: one cell, an L and a set given in any order trace their outer edge, clockwise from the top left', () => {
+    same(written(boardGeometry.outline([{ x: 2, y: 3 }])), ['2,3 3,3 3,4 2,4'], 'one cell is its four corners');
+    const corner = cellsOf(['#.', '##']);
+    same(written(boardGeometry.outline(corner)), ['0,0 1,0 1,1 2,1 2,2 0,2'], 'an L has six corners: no corner where the edge runs straight on, no line between its cells');
+    same(written(boardGeometry.outline([...corner].reverse())), ['0,0 1,0 1,1 2,1 2,2 0,2'], 'the order the cells come in changes nothing');
+    same(written(boardGeometry.outline([...corner, corner[0]])), ['0,0 1,0 1,1 2,1 2,2 0,2'], 'a cell given twice is one cell');
+    same(written(boardGeometry.outline([{ x: -2, y: -1 }, { x: -1, y: -1 }])), ['-2,-1 0,-1 0,0 -2,0'], 'cells left of and above the corner are outlined like any other');
+    same(boardGeometry.outline([]), [], 'no cells, no loop');
+  });
+  test('region outline: a hole is a loop of its own running the other way, islands are a loop each, and a corner touch joins nothing', () => {
+    same(written(boardGeometry.outline(cellsOf(['###', '#.#', '###']))), ['0,0 3,0 3,3 0,3', '1,1 1,2 2,2 2,1'], 'the ring: its outside clockwise, its hole anticlockwise');
+    same(written(boardGeometry.outline(cellsOf(['#.#']))), ['0,0 1,0 1,1 0,1', '2,0 3,0 3,1 2,1'], 'two islands');
+    same(written(boardGeometry.outline(cellsOf(['#.', '.#']))), ['0,0 1,0 1,1 0,1', '1,1 2,1 2,2 1,2'], 'two cells that touch at a corner are two loops: the outline never crosses the corner');
+    same(written(boardGeometry.outline(cellsOf(['####', '#.##', '##.#', '####']))), ['0,0 4,0 4,4 0,4', '1,1 1,2 2,2 2,3 3,3 3,2 2,2 2,1'], 'two holes that touch at a corner are walked as one loop through it twice');
+    // Every edge of the outline has the set on one side only: counted for a blob with a hole and a spur.
+    const blob = cellsOf(['.###.', '##.##', '.####', '..#..']);
+    const held = new Set(blob.map((cell) => cell.x + ',' + cell.y));
+    const open = blob.reduce((count, cell) => count + [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([dx, dy]) => !held.has(cell.x + dx + ',' + (cell.y + dy))).length, 0);
+    const walked = boardGeometry.outline(blob).reduce((total, loop) => total + loop.reduce((length, at, index) => length + Math.abs(loop[(index + 1) % loop.length].x - at.x) + Math.abs(loop[(index + 1) % loop.length].y - at.y), 0), 0);
+    assert.strictEqual(walked, open, 'the loops are exactly as long as the edges between a cell of the set and a cell outside it');
+  });
+  test('region outline: a loop moved inwards stays inside its set, hole and all', () => {
+    const [outer, hole] = boardGeometry.outline(cellsOf(['###', '#.#', '###']));
+    same(written([boardGeometry.inset(outer, 0.25), boardGeometry.inset(hole, 0.25)]), ['0.25,0.25 2.75,0.25 2.75,2.75 0.25,2.75', '0.75,0.75 0.75,2.25 2.25,2.25 2.25,0.75'], 'the outside shrinks and the hole grows: both lines lie on cells of the set');
+    same(written([boardGeometry.inset(boardGeometry.outline(cellsOf(['#.', '##']))[0], 0.5)]), ['0.5,0.5 0.5,0.5 0.5,1.5 1.5,1.5 1.5,1.5 0.5,1.5'], 'an inner corner moves into the set as an outer one does: half a cell in, an arm one cell wide closes to a line down its middle');
+  });
+  test('region labels: a chip takes the first place on its edge that covers no piece and no other chip, and stays in the opening', () => {
+    const chip = (id, anchors) => ({ id, anchors, width: 40, height: 10 });
+    same(boardGeometry.chipPlaces([chip('a', [{ x: 50, y: 20 }])]), [{ id: 'a', x: 30, y: 15, isClear: true }], 'centred on its first anchor when nothing is in the way');
+    same(boardGeometry.chipPlaces([chip('a', [{ x: 50, y: 20 }, { x: 150, y: 20 }])], { blocked: [{ x0: 45, y0: 10, x1: 60, y1: 30 }] }), [{ id: 'a', x: 130, y: 15, isClear: true }], 'a piece on the first place sends it to the next');
+    same(boardGeometry.chipPlaces([chip('a', [{ x: 50, y: 20 }]), chip('b', [{ x: 60, y: 22 }, { x: 60, y: 80 }])]), [{ id: 'a', x: 30, y: 15, isClear: true }, { id: 'b', x: 40, y: 75, isClear: true }], 'a later chip keeps clear of an earlier one');
+    same(boardGeometry.chipPlaces([chip('a', [{ x: 50, y: 20 }]), chip('b', [{ x: 60, y: 22 }])]), [{ id: 'a', x: 30, y: 15, isClear: true }, { id: 'b', x: 40, y: 17, isClear: false }], 'with nowhere free the first place is taken all the same, and it says so');
+    const opening = { x0: 0, y0: 0, x1: 100, y1: 60 };
+    same(boardGeometry.chipPlaces([chip('a', [{ x: 2, y: 59 }])], { opening, margin: 4 }), [{ id: 'a', x: 4, y: 46, isClear: true }], 'a chip at the rim is pushed inside the opening, a margin from its edge');
+    same(boardGeometry.chipPlaces([chip('a', [{ x: 300, y: 20 }]), chip('b', [{ x: 300, y: 20 }, { x: 50, y: 20 }])], { opening }), [{ id: 'b', x: 30, y: 15, isClear: true }], 'an edge out of view carries no chip; one partly in view uses the part that is');
+  });
+  test('region rows: the look is the named row, a page\'s row laid over the kit\'s, or the kit\'s row for the region\'s place', () => {
+    const cells = [{ x: 0, y: 0 }, { x: 1, y: 0 }];
+    const looks = boardPicture.REGION_LOOKS, names = Object.keys(looks);
+    const rows = boardPicture.regionRows([{ id: 'a', cells }, { id: 'b', cells, look: 'fourth' }, { id: 'c', cells, look: 'nowhere' }, { id: 'd', cells, look: 'hazard', label: 'Fire' }, { id: 'e', cells: [] }, { id: 'f', cells, look: 'second', colour: 'tomato' }], { looks: { hazard: { ...looks.sixth, hatch: 'upright' } } });
+    same(rows.map((row) => row.id), ['a', 'b', 'c', 'd', 'f'], 'a region with no cells has no row');
+    same([rows[0].look, rows[1].look, rows[2].look], [looks.first, looks.fourth, looks.third], 'no look: the kit\'s row for its place in the list; a name with no row: the same');
+    same([rows[3].look.hatch, rows[3].look.line, rows[3].label], ['upright', looks.sixth.line, 'Fire'], 'a page\'s row is found beside the kit\'s');
+    same([rows[4].look.stroke, rows[4].look.fill, rows[4].look.line, rows[4].look.hatch, rows[4].order], ['tomato', 'tomato', looks.second.line, looks.second.hatch, 5], 'a colour of its own replaces the look\'s colours and keeps its pattern; the order is its place in the list handed in');
+    same(boardPicture.regionRows([{ id: 'x', cells, look: 'first' }], { looks: { first: { ...looks.first, line: 'dotted' } } })[0].look.line, 'dotted', 'a page\'s row replaces the kit\'s of the same name');
+    same(boardPicture.regionRows(names.concat('more').map((name) => ({ id: name, cells })))[6].look, looks.first, 'a seventh region starts the looks again');
+    same(boardPicture.regionRows(null), [], 'no regions, no rows');
+    same(written(rows[0].loops), ['0,0 2,0 2,1 0,1'], 'each row carries its outline');
+    same(rows[0].anchors, [{ x: 1, y: 0 }, { x: 0, y: 0.5 }, { x: 2, y: 0.5 }, { x: 1, y: 1 }], 'and the middles of its edge\'s runs, topmost first: where its label may ride');
+    let asked = 0;
+    boardPicture.regionRows([{ id: 'a', cells }], { outlineOf: (given) => { asked += given === cells ? 1 : 0; return [[{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }]]; } });
+    assert.strictEqual(asked, 1, 'a caller that remembers outlines is asked with the very array it handed in');
+    assert.ok(boardPicture.LAYERS.indexOf('regions') > boardPicture.LAYERS.indexOf('light') && boardPicture.LAYERS.indexOf('regions') < boardPicture.LAYERS.indexOf('pieces'), 'the regions layer lies over the light and the dark and under the pieces');
+  });
+  test('region words: a cell says which labelled regions hold it', () => {
+    const regions = [{ id: 'a', label: 'Wren sees', cells: [{ x: 1, y: 1 }, { x: 2, y: 1 }] }, { id: 'b', label: 'Players see', cells: [{ x: 2, y: 1 }] }, { id: 'c', cells: [{ x: 2, y: 1 }] }];
+    same([boardPicture.regionWords(regions, { x: 2, y: 1 }), boardPicture.regionWords(regions, { x: 1, y: 1 }), boardPicture.regionWords(regions, { x: 0, y: 0 }), boardPicture.regionWords(undefined, { x: 0, y: 0 })], [' In: Wren sees, Players see.', ' In: Wren sees.', '', '']);
+  });
+  test('region looks: six that differ in colour and in pattern, and stay apart for the common kinds of colour blindness', () => {
+    const looks = Object.values(boardPicture.REGION_LOOKS);
+    same(new Set(looks.map((look) => look.line + ' ' + look.hatch)).size, 6, 'no two looks share a line and a hatching');
+    same(new Set(looks.slice(0, 4).map((look) => look.line)).size + new Set(looks.slice(0, 4).map((look) => look.hatch)).size, 8, 'the first four differ from each other in line and in hatching both');
+    assert.ok(looks.every((look) => look.stroke === look.fill && /^--board-region-[1-6]$/.test(look.stroke) && typeof boardDraw.BOARD_TOKEN_DEFAULTS[look.stroke] === 'string'), 'each is coloured by a token of its own that has a default');
+    assert.ok(looks.every((look) => Object.keys(boardDraw.REGION.dashes).includes(look.line) && (look.hatch === 'none' || Object.keys(boardDraw.HATCHES).includes(look.hatch))), 'every line and hatching named is one the painter draws');
+    // Colours as seen with full protanopia, deuteranopia and tritanopia (Machado, Oliveira and Fernandes 2009,
+    // severity 1, on linear RGB), compared in CIELAB by the plain distance (delta E 1976).
+    const SEEN = {
+      normal: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+      protan: [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]],
+      deutan: [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.01182, 0.04294, 0.968881]],
+      tritan: [[1.255528, -0.076749, -0.178779], [-0.078411, 0.930809, 0.147602], [0.004733, 0.691367, 0.3039]],
+    };
+    const linear = (channel) => (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+    const channels = (colour) => [1, 3, 5].map((at) => linear(parseInt(colour.slice(at, at + 2), 16) / 255));
+    const through = (matrix, [red, green, blue]) => matrix.map((row) => Kit.math.clamp(row[0] * red + row[1] * green + row[2] * blue, 0, 1));
+    const lab = ([red, green, blue]) => {
+      const x = (0.4124564 * red + 0.3575761 * green + 0.1804375 * blue) / 0.95047, y = 0.2126729 * red + 0.7151522 * green + 0.072175 * blue, z = (0.0193339 * red + 0.119192 * green + 0.9503041 * blue) / 1.08883;
+      const curve = (value) => (value > 216 / 24389 ? Math.cbrt(value) : ((24389 / 27) * value + 16) / 116);
+      return [116 * curve(y) - 16, 500 * (curve(x) - curve(y)), 200 * (curve(y) - curve(z))];
+    };
+    const apart = (first, second, kind) => { const a = lab(through(SEEN[kind], channels(first))), b = lab(through(SEEN[kind], channels(second))); return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); };
+    assert.ok(Math.abs(apart('#ffffff', '#000000', 'normal') - 100) < 0.01 && apart('#ff0000', '#00ff00', 'normal') > 80 && apart('#ff0000', '#00a000', 'deutan') < 0.4 * apart('#ff0000', '#00a000', 'normal'), 'control: the measure reads white from black as 100, and red from green as far closer for a deuteranope');
+    const colours = looks.map((look) => boardDraw.BOARD_TOKEN_DEFAULTS[look.stroke]);
+    /** Any two default colours are at least this far apart for every kind of sight: about seven times a just noticeable difference. */
+    const LEAST_APART = 15;
+    /** Two looks whose colours come closer than this for some kind of sight must differ in line and in hatching both. */
+    const NEEDS_PATTERN = 25;
+    const pairs = looks.flatMap((look, index) => looks.slice(index + 1).map((other, offset) => ({ look, other, worst: Math.min(...Object.keys(SEEN).map((kind) => apart(colours[index], colours[index + 1 + offset], kind))) })));
+    same(pairs.filter((pair) => pair.worst < LEAST_APART).map((pair) => [pair.look.stroke, pair.other.stroke, Math.round(pair.worst)]), [], 'no two default colours come close for any kind of sight');
+    same(pairs.filter((pair) => pair.worst < NEEDS_PATTERN && (pair.look.line === pair.other.line || pair.look.hatch === pair.other.hatch)).map((pair) => [pair.look.stroke, pair.other.stroke]), [], 'where two colours come nearer, line and hatching both tell the looks apart');
+    assert.ok(pairs.some((pair) => pair.worst < NEEDS_PATTERN), 'control: some pairs do come that near, so the rule above is held by something');
+  });
+  test('board sample regions: only a game master is handed any, a hero\'s is what it sees now and the players\' is what they are shown', () => {
+    const scene = boardSample.scene(), every = boardSample.sightSwitches(scene).map((row) => row.id);
+    same(every, ['wren', 'bram', 'isolde', 'tamsin', 'players'], 'a switch a hero, then the players');
+    same([boardSample.regionsFor(scene, 'ann', every), boardSample.regionsFor(scene, 'watcher', every), boardSample.regionsFor(scene, 'gm'), boardSample.regionsFor(scene, 'gm', [])], [[], [], [], []], 'a player and a spectator are handed none whatever is switched on; a game master none until she switches one on');
+    const handed = boardSample.regionsFor(scene, 'gm', every);
+    same(handed.map((region) => [region.id, region.look, region.label]), [['sees-players', 'fifth', 'Players see'], ['sees-wren', 'first', 'Wren sees'], ['sees-bram', 'second', 'Bram sees'], ['sees-isolde', 'third', 'Isolde sees'], ['sees-tamsin', 'fourth', 'Tamsin sees']], 'the players\' first, so each hero\'s is drawn over it');
+    const keys = (region) => new Set(region.cells.map((cell) => cell.x + ',' + cell.y));
+    const at = (id) => { const piece = scene.pieces.find((candidate) => candidate.id === id); return piece.x + ',' + piece.y; };
+    const [players, wren] = handed.map(keys);
+    assert.ok(wren.has(at('wren')) && !wren.has(at('lurker')) && wren.size > 20 && wren.size < 15 * 15, 'Wren sees her own cell and not the Lurker behind its wall');
+    const light = boardSample.lightFor(scene, 'ann'), width = scene.rows[0].length;
+    same([...players].sort(), light.map((value, index) => (Math.fround(value) >= Math.fround(boardPicture.LIGHT.lit) ? (index % width) + ',' + Math.floor(index / width) : null)).filter(Boolean).sort(), 'the players\' region is every cell lit on a player\'s board now');
+    assert.ok([...players].every((key) => handed.slice(1).some((region) => keys(region).has(key))), 'every cell the players are shown is seen by some hero');
+    const [x, y] = at('wren').split(',').map(Number);
+    const kept = boardSample.regionsFor(boardSample.veiled(scene, [{ x, y }], false), 'gm', ['wren', 'players']).map(keys);
+    same([kept[0].has(at('wren')), kept[1].has(at('wren'))], [false, true], 'a cell she keeps from the players leaves their region and stays in the region of the hero who sees it');
+    same(boardSample.regionsFor(scene, 'gm', ['bram']).map((region) => region.id), ['sees-bram'], 'one switch, one region');
+  });
+  test('board sample regions: the largest board carries three overlapping regions of thousands of cells, and their outlines cost a few milliseconds', () => {
+    const { regions } = boardSample.large(128);
+    assert.ok(regions.length === 3 && regions.every((region) => region.cells.length > 3000 && region.cells.length < 6500), 'three regions of thousands of cells: ' + regions.map((region) => region.cells.length));
+    const shared = (first, second) => { const held = new Set(first.cells.map((cell) => cell.x + ',' + cell.y)); return second.cells.filter((cell) => held.has(cell.x + ',' + cell.y)).length; };
+    assert.ok(shared(regions[0], regions[1]) > 500 && shared(regions[1], regions[2]) > 500 && shared(regions[0], regions[2]) > 100, 'each lies over the others');
+    const started = performance.now();
+    const loops = regions.map((region) => boardGeometry.outline(region.cells));
+    const spent = performance.now() - started;
+    assert.ok(loops.every((found) => found.length === 1 && found[0].length > 100), 'a disc is one loop of many steps');
+    assert.ok(spent < 250, 'about 13,500 cells outlined in ' + spent.toFixed(1) + ' ms: far inside a frame budget of work done once per change (measured in DECISIONS.md)');
+  });
+}
+
 // ---- lanes + scrub (kit/lanes.js, kit/scrub.js) ----
 for (const f of ['lanes', 'scrub']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', f + '.js'), 'utf8'), sandbox, { filename: f + '.js' });
 atest('lanes: open lists unblocked lanes; reachable needs one continuous route, not just compatible neighbours', async () => {
