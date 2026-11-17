@@ -520,17 +520,22 @@
    * @param {Raw} first
    * @param {Raw} second
    * @returns {Raw}
+   * @complexity O(width of the wider roll) time and space, however far apart the two rolls are.
    */
   function higherOfTwo(first, second) {
     const min = Math.max(first.min, second.min);
     const max = Math.max(highestTotal(first), highestTotal(second));
     const chanceAt = (raw, total) => (total < raw.min || total > highestTotal(raw) ? 0 : raw.chances[total - raw.min]);
-    let firstBelow = 0;
-    let secondAtMost = 0;
+    // Totals under `min` are never the answer and only one roll can show them, so its chances there are summed from
+    // its own list. Walking total by total from the lower roll's start would cost the whole gap between two rolls
+    // far apart (a d6 and the number 1e9). Summed lowest first, as that walk did, so the answer is the same to the bit.
+    const chanceUnder = (raw) => raw.chances.slice(0, Math.max(min - raw.min, 0)).reduce((sum, chance) => sum + chance, 0);
+    let firstBelow = chanceUnder(first);
+    let secondAtMost = chanceUnder(second);
     const chances = [];
-    for (let total = Math.min(first.min, second.min); total <= max; total++) {
+    for (let total = min; total <= max; total++) {
       secondAtMost += chanceAt(second, total);
-      if (total >= min) chances.push(chanceAt(first, total) * secondAtMost + chanceAt(second, total) * firstBelow);
+      chances.push(chanceAt(first, total) * secondAtMost + chanceAt(second, total) * firstBelow);
       firstBelow += chanceAt(first, total);
     }
     return { min, chances };

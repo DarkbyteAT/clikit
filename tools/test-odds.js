@@ -601,6 +601,47 @@ test('chance and summary: a comparison that can fail is under 1 and one that can
   assert.ok(odds.chance('100d1000', 'atLeast', 100000) > 0, 'once in 1e300 is still possible');
 });
 
+// ---- rolls far apart ---------------------------------------------------------------------------------------------------
+
+/**
+ * Longest a call that does no real work may take here, in milliseconds. Each call held to it took from 1.5 s to
+ * 20 s before it was bounded and takes well under a millisecond now, so a busy machine cannot blur the two.
+ */
+const QUICK_MS = 250;
+
+/** Milliseconds a body took. */
+const elapsedMs = (body) => {
+  const start = process.hrtime.bigint();
+  body();
+  return Number(process.hrtime.bigint() - start) / 1e6;
+};
+
+test('highest and lowest: rolls far apart are answered at once, and the answer is the one it was', () => {
+  // Far enough that walking the gap takes seconds (measured: 2.5 s a call), near enough that doing so ends in a failure and not a hang.
+  const FAR = 1e9;
+  const took = elapsedMs(() => {
+    assertSameDistribution(odds.highest('d6', FAR), odds.of(FAR), 'a number far above the roll');
+    assertSameDistribution(odds.highest(FAR, 'd6'), odds.of(FAR), 'in either order');
+    assertSameDistribution(odds.highest('d6', -FAR), odds.of('d6'), 'a number far below the roll');
+    assertSameDistribution(odds.lowest('d6', FAR), odds.of('d6'), 'the lowest of the two');
+    assertSameDistribution(odds.lowest('d6', -FAR), odds.of(-FAR), 'a number far below, lowest');
+    assertSameDistribution(odds.highest('d6', odds.add('d6', FAR)), odds.add('d6', FAR), 'two rolls with a gap between them');
+  });
+  assert.ok(took < QUICK_MS, `far-apart rolls took ${took.toFixed(0)} ms, over ${QUICK_MS}: the gap between them is being walked`);
+  // Rolls that overlap, meet or sit side by side, against every pair of faces counted by hand.
+  [[4, 0], [4, 2], [4, 3], [4, 4], [4, 9], [6, -2], [3, -7]].forEach(([faces, shift]) => {
+    const expected = new Map();
+    for (let first = 1; first <= faces; first++) {
+      for (let second = 1 + shift; second <= 6 + shift; second++) {
+        const total = Math.max(first, second);
+        expected.set(total, (expected.get(total) || 0) + 1 / (faces * 6));
+      }
+    }
+    assertMatchesMap(odds.highest(`d${faces}`, odds.add('d6', shift)), expected, `highest of d${faces} and d6 shifted by ${shift}`);
+    assertMatchesMap(odds.highest(odds.add('d6', shift), `d${faces}`), expected, `highest of d6 shifted by ${shift} and d${faces}`);
+  });
+});
+
 // ---- runner --------------------------------------------------------------------------------------------------------
 
 let failed = 0;
