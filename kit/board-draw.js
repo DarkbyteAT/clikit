@@ -58,6 +58,10 @@
   /** A full turn, in radians. */
   const FULL_TURN = Math.PI * 2;
   const HALF = 0.5;
+  const QUARTER_TURN = Math.PI / 2;
+  /** A pixel of canvas image data is four bytes: red, green, blue, opacity. A colour is the first three. */
+  const BYTES_A_PIXEL = 4;
+  const COLOUR_CHANNELS = 3;
   /** Pixels of a texture tile to one cell: enough that a stone's edge is crisp at the zooms a board is played at. */
   const TEXTURE_PIXELS = 72;
   /** The ground, in cells and shares of opacity. One table, so the floor is tuned in one place. */
@@ -82,8 +86,8 @@
   const COBBLES = { tileCells: 3, rowsPerCell: 3, leastWidth: 0.3, mostWidth: 0.56, gap: 0.05, roundness: 0.1, toneSwing: 0.2, seed: 7 };
   /** Walls and doors on cell boundaries, in cells. */
   const EDGE = { footWidth: 0.22, topWidth: 0.11, doorLength: 0.72, doorWidth: 0.16, doorOutline: 0.06, postLength: 0.14, lowWidth: 0.07, lowAlpha: 0.7, veilDash: [0.12, 0.1] };
-  /** A door filling a cell: its leaf's length and thickness, the iron bands across it, in cells. */
-  const DOOR = { length: 0.96, thickness: 0.3, band: 0.05, bandAt: [0.22, 0.78], openThickness: 0.14 };
+  /** A door filling a cell, in cells: its leaf's length and thickness, its dark outline, the iron bands across it, and how far an open leaf stands off the jamb. */
+  const DOOR = { length: 0.96, thickness: 0.3, outline: 0.03, band: 0.05, bandAt: [0.22, 0.78], openThickness: 0.14, jambGap: 0.02 };
   /** Overlays, in cells and opacity. */
   const OVERLAY = { reachFill: 0.1, reachRim: 0.32, reachDot: 0.06, reachDotAlpha: 0.5, rimWidth: 0.035, pathWidth: 0.1, pathDot: 0.09, targetCorner: 0.26, targetWidth: 0.06, targetInset: 0.06, targetFill: 0.12, templateFill: 0.18, templateRim: 0.7, auraFill: 0.07, auraRim: 0.45, brushFill: 0.28, outlinePixels: 1.5, outlineDash: [0.14, 0.1] };
   /** Marks: default width in cells, text height in cells, dash of a private mark in cells, how much of a closed shape is filled. */
@@ -368,10 +372,10 @@
     const isAcross = isWalkable(frame, x, y - 1) || isWalkable(frame, x, y + 1);
     context.save();
     context.translate(x + HALF, y + HALF);
-    if (!isAcross) context.rotate(FULL_TURN / 4);
-    const left = -DOOR.length * HALF, top = along === 'jamb' ? -HALF + 0.02 : -thickness * HALF;
+    if (!isAcross) context.rotate(QUARTER_TURN);
+    const left = -DOOR.length * HALF, top = along === 'jamb' ? -HALF + DOOR.jambGap : -thickness * HALF;
     context.fillStyle = frame.palette['--board-edge-shade'];
-    context.fillRect(left - 0.03, top - 0.03, DOOR.length + 0.06, thickness + 0.06);
+    context.fillRect(left - DOOR.outline, top - DOOR.outline, DOOR.length + 2 * DOOR.outline, thickness + 2 * DOOR.outline);
     context.fillStyle = frame.palette['--board-door-leaf'];
     context.fillRect(left, top, DOOR.length, thickness);
     context.fillStyle = tintOf(0.14);
@@ -813,8 +817,8 @@
    * @complexity O(1): one short text match
    */
   const channelsOf = (colour) => {
-    const numbers = (colour.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
-    return numbers.length === 3 ? numbers : [0, 0, 0];
+    const numbers = (colour.match(/[\d.]+/g) || []).slice(0, COLOUR_CHANNELS).map(Number);
+    return numbers.length === COLOUR_CHANNELS ? numbers : [0, 0, 0];
   };
   /** A colour at some opacity. A colour not written as rgb() (a glow given as '#a98cf0') is read through a canvas first. */
   const withAlpha = (colour, alpha) => {
@@ -854,10 +858,11 @@
     const scratch = canvas.getContext('2d');
     const image = scratch.createImageData(map.columns, map.rows);
     for (let index = 0; index < map.darkness.length; index++) {
-      image.data[4 * index] = channels[0];
-      image.data[4 * index + 1] = channels[1];
-      image.data[4 * index + 2] = channels[2];
-      image.data[4 * index + 3] = map.darkness[index];
+      const first = BYTES_A_PIXEL * index;
+      image.data[first] = channels[0];
+      image.data[first + 1] = channels[1];
+      image.data[first + 2] = channels[2];
+      image.data[first + COLOUR_CHANNELS] = map.darkness[index];
     }
     scratch.putImageData(image, 0, 0);
   };
@@ -996,6 +1001,8 @@
     });
   };
 
+  /** The outline of a cursor's arrowhead from its tip, in shares of its size. */
+  const CURSOR_ARROW = [[0, 0], [0.36, 1], [0.58, 0.58], [1, 0.36]];
   /** Other people's cursors: an arrowhead in their colour with their name beside it. */
   const paintCursors = (context, frame) => {
     (frame.cursors || []).forEach((cursor) => {
@@ -1005,10 +1012,7 @@
       context.lineWidth = 1.5;
       context.lineJoin = 'round';
       context.beginPath();
-      context.moveTo(tip.x, tip.y);
-      context.lineTo(tip.x + size * 0.36, tip.y + size);
-      context.lineTo(tip.x + size * 0.58, tip.y + size * 0.58);
-      context.lineTo(tip.x + size, tip.y + size * 0.36);
+      CURSOR_ARROW.forEach(([alongX, alongY], index) => (index ? context.lineTo(tip.x + size * alongX, tip.y + size * alongY) : context.moveTo(tip.x, tip.y)));
       context.closePath();
       context.fill();
       context.stroke();

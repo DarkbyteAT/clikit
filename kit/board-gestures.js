@@ -16,6 +16,9 @@
  * @needs core space board-camera board-geometry
  */
 (() => {
+  /** Is this key a row of a table? ("constructor" is a key of every object and a row of none.) */
+  const isRow = (table, key) => Object.keys(table).includes(String(key));
+
   /** @typedef {{x: number, y: number}} Cell */
   /** @typedef {{x: number, y: number}} Point */
   /**
@@ -392,7 +395,7 @@
       return done({ ...state, pointers, gesture, ruler });
     },
     move: (state, input, context) => {
-      const isHeld = Object.prototype.hasOwnProperty.call(state.pointers, input.pointerId);
+      const isHeld = isRow(state.pointers, input.pointerId);
       if (!isHeld) return hovered(state, input, context);
       const pointers = { ...state.pointers, [input.pointerId]: pixelOf(input) };
       const gesture = state.gesture;
@@ -430,7 +433,7 @@
       return done(state, [cameraIntent(camera, context, 'zoom')]);
     },
     key: (state, input, context) => {
-      const row = Object.prototype.hasOwnProperty.call(KEYS, input.key) ? KEYS[input.key] : null;
+      const row = isRow(KEYS, input.key) ? KEYS[input.key] : null;
       if (!row) return done(state);
       return row.step ? arrowPressed(state, input, context, row.step) : KEY_ACTS[row.act](state, input, context);
     },
@@ -470,7 +473,7 @@
    * hand = state; // intents[0] is { type: 'cameraChanged', x, y, zoom, reason: 'zoom' }
    */
   const step = (state, input, context) => {
-    const handle = Object.prototype.hasOwnProperty.call(INPUTS, input.type) ? INPUTS[input.type] : null;
+    const handle = isRow(INPUTS, input.type) ? INPUTS[input.type] : null;
     if (!handle) throw new Error('Kit.boardGestures.step: unknown input type "' + input.type + '" (known: ' + Object.keys(INPUTS).join(', ') + ')');
     return handle(state, input, context);
   };

@@ -238,6 +238,7 @@
    * @param {SampleScene} scene
    * @param {string} viewerId
    * @returns {Object} Capabilities for Kit.ui.Board
+   * @complexity O(pieces)
    */
   const capabilitiesFor = (scene, viewerId) => {
     const person = personOf(viewerId);
@@ -253,6 +254,7 @@
    * @param {SampleScene} scene
    * @param {string} viewerId
    * @returns {{board: Object, light: number[], pieces: Array<Object>, marks: Array<Object>, glows: Array<Object>, art: Array<Object>, scale: Object, can: Object, viewer: string}}
+   * @complexity O(cells + pieces + marks x their points), on top of lightFor
    */
   const viewFor = (scene, viewerId) => {
     const board = boardOf(scene), light = lightFor(scene, viewerId), can = capabilitiesFor(scene, viewerId);
@@ -317,6 +319,7 @@
    * @param {string} id
    * @param {{x: number, y: number}} to  the cell its top left corner goes to
    * @returns {SampleScene}
+   * @complexity O(pieces + glows), then the party's sight again: O(heroes x sight^2 + cells)
    */
   const moved = (scene, id, to) => {
     const pieces = scene.pieces.map((piece) => (piece.id === id ? { ...piece, x: to.x, y: to.y } : piece));
@@ -329,6 +332,7 @@
    * @param {SampleScene} scene
    * @param {{x: number, y: number, side: string|null, isOpen: boolean}} door  as the board reports it; isOpen is how it stood
    * @returns {SampleScene}
+   * @complexity O(open doors), then the party's sight again: O(heroes x sight^2 + cells)
    */
   const doorToggled = (scene, door) => {
     const key = doorKey(door);
@@ -351,6 +355,7 @@
    * @param {string[]} ids
    * @param {string} viewerId
    * @returns {SampleScene}
+   * @complexity O(marks x ids)
    */
   const erased = (scene, ids, viewerId) => {
     const allowed = Kit.boardGeometry.erasable(scene.marks, capabilitiesFor(scene, viewerId), viewerId).map((mark) => mark.id);
@@ -363,6 +368,7 @@
    * @param {Array<{x: number, y: number}>} cells
    * @param {boolean} reveal  true shows them, false keeps them
    * @returns {SampleScene}
+   * @complexity O(cells of the board + cells painted)
    */
   const veiled = (scene, cells, reveal) => {
     const width = scene.rows[0].length, painted = new Set(cells.map((cell) => cell.y * width + cell.x));
@@ -371,6 +377,8 @@
 
   /** The large board: a pillar and a piece every so many cells, and rubble on one cell in eleven, scattered by a fixed rule so every run draws the same board. */
   const LARGE_SPACING = { pillar: 8, piece: 6, roughX: 7, roughY: 13, roughEvery: 11 };
+  /** The bars of the largest board's pieces step through tenths, seven at a time, so neighbours differ. */
+  const LARGE_BARS = { steps: 10, stride: 7 };
 
   /**
    * A square board of any size, with rough ground, pillars and a piece every few cells, for measuring what
@@ -391,7 +399,7 @@
     const places = [];
     for (let y = 3; y < side - 1; y += LARGE_SPACING.piece) for (let x = 3; x < side - 1; x += LARGE_SPACING.piece) places.push({ x, y });
     const figures = Object.keys(Kit.boardPicture.FIGURES);
-    const pieces = places.map((place, index) => ({ id: 'p' + index, x: place.x, y: place.y, name: 'Piece ' + (index + 1), figure: figures[index % figures.length], colour: PEOPLE[index % PEOPLE.length].colour, bar: ((index * 7) % 10) / 10 }));
+    const pieces = places.map((place, index) => ({ id: 'p' + index, x: place.x, y: place.y, name: 'Piece ' + (index + 1), figure: figures[index % figures.length], colour: PEOPLE[index % PEOPLE.length].colour, bar: ((index * LARGE_BARS.stride) % LARGE_BARS.steps) / LARGE_BARS.steps }));
     // A band of dimmed ground and a dark corner, so fog is part of what is measured.
     const light = Array.from({ length: side * side }, (_unused, index) => {
       const x = index % side, y = Math.floor(index / side);

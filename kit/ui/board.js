@@ -597,6 +597,17 @@
       return isResized && local.viewport.width ? fit(next.board, local.viewport, next.zoomLimits, seenRange(next.board, next.light)) : null;
     };
 
+    /** Move the view as a change of props asks: new insets, a camera handed in, a board of another size. */
+    const moveView = (previous, next, hasNewInsets) => {
+      if (hasNewInsets) local.viewport = { ...local.viewport, insets: next.insets || {} };
+      const asked = cameraAsked(previous, next);
+      if (asked) {
+        local.glide = null;
+        local.camera = held(asked, next.board, next.zoomLimits);
+      }
+      if (asked || hasNewInsets) applyCamera();
+    };
+
     /**
      * Take this render's props. What changed decides what is repainted; a move the page has now answered is
      * no longer held.
@@ -612,13 +623,7 @@
         local.hiddenMarkIds = [];
       }
       if (!local.root) return;
-      if (changed('insets')) local.viewport = { ...local.viewport, insets: next.insets || {} };
-      const asked = cameraAsked(previous, next);
-      if (asked) {
-        local.glide = null;
-        local.camera = held(asked, next.board, next.zoomLimits);
-      }
-      if (asked || changed('insets')) applyCamera();
+      moveView(previous, next, changed('insets'));
       if (changed('class')) readTheme();
       if (changed('tool') && local.camera) {
         // A tool put down mid-stroke leaves nothing half done.

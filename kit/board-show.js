@@ -290,11 +290,35 @@
       }
     };
 
-    return { view: view_, set, tick, pingFrom, state: () => ({ seat: seat.value, tool: tool.value.id, selected: selected.value, isLarge: isLarge.value, pieces: view.value.pieces.length, report: report.value[0], cost: cost.value, camera: handle.current ? handle.current.camera() : null }) };
+    /** Ping as one of the company: Di, by the nave's east wall, unless told otherwise. */
+    const ping = (personId = 'di', point = PING_AT, pullsView = false) => pingFrom(personId, point, pullsView);
+    return { view: view_, set, tick, ping, state: () => ({ seat: seat.value, tool: tool.value.id, selected: selected.value, isLarge: isLarge.value, pieces: view.value.pieces.length, report: report.value[0], cost: cost.value, camera: handle.current ? handle.current.camera() : null }) };
   };
 
-  /** The show that is running, for a script or a console: `Kit.boardShow.set({ seat: 'ann' })`. */
-  Kit.boardShow = { set: () => {}, ping: () => {}, state: () => null, people: PEOPLE };
+  /**
+   * The show that is running, for a script or a console. Until the screen is opened each call does nothing.
+   * @example Kit.boardShow.set({ seat: 'ann' })
+   */
+  Kit.boardShow = {
+    /**
+     * Change what the screen shows.
+     * @param {{seat?: string, large?: boolean, tool?: Object, selected?: string|null}} _options  a seat ('gm', 'ann', 'watcher'), the largest board, the tool in hand, the chosen piece
+     */
+    set: (_options) => {},
+    /**
+     * Ping the board as one of the company.
+     * @param {string} [_personId='di']  whose ping it is
+     * @param {{x: number, y: number}} [_point]  where, in cells; default: by the nave's east wall
+     * @param {boolean} [_pullsView=false]  true brings every view there
+     */
+    ping: (_personId, _point, _pullsView) => {},
+    /**
+     * What the screen shows now, for a script to assert on.
+     * @returns {Object|null} { seat, tool, selected, isLarge, pieces, report, cost, camera }; null before the screen opens
+     */
+    state: () => null,
+    people: PEOPLE,
+  };
 
   Kit.register({
     id: 'board',
@@ -312,9 +336,7 @@
       // The address may name a seat: ?play=board&seat=ann opens the player's board, &seat=large the largest one.
       const asked = /[?&]seat=([\w-]+)/.exec(location.search);
       if (asked) show.set(asked[1] === 'large' ? { large: true } : { seat: asked[1] });
-      Kit.boardShow.set = show.set;
-      Kit.boardShow.state = show.state;
-      Kit.boardShow.ping = (personId = 'di', point = PING_AT, pullsView = false) => show.pingFrom(personId, point, pullsView);
+      Object.assign(Kit.boardShow, { set: show.set, state: show.state, ping: show.ping });
       return { update: show.tick, debugState: show.state };
     },
   });
