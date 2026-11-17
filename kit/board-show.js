@@ -1,0 +1,305 @@
+/**
+ * Kit board show: the screen that shows the 2D board working, as a game master, as a player and on a phone.
+ *
+ * Owns:  the `board` screen (open the page with `?play=board`; add `&seat=ann` or `&seat=large`): the sample scene on a board
+ *        that fills the screen with panels floating over it; a switch between a game master, a player and a
+ *        spectator; the tool rail; a list of what the board reported, in words; what drawing cost; a
+ *        second person's cursor, ruler and pings so presence is seen; and the largest board a tabletop allows,
+ *        for measuring. It plays the part of a product's page: it answers each thing the board reports by
+ *        handing in new data.
+ * Does not own: the board (kit/ui/board.js), the rail (kit/ui/board-tools.js) or the scene and its sums
+ *        (kit/board-sample.js).
+ *
+ * @layer screens
+ * @needs core ui/core ui/board ui/board-tools board-sample board-geometry board-picture board-gestures
+ */
+(() => {
+  if (!Kit.ui.html) return;
+  const { html, signal, computed, css, classes } = Kit.ui;
+  const { Board, BoardTools, boardToolForKey } = Kit.ui;
+  const { PEOPLE, WALK_UNITS, scene: firstScene, boardOf, viewFor, reachFor, personOf, moved, doorToggled, marked, erased, veiled, large } = Kit.boardSample;
+  const { PING } = Kit.boardPicture;
+
+  const BACKDROP_COLOR = 0x06070c;
+  /** Below this width the screen is laid out for a phone: the rail lies along the bottom and the report is one line. */
+  const PHONE_WIDTH = 640;
+  /** What the panels cover on each side of the board, in CSS pixels, so "centre" and "fit" land clear of them. */
+  const INSETS = { desk: { top: 56, left: 76, right: 316, bottom: 16 }, phone: { top: 118, bottom: 84 } };
+  /** The seats the switch offers. */
+  const SEATS = [
+    { id: 'gm', label: 'Game master', note: 'Sees everything. Ground no player sees is dimmed; the Lurker is hers alone.' },
+    { id: 'ann', label: 'Player', note: 'Ann plays Wren. Her board holds only what the party has seen: the rest was never sent.' },
+    { id: 'watcher', label: 'Spectator', note: 'May look, pan, zoom, choose and measure. Nothing else.' },
+  ];
+  const REPORT_LINES = 7;
+  const LARGE_SIDE = 128;
+  /** The other people at the table, as the screen plays them: seconds between Di's pings, and how fast Cy's cursor circles (turns a second). */
+  const COMPANY = { pingEverySeconds: 7, cursorTurnsPerSecond: 0.07, cursorCentre: { x: 11.2, y: 13.1 }, cursorReach: { x: 1.6, y: 0.8 }, movesPerSecond: 15 };
+  /** Where Di pings: the corner of the nave by the vestry door. */
+  const PING_AT = { x: 15.5, y: 6.5 };
+  /** The area Cy has laid before anyone touches the board: a cone from beside Isolde towards the Gnawers. */
+  const FIRST_AREA = { id: 'area-cy', owner: 'cy', shape: 'cone', origin: { x: 10, y: 11 }, direction: -0.72, size: 20, colour: '#b794f4' };
+
+  css(`
+    .board-show { position: fixed; inset: 0; z-index: -1; pointer-events: auto; color: var(--ink); font-family: var(--body); }
+    .board-show-panel { position: absolute; pointer-events: auto; background: var(--panel); border: var(--border) solid var(--line); border-radius: var(--radius-lg);
+      backdrop-filter: blur(var(--blur)); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5); }
+    .board-show-title { top: calc(env(safe-area-inset-top, 0px) + 58px); left: 16px; padding: 10px 12px; max-width: 330px; }
+    .board-show-title h2 { margin: 0; font: 700 19px var(--display); letter-spacing: 0.04em; color: var(--ink); }
+    .board-show-title p { margin: 6px 0 0; font-size: 12px; line-height: 1.4; color: var(--dim); }
+    .board-show-seats { display: flex; gap: 4px; margin-top: 8px; flex-wrap: wrap; }
+    .board-show-seat { height: 30px; padding: 0 11px; border-radius: 99px; font: 600 12px var(--body); color: var(--ink); background: color-mix(in srgb, var(--ink) 8%, transparent); border: var(--border) solid transparent; }
+    .board-show-seat[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+    .board-show-rail { position: absolute; left: 16px; top: calc(env(safe-area-inset-top, 0px) + 216px); }
+    .board-show-report { top: calc(env(safe-area-inset-top, 0px) + 58px); right: 16px; width: 284px; padding: 10px 12px; }
+    .board-show-report h3 { margin: 0 0 6px; font: 700 11px var(--body); letter-spacing: var(--label-spacing); text-transform: var(--label-case); color: var(--dim); }
+    .board-show-report ol { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; min-height: 60px; }
+    .board-show-report li { font-size: 12.5px; line-height: 1.35; padding-left: 9px; border-left: 2px solid var(--accent); }
+    .board-show-report li:not(:first-child) { opacity: 0.62; border-left-color: var(--line); }
+    .board-show-report dl { margin: 10px 0 0; padding-top: 8px; border-top: var(--border) solid var(--line); display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; font-size: 12px; color: var(--dim); }
+    .board-show-report dd { margin: 0; color: var(--ink); font-variant-numeric: tabular-nums; }
+    .board-show-view { right: 16px; bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); display: flex; gap: 2px; padding: 4px; }
+    .board-show-view button { min-width: 36px; height: 34px; padding: 0 10px; border-radius: var(--radius); font: 600 13px var(--body); color: var(--ink); }
+    .board-show-view button:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+    .board-show-hint { left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); transform: translateX(-50%); padding: 7px 14px; border-radius: 99px; font-size: 12px; color: var(--dim); white-space: nowrap; }
+    .board-show[data-phone] .board-show-title { left: 10px; right: 10px; max-width: none; padding: 8px 10px; }
+    .board-show[data-phone] .board-show-title p { display: none; }
+    .board-show[data-phone] .board-show-rail { left: 50%; top: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); transform: translateX(-50%); }
+    .board-show[data-phone] .board-show-report { top: auto; right: 10px; left: 10px; width: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + 74px); padding: 6px 10px; }
+    .board-show[data-phone] .board-show-report h3, .board-show[data-phone] .board-show-report dl, .board-show[data-phone] .board-show-report li:not(:first-child) { display: none; }
+    .board-show[data-phone] .board-show-report ol { min-height: 0; }
+    .board-show[data-phone] .board-show-view, .board-show[data-phone] .board-show-hint { display: none; }
+  `);
+
+  /** A point as a person would say it. */
+  const cellWords = (point) => 'column ' + (Math.floor(point.x) + 1) + ', row ' + (Math.floor(point.y) + 1);
+
+  /**
+   * What each thing the board reports reads as, by intent type. A type with no row is not listed (a pointer
+   * moving, a hover, a camera: too many to read).
+   */
+  const REPORT_WORDS = {
+    pieceMoved: (intent, table) => table.nameOf(intent.id) + ' moved ' + intent.distance + ' ' + table.unit + ' to ' + cellWords(intent.to),
+    pieceChosen: (intent, table) => (intent.id ? 'Chose ' + table.nameOf(intent.id) : 'Let go of the chosen piece'),
+    cellChosen: (intent) => 'Chose ' + cellWords(intent),
+    doorToggled: (intent) => (intent.isOpen ? 'Shut' : 'Opened') + ' the door at ' + cellWords(intent),
+    rulerEnded: (intent, table) => (intent.points.length > 1 ? 'Measured ' + intent.distance + ' ' + table.unit : 'Put the ruler away'),
+    pinged: (intent) => 'Pinged ' + cellWords(intent) + (intent.pullsView ? ', bringing every view there' : ''),
+    markAdded: (intent) => 'Drew a ' + intent.mark.kind,
+    marksErased: (intent) => 'Erased ' + intent.ids.length + (intent.ids.length === 1 ? ' drawing' : ' drawings'),
+    templatePlaced: (intent, table) => 'Laid a ' + intent.size + ' ' + table.unit + ' ' + intent.shape + ' over ' + intent.cells.length + ' cells',
+    fogPainted: (intent) => (intent.reveal ? 'Showed ' : 'Kept ') + intent.cells.length + ' cells ' + (intent.reveal ? 'to' : 'from') + ' the players',
+  };
+
+  /**
+   * The state of the screen and everything that changes it. Signals in, a view out; the board is handed plain
+   * values read from them.
+   * @returns {Object} { view, set, tick, state }
+   */
+  const createShow = () => {
+    const table = signal(firstScene());
+    const seat = signal('gm');
+    const tool = signal({ id: 'select' });
+    const selected = signal('wren');
+    const pings = signal([]);
+    const areas = signal([FIRST_AREA]);
+    const company = signal({ cursors: [], rulers: [] });
+    const report = signal(['Nothing yet: drag a piece, or pick a tool']);
+    const cost = signal({ underMs: 0, lightMs: 0, overMs: 0 });
+    const isLarge = signal(false);
+    const isPhone = signal(window.innerWidth < PHONE_WIDTH);
+    /** @type {{current: Object|null}} */ const handle = { current: null };
+    const bigTable = large(LARGE_SIDE);
+
+    /** What this seat's board is handed. */
+    const view = computed(() => (isLarge.value ? { ...bigTable, marks: [], art: [], can: { movePieces: 'all', draw: true, erase: 'all', ping: true }, viewer: 'gm' } : viewFor(table.value, seat.value)));
+    /** Reach and a path for the chosen piece when this seat may move it; the area laid; a marked cell. */
+    const overlays = computed(() => {
+      if (isLarge.value) return {};
+      const piece = view.value.pieces.find((candidate) => candidate.id === selected.value);
+      const mayMove = piece && Kit.boardGeometry.mayMove(view.value.can, piece.id);
+      const reach = mayMove ? reachFor(boardOf(table.value), piece, table.value.scale, WALK_UNITS) : null;
+      const isSeen = (cell) => Kit.boardPicture.isSeen(view.value.board, view.value.light, Math.floor(cell.x), Math.floor(cell.y));
+      return { reach, templates: areas.value.filter((area) => isSeen(area.origin)), targets: [{ x: 13, y: 7, kind: 'danger' }].filter(isSeen) };
+    });
+
+    const nameOf = (id) => (table.value.pieces.find((piece) => piece.id === id) || { name: 'A piece' }).name;
+    const say = (intent) => {
+      const words = REPORT_WORDS[intent.type];
+      if (words) report.value = [words(intent, { nameOf, unit: table.value.scale.unitName }), ...report.value].slice(0, REPORT_LINES);
+    };
+    const alive = (now) => pings.value.filter((ping) => now < ping.at + PING.lifeMs);
+    const pingFrom = (personId, point, pullsView) => {
+      const person = personOf(personId), now = Date.now();
+      pings.value = [...alive(now), { id: personId + '-' + now, owner: personId, name: person.name, colour: person.colour, x: point.x, y: point.y, at: now, pullsView }];
+    };
+
+    /** The page's answer to each thing the board reports, by intent type: new data, which the board is then handed. */
+    const ANSWERS = {
+      pieceMoved: (intent) => {
+        table.value = moved(table.value, intent.id, intent.to);
+      },
+      pieceChosen: (intent) => {
+        selected.value = intent.id;
+      },
+      doorToggled: (intent) => {
+        table.value = doorToggled(table.value, intent);
+      },
+      markAdded: (intent) => {
+        table.value = marked(table.value, intent.mark, seat.value);
+      },
+      marksErased: (intent) => {
+        table.value = erased(table.value, intent.ids, seat.value);
+      },
+      fogPainted: (intent) => {
+        table.value = veiled(table.value, intent.cells, intent.reveal);
+      },
+      pinged: (intent) => pingFrom(seat.value, intent, intent.pullsView),
+      templatePlaced: (intent) => {
+        const person = personOf(seat.value);
+        areas.value = [...areas.value.filter((area) => area.owner !== seat.value), { id: 'area-' + seat.value, owner: seat.value, shape: intent.shape, origin: intent.origin, direction: intent.direction, size: intent.size, colour: person.colour }];
+      },
+    };
+    const onIntent = (intent) => {
+      if (isLarge.value && intent.type !== 'pinged' && intent.type !== 'pieceChosen') return say(intent);
+      const answer = ANSWERS[intent.type];
+      if (answer) answer(intent);
+      say(intent);
+    };
+
+    /** The rail's shortcuts: a letter picks its tool wherever the focus is on the screen. */
+    const onKeyDown = (event) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const id = boardToolForKey(event.key, view.value.can);
+      if (id) tool.value = { ...(Kit.boardGestures.TOOLS[id].defaults || {}), id };
+    };
+
+    /** The board, handed plain values. A component of its own, so only it is drawn again when the table changes. */
+    const Stage = () => {
+      const shown = view.value, others = company.value;
+      return html`<${Board} label=${isLarge.value ? 'A board ' + LARGE_SIDE + ' cells a side' : table.value.name}
+        board=${shown.board} light=${shown.light} scale=${shown.scale} art=${shown.art} pieces=${shown.pieces} marks=${shown.marks} glows=${shown.glows}
+        selected=${selected.value} overlays=${overlays.value} pings=${pings.value} rulers=${isLarge.value ? [] : others.rulers} cursors=${isLarge.value ? [] : others.cursors}
+        tool=${tool.value} can=${shown.can} viewer=${shown.viewer} insets=${isPhone.value ? INSETS.phone : INSETS.desk}
+        onIntent=${onIntent} onReady=${(ready) => (handle.current = ready)} />`;
+    };
+
+    const Seats = () => html`<div class="board-show-seats" role="group" aria-label="Whose board">
+      ${SEATS.map((row) => html`<button type="button" class="board-show-seat" aria-pressed=${!isLarge.value && seat.value === row.id ? 'true' : 'false'} onClick=${() => set({ seat: row.id, large: false })}>${row.label}</button>`)}
+      <button type="button" class="board-show-seat" aria-pressed=${isLarge.value ? 'true' : 'false'} onClick=${() => set({ large: !isLarge.value })}>Largest board</button>
+    </div>`;
+
+    const Title = () => {
+      const row = SEATS.find((candidate) => candidate.id === seat.value);
+      return html`<header class="board-show-panel board-show-title">
+        <h2>${isLarge.value ? LARGE_SIDE + ' by ' + LARGE_SIDE : table.value.name}</h2>
+        <${Seats} />
+        <p>${isLarge.value ? 'The largest board a tabletop takes, with ' + bigTable.pieces.length + ' pieces: what the numbers on the right are measured on.' : row.note}</p>
+      </header>`;
+    };
+
+    const Report = () => {
+      const milliseconds = (value) => value.toFixed(1) + ' ms';
+      return html`<aside class="board-show-panel board-show-report" aria-label="What the board reported">
+        <h3>The board reported</h3>
+        <ol aria-live="polite">${report.value.map((line) => html`<li>${line}</li>`)}</ol>
+        <dl>
+          <dt>Ground, walls, marks</dt><dd>${milliseconds(cost.value.underMs)}</dd>
+          <dt>Fog and effects</dt><dd>${milliseconds(cost.value.overMs)}</dd>
+          <dt>Light</dt><dd>${milliseconds(cost.value.lightMs)}</dd>
+        </dl>
+      </aside>`;
+    };
+
+    const zoomBy = (factor) => handle.current && handle.current.centreOn(handle.current.camera(), handle.current.camera().zoom * factor);
+    const view_ = html`<div class=${computed(() => classes('board-show'))} data-phone=${computed(() => (isPhone.value ? '' : undefined))} onKeyDown=${onKeyDown}>
+      <${Stage} />
+      <${Title} />
+      <div class="board-show-rail"><${BoardTools} tool=${tool} can=${computed(() => view.value.can)} scale=${computed(() => view.value.scale)} lying=${isPhone} onTool=${(next) => (tool.value = next)} onMarksCleared=${() => (table.value = { ...table.value, marks: [] })} /></div>
+      <${Report} />
+      <div class="board-show-panel board-show-view" role="group" aria-label="View">
+        <button type="button" aria-label="Zoom out" onClick=${() => zoomBy(0.8)}>−</button>
+        <button type="button" onClick=${() => handle.current && handle.current.fit()}>Fit</button>
+        <button type="button" aria-label="Zoom in" onClick=${() => zoomBy(1.25)}>+</button>
+      </div>
+      <div class="board-show-panel board-show-hint">Drag a piece. Wheel or pinch to zoom. Hold to ping. Arrows walk the board.</div>
+    </div>`;
+
+    /**
+     * Change what the screen shows: for the switch, and for a script or a console.
+     * @param {{seat?: string, large?: boolean, tool?: Object, selected?: string|null}} options
+     */
+    const set = (options) => {
+      if (options.seat !== undefined) seat.value = options.seat;
+      if (options.large !== undefined) isLarge.value = options.large;
+      if (options.tool !== undefined) tool.value = options.tool;
+      if (options.selected !== undefined) selected.value = options.selected;
+      if (options.seat === undefined && options.large === undefined) return;
+      // A seat that may not use the tool in hand is given the plain one, and the view goes to what that seat sees.
+      tool.value = options.tool || { id: 'select' };
+      setTimeout(() => handle.current && handle.current.fit(), 0);
+    };
+
+    let sinceMove = 0, sincePing = COMPANY.pingEverySeconds - 1, sinceCost = 0;
+    /**
+     * The other people at the table move: called once a frame by the shell.
+     * @param {number} dt    seconds since the last frame
+     * @param {number} time  seconds the screen has run
+     */
+    const tick = (dt, time) => {
+      sinceCost += dt;
+      if (sinceCost > 0.5 && handle.current) {
+        sinceCost = 0;
+        cost.value = handle.current.stats();
+      }
+      isPhone.value = window.innerWidth < PHONE_WIDTH;
+      if (isLarge.value) return;
+      sinceMove += dt;
+      sincePing += dt;
+      const isStill = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (sinceMove >= 1 / COMPANY.movesPerSecond || !company.value.cursors.length) {
+        sinceMove = 0;
+        const turn = isStill ? 0.4 : time * COMPANY.cursorTurnsPerSecond * Math.PI * 2;
+        const bram = table.value.pieces.find((piece) => piece.id === 'bram'), warden = table.value.pieces.find((piece) => piece.id === 'warden');
+        const cy = personOf('cy'), bob = personOf('bob');
+        company.value = {
+          cursors: [{ owner: 'cy', name: cy.name, colour: cy.colour, x: COMPANY.cursorCentre.x + Math.cos(turn) * COMPANY.cursorReach.x, y: COMPANY.cursorCentre.y + Math.sin(turn) * COMPANY.cursorReach.y }],
+          rulers: [{ owner: 'bob', name: bob.name, colour: bob.colour, points: [{ x: bram.x + 0.5, y: bram.y + 0.5 }, { x: warden.x + 0.5, y: warden.y + 1.5 }] }],
+        };
+      }
+      if (sincePing >= COMPANY.pingEverySeconds && !isStill) {
+        sincePing = 0;
+        pingFrom('di', PING_AT, false);
+      }
+    };
+
+    return { view: view_, set, tick, pingFrom, state: () => ({ seat: seat.value, tool: tool.value.id, selected: selected.value, isLarge: isLarge.value, pieces: view.value.pieces.length, report: report.value[0], cost: cost.value, camera: handle.current ? handle.current.camera() : null }) };
+  };
+
+  /** The show that is running, for a script or a console: `Kit.boardShow.set({ seat: 'ann' })`. */
+  Kit.boardShow = { set: () => {}, ping: () => {}, state: () => null, people: PEOPLE };
+
+  Kit.register({
+    id: 'board',
+    kind: 'workbench',
+    name: 'Board',
+    tagline: 'A 2D tabletop board: fog, light, pieces, ruler, pings, drawing',
+    hook: 'Game master, player, phone',
+    color: 0xe8b65a,
+    order: 998,
+    theme: { tokens: { '--accent': '#e8b65a', '--accent-ink': '#1d1305', '--panel': 'rgba(20, 16, 13, 0.84)', '--line': 'rgba(232, 182, 90, 0.24)', '--ink': '#f3ebdc', '--dim': '#ab9d86', '--radius': '9px', '--radius-lg': '13px' } },
+    create(ctx) {
+      ctx.scene.background = ctx.make.color(BACKDROP_COLOR);
+      const show = createShow();
+      ctx.ui.mount(show.view);
+      // The address may name a seat: ?play=board&seat=ann opens the player's board, &seat=large the largest one.
+      const asked = /[?&]seat=([\w-]+)/.exec(location.search);
+      if (asked) show.set(asked[1] === 'large' ? { large: true } : { seat: asked[1] });
+      Kit.boardShow.set = show.set;
+      Kit.boardShow.state = show.state;
+      Kit.boardShow.ping = (personId = 'di', point = PING_AT, pullsView = false) => show.pingFrom(personId, point, pullsView);
+      return { update: show.tick, debugState: show.state };
+    },
+  });
+
+})();

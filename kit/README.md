@@ -477,6 +477,7 @@ figure-show  motion  gait  swim  act  act-moves  act-sport  act-life  gait-galle
 body-proof  creator-rows  creator-session  creator-slots  creator-camera  creator-icons  creator-perform
 creator-controls  creator-stage  creator-panels  creator-theme  creator  flight  slingshot  netting  seat
 pixel-grid  paint  paint-mesh  stadium  board-camera  board-geometry  board-gestures  board-picture
+board-draw  board-sample  ui/board  ui/board-tools  board-show
 games/*.js
 ui/gallery
 games/*.js
