@@ -10,12 +10,12 @@
  * `bun tools/smoke.js gallery` and the play tools reach it like any other.
  *
  * @layer screens
- * @needs core theme ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/dialog ui/notice ui/popover
+ * @needs core theme ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover
  */
 (() => {
   if (!Kit.ui.html) return;
   const { html, signal, computed, css } = Kit.ui;
-  const { ScrollPane, Button, Stack, Cluster, Empty, Meter, Progress, Stat, Pips, Tabs, Card, List, Grid, TextField, Toggle, Slider, Dialog, Sheet, Popover, Tooltip } = Kit.ui;
+  const { ScrollPane, Button, Stack, Cluster, Empty, Meter, Progress, Stat, Pips, Tabs, Card, List, Grid, TextField, TextArea, Select, FileField, Toggle, Slider, Banner, Disclosure, Dialog, Sheet, Popover, Tooltip } = Kit.ui;
 
   const BACKDROP_COLOR = 0x1b2440;
   const DEMO_ROW_COUNT = 14;
@@ -23,6 +23,20 @@
   /** How fast the demo values swing, radians per game second. */
   const SWING_RATE = 1.3;
   const DEMO_LIVES = 5;
+  /** The statblock the text area starts with: several lines, so a lost line end shows. */
+  const DEMO_STATBLOCK = 'Hollow Warden\nArmor Class 14\nHit Points 38\nSpeed 30 ft.\n\nActions\nRusted Halberd. +5 to hit, 1d10 + 3 slashing.';
+  /** The characters the limited text area allows in the gallery: few, so the count and the full state are reachable. */
+  const DEMO_NOTE_LIMIT = 60;
+  /** The largest file the gallery's file field takes, bytes: small, so a refusal for size is easy to reach. */
+  const GALLERY_FILE_LIMIT_BYTES = 20 * 1024;
+  /** Size of the map the two-way pane pans, CSS pixels: larger than any pane the gallery draws. */
+  const DEMO_MAP_PX = { width: 960, height: 720 };
+  const ROLL_KINDS = [
+    { id: 'attack', label: 'Attack roll' },
+    { id: 'save', label: 'Saving throw' },
+    { id: 'check', label: 'Ability check' },
+    { id: 'secret', label: 'Secret roll (the DM only)', disabled: true },
+  ];
   const BUSY_DEMO_MS = 1500;
 
   const ORES = [
@@ -67,6 +81,14 @@
     const chosenOre = signal('copper');
     const chosenSeeds = signal(['fern', 'reed']);
     const scrolledBy = signal(0);
+    const statblock = signal(DEMO_STATBLOCK);
+    const emptyNote = signal('');
+    const limitedNote = signal('The door is trapped. Check the hinges.');
+    const rollKind = signal('save');
+    const noRollKind = signal(undefined);
+    const lastFile = signal('No file read yet');
+    const isBannerShown = signal(true);
+    const isDisclosureOpen = signal(false);
     let toastCount = 0;
 
     const wear = (name) => {
@@ -80,6 +102,12 @@
     const answerButtons = (close) => html`<${Button} onClick=${() => close('later')}>Later<//><${Button} variant="primary" onClick=${() => close('sell')}>Sell<//>`;
     const rows = Array.from({ length: DEMO_ROW_COUNT }, (_, index) => html`<${Card} key=${index} mark=${index + 1} title=${`Row ${index + 1}`} text="Drag, wheel, or focus the pane and use the arrow keys" />`);
     const pages = Array.from({ length: DEMO_PAGE_COUNT }, (_, index) => html`<${Card} key=${index} class="gallery-page" title=${`Page ${index + 1} of ${DEMO_PAGE_COUNT}`} text="Swipe sideways; it settles on a page" />`);
+
+    /** A banner the person can dismiss, and a button that brings it back: a component, so it re-draws when the signal changes. */
+    const DismissibleBanner = () =>
+      isBannerShown.value
+        ? html`<${Banner} id="gallery-inline-banner" title="You can dismiss this one" tone="warn" onDismiss=${() => (isBannerShown.value = false)} />`
+        : html`<${Button} id="gallery-banner-again" onClick=${() => (isBannerShown.value = true)}>Show the banner again<//>`;
 
     const view = html`<div class="gallery">
       <${ScrollPane} fill id="gallery-scroll" label="Component gallery" safe>
@@ -218,6 +246,50 @@
             <//>
           <//>
 
+          <${Section} title="Many-line text, select, file" note="A statblock pasted here keeps its line ends; the select is the system's own; a file that cannot be read is said in words.">
+            <${Stack} rowAt="medium">
+              <${TextArea} id="gallery-statblock" label="Statblock" rows=${7} value=${statblock} hint="One line per row of the block" />
+              <${TextArea} id="gallery-note" label="Note to the table" value=${limitedNote} maxLength=${DEMO_NOTE_LIMIT} />
+            <//>
+            <${Stack} rowAt="medium">
+              <${TextArea} label="Empty, with a placeholder" value=${emptyNote} placeholder="Describe the room" rows=${3} />
+              <${TextArea} label="With a problem" value="" rows=${3} error="A description is needed before the room can be saved." />
+              <${TextArea} label="Disabled" value="Read only for now" rows=${3} disabled />
+            <//>
+            <${Stack} rowAt="medium">
+              <${Select} id="gallery-roll" label="Kind of roll" value=${rollKind} options=${ROLL_KINDS} hint="The secret roll is shown, not pickable" />
+              <${Select} label="Nothing chosen yet" value=${noRollKind} options=${ROLL_KINDS} placeholder="Choose a roll" />
+              <${Select} label="With a problem" value="attack" options=${ROLL_KINDS} error="This roll is not allowed here." />
+              <${Select} label="Disabled" value="check" options=${ROLL_KINDS} disabled />
+            <//>
+            <${Cluster}><span class="gallery-note" id="gallery-roll-readout">${computed(() => `Chosen: ${rollKind.value}`)}</span><//>
+            <${Stack} rowAt="medium">
+              <${FileField} id="gallery-file" label="Load a map" accept=".txt,.json,text/plain" maxBytes=${GALLERY_FILE_LIMIT_BYTES} hint="A .txt or .json file, up to 20 KB" onFile=${(file) => (lastFile.value = `Read "${file.name}": ${file.size} bytes, ${file.text.split('\n').length} lines`)} onRefuse=${(refusal) => (lastFile.value = `Refused: ${refusal.reason}`)} />
+              <${FileField} label="With a problem" error="The server could not take that map." onFile=${() => {}} />
+              <${FileField} label="Disabled" disabled onFile=${() => {}} />
+            <//>
+            <${Cluster}><span class="gallery-note" id="gallery-file-readout">${lastFile}</span><//>
+          <//>
+
+          <${Section} title="Banner and disclosure" note="A banner is drawn where it is put, in the flow of the page; a disclosure is one line that opens and shuts.">
+            <${Banner} title="Table closed" text="The host left. Rejoin to carry on." tone="warn" action=${{ label: 'Rejoin', onClick: () => {} }} />
+            <${Banner} title="Saved" tone="good" />
+            <${Banner} title="That move was refused" text="The Hollow Warden is more than 30 feet away, so it cannot be reached this turn." tone="bad" />
+            <${Banner} title="Plain notice with no tone" text="Nothing is wrong." />
+            <${DismissibleBanner} />
+            <${Disclosure} id="gallery-disclosure" summary=${computed(() => (isDisclosureOpen.value ? 'Rolled 14: hide the working' : 'Rolled 14: show the working'))} open=${isDisclosureOpen}>The d20 showed 11 and the bonus added 3, against a target of 13.<//>
+            <${Disclosure} summary="Open to begin with" open>Beneath the line, as long as it is wanted. A long line of summary text wraps within the width it is given, on a phone as on a desk.<//>
+            <${Disclosure} summary="Disabled" disabled>Never seen.<//>
+          <//>
+
+          <${Section} title="Two-way scroll pane" note="axis both: a map larger than its box pans by finger, wheel and arrow keys, fading each edge that has more beyond it.">
+            <${Demo} caption="Drag, wheel or arrow keys">
+              <${ScrollPane} id="gallery-map-pane" class="gallery-pane" axis="both" label="Demo map">
+                <div class="gallery-map" style=${`width: ${DEMO_MAP_PX.width}px; height: ${DEMO_MAP_PX.height}px`}><b>Top left</b><b>Bottom right</b></div>
+              <//>
+            <//>
+          <//>
+
           <${Section} title="Layout and empty state" note="A stack becomes a row when its own container is wide enough (a container query); a cluster wraps.">
             <${Stack} rowAt="narrow"><${Stat} label="rowAt narrow" value="360px" /><${Stat} label="rowAt narrow" value="360px" /><//>
             <${Stack} rowAt="wide"><${Stat} label="rowAt wide" value="720px" /><${Stat} label="rowAt wide" value="720px" /><//>
@@ -240,6 +312,12 @@
     .gallery-section h3 { margin: 0; font: 700 18px var(--display); }
     .gallery-demo { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
     .gallery-pane { max-height: 220px; }
+    .gallery-map {
+      position: relative; border-radius: var(--radius); border: var(--border) solid var(--line);
+      background: repeating-linear-gradient(0deg, var(--line) 0 1px, transparent 1px 48px), repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px 48px), var(--accent-soft);
+    }
+    .gallery-map b { position: absolute; padding: 4px 8px; font: 600 12px var(--body); color: var(--dim); }
+    .gallery-map b:last-child { right: 0; bottom: 0; }
     .gallery-pages { display: flex; gap: var(--ui-gap); padding-inline: 12%; }
     .gallery-page { flex: 0 0 76%; }
   `);
