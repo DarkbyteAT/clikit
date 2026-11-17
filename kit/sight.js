@@ -98,7 +98,7 @@
    *   byte a cell. `at` and `stopsStep` are O(1); `stopsSight` reads one boundary for each grid line the line
    *   crosses, O(columns apart + rows apart), and returns at once when no row blocks sight.
    */
-  function edges(rows) {
+  Kit.edges = (rows) => {
     if (!Array.isArray(rows)) failEdges(`needs a list of edge rows (got ${rows === null ? 'null' : typeof rows}); fix: pass an array, empty for a board with no edges`);
     const boundaryName = (x, y, side) => `${x},${y},${side}`;
     const byBoundary = new Map(rows.map((row, index) => storedEdge(row, index)).map((stored) => [boundaryName(stored.x, stored.y, stored.side), stored]));
@@ -162,15 +162,40 @@
       rows: stored,
       stopsAnySight,
       stopsAnyStep,
+      /**
+       * The row standing on one side of one cell, whichever side of the boundary named it.
+       * @param {number} x     column of the cell
+       * @param {number} y     row of the cell
+       * @param {string} side  'north', 'east', 'south' or 'west'
+       * @returns {Edge|undefined} the stored row; undefined when nothing stands there, or `side` is no side
+       */
       at(x, y, side) {
         const named = Object.prototype.hasOwnProperty.call(SIDES, side) ? SIDES[side] : null;
         return named ? byBoundary.get(boundaryName(x + named.stepX, y + named.stepY, named.stored)) : undefined;
       },
+      /**
+       * Does an edge stop the straight line between the centres of two cells? The same answer from either end.
+       * @param {number} fromX  column of one cell
+       * @param {number} fromY  its row
+       * @param {number} toX    column of the other
+       * @param {number} toY    its row
+       * @returns {boolean}
+       * @complexity O(columns apart + rows apart) time, O(1) space; O(1) when no row blocks sight.
+       */
       stopsSight(fromX, fromY, toX, toY) {
         if (!stopsAnySight) return false;
         const spanX = toX - fromX, spanY = toY - fromY;
         return meetsBlockerAcross(fromX, fromY, spanX, spanY, true) || meetsBlockerAcross(fromY, fromX, spanY, spanX, false);
       },
+      /**
+       * Does an edge stop a step between two neighbouring cells? A diagonal step is stopped by any blocker that
+       * ends on the corner it passes through.
+       * @param {number} fromX  column of the cell stepped from
+       * @param {number} fromY  its row
+       * @param {number} toX    column of the neighbour stepped to (orthogonal or diagonal)
+       * @param {number} toY    its row
+       * @returns {boolean}
+       */
       stopsStep(fromX, fromY, toX, toY) {
         if (!stopsAnyStep) return false;
         // The boundary between two neighbours, and the corner between two diagonal ones, belong to the cell further along each axis.
@@ -185,9 +210,7 @@
         return isAcrossRows && (blockersAt(fromX, cornerY) & SIDES.north.stepBit) !== 0;
       },
     };
-  }
-
-  Kit.edges = edges;
+  };
 
   // ---- Kit.sight ---------------------------------------------------------------------------------------------------
 
