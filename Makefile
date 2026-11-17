@@ -4,7 +4,7 @@ RUN  := $(shell command -v bun >/dev/null 2>&1 && echo bun || echo node)
 GAME ?= menu
 SECS ?= 8
 
-.PHONY: help test smoke check lint docs sheet bench release clean new-game new-module remove-game play skins gallery sim types tags format metrics setup worktree land worktrees
+.PHONY: modules bundle help test smoke check lint docs sheet bench release clean new-game new-module remove-game play skins gallery sim types tags format metrics setup worktree land worktrees
 
 help: ## List every target
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-11s %s\n", $$1, $$2}'
@@ -12,8 +12,8 @@ help: ## List every target
 setup: ## Install the dev tools the checks use (Biome, TypeScript); the page itself needs nothing
 	@npm install --no-audit --no-fund
 
-test: ## Unit tests for the pure kit modules and for the dev tools
-	@$(RUN) tools/test-kit.js && $(RUN) tools/test-dev.js
+test: ## Unit tests for the pure kit modules, the dev tools, importing part of the kit and the dice odds
+	@$(RUN) tools/test-kit.js && $(RUN) tools/test-dev.js && $(RUN) tools/test-modules.js --no-page && $(RUN) tools/test-odds.js
 
 smoke: ## Play one game headlessly: make smoke GAME=miner SECS=10
 	@$(RUN) tools/smoke.js $(GAME) --secs $(SECS)
@@ -27,7 +27,13 @@ lint: ## Code-standard lint: make lint [FILES="games/miner.js"] [SUMMARY=1]
 types: ## tsc --checkJs over the JSDoc, held to a per-file baseline: make types [FILES=games/miner.js]
 	@$(RUN) tools/dev.js types $(FILES)
 
-tags: ## Compare index.html script tags with kit/ and games/: make tags [FIX=1]
+modules: ## Check what each kit file declares it needs against what it uses; no file may need a higher layer
+	@$(RUN) tools/dev.js modules
+
+bundle: ## One ES module holding part of the kit: make bundle NAMES="dice sight space" OUT=web/kit.js
+	@$(RUN) tools/dev.js bundle $(NAMES) $(if $(OUT),--out $(OUT))
+
+tags: ## Check index.html script tags: files, kit files after what they need, README order: make tags [FIX=1]
 	@$(RUN) tools/dev.js tags $(if $(FIX),--fix)
 
 format: ## Format the files you own with Biome: make format FILES="games/miner.js"
