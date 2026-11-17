@@ -38,17 +38,18 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [make.js](#makejs) (1) - Kit make: scene-building helpers.
 - [theme.js](#themejs) (10) - Kit theme: the customisation layer that lets each game's HUD look native to that game.
 - [ui.js](#uijs) (2) - Kit ui: the HUD, built from a few primitives.
-- [ui/logic.js](#uilogicjs) (9) - Kit ui logic: the decisions the components make, as pure functions.
+- [ui/logic.js](#uilogicjs) (10) - Kit ui logic: the decisions the components make, as pure functions.
 - [ui/core.js](#uicorejs) (9) - Kit ui core: the foundation every component in kit/ui/ stands on.
 - [ui/scroll.js](#uiscrolljs) (2) - Kit ui scroll: the scrollable pane.
-- [ui/button.js](#uibuttonjs) (0) - Kit ui button: the one pressable control.
+- [ui/button.js](#uibuttonjs) (1) - Kit ui button: the one pressable control.
 - [ui/layout.js](#uilayoutjs) (4) - Kit ui layout: arranging things, and saying there is nothing to arrange.
 - [ui/meter.js](#uimeterjs) (4) - Kit ui meter: numbers a player reads at a glance.
-- [ui/tabs.js](#uitabsjs) (0) - Kit ui tabs: one of several views at a time.
+- [ui/tabs.js](#uitabsjs) (1) - Kit ui tabs: one of several views at a time.
 - [ui/collection.js](#uicollectionjs) (3) - Kit ui collection: things in a row, a column or a grid, and the surface each one sits on.
-- [ui/field.js](#uifieldjs) (3) - Kit ui field: the controls a person sets a value with.
+- [ui/form-logic.js](#uiform-logicjs) (13) - Kit ui form logic: the decisions the form controls make, as pure functions.
+- [ui/field.js](#uifieldjs) (6) - Kit ui field: the controls a person sets a value with.
 - [ui/dialog.js](#uidialogjs) (4) - Kit ui dialog: something that takes over until it is dealt with.
-- [ui/notice.js](#uinoticejs) (3) - Kit ui notice: telling the player something without stopping them.
+- [ui/notice.js](#uinoticejs) (4) - Kit ui notice: telling the player something without stopping them.
 - [ui/popover.js](#uipopoverjs) (2) - Kit ui popover: a little more, on request, next to the thing it is about.
 - [views.js](#viewsjs) (7) - Kit views: build-crafting screens generated from kit models.
 - [post.js](#postjs) (1) - Kit post: the post-processing chain.
@@ -127,6 +128,7 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [paint.js](#paintjs) (6) - Kit paint: flat scenery painted by hand in the tones of a palette, as data.
 - [paint-mesh.js](#paint-meshjs) (1) - Kit paint-mesh: a painted book as something a renderer can draw.
 - [stadium.js](#stadiumjs) (8) - Kit stadium: a sports ground dressed from data.
+- [ui/disclosure.js](#uidisclosurejs) (1) - Kit ui disclosure: one line that opens to show more beneath it, and shuts again.
 - [ui/gallery.js](#uigalleryjs) (0) - Kit ui gallery: every component of kit/ui/ in every state, on one screen, under any skin.
 - [shell.js](#shelljs) (3) - Kit shell: the renderer, the frame loop, the game lifecycle and the menu.
 - [ui/menu.js](#uimenujs) (0) - Kit ui menu: the main menu's list of games, built from the component library (its first real consumer).
@@ -1885,7 +1887,7 @@ upright boards and tilted tables, with perspective or orthographic cameras.
 - `camera` *THREE.Camera* - the camera the scene is drawn with (ctx.camera).
 - `normalisedX` *number* - pointer x in -1..1 (input.pointer.nx or a drag event's nx).
 - `normalisedY` *number* - pointer y in -1..1, up positive (ny).
-- `plane` *THREE.Plane* - the surface, e.g. new THREE.Plane(new THREE.Vector3(0, 0, 1), 0) for the z = 0 wall.
+- `plane` *InstanceType\<typeof THREE.Plane\>* - the surface, e.g. new THREE.Plane(new THREE.Vector3(0, 0, 1), 0) for the z = 0 wall.
 
 **Returns** *THREE.Vector3\|null* the hit point, or null when the ray is parallel to or points away from the plane.
 
@@ -2378,9 +2380,9 @@ Creates an item generator.
 - `definition.bases` *BaseRow[]*
 - `[definition.affixes=[]` *AffixRow[]* - ]
 - `[definition.power]` *\** - curve spec (see Kit.curve.of): level -> strength multiplier (default 1 + 0.15 per level)
-- `[definition.rng]` *Rng* - defaults to a randomly seeded one
+- `[definition.rng]` *ReturnType\<typeof Kit.rng\>* - defaults to a randomly seeded one
 
-**Returns** *{rarities: RarityRow[], bases: BaseRow[], affixes: AffixRow[], rng: Rng, roll: function({level?: number, luck?: number, slot?: string, rarity?: string}=): LootItem, describe: function(LootItem, Object\<string, string\>=): string[]}*
+**Returns** *{rarities: RarityRow[], bases: BaseRow[], affixes: AffixRow[], rng: ReturnType\<typeof Kit.rng\>, roll: function({level?: number, luck?: number, slot?: string, rarity?: string}=): LootItem, describe: function(LootItem, Object\<string, string\>=): string[]}*
 
 **Complexity** `roll` is O(bases + affixes * affixes rolled + stats on the item) time; an item is O(its stats) space
 
@@ -2404,8 +2406,8 @@ Human-readable lines for an item's mods; `labels` maps stat names to display nam
 
 Creates an inventory: a bag of items plus one equipped item per slot.
 
-- `options` *Object*
-- `options.slots` *string[]* - equipment slot names
+- `[options]` *Object*
+- `[options.slots]` *string[]* - equipment slot names
 - `[options.stats]` *ReturnType\<typeof Kit.stats\>* - receives the mods of equipped items
 - `[options.save]` *{get: function, set: function}* - persists bag and equipment
 - `[options.key='inventory']` *string* - save key
@@ -3682,7 +3684,7 @@ Upper bounds on what one call may cost. Notation arrives from other players, so 
 - **Distribution** - every total a roll can give and how likely each is; frozen plain data
   - `min` *number* - the lowest possible total
   - `max` *number* - the highest possible total
-  - `chances` *number[]* - chances[i] is the probability (0..1) of the total min + i; they sum to 1
+  - `chances` *ReadonlyArray\<number\>* - chances[i] is the probability (0..1) of the total min + i; they sum to 1
 - **Source** - anything that stands for a roll: a Distribution, dice notation ("4d6kh3"), a plan from Kit.dice.parse, or a whole number (always that number)
 - **SummaryRow**
   - `total` *number*
@@ -3698,7 +3700,7 @@ Upper bounds on what one call may cost. Notation arrives from other players, so 
   - `rows` *SummaryRow[]* - one row per total from min to max
 - **Raw** - a distribution being built: not yet trimmed or frozen
   - `min` *number*
-  - `chances` *number[]*
+  - `chances` *ReadonlyArray\<number\>*
 - **Context** - what an error should name
   - `caller` *string* - the Kit.odds function the caller used
   - `subject` *string* - what was being worked out ('"4d6kh3"')
@@ -4673,18 +4675,19 @@ Kit.tabletop.boardEntries for this table.
   - `drag` *{id: string, x: number, y: number}\|null* - the token they are holding and where
   - `ruler` *Array\<{x: number, y: number}\>\|null* - the two ends of their ruler
   - `area` *{shape: string, x: number, y: number, radius: number}\|null* - the area template they are laying
+- **RuleRead** - what a rule reads the table with: a key's value, and every token with its id (`tokens`)
 - **PlayerChange** - one write by a player, as its rule sees it
   - `rest` *string* - the key after its kind ("t1" for "token/t1")
   - `value` *\** - the new value; undefined for a deletion
   - `previous` *\** - the value before; undefined when the key did not exist
   - `by` *string* - the player's user id, vouched for by the transport
-  - `read` *Read*
+  - `read` *RuleRead*
   - `limits` *Object* - the LIMITS of the table the rules are for
 - **Seat** - one participant's handle on the table
   - `net` *Object* - the Kit.net session
   - `read` *function(string): \** - current value of a key
   - `mayPut` *function(string, \*): boolean* - would this write be accepted from this participant?
-  - `put` *function(string, \*=): boolean* - write (or delete, with undefined) if allowed; false when refused
+  - `put` *function(string, \*): boolean* - write (or delete, with `undefined` as the value) if allowed; false when refused
 - **Viewer**
   - `by` *string\|null* - the viewer's user id
   - `isGm` *boolean* - true shows everything
@@ -5714,7 +5717,8 @@ The element builder is also available without a HUD instance (the shell builds t
 > Kit ui logic: the decisions the components make, as pure functions.
 >
 > Owns:  `Kit.uiLogic`: the notice queue (what is showing, what waits), roving focus (which item an arrow key
->        lands on), selection (single and multiple), text search over rows, fraction clamping and where a popover goes.
+>        lands on), selection (single and multiple), text search over rows, fraction clamping, where a popover goes
+>        and which ends of a scroll pane have more beyond them. The form controls' own decisions are in ui/form-logic.js.
 > Does not own: any element or event (the component files beside this one apply these decisions to the DOM).
 >
 > Pure: runs in node and is unit-tested by tools/test-kit.js. It loads before kit/ui.js and needs nothing.
@@ -5818,6 +5822,19 @@ Pure geometry: boxes in, a position out.
 - `viewport` *{width: number, height: number}*
 
 **Returns** *{left: number, top: number}* viewport coordinates of the panel's top-left corner
+
+### `Kit.uiLogic.edgesBeyond({ offset, extent, viewport }, tolerance)`
+
+Which ends of one scrolling direction have more content beyond them.
+
+- `measure` *{offset: number, extent: number, viewport: number}* - how far the pane is scrolled, the full length of its content and the length of its visible window, all in CSS pixels along one direction
+- `tolerance` *number* - pixels from an end that still count as "at the end" (sub-pixel layouts never land on 0)
+
+**Returns** *{canScroll: boolean, before: boolean, after: boolean}* `before`: content lies above or to the left; `after`: below or to the right. Both are false when the content fits
+
+```js
+edgesBeyond({ offset: 0, extent: 500, viewport: 200 }, 2) // { canScroll: true, before: false, after: true }
+```
 
 ### Types
 
@@ -5942,8 +5959,9 @@ Tokens only the component library reads. A game overrides them like any theme to
 > Kit ui scroll: the scrollable pane.
 >
 > Owns:  `Kit.ui.ScrollPane` (the component) and `Kit.ui.scrollable` (the same behaviour for an element you
->        already have): native scrolling with momentum, overscroll kept inside the pane, optional scroll snap,
->        fade edges that show there is more, keyboard scrolling, and safe-area padding at the screen's edge.
+>        already have): native scrolling, up and down, left and right, or both ways (a map larger than its box),
+>        with momentum, overscroll kept inside the pane, optional scroll snap, fade edges that show there is
+>        more, keyboard scrolling, and safe-area padding at the screen's edge.
 > Does not own: what is inside the pane, or its height (give it one: `fill` inside a flex column, or a max-height).
 >
 > Why native: the browser's scroller is the only one that gets momentum, rubber-banding, accessibility and
@@ -5951,7 +5969,7 @@ Tokens only the component library reads. A game overrides them like any theme to
 > fade edges honest. tools/touch-scroll.js proves a pane moves under a real finger drag.
 >
 > @layer presentation
-> @needs core ui ui/core
+> @needs core ui ui/logic ui/core
 
 ### `Kit.ui.ScrollPane({ axis, snap, fade, safe, label, fill = false, id, class: className, children })`
 
@@ -5963,6 +5981,7 @@ set a height or max-height from your own class.
 ```js
 html`<${ScrollPane} fill label="Backpack">${items.map((item) => html`<${Card} title=${item.name} />`)}<//>`
 html`<${ScrollPane} axis="x" snap="center">${pages}<//>`   // a swipeable row that settles on a page
+html`<${ScrollPane} axis="both" label="Map" class="map-box">${mapPicture}<//>`   // pans a map larger than its box, by finger, wheel and arrow keys
 ```
 
 ### `Kit.ui.scrollable(element, { axis = 'y', snap = false, fade = true, safe = false, label } = {})`
@@ -5984,7 +6003,7 @@ const stop = Kit.ui.scrollable(listElement, { snap: 'start', label: 'Recipes' })
 ### Types
 
 - **ScrollOptions**
-  - `[axis='y']` *'y'\|'x'* - the direction that scrolls
+  - `[axis='y']` *'y'\|'x'\|'both'* - the direction that scrolls; `both` pans a map or a table larger than the pane each way
   - `[snap=false]` *false\|'start'\|'center'* - snap children to the pane's start or centre when a scroll ends
   - `[fade=true]` *boolean* - fade the edge(s) beyond which more content lies
   - `[safe=false]` *boolean* - pad the far end by the phone's safe-area inset (for a pane that reaches the screen edge)
@@ -6000,6 +6019,28 @@ const stop = Kit.ui.scrollable(listElement, { snap: 'start', label: 'Recipes' })
 >
 > @layer presentation
 > @needs core sfx ui/core
+
+### `Kit.ui.Button({ variant = 'default', pressed, disabled, busy, sub, onClick, sound = 'click', label, id, class: className, children })`
+
+A button. Any prop may be a signal.
+
+- `props` *Object*
+- `[props.variant='default']` *'default'\|'primary'\|'quiet'\|'danger'*
+- `[props.pressed]` *boolean* - makes it a toggle and shows it held down (aria-pressed)
+- `[props.disabled]` *boolean*
+- `[props.busy]` *boolean* - work is under way: shows a spinner and ignores presses
+- `[props.sub]` *string* - a small second line (a price, a shortcut)
+- `[props.onClick]` *function(MouseEvent): void*
+- `[props.sound='click']` *?string* - Kit.sfx name played on a press; null for silence
+- `[props.label]` *string* - accessible name, for a button whose content is not text
+- `[props.id]` *string*
+- `[props.class]` *string* - extra CSS classes
+- `[props.children]` *\** - the button's content
+
+```js
+html`<${Button} variant="primary" onClick=${save} busy=${isSaving}>Save<//>`
+html`<${Button} pressed=${isMuted} onClick=${toggleMute}>Mute<//>`
+```
 
 ## ui/layout.js
 
@@ -6116,6 +6157,22 @@ html`<${Pips} label="Lives" filled=${lives} total=${3} />`
 > @layer presentation
 > @needs core sfx ui/logic ui/core
 
+### `Kit.ui.Tabs({ tabs, selected, onSelect, label, fill = false, class: className })`
+
+Tabs with their panel.
+
+- `props` *Object*
+- `props.tabs` *TabSpec[]*
+- `[props.selected]` *string\|Object* - the selected tab's id: a signal you own (two-way), or an initial value
+- `[props.onSelect]` *function(string): void* - called with the id when the selection changes
+- `[props.label]` *string* - accessible name of the tab list
+- `[props.fill]` *boolean* - let the panel take the remaining height of a flex column
+- `[props.class]` *string* - extra CSS classes
+
+```js
+html`<${Tabs} label="Backpack" tabs=${[{ id: 'bag', label: 'Bag', content: bagView }, { id: 'gear', label: 'Gear', content: gearView }]} />`
+```
+
 ### Types
 
 - **TabSpec**
@@ -6193,20 +6250,215 @@ html`<${Grid} label="Seeds" multiple items=${seeds} selected=${picked} minWidth=
   - `[isDisabled]` *function(Object): boolean* - items that cannot be picked
   - `label` *string* - accessible name of the collection
 
+## ui/form-logic.js
+
+> Kit ui form logic: the decisions the form controls make, as pure functions.
+>
+> Owns:  `Kit.uiLogic` members for the many-line text field (line ends, row and length limits, what is said about
+>        the limit), the select (option checks, the option a native select's text leads back to) and the file
+>        field (the kinds a field takes, the size limit, the refusals in words, reading a chosen file once).
+> Does not own: any element or event (kit/ui/field.js applies these decisions to the DOM), or the decoding of
+>        bytes into text: the caller passes the decoder in, so this file runs in node and is unit-tested by
+>        tools/test-kit.js.
+>
+> Every refusal of a bad prop names the component, the prop, what was given and the fix, because the person
+> reading it is a developer who has just written the wrong call.
+>
+> @layer models
+> @needs core ui/logic
+
+### `Kit.uiLogic.TEXT_AREA_LIMITS`
+
+The limits of the many-line text field.
+
+### `Kit.uiLogic.lineEndsAsNewlines(text)`
+
+The text with every line end written as one newline. A browser does this to what a person types or pastes;
+a value the caller sets from a file or a server has not been through that, and would count its line ends twice.
+
+- `text` *?string*
+
+**Returns** *string* '' when there is no text
+
+```js
+lineEndsAsNewlines('one\r\ntwo') // 'one\ntwo'
+```
+
+### `Kit.uiLogic.textAreaRules({ rows, maxLength } = {})`
+
+Checks the size options of a many-line text field and fills in the defaults.
+
+- `options` *{rows?: number, maxLength?: number}*
+
+**Returns** *{rows: number, maxLength: (number\|undefined)}* `maxLength` is undefined for no limit
+
+```js
+textAreaRules({ maxLength: 500 }) // { rows: 4, maxLength: 500 }
+```
+
+### `Kit.uiLogic.limitText(text, maxLength)`
+
+Cuts text to a limit counted in UTF-16 units, as a native `maxlength` counts, without ever splitting a
+character made of two units (an emoji): a cut that would halve one drops the whole character.
+
+- `text` *string*
+- `[maxLength]` *number* - units; undefined keeps everything
+
+**Returns** *{text: string, dropped: number}* what is kept and how many units were left out
+
+**Complexity** O(1) time for text within the limit, O(text length) space for a cut
+
+```js
+limitText('hello!', 5) // { text: 'hello', dropped: 1 }
+```
+
+### `Kit.uiLogic.lengthNotes({ length, maxLength, dropped = 0 })`
+
+What the field says about its limit: a count to show, and a notice for the moments that matter.
+
+- `state` *{length: number, maxLength?: number, dropped?: number}* - `dropped`: units the last edit lost to the limit
+
+**Returns** *{count: string, notice: string, isFull: boolean}* both texts are '' when there is no limit (or nothing to say)
+
+```js
+lengthNotes({ length: 12, maxLength: 200, dropped: 0 }).count // '12 of 200 characters'
+```
+
+### `Kit.uiLogic.selectRules(options, value)`
+
+Checks a select's options once and finds the chosen one.
+
+- `options` *SelectOption[]*
+- `[value]` *string\|number\|null* - the chosen option's id; undefined or null means nothing is chosen
+
+**Returns** *{options: SelectOption[], chosen: ?SelectOption}* `chosen` is null when nothing is
+
+**Complexity** O(options) time and space
+
+```js
+selectRules([{ id: 'a', label: 'A' }], 'a').chosen.label // 'A'
+```
+
+### `Kit.uiLogic.optionOfText(options, text)`
+
+The option a native select's text leads back to, so a number id stays a number.
+
+- `options` *SelectOption[]*
+- `text` *string* - what `event.target.value` holds
+
+**Returns** *SelectOption\|undefined* undefined when the text names no option
+
+**Complexity** O(options) time, O(1) space
+
+### `Kit.uiLogic.FILE_LIMITS`
+
+The limits of the file field.
+
+### `Kit.uiLogic.fileRules({ accept, maxBytes, read } = {})`
+
+Checks the options of a file field and fills in the defaults.
+
+- `options` *{accept?: string, maxBytes?: number, read?: 'text'\|'bytes'}* - `accept`: kinds as an `<input accept>` writes them, comma separated (`.txt, application/json, image/*`)
+
+**Returns** *{accept: string[], maxBytes: number, read: 'text'\|'bytes'}* `accept` as trimmed lower-case kinds; empty takes any file
+
+**Complexity** O(kinds) time and space
+
+```js
+fileRules({ accept: '.txt, .md' }).accept // ['.txt', '.md']
+```
+
+### `Kit.uiLogic.acceptsFile(kinds, { name, type = '' })`
+
+Is a file one of the kinds? An extension matches the end of the name, a media type the whole type, a family its start.
+
+- `kinds` *string[]* - from `fileRules`; empty takes every file
+- `file` *{name: string, type?: string}* - `type` may be '' where the system does not know it
+
+**Returns** *boolean*
+
+**Complexity** O(kinds) time, O(1) space
+
+```js
+acceptsFile(['.txt'], { name: 'Notes.TXT', type: '' }) // true
+```
+
+### `Kit.uiLogic.bytesInWords(bytes)`
+
+A size in words: bytes below 1 KB, then KB, MB or GB with at most one decimal.
+
+- `bytes` *number* - a whole number of bytes, 0 or more
+
+**Returns** *string* `0 bytes`, `1 byte`, `1.5 KB`, `5 MB`
+
+**Complexity** O(1) time and space (at most two unit steps)
+
+```js
+bytesInWords(1536) // '1.5 KB'
+```
+
+### `Kit.uiLogic.fileRefusal(source, rules)`
+
+Judges a chosen file by what the system says of it, before a byte is read: its kind, then its stated size.
+
+- `source` *{name: string, type?: string, size: number}*
+- `rules` *{accept: string[], maxBytes: number}* - from `fileRules`
+
+**Returns** *?FileRefusal* null when the file may be read
+
+### `Kit.uiLogic.takeFile(source, rules, decode)`
+
+Reads a chosen file once and hands it over as plain data, or says in words why not. Never throws: every
+failure is a refusal, because a person who picked the wrong file needs a sentence, not an exception.
+
+- `source` *{name: string, type?: string, size: number, arrayBuffer: function(): Promise\<ArrayBuffer\>}* - a `File`
+- `rules` *{accept: string[], maxBytes: number, read: 'text'\|'bytes'}* - from `fileRules`
+- `decode` *function(Uint8Array): string* - bytes to text, throwing on bytes that are not UTF-8 (`new TextDecoder('utf-8', { fatal: true }).decode`)
+
+**Returns** *Promise\<{file: ?TakenFile, refusal: ?FileRefusal}\>* exactly one of the two is null
+
+**Complexity** O(file size) time and space
+
+### Types
+
+- **TextAreaLimits** - The limits of the many-line text field.
+  - `defaultRows` *number* - lines tall when `rows` is not given: enough to see a few lines of a paste at once
+  - `mostRows` *number* - the tallest a field may be asked to be: past this a person scrolls the field, and a page that wants more has a layout problem a larger `rows` does not fix
+- **SelectOption** - One choice of a select.
+  - `id` *string\|number* - what `value` and `onChange` carry; unique among the options (compared as text)
+  - `label` *string* - what the person reads
+  - `[disabled]` *boolean* - shown but not pickable
+- **FileLimits** - The limits of the file field.
+  - `defaultMaxBytes` *number* - the size taken when `maxBytes` is not given: 5 MB, far above any pasted map or statblock, and small enough that reading it into memory twice (bytes and text) is harmless
+  - `mostMaxBytes` *number* - the largest a field may be asked to take: 256 MB; past this a page should stream the file itself, which this field does not do
+- **FileRefusal**
+  - `reason` *'kind'\|'size'\|'not-text'\|'unreadable'* - which rule refused it
+  - `name` *string* - the file's name
+  - `message` *string* - what a person is told: the file, the cause and the fix
+- **TakenFile**
+  - `name` *string*
+  - `type` *string* - the media type the system gave it, '' when unknown
+  - `size` *number* - bytes actually read
+  - `text` *?string* - its content as UTF-8 text, line ends as they were; null when read as bytes
+  - `bytes` *Uint8Array* - its content
+
 ## ui/field.js
 
 > Kit ui field: the controls a person sets a value with.
 >
-> Owns:  `Kit.ui.TextField` (a labelled text or search input), `Kit.ui.Toggle` (an on / off switch) and
->        `Kit.ui.Slider` (a number in a range). All three are native inputs, so the keyboard, the on-screen
->        keyboard, autofill and assistive technology already know them.
-> Does not own: validation rules (pass `error` to show the message your rule produced).
+> Owns:  `Kit.ui.TextField` (a labelled text or search input), `Kit.ui.TextArea` (many lines, as pasted),
+>        `Kit.ui.Select` (one of several named options), `Kit.ui.FileField` (a file from the person's own
+>        machine, read and handed over as data), `Kit.ui.Toggle` (an on / off switch) and `Kit.ui.Slider` (a
+>        number in a range). All are native inputs, so the keyboard, the on-screen keyboard, autofill and
+>        assistive technology already know them.
+> Does not own: validation rules (pass `error` to show the message your rule produced), or the decisions the
+>        text area, select and file field make about their props and input (ui/form-logic.js, pure and tested).
 >
 > `value` / `checked` may be a signal you own: the control writes to it as the person changes it, and shows it
 > when you change it. Key presses inside a control never reach the game underneath.
 >
 > @layer presentation
-> @needs core sfx ui ui/core
+> @needs core sfx ui ui/form-logic ui/core
 
 ### `Kit.ui.TextField({ label, value, onInput, type = 'text', placeholder, hint, error, maxLength, hideLabel = false, id, class: className })`
 
@@ -6227,6 +6479,76 @@ A labelled text input.
 
 ```js
 html`<${TextField} label="Find a game" type="search" value=${query} placeholder="Search" hideLabel />`
+```
+
+### `Kit.ui.TextArea({ label, value, onInput, rows, placeholder, hint, error, maxLength, hideLabel = false, disabled, id, class: className })`
+
+A labelled field for many lines of text: line ends are kept as pasted (a statblock, a list of notes), and a
+limit is counted and said in words rather than cut silently.
+
+- `props` *Object*
+- `props.label` *string* - always given; `hideLabel` keeps it for screen readers only
+- `[props.value]` *string\|Object* - the text, plain or a signal. A plain value is kept by the field, which follows it when you pass another
+- `[props.onInput]` *function(string): void* - called with the text on every edit; line ends are always one newline
+- `[props.rows=4]` *number* - lines tall (1 to 40); the field scrolls past them
+- `[props.placeholder]` *string*
+- `[props.hint]` *string* - a line of help under the field
+- `[props.error]` *string\|Object* - a problem to show instead of the hint (marks the field invalid)
+- `[props.maxLength]` *number* - characters allowed; the count is shown, and text pasted past it is cut with a notice that says how much
+- `[props.hideLabel=false]` *boolean* - keep the label for screen readers only
+- `[props.disabled]` *boolean*
+- `[props.id]` *string*
+- `[props.class]` *string* - extra CSS classes
+
+**Complexity** O(text length) time and space per edit (line ends are normalised and the limit applied to the whole text)
+
+```js
+html`<${TextArea} label="Paste a statblock" rows=${10} value=${statblockText} hint="One line per row of the block" />`
+```
+
+### `Kit.ui.Select({ label, options, value, onChange, placeholder = 'Choose one', hint, error, hideLabel = false, disabled, id, class: className })`
+
+A labelled choice of one among several named options, drawn as the browser's own select (so the picker
+on a phone is the system's, and screen readers and the keyboard already know it).
+
+- `props` *Object*
+- `props.label` *string* - always given; `hideLabel` keeps it for screen readers only
+- `props.options` *{id: string\|number, label: string, disabled?: boolean}[]* - at least one `{ id, label, disabled? }`; ids are unique
+- `[props.value]` *string\|number\|Object* - the chosen option's id, plain or a signal; leave it out for no choice yet
+- `[props.onChange]` *function(string\|number): void* - called with the chosen option's id, as you gave it (a number stays a number)
+- `[props.placeholder='Choose one']` *string* - what is shown while nothing is chosen
+- `[props.hint]` *string* - a line of help under the field
+- `[props.error]` *string\|Object* - a problem to show instead of the hint (marks the field invalid)
+- `[props.hideLabel=false]` *boolean* - keep the label for screen readers only
+- `[props.disabled]` *boolean*
+- `[props.id]` *string*
+- `[props.class]` *string* - extra CSS classes
+
+```js
+html`<${Select} label="Roll" value=${kind} options=${[{ id: 'attack', label: 'Attack' }, { id: 'save', label: 'Saving throw' }]} onChange=${setKind} />`
+```
+
+### `Kit.ui.FileField({ label, onFile, onRefuse, accept, maxBytes, read: readAs, hint, error, disabled, id, class: className })`
+
+A labelled control that takes one file from the person's own machine, reads it and hands it over as plain
+data. A file that is refused (the wrong kind, too large, not text, gone) is said in words under the field,
+and nothing is handed over.
+
+- `props` *Object*
+- `props.label` *string* - always given
+- `props.onFile` *function({name: string, type: string, size: number, text: ?string, bytes: Uint8Array}): void* - called once with `{ name, type, size, text, bytes }` when a file has been read; `text` keeps the file's own line ends
+- `[props.onRefuse]` *function({reason: 'kind'\|'size'\|'not-text'\|'unreadable', name: string, message: string}): void* - called with `{ reason, name, message }` when the file is refused, if you want to react as well as show it
+- `[props.accept]` *string* - kinds taken, as an `<input accept>` writes them: `.txt, application/json, image/*`; any file when left out
+- `[props.maxBytes=5242880]` *number* - the largest file taken, in bytes (1 to 268435456)
+- `[props.read='text']` *'text'\|'bytes'* - `bytes` takes a file that is not text (`text` is then null)
+- `[props.hint]` *string* - a line of help under the field
+- `[props.error]` *string\|Object* - a problem of your own to show (marks the field invalid)
+- `[props.disabled]` *boolean*
+- `[props.id]` *string*
+- `[props.class]` *string* - extra CSS classes
+
+```js
+html`<${FileField} label="Choose a map" accept=".json" onFile=${({ name, text }) => loadMap(name, JSON.parse(text))} />`
 ```
 
 ### `Kit.ui.Toggle({ label, checked, onChange, disabled, id, class: className })`
@@ -6328,14 +6650,33 @@ Closes every dialog opened through openDialog (the HUD's dispose() calls this wh
 
 > Kit ui notice: telling the player something without stopping them.
 >
-> Owns:  the toast queue (`Kit.ui.notify`: short messages that stack, a few at a time, and leave by themselves)
+> Owns:  `Kit.ui.Banner` (one banner drawn where the caller puts it, in the flow of the page), the toast queue (`Kit.ui.notify`: short messages that stack, a few at a time, and leave by themselves)
 >        and the banner queue (`Kit.ui.announce`: one message at a time across the top that stays until it is
 >        dismissed or acted on, the next one following it). Both are live regions, so screen readers speak them.
+>        The queues draw over the whole window; a page whose content a fixed layer would cover (a phone) uses `Banner`.
 > Does not own: the legacy centred callout `ui.toast` (kit/ui.js, an animation themed per game) or modal
 >        results (`ui.banner`). The queue's rules are pure (kit/ui/logic.js) and unit-tested.
 >
 > @layer presentation
 > @needs core ui ui/logic ui/core ui/button
+
+### `Kit.ui.Banner({ tone, ...rest })`
+
+A banner drawn where you put it: in the flow of the page, at the width of its container, never over other
+content. It is a live region (spoken when it appears; a "bad" one interrupts), and stays until you stop drawing it.
+
+- `props` *Object*
+- `props.title` *string* - the first line
+- `[props.text]` *string* - a second line of detail
+- `[props.tone]` *'good'\|'warn'\|'bad'* - colours the edge; leave out for a neutral banner
+- `[props.action]` *{label: string, onClick: function(): void}* - a button on the banner
+- `[props.onDismiss]` *function(): void* - shows a Dismiss button that calls this; you stop drawing the banner
+- `[props.id]` *string*
+- `[props.class]` *string* - extra CSS classes
+
+```js
+html`<${Banner} tone="bad" title="That move was refused" text=${reason} onDismiss=${() => (refusal.value = null)} />`
+```
 
 ### `Kit.ui.notify(text, { tone, ms = DEFAULT_TOAST_MS } = {})`
 
@@ -16972,7 +17313,7 @@ _Undocumented: add a JSDoc block in the source._
 A book as a geometry for the look's stamp path: positions, a normal (paint is never lit, but the look wants
 one), `stampPaint` and `stampCentre`.
 
-- `painted` *PaintBook*
+- `painted` *ReturnType\<typeof Kit.paint.book\>*
 
 **Returns** *THREE.BufferGeometry* dress its mesh with `{ stamps: true, blockRow, inkGroup: 0 }`
 
@@ -17094,6 +17435,38 @@ everyone jumps in a wave.
   - `hasScarf` *boolean*
   - `isLively` *boolean*
 
+## ui/disclosure.js
+
+> Kit ui disclosure: one line that opens to show more beneath it, and shuts again.
+>
+> Owns:  `Kit.ui.Disclosure`: a summary line that is a real button (Enter, Space, a click or a tap opens and
+>        shuts it) announced as expanded or collapsed, and the panel it controls.
+> Does not own: what the panel holds, or a group that lets only one open at a time (keep one signal and pass each
+>        disclosure `open` and `onToggle` from it).
+>
+> A closed panel is not in the page's tab order or its reading order (the `hidden` attribute), so a screen reader
+> does not read what the summary has not opened.
+>
+> @layer presentation
+> @needs core sfx ui ui/core
+
+### `Kit.ui.Disclosure({ summary, open = false, onToggle, disabled, id, class: className, children })`
+
+A summary line that opens and shuts a panel beneath it.
+
+- `props` *Object*
+- `props.summary` *\** - the line that is always shown: text or a template
+- `[props.open=false]` *boolean\|Object* - whether the panel is open: a signal you own (two-way), or the starting state, which the disclosure then keeps and follows when you pass another
+- `[props.onToggle]` *function(boolean): void* - called with the new state when a person opens or shuts it
+- `[props.disabled]` *boolean* - the line cannot be pressed
+- `[props.id]` *string* - prefix of the ids it makes for its parts
+- `[props.class]` *string* - extra CSS classes
+- `[props.children]` *\** - the panel's content
+
+```js
+html`<${Disclosure} summary="Rolled 14 (d20 + 3)">The d20 showed 11, and the bonus added 3.<//>`
+```
+
 ## ui/gallery.js
 
 > Kit ui gallery: every component of kit/ui/ in every state, on one screen, under any skin.
@@ -17107,7 +17480,7 @@ everyone jumps in a wave.
 > `bun tools/smoke.js gallery` and the play tools reach it like any other.
 >
 > @layer screens
-> @needs core theme ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/dialog ui/notice ui/popover
+> @needs core theme ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover
 
 ## shell.js
 

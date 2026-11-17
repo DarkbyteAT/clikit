@@ -1,9 +1,10 @@
 /**
  * Kit ui notice: telling the player something without stopping them.
  *
- * Owns:  the toast queue (`Kit.ui.notify`: short messages that stack, a few at a time, and leave by themselves)
+ * Owns:  `Kit.ui.Banner` (one banner drawn where the caller puts it, in the flow of the page), the toast queue (`Kit.ui.notify`: short messages that stack, a few at a time, and leave by themselves)
  *        and the banner queue (`Kit.ui.announce`: one message at a time across the top that stays until it is
  *        dismissed or acted on, the next one following it). Both are live regions, so screen readers speak them.
+ *        The queues draw over the whole window; a page whose content a fixed layer would cover (a phone) uses `Banner`.
  * Does not own: the legacy centred callout `ui.toast` (kit/ui.js, an animation themed per game) or modal
  *        results (`ui.banner`). The queue's rules are pure (kit/ui/logic.js) and unit-tested.
  *
@@ -12,7 +13,7 @@
  */
 (() => {
   if (!Kit.ui.html) return;
-  const { html, css, signal, mount, Button } = Kit.ui;
+  const { html, css, signal, mount, classes, Button } = Kit.ui;
   const { createQueue, enqueue, dismiss } = Kit.uiLogic;
   /** Toasts on screen at once; more than this wait their turn, so a burst never covers the play area. */
   const MAX_TOASTS = 3;
@@ -35,17 +36,47 @@
     return html`<div class="ui-toast" data-tone=${notice.tone}>${notice.text}</div>`;
   };
 
-  const BannerView = ({ notice }) =>
-    html`<div class="ui-banner" data-tone=${notice.tone}>
-      <div class="ui-banner-text"><b>${notice.title}</b>${notice.text ? html`<span>${notice.text}</span>` : null}</div>
-      ${notice.action
-        ? html`<${Button} variant="primary" onClick=${() => {
-            dismissBanner(notice.id);
-            notice.action.onClick();
-          }}>${notice.action.label}<//>`
-        : null}
-      <${Button} variant="quiet" onClick=${() => dismissBanner(notice.id)}>Dismiss<//>
+  /**
+   * The one drawing of a banner, shared by `Banner` and the queue so the two cannot drift apart.
+   * @param {{title: string, text?: string, tone?: string, action?: {label: string, onClick: function(): void}, onDismiss?: function(): void, role?: string, id?: string, class?: string}} props
+   */
+  const BannerBody = ({ title, text, tone, action, onDismiss, role, id, class: className }) =>
+    html`<div id=${id} class=${classes('ui-banner', className)} role=${role} data-tone=${tone}>
+      <div class="ui-banner-text"><b>${title}</b>${text ? html`<span>${text}</span>` : null}</div>
+      ${action ? html`<${Button} variant="primary" onClick=${action.onClick}>${action.label}<//>` : null}
+      ${onDismiss ? html`<${Button} variant="quiet" onClick=${onDismiss}>Dismiss<//>` : null}
     </div>`;
+
+  /** A queued banner: it leaves the queue when dismissed or acted on. */
+  const BannerView = ({ notice }) =>
+    html`<${BannerBody}
+      title=${notice.title}
+      text=${notice.text}
+      tone=${notice.tone}
+      action=${notice.action && {
+        label: notice.action.label,
+        onClick: () => {
+          dismissBanner(notice.id);
+          notice.action.onClick();
+        },
+      }}
+      onDismiss=${() => dismissBanner(notice.id)}
+    />`;
+
+  /**
+   * A banner drawn where you put it: in the flow of the page, at the width of its container, never over other
+   * content. It is a live region (spoken when it appears; a "bad" one interrupts), and stays until you stop drawing it.
+   * @param {Object} props
+   * @param {string} props.title the first line
+   * @param {string} [props.text] a second line of detail
+   * @param {'good'|'warn'|'bad'} [props.tone] colours the edge; leave out for a neutral banner
+   * @param {{label: string, onClick: function(): void}} [props.action] a button on the banner
+   * @param {function(): void} [props.onDismiss] shows a Dismiss button that calls this; you stop drawing the banner
+   * @param {string} [props.id]
+   * @param {string} [props.class] extra CSS classes
+   * @example html`<${Banner} tone="bad" title="That move was refused" text=${reason} onDismiss=${() => (refusal.value = null)} />`
+   */
+  const Banner = ({ tone, ...rest }) => html`<${BannerBody} tone=${tone} role=${tone === 'bad' ? 'alert' : 'status'} ...${rest} />`;
 
   /** The two regions; mounted once, on first use, at the end of <body>. */
   const Notices = () =>
@@ -108,5 +139,5 @@
     @keyframes ui-notice-in { from { opacity: 0; transform: translateY(8px); } }
   `);
 
-  Object.assign(Kit.ui, { notify, announce, clearNotices });
+  Object.assign(Kit.ui, { Banner, notify, announce, clearNotices });
 })();

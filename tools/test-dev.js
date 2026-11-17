@@ -876,4 +876,19 @@ test('tokens: every token a kit file reads has a value on a page that sets none 
   assert.deepStrictEqual(findings.map((finding) => `kit/${finding.module}.js:${finding.line} ${finding.message}`), [], 'node tools/dev.js tokens lists every token and where its value comes from');
 });
 
+test('declarations of the component library: every component the kit documents reaches them with its props, none typed any', () => {
+  let typescript = null;
+  try {
+    typescript = require(process.env.CLIKIT_TYPESCRIPT || 'typescript');
+  } catch {
+    console.log('  SKIP component declarations: TypeScript is not installed here (npm install, or set CLIKIT_TYPESCRIPT). NOT VERIFIED here.');
+    return;
+  }
+  const { declarations } = require('./dev/modules');
+  const COMPONENTS = ['Button', 'Tabs', 'TextField', 'TextArea', 'Select', 'FileField', 'Banner', 'Disclosure', 'ScrollPane'];
+  const declared = declarations(readKit(), ['ui/button', 'ui/tabs', 'ui/field', 'ui/notice', 'ui/disclosure', 'ui/scroll'], typescript);
+  COMPONENTS.forEach((name) => assert.match(declared, new RegExp(`"${name}": typeof Types\\.`), `Kit.ui.${name} is declared from its docstring, not as any (a member assigned from a local name is not followed: write Object.assign(Kit.ui, { ${name} }))`));
+  assert.ok(!/"(Button|Tabs)": any/.test(declared), 'control: the two that were once any are not');
+});
+
 console.log(`${passed} tests passed`);

@@ -3793,4 +3793,160 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     shared.forEach((name) => assert.strictEqual(onPage[name], TOKEN_DEFAULTS[name], `index.html sets ${name} to a value of its own; the kit's default (kit/theme.js TOKEN_DEFAULTS) is the one home of it`));
   });
 }
+// ---- kit/ui/form-logic.js: the pure decisions behind the form controls (TextArea, Select, FileField) ----
+{
+  loadKitFile('kit/ui/form-logic.js');
+  const { TEXT_AREA_LIMITS, lineEndsAsNewlines, textAreaRules, limitText, lengthNotes, selectRules, optionOfText } = Kit.uiLogic;
+  const { FILE_LIMITS, fileRules, acceptsFile, bytesInWords, fileRefusal, takeFile } = Kit.uiLogic;
+  /** The error a call throws, as text ('' when it does not throw). */
+  const refusalOf = (call) => { try { call(); return ''; } catch (error) { return error.message; } };
+
+  test('uiLogic text area: every line end becomes one newline, none is dropped or added', () => {
+    assert.strictEqual(lineEndsAsNewlines('one\ntwo\r\nthree\rfour'), 'one\ntwo\nthree\nfour', 'a Windows and an old Mac line end each become one newline');
+    assert.strictEqual(lineEndsAsNewlines('a\n\nb\r\n\r\nc\n'), 'a\n\nb\n\nc\n', 'blank lines and a last line end are kept');
+    assert.strictEqual(lineEndsAsNewlines('plain'), 'plain', 'control: text without line ends is untouched');
+    assert.strictEqual(lineEndsAsNewlines(undefined), '', 'no text is empty text');
+    assert.strictEqual(lineEndsAsNewlines(null), '');
+  });
+  test('uiLogic text area: rows and maxLength are range-checked, with defaults', () => {
+    assert.deepStrictEqual({ ...textAreaRules({}) }, { rows: TEXT_AREA_LIMITS.defaultRows, maxLength: undefined }, 'defaults: a few rows, no limit');
+    assert.deepStrictEqual({ ...textAreaRules({ rows: 1, maxLength: 1 }) }, { rows: 1, maxLength: 1 }, 'the least of each is taken');
+    assert.strictEqual(textAreaRules({ rows: TEXT_AREA_LIMITS.mostRows }).rows, TEXT_AREA_LIMITS.mostRows, 'the most rows is taken');
+    [0, TEXT_AREA_LIMITS.mostRows + 1, 2.5, '3', NaN].forEach((rows) =>
+      assert.match(refusalOf(() => textAreaRules({ rows })), /^Kit\.ui\.TextArea: `rows` must be a whole number from 1 to 40 .*but got .*Pass e\.g\. rows=/, `rows ${rows} is refused by name with the fix`));
+    [0, -1, 1.5, '10', Infinity].forEach((maxLength) =>
+      assert.match(refusalOf(() => textAreaRules({ maxLength })), /^Kit\.ui\.TextArea: `maxLength` must be a whole number of characters, 1 or more, but got .*leave it out/, `maxLength ${maxLength} is refused by name with the fix`));
+  });
+  test('uiLogic text area: text over the limit is cut, and a character made of two units is never split', () => {
+    assert.deepStrictEqual({ ...limitText('hello', 5) }, { text: 'hello', dropped: 0 }, 'at the limit nothing is cut');
+    assert.deepStrictEqual({ ...limitText('hello!', 5) }, { text: 'hello', dropped: 1 }, 'one over drops one');
+    assert.deepStrictEqual({ ...limitText('a\nb\nc', 3) }, { text: 'a\nb', dropped: 2 }, 'a line end counts as one character');
+    assert.deepStrictEqual({ ...limitText('long text', undefined) }, { text: 'long text', dropped: 0 }, 'no limit keeps everything');
+    const dragon = '\u{1F409}';
+    assert.strictEqual(dragon.length, 2, 'control: the test character is two units long');
+    assert.deepStrictEqual({ ...limitText('ab' + dragon, 3) }, { text: 'ab', dropped: 2 }, 'a cut that would halve a character drops the whole character');
+    assert.deepStrictEqual({ ...limitText('ab' + dragon, 4) }, { text: 'ab' + dragon, dropped: 0 }, 'the whole character fits at its full length');
+  });
+  test('uiLogic text area: the count and what is said about the limit', () => {
+    assert.deepStrictEqual({ ...lengthNotes({ length: 12, maxLength: 200, dropped: 0 }) }, { count: '12 of 200 characters', notice: '', isFull: false });
+    assert.deepStrictEqual({ ...lengthNotes({ length: 200, maxLength: 200, dropped: 0 }) }, { count: '200 of 200 characters', notice: 'The limit of 200 characters is reached.', isFull: true });
+    assert.deepStrictEqual({ ...lengthNotes({ length: 200, maxLength: 200, dropped: 37 }) }, { count: '200 of 200 characters', notice: '37 characters did not fit and were left out. The limit is 200 characters.', isFull: true });
+    assert.strictEqual(lengthNotes({ length: 1, maxLength: 1, dropped: 1 }).notice, '1 character did not fit and was left out. The limit is 1 character.', 'one is said in the singular');
+    assert.deepStrictEqual({ ...lengthNotes({ length: 5, maxLength: undefined, dropped: 0 }) }, { count: '', notice: '', isFull: false }, 'no limit: nothing to count or say');
+  });
+
+  const SIZES = [{ id: 'small', label: 'Small' }, { id: 'large', label: 'Large', disabled: true }, { id: 3, label: 'Three' }];
+  test('uiLogic select: the chosen option is found by id; nothing chosen is allowed', () => {
+    assert.strictEqual(selectRules(SIZES, 'large').chosen.label, 'Large', 'a known id is taken, a disabled one too (it can be shown, not picked)');
+    assert.strictEqual(selectRules(SIZES, 3).chosen.label, 'Three', 'an id may be a number');
+    assert.strictEqual(selectRules(SIZES, undefined).chosen, null, 'no value: nothing is chosen');
+    assert.strictEqual(selectRules(SIZES, null).chosen, null);
+    assert.strictEqual(optionOfText(SIZES, '3').id, 3, 'the text a native select holds leads back to the id as it was given: a number stays a number');
+    assert.strictEqual(optionOfText(SIZES, 'small').id, 'small');
+    assert.strictEqual(optionOfText(SIZES, 'nope'), undefined, 'text that names no option finds none');
+  });
+  test('uiLogic select: an unknown value, an empty list, a malformed option and a shared id are each refused by name with the fix', () => {
+    assert.match(refusalOf(() => selectRules(SIZES, 'huge')), /^Kit\.ui\.Select: `value` is "huge", which is not the id of any option \(small, large, 3\)\. Pass one of those ids, or leave `value` out/);
+    assert.match(refusalOf(() => selectRules([], undefined)), /^Kit\.ui\.Select: `options` must be a list of at least one \{ id, label \} but got an empty list\. Pass e\.g\. options=/);
+    assert.match(refusalOf(() => selectRules(undefined, undefined)), /^Kit\.ui\.Select: `options` must be a list of at least one \{ id, label \} but got undefined\./);
+    assert.match(refusalOf(() => selectRules([{ id: 'a', label: 'A' }, { label: 'B' }], 'a')), /^Kit\.ui\.Select: option 2 of `options` has no `id`.*Give it one/);
+    assert.match(refusalOf(() => selectRules([{ id: 'a' }], 'a')), /^Kit\.ui\.Select: option 1 of `options` \(id "a"\) has no `label`.*Give it one/);
+    assert.match(refusalOf(() => selectRules([{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }, { id: 'a', label: 'Again' }], 'a')), /^Kit\.ui\.Select: options 1 and 3 share the id "a"\. Give every option an id of its own/);
+    assert.match(refusalOf(() => selectRules([{ id: 1, label: 'One' }, { id: '1', label: 'Also one' }], 1)), /^Kit\.ui\.Select: options 1 and 2 share the id "1"/, 'ids are told apart as text, which is what a native select holds');
+    assert.strictEqual(refusalOf(() => selectRules([{ id: 'a', label: 'A' }], 'a')), '', 'control: one sound option and its id are accepted');
+  });
+
+  test('uiLogic file: accept, maxBytes and read are checked and given defaults', () => {
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(fileRules({}))), { accept: [], maxBytes: FILE_LIMITS.defaultMaxBytes, read: 'text' }, 'defaults: any kind, 5 MB, as text');
+    assert.deepStrictEqual([...fileRules({ accept: ' .TXT, application/json ,image/*' }).accept], ['.txt', 'application/json', 'image/*'], 'kinds are trimmed and lower-cased');
+    assert.strictEqual(fileRules({ maxBytes: 1 }).maxBytes, 1, 'the least size is taken');
+    assert.strictEqual(fileRules({ maxBytes: FILE_LIMITS.mostMaxBytes }).maxBytes, FILE_LIMITS.mostMaxBytes, 'the most size is taken');
+    assert.strictEqual(fileRules({ read: 'bytes' }).read, 'bytes');
+    ['txt', '.', 'image/', '/json', 'a b', '.t xt'].forEach((kind) =>
+      assert.match(refusalOf(() => fileRules({ accept: `.md, ${kind}` })), /^Kit\.ui\.FileField: `accept` holds ".*", which is not a kind of file\. Write an extension with its dot/, `the kind "${kind}" is refused by name with the fix`));
+    assert.match(refusalOf(() => fileRules({ accept: 5 })), /^Kit\.ui\.FileField: `accept` must be text/);
+    [0, -5, 1.5, '100', FILE_LIMITS.mostMaxBytes + 1].forEach((maxBytes) =>
+      assert.match(refusalOf(() => fileRules({ maxBytes })), /^Kit\.ui\.FileField: `maxBytes` must be a whole number of bytes from 1 to 268435456 \(256 MB\) but got .*leave it out for 5 MB/, `maxBytes ${maxBytes} is refused by name with the fix`));
+    assert.match(refusalOf(() => fileRules({ read: 'json' })), /^Kit\.ui\.FileField: `read` must be "text" or "bytes" but got "json"/);
+  });
+  test('uiLogic file: a file matches a kind by its extension, its media type or its family', () => {
+    const kinds = fileRules({ accept: '.txt,application/json,image/*' }).accept;
+    assert.ok(acceptsFile(kinds, { name: 'Notes.TXT', type: '' }), 'an extension, whatever its case, with no media type known');
+    assert.ok(acceptsFile(kinds, { name: 'map', type: 'application/json' }), 'a media type, whatever the name');
+    assert.ok(acceptsFile(kinds, { name: 'face.png', type: 'image/png' }), 'a family of media types');
+    assert.ok(!acceptsFile(kinds, { name: 'notes.txt.exe', type: 'application/octet-stream' }), 'the extension is the end of the name');
+    assert.ok(!acceptsFile(kinds, { name: 'clip.mp4', type: 'video/mp4' }), 'another family is not taken');
+    assert.ok(!acceptsFile(kinds, { name: 'imagery', type: 'imagex/png' }), 'a family is matched to its slash');
+    assert.ok(acceptsFile([], { name: 'anything.bin', type: '' }), 'no kinds named: every file is taken');
+  });
+  test('uiLogic file: sizes in words, and the two refusals decided before a byte is read', () => {
+    assert.deepStrictEqual([0, 1, 1023, 1024, 1536, 5 * 1024 * 1024, 3 * 1024 ** 3].map(bytesInWords), ['0 bytes', '1 byte', '1023 bytes', '1 KB', '1.5 KB', '5 MB', '3 GB']);
+    const rules = fileRules({ accept: '.txt', maxBytes: 100 });
+    assert.strictEqual(fileRefusal({ name: 'a.txt', size: 100, type: 'text/plain' }, rules), null, 'at the limit, of a kind taken: accepted');
+    const tooLarge = fileRefusal({ name: 'a.txt', size: 101, type: 'text/plain' }, rules);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(tooLarge)), { reason: 'size', name: 'a.txt', message: '"a.txt" is 101 bytes, and this field takes files up to 100 bytes. Choose a smaller file.' });
+    const wrongKind = fileRefusal({ name: 'a.png', size: 5, type: 'image/png' }, rules);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(wrongKind)), { reason: 'kind', name: 'a.png', message: '"a.png" is not a kind of file this field takes (.txt). Choose a file of one of those kinds.' });
+    assert.strictEqual(fileRefusal({ name: 'a.png', size: 101, type: 'image/png' }, rules).reason, 'kind', 'the kind is judged first: a smaller file of the wrong kind would still be refused');
+    const roundedAlike = fileRefusal({ name: 'b.txt', size: 20481, type: '' }, fileRules({ maxBytes: 20480 }));
+    assert.strictEqual(roundedAlike.message, '"b.txt" is 20481 bytes, and this field takes files up to 20480 bytes. Choose a smaller file.', 'sizes that round to the same words are both given in bytes');
+    assert.match(fileRefusal({ name: 'c.txt', size: 3000 }, fileRules({ maxBytes: 2048 })).message, /^"c\.txt" is 2\.9 KB, and this field takes files up to 2 KB\./, 'sizes that read differently stay in words');
+  });
+
+  const decodeUtf8 = (bytes) => new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  /** A stand-in for a file a person chose: what `takeFile` reads of one, counting how often its bytes are asked for. */
+  const chosen = (name, bytes, type = '') => {
+    const source = { name, type, size: bytes.length, reads: 0, arrayBuffer: () => { source.reads += 1; return Promise.resolve(Uint8Array.from(bytes).buffer); } };
+    return source;
+  };
+  const utf8 = (text) => [...new TextEncoder().encode(text)];
+  atest('uiLogic file: a file is handed over once, as plain data, with its line ends as they were', async () => {
+    const source = chosen('notes.txt', utf8('one\r\ntwo\nthrée'), 'text/plain');
+    const { file, refusal } = await takeFile(source, fileRules({ accept: '.txt' }), decodeUtf8);
+    assert.strictEqual(refusal, null);
+    assert.deepStrictEqual({ name: file.name, type: file.type, size: file.size, text: file.text }, { name: 'notes.txt', type: 'text/plain', size: 15, text: 'one\r\ntwo\nthrée' }, 'the text is the file\'s, line ends untouched');
+    assert.deepStrictEqual([...file.bytes], utf8('one\r\ntwo\nthrée'), 'and its bytes come with it');
+    assert.strictEqual(source.reads, 1, 'the file is read once');
+    const asBytes = await takeFile(chosen('face.png', [137, 80, 78, 71, 255]), fileRules({ read: 'bytes' }), decodeUtf8);
+    assert.deepStrictEqual({ refusal: asBytes.refusal, text: asBytes.file.text, bytes: [...asBytes.file.bytes] }, { refusal: null, text: null, bytes: [137, 80, 78, 71, 255] }, 'asked for bytes, a file that is not text is taken and no text is made');
+    const empty = await takeFile(chosen('empty.txt', []), fileRules({}), decodeUtf8);
+    assert.deepStrictEqual({ refusal: empty.refusal, text: empty.file.text, size: empty.file.size }, { refusal: null, text: '', size: 0 }, 'an empty file is a file');
+  });
+  atest('uiLogic file: each refusal names the file, the cause and the fix, and hands no file over', async () => {
+    const notText = await takeFile(chosen('face.png', [137, 80, 78, 71, 255]), fileRules({}), decodeUtf8);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(notText)), { file: null, refusal: { reason: 'not-text', name: 'face.png', message: '"face.png" is not plain text (it does not read as UTF-8). Choose a text file.' } });
+    const large = chosen('big.txt', utf8('x'.repeat(11)));
+    const tooLarge = await takeFile(large, fileRules({ maxBytes: 10 }), decodeUtf8);
+    assert.deepStrictEqual({ file: tooLarge.file, reason: tooLarge.refusal.reason, reads: large.reads }, { file: null, reason: 'size', reads: 0 }, 'a file over the limit is refused before a byte is read');
+    assert.strictEqual((await takeFile(chosen('fits.txt', utf8('x'.repeat(10))), fileRules({ maxBytes: 10 }), decodeUtf8)).file.text, 'xxxxxxxxxx', 'control: a file at the limit is taken');
+    const understated = { ...chosen('liar.txt', utf8('x'.repeat(11))), size: 3 };
+    assert.strictEqual((await takeFile(understated, fileRules({ maxBytes: 10 }), decodeUtf8)).refusal.reason, 'size', 'the size a file states is a claim: the bytes read are counted too');
+    const wrongKind = await takeFile(chosen('notes.md', utf8('hi')), fileRules({ accept: '.txt' }), decodeUtf8);
+    assert.deepStrictEqual({ file: wrongKind.file, reason: wrongKind.refusal.reason }, { file: null, reason: 'kind' });
+    const gone = { name: 'gone.txt', type: '', size: 4, arrayBuffer: () => Promise.reject(new Error('NotFoundError')) };
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(await takeFile(gone, fileRules({}), decodeUtf8))), { file: null, refusal: { reason: 'unreadable', name: 'gone.txt', message: '"gone.txt" could not be read. Check the file is still where it was, then choose it again.' } });
+    const broken = { name: 'broken.txt', type: '', size: 4, arrayBuffer: () => { throw new Error('no such method here'); } };
+    assert.strictEqual((await takeFile(broken, fileRules({}), decodeUtf8)).refusal.reason, 'unreadable', 'a read that throws at once is a refusal too, never an exception');
+  });
+}
+// ---- kit/ui/logic.js: which ends of a scroll pane have more beyond them ----
+{
+  const { edgesBeyond } = Kit.uiLogic;
+  const TOLERANCE_PX = 2;
+  const edgesAt = (offset, extent = 500, viewport = 200) => JSON.parse(JSON.stringify(edgesBeyond({ offset, extent, viewport }, TOLERANCE_PX)));
+  test('uiLogic edgesBeyond: more lies after at the start, before at the end, both in the middle', () => {
+    assert.deepStrictEqual(edgesAt(0), { canScroll: true, before: false, after: true }, 'at the start only the far end has more');
+    assert.deepStrictEqual(edgesAt(150), { canScroll: true, before: true, after: true }, 'in the middle both ends have more');
+    assert.deepStrictEqual(edgesAt(300), { canScroll: true, before: true, after: false }, 'scrolled to the end only the near end has more (500 - 200)');
+    assert.deepStrictEqual(edgesAt(0, 200, 200), { canScroll: false, before: false, after: false }, 'control: content that fits has nothing beyond');
+  });
+  test('uiLogic edgesBeyond: a sub-pixel miss of an end still counts as at the end, and one pixel more does not', () => {
+    assert.strictEqual(edgesAt(TOLERANCE_PX).before, false, 'within the tolerance of the start');
+    assert.strictEqual(edgesAt(TOLERANCE_PX + 1).before, true, 'just past the tolerance');
+    assert.strictEqual(edgesAt(300 - TOLERANCE_PX).after, false, 'within the tolerance of the end');
+    assert.strictEqual(edgesAt(300 - TOLERANCE_PX - 1).after, true, 'just short of the tolerance');
+    assert.strictEqual(edgesAt(0, 200 + TOLERANCE_PX, 200).canScroll, false, 'overflow within the tolerance is not scrollable');
+    assert.strictEqual(edgesAt(0, 200 + TOLERANCE_PX + 1, 200).canScroll, true, 'one pixel more is');
+  });
+}
 pending.then(() => console.log(`${n} tests passed`)).catch((e) => { console.error(e); process.exit(1); });
