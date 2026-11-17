@@ -76,7 +76,7 @@ const TOLERANCE = 0.5;
 const MS_PER_SECOND = 1000;
 
 /** Sizes of the benchmark inputs, chosen to match what games actually build. */
-const SIZES = { gridSide: 32, wallChance: 0.2, linePoints: 200, statModifiers: 40, netKeys: 50, seed: 7, sightRadius: 8, edgeChance: 0.1 };
+const SIZES = { gridSide: 32, wallChance: 0.2, linePoints: 200, statModifiers: 40, netKeys: 50, seed: 7, sightRadius: 8, edgeChance: 0.1, boardSide: 40, largeBoardSide: 128 };
 
 /** A samples human and its layout at a level of detail: what the sculpt benchmarks sculpt. */
 const sculptCase = (Kit, level) => {
@@ -182,6 +182,23 @@ const BENCHMARKS = {
       const last = SIZES.gridSide - 1;
       const options = { passable: isOpen, edges: buildEdges(Kit, grid) };
       return () => Kit.measure.route(grid, { x: 0, y: 0 }, { x: last, y: last }, options);
+    },
+  },
+  'tabletop.boardOf': {
+    about: `a tabletop board rebuilt from its keys, ${SIZES.boardSide} cells a side, cells only (what every door that opens costs)`,
+    cost: 'O(cells)',
+    setup: (Kit) => {
+      const entries = buildSceneEntries(Kit, SIZES.boardSide, false);
+      return () => Kit.tabletop.boardOf((key) => entries.get(key), 'bench');
+    },
+  },
+  'tabletop.boardOf.large': {
+    about: `the same at ${SIZES.largeBoardSide} a side, with a thin wall on ${SIZES.edgeChance * 100}% of the cell boundaries`,
+    cost: 'O(cells + edges)',
+    setup: (Kit) => {
+      const table = Kit.tabletop.configured({ boardMax: SIZES.largeBoardSide });
+      const entries = buildSceneEntries(Kit, SIZES.largeBoardSide, true);
+      return () => table.boardOf((key) => entries.get(key), 'bench');
     },
   },
   'line.nearest': {
@@ -355,6 +372,25 @@ function buildEdges(Kit, grid) {
   const sidesOf = () => ['north', 'west'].filter(() => random.chance(SIZES.edgeChance));
   const rows = grid.find(() => true).flatMap(({ x, y }) => sidesOf().map((side) => ({ x, y, side, blocksSight: true, blocksMove: true })));
   return Kit.edges(rows);
+}
+
+/**
+ * The keys of one square tabletop scene, as a map a board can be read from: seeded walls, rough ground and doors,
+ * and (when asked) edge rows with a seeded scatter of thin walls. Written by hand, key by key, so that it measures
+ * reading a board and nothing of how one is written.
+ */
+function buildSceneEntries(Kit, side, hasEdges) {
+  const random = Kit.rng(SIZES.seed + 2);
+  const { KEYS } = Kit.tabletop;
+  /** Of the cells that are not walls: how many are rough ground, and of the rest how many are doors. */
+  const ROUGH_CHANCE = 0.1, DOOR_CHANCE = 0.03;
+  const cellCharacter = () => (random.chance(SIZES.wallChance) ? '#' : random.chance(ROUGH_CHANCE) ? '~' : random.chance(DOOR_CHANCE) ? '+' : '.');
+  const rowOf = (pick) => Array.from({ length: side }, pick).join('');
+  const entries = new Map([[KEYS.scene('bench'), { name: 'Bench', width: side, height: side, fog: true, rule: 'alternating', unitsPerCell: 5, unitName: 'ft', entry: { x: 0, y: 0 } }]]);
+  for (let row = 0; row < side; row++) entries.set(KEYS.mapRow('bench', row), rowOf(cellCharacter));
+  const edgeCharacter = () => (random.chance(SIZES.edgeChance) ? '#' : ' ');
+  for (let row = 0; hasEdges && row < side; row++) entries.set(KEYS.edgeRow('bench', row), { north: rowOf(edgeCharacter), west: rowOf(edgeCharacter) });
+  return entries;
 }
 
 /**
