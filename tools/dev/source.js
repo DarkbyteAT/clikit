@@ -686,5 +686,4 @@ module.exports = {
   parseJsdoc,
   jsdocBefore,
   lineCommentBefore,
-  valueAt,
 };
