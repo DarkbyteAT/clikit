@@ -476,7 +476,7 @@ look-view  look-panel  look-show  figure-layout  sculpt  drape  sculpt-relief  f
 figure-show  motion  gait  swim  act  act-moves  act-sport  act-life  gait-gallery  body-sheet  body-portrait
 body-proof  creator-rows  creator-session  creator-slots  creator-camera  creator-icons  creator-perform
 creator-controls  creator-stage  creator-panels  creator-theme  creator  flight  slingshot  netting  seat
-pixel-grid  paint  paint-mesh  stadium
+pixel-grid  paint  paint-mesh  stadium  board-camera  board-geometry  board-gestures  board-picture
 games/*.js
 ui/gallery
 games/*.js

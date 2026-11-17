@@ -1694,6 +1694,445 @@ test('tabletop.boardEntries: a board made elsewhere goes onto the table through 
 });
 // ---- end of tabletop kit tests ----
 // ---- crowd + craft (kit/crowd.js, kit/craft.js): crowd pathing, grid collision, view sync, build-crafting decisions ----
+// ---- the 2D board: camera, geometry, picture, gestures (kit/board-*.js) ----
+for (const file of ['board-camera', 'board-geometry', 'board-picture', 'board-gestures']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', file + '.js'), 'utf8'), sandbox, { filename: file + '.js' });
+{
+  const { boardCamera, boardGeometry, boardPicture, boardGestures } = Kit;
+  /** Objects made in the sandbox are from another realm, so shapes are compared as JSON. */
+  const same = (actual, expected, message) => assert.strictEqual(JSON.stringify(actual), JSON.stringify(expected), message);
+  const TERRAIN = Kit.tabletop.TERRAIN;
+  /** A board from text rows, with edges. */
+  const boardFrom = (rows, edges = []) => {
+    const board = Kit.grid(rows[0].length, rows.length, { fill: (x, y) => TERRAIN[rows[y][x]] });
+    board.edges = edges.length ? Kit.edges(edges) : null;
+    return board;
+  };
+  const WALL = { blocksSight: true, blocksMove: true }, DOOR = { isDoor: true, blocksSight: true, blocksMove: true };
+  const VIEW = { width: 800, height: 600 };
+
+  test('board camera: a board point and its pixel convert both ways, about the centre of what no panel covers', () => {
+    const camera = { x: 5, y: 5, zoom: 40 };
+    same(boardCamera.toScreen(camera, VIEW, { x: 6, y: 5 }), { x: 440, y: 300 });
+    const covered = { ...VIEW, insets: { left: 200, top: 100 } };
+    same(boardCamera.focusOf(covered), { x: 500, y: 350 }, 'the focus is the centre of the uncovered part');
+    same(boardCamera.toScreen(camera, covered, { x: 5, y: 5 }), { x: 500, y: 350 }, 'the camera point is drawn there, never under a panel');
+    const pixel = { x: 123, y: 456 }, back = boardCamera.toScreen(camera, covered, boardCamera.toBoard(camera, covered, pixel));
+    near(back.x, pixel.x, 'round trip x'); near(back.y, pixel.y, 'round trip y');
+  });
+  test('board camera: zooming keeps the board point under the pointer, and stops at the limits', () => {
+    const camera = { x: 5, y: 5, zoom: 40 }, pixel = { x: 650, y: 120 };
+    const under = boardCamera.toBoard(camera, VIEW, pixel);
+    const zoomed = boardCamera.zoomedAt(camera, VIEW, pixel, 2);
+    assert.strictEqual(zoomed.zoom, 80);
+    const still = boardCamera.toBoard(zoomed, VIEW, pixel);
+    near(still.x, under.x, 'anchor x'); near(still.y, under.y, 'anchor y');
+    assert.strictEqual(boardCamera.zoomedAt(camera, VIEW, pixel, 1000).zoom, boardCamera.ZOOM_LIMITS.max);
+    assert.strictEqual(boardCamera.zoomedAt(camera, VIEW, pixel, 0.0001).zoom, boardCamera.ZOOM_LIMITS.min);
+    assert.strictEqual(boardCamera.zoomedAt(camera, VIEW, pixel, 1000, { min: 10, max: 60 }).zoom, 60, 'a caller may give its own limits');
+  });
+  test('board camera: two fingers spreading zoom about their middle, and moving together pan', () => {
+    const camera = { x: 5, y: 5, zoom: 40 };
+    const spread = boardCamera.pinched(camera, VIEW, [{ x: 350, y: 300 }, { x: 450, y: 300 }], [{ x: 300, y: 300 }, { x: 500, y: 300 }]);
+    assert.strictEqual(spread.zoom, 80); near(spread.x, 5, 'the middle stays put');
+    const slid = boardCamera.pinched(camera, VIEW, [{ x: 350, y: 300 }, { x: 450, y: 300 }], [{ x: 390, y: 300 }, { x: 490, y: 300 }]);
+    assert.strictEqual(slid.zoom, 40); near(slid.x, 4, 'the board follows the fingers one cell right, so the camera looks one cell left');
+    assert.strictEqual(boardCamera.pinched(camera, VIEW, [{ x: 1, y: 1 }, { x: 1, y: 1 }], [{ x: 1, y: 1 }, { x: 9, y: 1 }]).zoom, 40, 'fingers that start on one pixel have no spread to scale by');
+  });
+  test('board camera: fit shows the whole board in the uncovered part; held keeps the camera on the board', () => {
+    const fitted = boardCamera.fit({ w: 20, h: 10 }, VIEW);
+    same({ x: fitted.x, y: fitted.y }, { x: 10, y: 5 });
+    assert.ok(20 * fitted.zoom <= 800 && 20 * fitted.zoom > 700, 'the board is as wide as the box allows, with a margin');
+    const covered = boardCamera.fit({ w: 20, h: 10 }, { ...VIEW, insets: { left: 400 } });
+    assert.ok(20 * covered.zoom <= 400, 'a panel over half the box halves the room');
+    same(boardCamera.held({ x: -3, y: 99, zoom: 1000 }, { w: 20, h: 10 }), { x: 0, y: 10, zoom: boardCamera.ZOOM_LIMITS.max });
+    same(boardCamera.panned({ x: 5, y: 5, zoom: 40 }, 80, -40), { x: 3, y: 6, zoom: 40 }, 'the board follows the hand, so the camera moves the other way');
+  });
+  test('board camera: the cells in view are clipped to the board; a point is brought into view by the least move', () => {
+    same(boardCamera.cellsInView({ x: 5, y: 5, zoom: 40 }, VIEW, { w: 12, h: 8 }), { x0: 0, y0: 0, x1: 12, y1: 8 });
+    same(boardCamera.cellsInView({ x: 50, y: 50, zoom: 100 }, VIEW, { w: 128, h: 128 }), { x0: 46, y0: 47, x1: 54, y1: 53 });
+    const camera = { x: 5, y: 5, zoom: 40 };
+    same(boardCamera.revealed(camera, VIEW, { x: 6, y: 6 }), camera, 'a point already inside moves nothing');
+    same(boardCamera.revealed(camera, VIEW, { x: 20.5, y: 5 }), { x: 11.5, y: 5, zoom: 40 }, 'ten cells are half the box; one is kept as margin');
+    assert.ok(boardCamera.isSame(camera, { x: 5, y: 5, zoom: 40 }) && !boardCamera.isSame(camera, { x: 5, y: 5, zoom: 41 }));
+    near(boardCamera.between({ x: 0, y: 0, zoom: 10 }, { x: 10, y: 0, zoom: 40 }, 0.5).zoom, 20, 'zoom glides by equal ratios');
+  });
+
+  test('board geometry: snapping, footprints and who may be moved', () => {
+    same(boardGeometry.cellAt({ x: 3.9, y: 2.01 }), { x: 3, y: 2 });
+    same(boardGeometry.snap({ x: 3.9, y: 2.01 }), { x: 3.5, y: 2.5 });
+    same(boardGeometry.snap({ x: 3.9, y: 2.01 }, 'corner'), { x: 4, y: 2 });
+    same(boardGeometry.snap({ x: 3.9, y: 2.01 }, 'none'), { x: 3.9, y: 2.01 });
+    assert.throws(() => boardGeometry.snap({ x: 0, y: 0 }, 'hex'), /unknown snap "hex"/);
+    same(boardGeometry.footprint({ id: 'big', x: 3, y: 2, size: 2 }), [{ x: 3, y: 2 }, { x: 4, y: 2 }, { x: 3, y: 3 }, { x: 4, y: 3 }]);
+    assert.strictEqual(boardGeometry.mayMove({ movePieces: ['a'] }, 'a'), true);
+    assert.strictEqual(boardGeometry.mayMove({ movePieces: ['a'] }, 'b'), false);
+    assert.strictEqual(boardGeometry.mayMove({ movePieces: 'all' }, 'b'), true);
+    assert.strictEqual(boardGeometry.mayMove(undefined, 'a'), false, 'a spectator moves nothing');
+  });
+  test('board geometry: pieces on one cell share it, a large piece is never shrunk, and the fallen lie beneath', () => {
+    const pieces = [{ id: 'a', x: 1, y: 1 }, { id: 'b', x: 1, y: 1 }, { id: 'ogre', x: 3, y: 0, size: 2 }, { id: 'fallen', x: 0, y: 5, states: ['down'] }];
+    const placed = boardGeometry.placedPieces(pieces, (piece) => (piece.states || []).includes('down'));
+    same(placed.map((row) => row.piece.id), ['fallen', 'ogre', 'a', 'b'], 'the fallen first, then by row');
+    const byId = Object.fromEntries(placed.map((row) => [row.piece.id, row]));
+    assert.ok(byId.a.span < 1 && byId.a.span === byId.b.span && byId.a.x < byId.b.x, 'two share a cell side by side, each smaller');
+    same({ x: byId.ogre.x, y: byId.ogre.y, span: byId.ogre.span }, { x: 4, y: 1, span: 2 }, 'a size 2 piece is centred on its four cells');
+    assert.strictEqual(boardGeometry.stackSlots(7).length, 7, 'every piece on a crowded cell has a slot');
+    assert.strictEqual(boardGeometry.pieceAt(pieces, { x: 1.7, y: 1.7 }).id, 'b');
+    assert.strictEqual(boardGeometry.pieceAt(pieces, { x: 1.3, y: 1.3 }).id, 'a');
+    assert.strictEqual(boardGeometry.pieceAt(pieces, { x: 4.6, y: 1.5 }).id, 'ogre', 'a large piece is hit anywhere on its disc');
+    assert.strictEqual(boardGeometry.pieceAt(pieces, { x: 3.05, y: 0.05 }), null, 'the corner of its cells is outside its disc');
+    assert.strictEqual(boardGeometry.pieceAt([{ id: 'under', x: 2, y: 2, states: ['down'] }, { id: 'over', x: 2, y: 2 }], { x: 2.5, y: 2.5 }, () => false), null, 'between two sharers is ground');
+  });
+  test('board geometry: a ruler counts as the table\'s rule counts, run by run, in the table\'s units', () => {
+    same(boardGeometry.rulerDistance([{ x: 0.5, y: 0.5 }, { x: 3.5, y: 4.5 }]), { cells: 5, distance: 25, label: '25 ft' });
+    assert.strictEqual(boardGeometry.rulerDistance([{ x: 0.5, y: 0.5 }, { x: 3.5, y: 4.5 }], { rule: 'equal' }).distance, 20);
+    assert.strictEqual(boardGeometry.rulerDistance([{ x: 0.5, y: 0.5 }, { x: 3.5, y: 4.5 }], { rule: 'manhattan' }).distance, 35);
+    assert.strictEqual(boardGeometry.rulerDistance([{ x: 0.5, y: 0.5 }, { x: 3.5, y: 4.5 }], { rule: 'euclidean' }).distance, 25);
+    assert.strictEqual(boardGeometry.rulerDistance([{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 3 }]).distance, 35, 'waypoints add their runs');
+    same(boardGeometry.rulerDistance([{ x: 0.5, y: 0.5 }, { x: 2.5, y: 0.5 }], { unitsPerCell: 1.5, unitName: 'm' }), { cells: 2, distance: 3, label: '3 m' });
+    assert.strictEqual(boardGeometry.rulerDistance([{ x: 0.5, y: 0.5 }, { x: 6.5, y: 0.5 }], { rule: (from, to) => 2 * Math.abs(to.x - from.x) }).cells, 12, 'a rule may be a function of the two cells');
+    assert.strictEqual(boardGeometry.rulerDistance([{ x: 1, y: 1 }]).distance, 0);
+    assert.throws(() => boardGeometry.rulerDistance([], { rule: 'hexes' }), /unknown distance rule "hexes"/);
+  });
+  test('board geometry: a walked path keeps the 5-10-5 rhythm round corners, and a hand that retraces shortens it', () => {
+    const zigzag = [{ x: 0, y: 0 }, { x: 1, y: 1 }, { x: 2, y: 0 }, { x: 3, y: 1 }, { x: 4, y: 0 }];
+    assert.strictEqual(boardGeometry.pathDistance(zigzag).distance, 30, 'four diagonals are 5, 10, 5, 10');
+    assert.strictEqual(boardGeometry.pathDistance([{ x: 0, y: 0 }]).distance, 0);
+    const out = boardGeometry.pathExtended([{ x: 0, y: 0 }], { x: 3, y: 0 });
+    same(out, [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }, { x: 3, y: 0 }], 'a jump is filled with the cells between');
+    same(boardGeometry.pathExtended(out, { x: 2, y: 0 }), out.slice(0, 3), 'stepping back takes the last step off');
+    assert.strictEqual(boardGeometry.pathExtended(out, { x: 3, y: 0 }), out, 'staying put changes nothing');
+  });
+  test('board geometry: template cells are those whose centre is inside the shape', () => {
+    const keys = (cells) => cells.map((cell) => cell.x + ',' + cell.y).join(' ');
+    assert.strictEqual(keys(boardGeometry.templateCells({ shape: 'square', origin: { x: 5, y: 5 }, size: 10 })), '4,4 5,4 4,5 5,5');
+    assert.strictEqual(boardGeometry.templateCells({ shape: 'circle', origin: { x: 5, y: 5 }, size: 10 }).length, 12, 'the corners of the 4 x 4 block are outside a 2 cell radius');
+    assert.strictEqual(keys(boardGeometry.templateCells({ shape: 'line', origin: { x: 5, y: 5.5 }, size: 15, direction: 0 })), '5,5 6,5 7,5');
+    assert.strictEqual(keys(boardGeometry.templateCells({ shape: 'line', origin: { x: 5.5, y: 5 }, size: 10, direction: Math.PI / 2 })), '5,5 5,6', 'a quarter turn clockwise points down the rows');
+    assert.strictEqual(boardGeometry.templateCells({ shape: 'line', origin: { x: 5, y: 5 }, size: 10, width: 10, direction: 0 }).length, 4, 'a line two cells wide');
+    const east = boardGeometry.templateCells({ shape: 'cone', origin: { x: 5, y: 5 }, size: 15, direction: 0 });
+    assert.ok(east.length > 0 && east.every((cell) => cell.x >= 5), 'a cone to the east covers nothing to the west');
+    const west = boardGeometry.templateCells({ shape: 'cone', origin: { x: 5, y: 5 }, size: 15, direction: Math.PI });
+    assert.ok(west.length === east.length && west.every((cell) => cell.x < 5), 'turned round, it mirrors');
+    assert.strictEqual(boardGeometry.templateCells({ shape: 'circle', origin: { x: 5, y: 5 }, size: 3 }, { unitsPerCell: 1.5, unitName: 'm' }).length, 12, 'sizes are in the table\'s units');
+    assert.throws(() => boardGeometry.templateCells({ shape: 'star', origin: { x: 0, y: 0 }, size: 5 }), /unknown template shape "star"/);
+  });
+  test('board geometry: an eraser takes the marks whose ink it touches, and only those the person may erase', () => {
+    const marks = [
+      { id: 'stroke', owner: 'ann', kind: 'stroke', points: [{ x: 0, y: 0 }, { x: 4, y: 0 }] },
+      { id: 'box', owner: 'bob', kind: 'box', points: [{ x: 0, y: 2 }, { x: 4, y: 6 }] },
+      { id: 'ring', owner: 'ann', kind: 'circle', points: [{ x: 10, y: 10 }, { x: 12, y: 10 }] },
+      { id: 'note', owner: 'bob', kind: 'text', text: 'Trap', points: [{ x: 6, y: 0 }] },
+      { id: 'broken', owner: 'bob', kind: 'line', points: [{ x: 1, y: 1 }] },
+    ];
+    const ids = (list) => list.map((mark) => mark.id).join(' ');
+    assert.strictEqual(ids(boardGeometry.marksAt(marks, { x: 2, y: 0.1 }, 0.2)), 'stroke');
+    assert.strictEqual(ids(boardGeometry.marksAt(marks, { x: 2, y: 4 }, 0.2)), '', 'the inside of a box is not its ink');
+    assert.strictEqual(ids(boardGeometry.marksAt(marks, { x: 4.1, y: 4 }, 0.2)), 'box');
+    assert.strictEqual(ids(boardGeometry.marksAt(marks, { x: 10, y: 12.1 }, 0.2)), 'ring', 'a circle is hit on its rim');
+    assert.strictEqual(ids(boardGeometry.marksAt(marks, { x: 10, y: 10 }, 0.2)), '', 'and not at its centre');
+    assert.strictEqual(ids(boardGeometry.marksAt(marks, { x: 6.5, y: 0.3 }, 0.1)), 'note', 'a note is hit on its words');
+    assert.strictEqual(boardGeometry.markDistance(marks[4], { x: 1, y: 1 }), Infinity, 'a mark too short to draw is never hit');
+    assert.strictEqual(ids(boardGeometry.erasable(marks, { erase: 'all' }, 'ann')), 'stroke box ring note broken');
+    assert.strictEqual(ids(boardGeometry.erasable(marks, { erase: 'own' }, 'ann')), 'stroke ring');
+    assert.strictEqual(ids(boardGeometry.erasable(marks, { erase: 'own' }, null)), '', 'nobody owns marks without an id');
+    assert.strictEqual(ids(boardGeometry.erasable(marks, { erase: 'none' }, 'ann')), '');
+    assert.strictEqual(ids(boardGeometry.erasable(marks, undefined, 'ann')), '');
+  });
+  test('board geometry: the door under a point is the one filling its cell, or the nearest on its rim within reach', () => {
+    const board = boardFrom(['..+', '...'], [{ x: 0, y: 0, side: 'east', ...DOOR }, { x: 0, y: 1, side: 'north', isDoor: true, blocksSight: false, blocksMove: false }, { x: 1, y: 1, side: 'east', ...WALL }]);
+    same(boardGeometry.doorAt(board, { x: 2.5, y: 0.5 }, 0.2), { x: 2, y: 0, side: null, isOpen: false });
+    same(boardGeometry.doorAt(board, { x: 0.9, y: 0.4 }, 0.2), { x: 1, y: 0, side: 'west', isOpen: false }, 'pressed from the west of it');
+    same(boardGeometry.doorAt(board, { x: 1.1, y: 0.4 }, 0.2), { x: 1, y: 0, side: 'west', isOpen: false }, 'and from the east: the same door');
+    same(boardGeometry.doorAt(board, { x: 0.5, y: 1.1 }, 0.2), { x: 0, y: 1, side: 'north', isOpen: true }, 'an open door says so');
+    assert.strictEqual(boardGeometry.doorAt(board, { x: 0.5, y: 0.5 }, 0.2), null, 'the middle of a cell is no door');
+    assert.strictEqual(boardGeometry.doorAt(board, { x: 1.9, y: 1.5 }, 0.2), null, 'a wall is not a door');
+    same(boardGeometry.brushCells({ x: 0.5, y: 0.5 }, 1, { w: 3, h: 2 }), [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 1 }, { x: 1, y: 1 }], 'a brush is clipped to the board');
+  });
+
+  test('board picture: nothing of an unseen cell is in the ground, and a terrain with no look is drawn by what it does', () => {
+    const board = boardFrom(['.#~', '...']);
+    const light = [1, 0.45, 0, 1, 0, 1];
+    const runs = boardPicture.ground(board, light);
+    same(runs.map((run) => [run.lookId, run.cells]), [['floor', [0, 0, 0, 1, 2, 1]], ['wall', [1, 0]]], 'the rough cell at (2, 0) and the floor at (1, 1) have no light, so they are in no run');
+    same(boardPicture.ground(board, null).map((run) => run.cells.length / 2), [4, 1, 1], 'with no light map every cell is lit');
+    const cutBoard = { w: 2, h: 1, get: (x) => (x === 0 ? TERRAIN['.'] : null) };
+    same(boardPicture.ground(cutBoard, [1, 1]).map((run) => run.cells), [[0, 0]], 'a cell the board holds nothing for is not drawn, whatever its light');
+    assert.strictEqual(boardPicture.lookOf({ id: 'lava', blocksSight: false, blocksMove: false, moveCost: 3 }).id, 'rough');
+    assert.strictEqual(boardPicture.lookOf({ id: 'cliff', blocksSight: true, blocksMove: true }).id, 'wall');
+    assert.strictEqual(boardPicture.lookOf({ id: 'lava' }, { ...boardPicture.TERRAIN_LOOKS, lava: { fill: '#f40' } }).look.fill, '#f40', 'a product adds a row');
+    same(boardPicture.ground(board, null, { x0: 0, y0: 1, x1: 2, y1: 2 }).map((run) => run.cells), [[0, 1, 1, 1]], 'only the range asked for is walked');
+    same([4, 12, 40].map(boardPicture.detailFor), ['flat', 'plain', 'full']);
+  });
+  test('board picture: a wall or door is drawn only beside a seen cell, as what it is', () => {
+    const board = boardFrom(['....', '....'], [
+      { x: 0, y: 0, side: 'east', ...WALL }, { x: 2, y: 0, side: 'east', ...WALL }, { x: 0, y: 1, side: 'north', ...DOOR },
+      { x: 1, y: 1, side: 'north', isDoor: true, blocksSight: false, blocksMove: false }, { x: 0, y: 1, side: 'west', blocksMove: true }, { x: 1, y: 0, side: 'north', blocksSight: true },
+    ]);
+    const light = [1, 1, 0, 0, 1, 1, 0, 0];
+    const drawn = boardPicture.walls(board, light);
+    same(drawn.map((segment) => segment.kind).sort(), ['door', 'door-open', 'low', 'veil', 'wall'], 'the wall between the two dark cells at (2, 0) and (3, 0) is not in the list');
+    same(drawn.find((segment) => segment.kind === 'wall'), { x0: 1, y0: 0, x1: 1, y1: 1, kind: 'wall' }, 'the east side of (0, 0) runs down the line x = 1');
+    same(drawn.find((segment) => segment.kind === 'door'), { x0: 0, y0: 1, x1: 1, y1: 1, kind: 'door' });
+    assert.strictEqual(boardPicture.walls(board, [0, 0, 0, 0, 0, 0, 0, 0]).length, 0);
+    assert.strictEqual(boardPicture.walls(boardFrom(['..']), null).length, 0, 'a board without edges has none');
+  });
+  test('board picture: the fog is one byte of darkness a cell, with a dark rim, and unseen ground is black', () => {
+    const board = { w: 2, h: 1, get: (x) => (x === 0 ? TERRAIN['.'] : null) };
+    const fog = boardPicture.fog(board, [0.45, 1]);
+    same({ x0: fog.x0, y0: fog.y0, columns: fog.columns, rows: fog.rows }, { x0: -1, y0: -1, columns: 4, rows: 3 });
+    same(Array.from(fog.darkness), [255, 255, 255, 255, 255, 140, 255, 255, 255, 255, 255, 255], 'dimmed ground is part dark; a cell with no terrain is black though its light says 1');
+    assert.strictEqual(fog.isClear, false);
+    const open = boardPicture.fog(boardFrom(['..']), null, { x0: 0, y0: 0, x1: 1, y1: 1 });
+    same(Array.from(open.darkness), [255, 255, 255, 255, 0, 0, 255, 255, 255], 'the rim of a range holds the real neighbours: (1, 0) is lit, off the board is dark');
+    same([boardPicture.lightAt(board, [0.45, 1], 0, 0), boardPicture.lightAt(board, [0.45, 7], 1, 0), boardPicture.lightAt(board, [0.45, 1], 2, 0), boardPicture.lightAt(board, null, 0, 0), boardPicture.lightAt(board, [-1, 1], 0, 0)], [0.45, 1, 0, 1, 0]);
+  });
+  test('board picture: overlays become cells with their rim, a path through centres, and templates as cells', () => {
+    same(boardPicture.rimOf([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 1 }, { x: 1, y: 1 }]).length, 8, 'a 2 x 2 block has eight sides facing out');
+    const shapes = boardPicture.overlayShapes({
+      reach: { budget: 30, cells: [{ x: 1, y: 1, cost: 5 }] }, path: { cells: [{ x: 1, y: 1 }, { x: 2, y: 2 }] }, targets: [{ x: 4, y: 4, kind: 'ally' }, { x: 5, y: 5 }],
+      templates: [{ id: 'burst', shape: 'square', origin: { x: 5, y: 5 }, size: 10, colour: '#f00' }],
+    });
+    assert.strictEqual(shapes.reach.rim.length, 4);
+    same(shapes.path.points, [{ x: 1.5, y: 1.5 }, { x: 2.5, y: 2.5 }]);
+    same(shapes.targets.map((target) => target.colour), ['--board-good', '--board-danger'], 'a kind picks its look; none is a target');
+    same([shapes.templates[0].cells.length, shapes.templates[0].rim.length, shapes.templates[0].length], [4, 8, 2]);
+    same(boardPicture.overlayShapes(), { reach: null, path: null, targets: [], templates: [] });
+    const ruler = boardPicture.rulerShape([{ x: 0.5, y: 0.5 }, { x: 4.5, y: 0.5 }, { x: 4.5, y: 3.5 }]);
+    same([ruler.label, ruler.runs.map((run) => run.label), ruler.runs[0].at], ['35 ft', ['20 ft', '15 ft'], { x: 2.5, y: 0.5 }]);
+    assert.strictEqual(boardPicture.rulerShape([{ x: 0.5, y: 0.5 }, { x: 4.5, y: 0.5 }]).runs.length, 0, 'one run needs no run labels');
+  });
+  test('board picture: a ping lives by its own time, sends rings, fades, and stands still under reduced motion', () => {
+    const { PING } = boardPicture, pings = [{ id: 'here', x: 3, y: 4, at: 1000, colour: '#0f0', name: 'Mara' }];
+    assert.strictEqual(boardPicture.pingRings(pings, 999).length, 0, 'not yet');
+    assert.strictEqual(boardPicture.pingRings(pings, 1000 + PING.lifeMs).length, 0, 'over');
+    const young = boardPicture.pingRings(pings, 1000 + PING.ringEveryMs + 1)[0];
+    assert.strictEqual(young.rings.length, 2, 'the second ring has just left');
+    assert.ok(young.rings[0].radius > young.rings[1].radius && young.rings[0].alpha < young.rings[1].alpha, 'the older ring is wider and fainter');
+    assert.strictEqual(young.alpha, 1);
+    const old = boardPicture.pingRings(pings, 1000 + PING.lifeMs * 0.9)[0];
+    assert.ok(old.alpha > 0 && old.alpha < 0.5, 'the whole ping fades out at the end of its life');
+    same(boardPicture.pingRings(pings, 1200, true)[0].rings, [{ radius: PING.radius / 2, alpha: 1 }], 'still: one ring that does not move');
+    assert.ok(boardPicture.pingRings([{ ...pings[0], pullsView: true }], 1200, true)[0].rings[0].radius > PING.radius / 2, 'a ping that pulls the view is larger');
+  });
+  test('board picture: piece rows carry what each state looks like and what a screen reader is told', () => {
+    const pieces = [
+      { id: 'wren', x: 2, y: 3, name: 'Wren', states: ['turn', 'made-up'], badges: [{ id: 'p', icon: '!', label: 'Poisoned' }], elevation: '+10', aura: 10 },
+      { id: 'gnawer', x: 2, y: 1, name: 'Gnawer', states: ['down'] },
+      { id: 'hulk', x: 5, y: 5, size: 2, name: 'Hulk', aura: { radius: 5, colour: '#f00' } },
+    ];
+    const rows = boardPicture.pieceRows(pieces, { selected: 'wren' });
+    same(rows.map((row) => row.id), ['gnawer', 'wren', 'hulk'], 'the fallen is drawn first');
+    const wren = rows[1];
+    assert.strictEqual(wren.label, 'Wren, their turn, Poisoned, height +10');
+    same(wren.stateIds, ['turn'], 'a state with no row is left out');
+    assert.strictEqual(wren.vars['--piece-halo'], 'var(--board-turn)');
+    same([wren.isSelected, wren.isUnder, wren.auraCells], [true, false, 2.5], 'a 10 ft aura reaches two cells from the edge of a one-cell piece');
+    same([rows[0].isUnder, rows[0].marks.length, rows[0].label], [true, 1, 'Gnawer, down']);
+    same([rows[2].auraCells, rows[2].auraColour], [2, '#f00'], 'a size 2 piece adds its own half');
+    const custom = boardPicture.pieceRows(pieces, { states: { ...boardPicture.PIECE_STATES, 'made-up': { label: 'on fire', vars: { '--piece-halo': 'orange' } } } })[1];
+    assert.strictEqual(custom.label, 'Wren, their turn, on fire, Poisoned, height +10', 'a product adds a row');
+    assert.strictEqual(custom.vars['--piece-halo'], 'orange', 'a later state wins a shared property');
+    assert.strictEqual(boardPicture.pieceRows(pieces, { scale: { unitsPerCell: 10 } })[1].auraCells, 1.5);
+  });
+  test('board picture: the words for a cell say where, what and who, and nothing of a cell not seen', () => {
+    const board = boardFrom(['.#', '..']);
+    const pieces = [{ id: 'wren', x: 0, y: 0, name: 'Wren', states: ['turn'] }, { id: 'hulk', x: 0, y: 0, size: 2, name: 'Hulk' }];
+    assert.strictEqual(boardPicture.cellLabel(board, null, pieces, { x: 0, y: 0 }), 'Column 1, row 1. Floor. Wren, their turn. Hulk.');
+    assert.strictEqual(boardPicture.cellLabel(board, null, pieces, { x: 1, y: 1 }), 'Column 2, row 2. Floor. Hulk.', 'a large piece stands on each of its cells');
+    assert.strictEqual(boardPicture.cellLabel(board, [0, 1, 1, 1], pieces, { x: 0, y: 0 }), 'Column 1, row 1. Not seen.', 'not even who stands there');
+    assert.strictEqual(boardPicture.cellLabel(board, null, [], { x: 1, y: 0 }), 'Column 2, row 1. Wall.');
+  });
+  test('board picture: a cut scene holds nothing of the dark: no ground, no wall, no piece, no word of them', () => {
+    const board = boardFrom(['..#~', '..#c'], [{ x: 0, y: 0, side: 'east', ...WALL }, { x: 3, y: 1, side: 'north', ...DOOR }, { x: 2, y: 0, side: 'west', ...WALL }]);
+    const light = [1, 1, 0, 0, 1, 0.45, 0, 0];
+    const pieces = [{ id: 'wren', x: 0, y: 0, name: 'Wren' }, { id: 'lurker', x: 3, y: 0, name: 'Lurker' }, { id: 'mine', x: 3, y: 1, name: 'Scout' }, { id: 'hulk', x: 1, y: 0, size: 2, name: 'Hulk' }];
+    const seen = boardPicture.cut({ board, light, pieces }, (piece) => piece.id === 'mine');
+    same([seen.board.w, seen.board.h], [4, 2]);
+    same(seen.light, [1, 1, 0, 0, 1, 0.45, 0, 0]);
+    assert.strictEqual(seen.board.get(0, 0).id, 'floor');
+    same([seen.board.get(2, 0), seen.board.get(3, 1), seen.board.get(9, 9)], [null, null, null], 'dark cells and cells off the board hold nothing');
+    same(seen.board.edges.rows.map((row) => [row.x, row.y, row.side]), [[1, 0, 'west'], [2, 0, 'west']], 'the door between two dark cells is gone; the wall the lit cell (1, 0) touches stays');
+    same(seen.pieces.map((piece) => piece.id), ['wren', 'mine', 'hulk'], 'the lurker in the dark is gone; the viewer\'s own and one with a foot in the light stay');
+    const cells = Array.from({ length: 8 }, (unused, index) => seen.board.get(index % 4, Math.floor(index / 4)));
+    const sent = JSON.stringify({ cells, edges: seen.board.edges.rows, pieces: seen.pieces, light: seen.light });
+    assert.ok(!/rough|crate|Lurker|"isDoor":true/.test(sent), 'what would be sent names no dark terrain, no dark door and no hidden piece');
+    assert.ok(/floor/.test(sent), 'control: it does name what is lit');
+    assert.strictEqual(boardPicture.cut({ board: boardFrom(['..']), light: [0, 0] }).board.edges, null);
+    assert.strictEqual(boardPicture.walls(seen.board, seen.light).length, 2, 'a cut board draws as any board does');
+  });
+
+  /** A board 10 by 8 seen at 40 pixels a cell in a 400 by 320 box, so cell (x, y) starts at pixel (40x, 40y). */
+  const table = (extra = {}) => ({
+    camera: { x: 5, y: 4, zoom: 40 }, viewport: { width: 400, height: 320 }, board: boardFrom(Array.from({ length: 8 }, () => '..........'), [{ x: 6, y: 6, side: 'north', ...DOOR }]),
+    pieces: [{ id: 'wren', x: 2, y: 2, name: 'Wren' }, { id: 'gnawer', x: 7, y: 2, name: 'Gnawer' }],
+    marks: [{ id: 'mine', owner: 'me', kind: 'line', points: [{ x: 6, y: 1 }, { x: 8, y: 1 }] }, { id: 'theirs', owner: 'you', kind: 'line', points: [{ x: 6, y: 1.2 }, { x: 8, y: 1.2 }] }],
+    can: { movePieces: ['wren'], ping: true, pingPullsView: true, draw: true, erase: 'own', toggleDoors: true, placeTemplates: true, paintFog: true }, viewer: 'me', ...extra,
+  });
+  const at = (x, y) => ({ x: x * 40, y: y * 40 });
+  /** Feed rows to a fresh machine; returns the last state and every intent in order. */
+  const play = (rows, context = table()) => rows.reduce((so, row) => { const next = boardGestures.step(so.state, row, context); return { state: next.state, intents: so.intents.concat(next.intents) }; }, { state: boardGestures.initial(), intents: [] });
+  const press = (x, y, extra = {}) => ({ type: 'down', pointerId: 1, button: 0, pointerType: 'mouse', time: 0, ...at(x, y), ...extra });
+  const drag = (x, y, time = 100) => ({ type: 'move', pointerId: 1, time, ...at(x, y) });
+  const lift = (x, y, time = 200) => ({ type: 'up', pointerId: 1, time, ...at(x, y) });
+  const types = (intents) => intents.map((intent) => intent.type).join(' ');
+
+  test('board gestures: dragging a piece the person may move asks to move it along the cells crossed', () => {
+    const { intents, state } = play([press(2.5, 2.5), drag(3.5, 2.5), drag(5.5, 3.5), lift(5.5, 3.5)]);
+    same(intents, [{ type: 'pieceMoved', id: 'wren', from: { x: 2, y: 2 }, to: { x: 5, y: 3 }, path: [{ x: 2, y: 2 }, { x: 3, y: 2 }, { x: 4, y: 2 }, { x: 5, y: 3 }], distance: 15 }]);
+    assert.strictEqual(state.gesture, null);
+    same(play([press(2.5, 2.5), drag(4.5, 2.5), drag(2.6, 2.5), lift(2.6, 2.5)]).intents, [{ type: 'pieceChosen', id: 'wren' }], 'carried back to where it stood, it was only chosen');
+    assert.strictEqual(play([press(2.5, 2.5), drag(-9, 2.5), lift(-9, 2.5)]).intents[0].to.x, 0, 'a piece cannot be dropped off the board');
+    const held = play([press(2.5, 2.5), drag(4.5, 2.5)]);
+    const preview = boardGestures.preview(held.state, table());
+    same([preview.drag.id, preview.drag.to, preview.drag.label, preview.drag.x], ['wren', { x: 4, y: 2 }, '10 ft', 4], 'the preview follows the hand and says the distance');
+  });
+  test('board gestures: a piece the person may not move is not dragged: the board pans instead', () => {
+    const { intents } = play([press(7.5, 2.5), drag(8.5, 2.5), lift(8.5, 2.5)]);
+    assert.strictEqual(types(intents), 'cameraChanged');
+    same([intents[0].x, intents[0].reason], [4, 'pan']);
+    assert.strictEqual(types(play([press(2.5, 2.5), drag(4.5, 2.5), lift(4.5, 2.5)], table({ can: undefined })).intents), 'cameraChanged', 'a spectator moves nothing');
+    same(play([press(7.5, 2.5), lift(7.5, 2.5)]).intents, [{ type: 'pieceChosen', id: 'gnawer' }], 'but any piece can be chosen');
+  });
+  test('board gestures: a tap chooses a cell, or opens a door for someone who may; a wander within the slop is still a tap', () => {
+    same(play([press(4.5, 5.5), lift(4.5, 5.5)]).intents, [{ type: 'cellChosen', x: 4, y: 5 }]);
+    same(play([press(4.5, 5.5), { type: 'move', pointerId: 1, x: 183, y: 222, time: 50 }, lift(4.5, 5.5)]).intents, [{ type: 'cellChosen', x: 4, y: 5 }], 'three pixels of slip');
+    assert.strictEqual(types(play([press(4.5, 5.5, { pointerType: 'touch' }), { type: 'move', pointerId: 1, x: 188, y: 220, time: 50 }, lift(4.7, 5.5)]).intents), 'cellChosen', 'a finger rolls further than a mouse slips');
+    same(play([press(4.5, 5.5), lift(4.5, 5.5)], table({ selected: 'wren' })).intents, [{ type: 'cellChosen', x: 4, y: 5 }, { type: 'pieceChosen', id: null }], 'choosing ground lets go of the chosen piece');
+    same(play([press(6.5, 6.1), lift(6.5, 6.1)]).intents, [{ type: 'doorToggled', x: 6, y: 6, side: 'north', isOpen: false }]);
+    same(play([press(6.5, 6.1), lift(6.5, 6.1)], table({ can: {} })).intents, [{ type: 'cellChosen', x: 6, y: 6 }], 'without the capability the door is ground');
+    assert.strictEqual(play([press(-2, -2), lift(-2, -2)]).intents.length, 0, 'off the board is nothing');
+  });
+  test('board gestures: a long press pings for someone who may ping, and stays a press for someone who may not', () => {
+    const held = [press(4.5, 5.5), { type: 'tick', time: 600 }, lift(4.5, 5.5, 700)];
+    same(play(held).intents, [{ type: 'pinged', x: 4.5, y: 5.5, pullsView: false }], 'the lift after a ping chooses nothing');
+    same(play(held, table({ can: {} })).intents, [{ type: 'cellChosen', x: 4, y: 5 }]);
+    assert.strictEqual(play([press(4.5, 5.5), { type: 'tick', time: 300 }]).intents.length, 0, 'not held long enough');
+    same(play([press(4.5, 5.5, { alt: true, shift: true }), lift(4.5, 5.5)]).intents, [{ type: 'pinged', x: 4.5, y: 5.5, pullsView: true }], 'alt and a click pings; shift asks views to follow');
+    same(play([press(4.5, 5.5), lift(4.5, 5.5)], table({ tool: { id: 'ping', pullsView: true }, can: { ping: true } })).intents, [{ type: 'pinged', x: 4.5, y: 5.5, pullsView: false }], 'pulling views needs its own capability');
+    same(play([press(4.5, 5.5), lift(4.5, 5.5)], table({ tool: { id: 'ping' }, can: {} })).intents, [{ type: 'cellChosen', x: 4, y: 5 }], 'a tool the person may not use behaves as select');
+  });
+  test('board gestures: the ruler measures a drag, reports it no more than twenty times a second, and is left on show', () => {
+    const ruler = table({ tool: { id: 'ruler' } });
+    const { intents, state } = play([press(0.5, 0.5), drag(1.5, 1.5, 100), drag(2.5, 2.5, 110), drag(3.5, 4.5, 200), lift(3.5, 4.5, 300)], ruler);
+    assert.strictEqual(types(intents), 'rulerChanged rulerChanged rulerEnded', 'the move 10 ms after the first is not reported');
+    same(intents[2], { type: 'rulerEnded', points: [{ x: 0.5, y: 0.5 }, { x: 3.5, y: 4.5 }], distance: 25, cells: 5 });
+    same(boardGestures.preview(state, ruler).ruler, { points: [{ x: 0.5, y: 0.5 }, { x: 3.5, y: 4.5 }], isOpen: false });
+    const next = boardGestures.step(state, press(8.5, 6.5), ruler);
+    assert.strictEqual(boardGestures.preview(next.state, ruler).ruler, null, 'the next press puts it away');
+    const corner = play([press(0.4, 0.4), drag(3.1, 0.4), lift(3.1, 0.4)], table({ tool: { id: 'ruler', snap: 'corner' } })).intents.pop();
+    same(corner.points, [{ x: 0, y: 0 }, { x: 3, y: 0 }], 'ends snap as the tool says');
+    assert.strictEqual(types(play([press(0.5, 0.5), drag(3.5, 0.5), lift(3.5, 0.5)], table({ tool: { id: 'ruler' }, can: { measure: false } })).intents), 'cameraChanged', 'someone who may not measure pans');
+  });
+  test('board gestures: taps with the ruler lay waypoints, a tap on the last ends it, and Escape puts it away', () => {
+    const ruler = table({ tool: { id: 'ruler' } });
+    const tap = (x, y) => [press(x, y), lift(x, y)];
+    const laid = play([...tap(0.5, 0.5), ...tap(4.5, 0.5), ...tap(4.5, 3.5)], ruler);
+    assert.strictEqual(types(laid.intents), 'rulerChanged rulerChanged rulerChanged');
+    assert.strictEqual(laid.intents[2].distance, 35);
+    const hovering = boardGestures.step(laid.state, { type: 'move', pointerId: 9, time: 900, ...at(4.5, 5.5) }, ruler);
+    assert.strictEqual(boardGestures.preview(hovering.state, ruler).ruler.points.length, 4, 'the end follows a hovering pointer');
+    const ended = play([...tap(0.5, 0.5), ...tap(4.5, 0.5), ...tap(4.6, 0.6)], ruler);
+    same(ended.intents.pop(), { type: 'rulerEnded', points: [{ x: 0.5, y: 0.5 }, { x: 4.5, y: 0.5 }], distance: 20, cells: 4 });
+    const away = boardGestures.step(laid.state, { type: 'key', key: 'Escape' }, ruler);
+    same(away.intents, [{ type: 'rulerEnded', points: [], distance: 0, cells: 0 }]);
+    assert.strictEqual(boardGestures.preview(away.state, ruler).ruler, null);
+    assert.strictEqual(boardGestures.step(boardGestures.initial(), { type: 'key', key: 'Escape' }, ruler).intents.length, 0, 'nothing in hand, nothing to put away');
+  });
+  test('board gestures: drawing asks to add a mark in the tool\'s colour, simplified; a still hand adds none', () => {
+    const pen = table({ tool: { id: 'draw', colour: '#ff0000', width: 0.1 } });
+    const stroke = play([press(1, 1), drag(2, 1), drag(3, 1), drag(3, 3), lift(3, 3)], pen).intents;
+    same(stroke, [{ type: 'markAdded', mark: { kind: 'stroke', colour: '#ff0000', width: 0.1, layer: 'shared', points: [{ x: 1, y: 1 }, { x: 3, y: 1 }, { x: 3, y: 3 }] } }], 'the point on the straight run is dropped');
+    assert.strictEqual(play([press(1, 1), lift(1, 1)], pen).intents.length, 0);
+    const box = play([press(1, 1), drag(2, 2), drag(4, 5), lift(4, 5)], table({ tool: { id: 'draw', shape: 'box', layer: 'private' } })).intents[0].mark;
+    same([box.kind, box.points, box.layer, box.colour], ['box', [{ x: 1, y: 1 }, { x: 4, y: 5 }], 'private', '#ffc145'], 'a shape is its two corners; the colour has a default');
+    same(play([press(5, 5), lift(5, 5)], table({ tool: { id: 'draw', shape: 'text', text: 'Trap' } })).intents[0].mark, { kind: 'text', colour: '#ffc145', layer: 'shared', text: 'Trap', points: [{ x: 5, y: 5 }] });
+    assert.strictEqual(types(play([press(1, 1), drag(3, 1), lift(3, 1)], table({ tool: { id: 'draw' }, can: {} })).intents), 'cameraChanged', 'someone who may not draw pans');
+    const drawing = play([press(1, 1), drag(2, 1)], pen);
+    assert.strictEqual(boardGestures.preview(drawing.state, pen).stroke.points.length, 2, 'the stroke is previewed while it is drawn');
+  });
+  test('board gestures: the eraser takes only marks the person may erase', () => {
+    const rub = [press(7, 0.9), drag(7, 1.3), lift(7, 1.3)];
+    same(play(rub, table({ tool: { id: 'erase' } })).intents, [{ type: 'marksErased', ids: ['mine'] }], 'a player takes their own and leaves the other');
+    same(play(rub, table({ tool: { id: 'erase' }, can: { erase: 'all' } })).intents, [{ type: 'marksErased', ids: ['mine', 'theirs'] }], 'a game master takes both');
+    assert.strictEqual(types(play(rub, table({ tool: { id: 'erase' }, can: { erase: 'none' } })).intents), 'cameraChanged', 'someone who may erase nothing pans');
+    assert.strictEqual(play([press(1, 5), drag(2, 5), lift(2, 5)], table({ tool: { id: 'erase' } })).intents.length, 0, 'rubbing bare ground asks for nothing');
+    same(boardGestures.preview(play(rub.slice(0, 2), table({ tool: { id: 'erase' } })).state, table({ tool: { id: 'erase' } })).erasedIds, ['mine'], 'what is taken is hidden at once');
+  });
+  test('board gestures: a template starts at the press and turns to the hand; a burst follows the hand', () => {
+    const cone = play([press(5.1, 4.1), drag(5, 7), lift(5, 7)], table({ tool: { id: 'template', shape: 'cone', size: 15 } })).intents[0];
+    same([cone.type, cone.shape, cone.origin, cone.size], ['templatePlaced', 'cone', { x: 5, y: 4 }, 15], 'the origin snaps to a corner');
+    near(cone.direction, Math.PI / 2, 'dragged down the rows, it points down');
+    assert.ok(cone.cells.length > 0 && cone.cells.every((cell) => cell.y >= 4));
+    const burst = play([press(1, 1), drag(6.2, 5.9), lift(6.2, 5.9)], table({ tool: { id: 'template', shape: 'circle', size: 10 } })).intents[0];
+    same([burst.origin, burst.cells.length], [{ x: 6, y: 6 }, 12]);
+    assert.strictEqual(play([press(5, 4), lift(5, 4)], table({ tool: { id: 'template' } })).intents[0].size, 15, 'a template with no size is three cells long');
+    assert.strictEqual(types(play([press(5, 4), drag(5, 7), lift(5, 7)], table({ tool: { id: 'template' }, can: {} })).intents), 'cameraChanged');
+  });
+  test('board gestures: the fog brush gathers each cell once and says whether it lifts or lays', () => {
+    const brush = table({ tool: { id: 'fog', size: 0, reveal: false } });
+    const painted = play([press(1.5, 1.5), drag(2.5, 1.5), drag(2.6, 1.5), drag(3.5, 1.5), lift(3.5, 1.5)], brush).intents;
+    same(painted, [{ type: 'fogPainted', cells: [{ x: 1, y: 1 }, { x: 2, y: 1 }, { x: 3, y: 1 }], reveal: false }]);
+    assert.strictEqual(play([press(1.5, 1.5), lift(1.5, 1.5)], table({ tool: { id: 'fog' } })).intents[0].reveal, true, 'lifting fog is the default');
+    assert.strictEqual(types(play([press(1.5, 1.5), drag(3.5, 1.5), lift(3.5, 1.5)], table({ tool: { id: 'fog' }, can: {} })).intents), 'cameraChanged');
+  });
+  test('board gestures: two fingers pinch, the finger left goes on panning, the wheel zooms about the pointer', () => {
+    const second = (x, y, type = 'down') => ({ type, pointerId: 2, button: 0, pointerType: 'touch', time: 0, ...at(x, y) });
+    const pinch = play([press(4, 4, { pointerType: 'touch' }), second(6, 4), second(7, 4, 'move')]);
+    assert.strictEqual(types(pinch.intents), 'cameraChanged');
+    same([pinch.intents[0].reason, pinch.intents[0].zoom], ['zoom', 60], 'the fingers are half as far apart again');
+    const context = table({ camera: pinch.intents[0] });
+    const left = boardGestures.step(pinch.state, { type: 'up', pointerId: 2, time: 300, ...at(7, 4) }, context);
+    assert.strictEqual(left.intents.length, 0, 'lifting one finger of a pinch chooses nothing');
+    assert.strictEqual(types(boardGestures.step(left.state, drag(4.5, 4), context).intents), 'cameraChanged', 'the other finger pans on');
+    const wheel = play([{ type: 'wheel', deltaY: -200, ...at(8, 2) }]).intents[0];
+    assert.ok(wheel.zoom > 40 && wheel.reason === 'zoom');
+    const under = boardCamera.toBoard(table().camera, table().viewport, at(8, 2)), still = boardCamera.toBoard(wheel, table().viewport, at(8, 2));
+    near(still.x, under.x, 'the cell under the pointer stays under it');
+    assert.ok(play([{ type: 'wheel', deltaY: -20, ctrl: true, ...at(8, 2) }]).intents[0].zoom > play([{ type: 'wheel', deltaY: -20, ...at(8, 2) }]).intents[0].zoom, 'a trackpad pinch zooms faster per pixel');
+    assert.strictEqual(types(play([press(2.5, 2.5, { button: 2 }), drag(4, 4), lift(4, 4)]).intents), 'cameraChanged', 'the secondary button pans even on a piece');
+  });
+  test('board gestures: arrows walk a cell cursor and pull the view after it; Enter is the tool\'s tap there', () => {
+    const walked = play([{ type: 'key', key: 'ArrowRight' }, { type: 'key', key: 'ArrowDown' }, { type: 'key', key: 'Enter' }]);
+    same(walked.intents, [{ type: 'cellFocused', x: 6, y: 4 }, { type: 'cellFocused', x: 6, y: 5 }, { type: 'cellChosen', x: 6, y: 5 }], 'the cursor starts on the cell the camera looks at');
+    same(boardGestures.preview(walked.state, table()).cursor, { x: 6, y: 5 });
+    const rim = play(Array.from({ length: 12 }, () => ({ type: 'key', key: 'ArrowLeft' })));
+    same(rim.state.cursor, { x: 0, y: 4 }, 'it stops at the rim');
+    const small = table({ viewport: { width: 160, height: 120 } });
+    const followed = play([{ type: 'key', key: 'ArrowRight' }], small).intents;
+    same([types(followed), followed[1].x, followed[1].reason], ['cellFocused cameraChanged', 5.5, 'key'], 'in a box four cells wide the cursor is at the margin at once, and the camera follows by the least it must');
+    same(play([{ type: 'key', key: 'ArrowUp', pieceId: 'gnawer' }]).intents, [{ type: 'cellFocused', x: 7, y: 1 }], 'from a focused piece that may not be moved, the cursor walks from where it stands');
+    same(play([{ type: 'key', key: 'Enter' }], table({ tool: { id: 'ping' } })).intents, [{ type: 'pinged', x: 5.5, y: 4.5, pullsView: false }]);
+    assert.strictEqual(play([{ type: 'key', key: 'q' }, { type: 'key', key: 'constructor' }]).intents.length, 0, 'other keys are not the board\'s');
+  });
+  test('board gestures: arrows move a focused piece that may be moved, one cell, never off the board; other keys work the camera', () => {
+    same(play([{ type: 'key', key: 'ArrowRight', pieceId: 'wren' }]).intents, [{ type: 'pieceMoved', id: 'wren', from: { x: 2, y: 2 }, to: { x: 3, y: 2 }, path: [{ x: 2, y: 2 }, { x: 3, y: 2 }], distance: 5 }]);
+    assert.strictEqual(play([{ type: 'key', key: 'ArrowUp', pieceId: 'wren' }], table({ pieces: [{ id: 'wren', x: 2, y: 0, name: 'Wren' }] })).intents.length, 0);
+    same(play([{ type: 'key', key: 'Enter', pieceId: 'gnawer' }]).intents, [{ type: 'pieceChosen', id: 'gnawer' }]);
+    const panned = play([{ type: 'key', key: 'ArrowRight', shift: true }]).intents[0];
+    same([panned.type, panned.x, panned.reason], ['cameraChanged', 7, 'key'], 'shift and right looks a fifth of the box to the right');
+    assert.strictEqual(play([{ type: 'key', key: '+' }]).intents[0].zoom, 50);
+    assert.strictEqual(play([{ type: 'key', key: '-' }]).intents[0].zoom, 32);
+    same(play([{ type: 'key', key: '0' }], table({ camera: { x: 1, y: 1, zoom: 90 } })).intents[0], { type: 'cameraChanged', ...boardCamera.fit({ w: 10, h: 8 }, { width: 400, height: 320 }), reason: 'fit' });
+  });
+  test('board gestures: a hovering mouse says which piece it is over and where it points, and a drag says what reach is left', () => {
+    const hover = (x, y, time) => ({ type: 'move', pointerId: 5, time, ...at(x, y) });
+    const moved = play([hover(2.5, 2.5, 0), hover(2.6, 2.5, 10), hover(5, 5, 100), { type: 'leave' }]);
+    same(moved.intents, [{ type: 'pieceHovered', id: 'wren' }, { type: 'pointerMoved', point: { x: 2.5, y: 2.5 } }, { type: 'pieceHovered', id: null }, { type: 'pointerMoved', point: { x: 5, y: 5 } }, { type: 'pointerMoved', point: null }]);
+    const reach = { budget: 30, cells: [{ x: 3, y: 2, cost: 5 }, { x: 4, y: 2, cost: 15 }] };
+    const within = table({ overlays: { reach } });
+    const held = play([press(2.5, 2.5), drag(4.5, 2.5)], within);
+    same([boardGestures.preview(held.state, within).drag.label, boardGestures.preview(held.state, within).drag.isOutOfReach], ['15 ft, 15 ft left', false], 'the cost is the page\'s (rough ground counted), not the straight distance');
+    const beyond = play([press(2.5, 2.5), drag(6.5, 2.5)], within);
+    same([boardGestures.preview(beyond.state, within).drag.label, boardGestures.preview(beyond.state, within).drag.isOutOfReach], ['20 ft', true]);
+    assert.strictEqual(boardGestures.preview(held.state, table({ overlays: { reach: { ...reach, pieceId: 'gnawer' } } })).drag.label, '10 ft', 'reach handed for another piece is not this one\'s');
+    assert.throws(() => boardGestures.step(boardGestures.initial(), { type: 'shake' }, table()), /unknown input type "shake"/);
+    assert.strictEqual(boardGestures.isPressing(play([press(4.5, 5.5)]).state), true);
+    const cancelled = play([press(2.5, 2.5), drag(4.5, 2.5), { type: 'cancel', pointerId: 1 }]);
+    same([cancelled.intents.length, cancelled.state.gesture], [0, null], 'a cancelled drag asks for nothing');
+  });
+}
+
 for (const f of ['crowd', 'craft']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', f + '.js'), 'utf8'), sandbox, { filename: f + '.js' });
 test('crowd.flow: distances route around walls, cut-off cells are unreachable, goals are open', () => {
   const grid = Kit.grid.parse(['.....', '.###.', '..G#.', '.###.', '....#'], { '#': 'wall' });

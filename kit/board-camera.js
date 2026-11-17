@@ -1,0 +1,242 @@
+/**
+ * Kit board camera: where a flat board sits on a screen, as plain data and the maths over it.
+ *
+ * Owns:  the camera of a 2D board (`{ x, y, zoom }`: the board point at the centre of the part of the viewport no
+ *        panel covers, and how many pixels a cell is drawn at), the two conversions between board points and
+ *        screen pixels, and the moves a person makes: pan, zoom about a point, pinch, fit, centre on, keep in
+ *        reach, bring a point into view, and the in-between cameras of a glide.
+ * Does not own: input (kit/board-gestures.js turns pointers and keys into calls here), drawing, or the board
+ *        itself: every function takes sizes as arguments, so the same camera serves any flat map.
+ *
+ * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer models
+ * @needs core
+ */
+(() => {
+  /** @typedef {{x: number, y: number}} Point  a point of the board in cells: (3.5, 2.5) is the centre of cell (3, 2) */
+  /** @typedef {{x: number, y: number}} Pixel  a point of the viewport in CSS pixels from its top left corner */
+  /**
+   * @typedef {Object} Camera
+   * @property {number} x     column coordinate, in cells, of the board point shown at the centre of the uncovered part of the viewport
+   * @property {number} y     row coordinate of that point
+   * @property {number} zoom  CSS pixels one cell is drawn at
+   */
+  /**
+   * @typedef {Object} Insets   how much of each side of the viewport floating panels cover, in CSS pixels
+   * @property {number} [top]
+   * @property {number} [right]
+   * @property {number} [bottom]
+   * @property {number} [left]
+   */
+  /**
+   * @typedef {Object} Viewport   the box a board is drawn in
+   * @property {number} width     CSS pixels
+   * @property {number} height    CSS pixels
+   * @property {Insets} [insets]  the sides panels cover; "centre" then means the centre of what is left
+   */
+  /**
+   * @typedef {Object} ZoomLimits
+   * @property {number} min  fewest pixels a cell may be drawn at
+   * @property {number} max  most
+   */
+  /** @typedef {{x0: number, y0: number, x1: number, y1: number}} CellRange  columns x0 to x1 - 1 and rows y0 to y1 - 1 */
+
+  /**
+   * How small and how large a cell may be drawn, in CSS pixels. At 6 the largest board a tabletop takes (128 cells
+   * a side) fits a 768 pixel box and a piece is still a visible dot; at 160 one cell nearly fills the width of a
+   * small phone, which is as close as reading a token's art needs.
+   */
+  const ZOOM_LIMITS = { min: 6, max: 160 };
+  /** Share of the uncovered part of the viewport a fitted board fills: the rest is a margin, so its rim is seen to be the rim. */
+  const FIT_SHARE = 0.94;
+  /** Smallest uncovered width or height a camera works with, in pixels: panels that cover everything leave this much. */
+  const SMALLEST_OPENING = 1;
+
+  /** The four insets of a viewport, each 0 when not given. @param {Viewport} viewport @returns {Required<Insets>} */
+  const insetsOf = (viewport) => {
+    const { top = 0, right = 0, bottom = 0, left = 0 } = viewport.insets || {};
+    return { top, right, bottom, left };
+  };
+
+  /**
+   * The part of a viewport no panel covers.
+   * @param {Viewport} viewport
+   * @returns {{x: number, y: number, width: number, height: number}} its top left corner and size, in pixels
+   */
+  const opening = (viewport) => {
+    const insets = insetsOf(viewport);
+    return {
+      x: insets.left,
+      y: insets.top,
+      width: Math.max(SMALLEST_OPENING, viewport.width - insets.left - insets.right),
+      height: Math.max(SMALLEST_OPENING, viewport.height - insets.top - insets.bottom),
+    };
+  };
+
+  /** The pixel the camera's own point is drawn at: the centre of the opening. @param {Viewport} viewport @returns {Pixel} */
+  const focusOf = (viewport) => {
+    const open = opening(viewport);
+    return { x: open.x + open.width / 2, y: open.y + open.height / 2 };
+  };
+
+  /**
+   * Where a board point is drawn.
+   * @param {Camera} camera
+   * @param {Viewport} viewport
+   * @param {Point} point  in cells
+   * @returns {Pixel}
+   * @example Kit.boardCamera.toScreen({ x: 5, y: 5, zoom: 40 }, { width: 800, height: 600 }, { x: 6, y: 5 }) // { x: 440, y: 300 }
+   */
+  const toScreen = (camera, viewport, point) => {
+    const focus = focusOf(viewport);
+    return { x: focus.x + (point.x - camera.x) * camera.zoom, y: focus.y + (point.y - camera.y) * camera.zoom };
+  };
+
+  /**
+   * The board point drawn at a pixel: the inverse of toScreen.
+   * @param {Camera} camera
+   * @param {Viewport} viewport
+   * @param {Pixel} pixel
+   * @returns {Point} in cells; Math.floor of each coordinate is the cell under the pixel
+   */
+  const toBoard = (camera, viewport, pixel) => {
+    const focus = focusOf(viewport);
+    return { x: camera.x + (pixel.x - focus.x) / camera.zoom, y: camera.y + (pixel.y - focus.y) / camera.zoom };
+  };
+
+  /** A zoom held inside limits. @param {number} zoom @param {ZoomLimits} [limits] @returns {number} */
+  const heldZoom = (zoom, limits = ZOOM_LIMITS) => Kit.math.clamp(zoom, limits.min, limits.max);
+
+  /**
+   * The camera after the board is dragged by some pixels: the board follows the hand, so the camera's point moves
+   * the other way.
+   * @param {Camera} camera
+   * @param {number} deltaX  pixels the hand moved right
+   * @param {number} deltaY  pixels the hand moved down
+   * @returns {Camera}
+   */
+  const panned = (camera, deltaX, deltaY) => ({ ...camera, x: camera.x - deltaX / camera.zoom, y: camera.y - deltaY / camera.zoom });
+
+  /**
+   * The camera after zooming by a factor while the board point under one pixel stays under it (a wheel turn
+   * about the pointer, a pinch about its middle).
+   * @param {Camera} camera
+   * @param {Viewport} viewport
+   * @param {Pixel} pixel             the pixel that keeps its board point
+   * @param {number} factor           above 1 zooms in
+   * @param {ZoomLimits} [limits]
+   * @returns {Camera}
+   */
+  const zoomedAt = (camera, viewport, pixel, factor, limits = ZOOM_LIMITS) => {
+    const anchor = toBoard(camera, viewport, pixel);
+    const zoom = heldZoom(camera.zoom * factor, limits);
+    const focus = focusOf(viewport);
+    // Solve toScreen(next, anchor) = pixel for the next camera's point.
+    return { x: anchor.x - (pixel.x - focus.x) / zoom, y: anchor.y - (pixel.y - focus.y) / zoom, zoom };
+  };
+
+  /**
+   * The camera after two fingers move: the board point under the middle of the fingers stays under it, and the
+   * zoom follows how far apart they are.
+   * @param {Camera} camera
+   * @param {Viewport} viewport
+   * @param {[Pixel, Pixel]} before   where the two fingers were
+   * @param {[Pixel, Pixel]} after    where they are now
+   * @param {ZoomLimits} [limits]
+   * @returns {Camera}
+   */
+  const pinched = (camera, viewport, before, after, limits = ZOOM_LIMITS) => {
+    const middleOf = (pair) => ({ x: (pair[0].x + pair[1].x) / 2, y: (pair[0].y + pair[1].y) / 2 });
+    const spreadOf = (pair) => Math.hypot(pair[1].x - pair[0].x, pair[1].y - pair[0].y);
+    const from = middleOf(before), to = middleOf(after);
+    // Fingers that start on one pixel have no spread to compare with: that is a pan, not a zoom.
+    const factor = spreadOf(before) > 0 ? spreadOf(after) / spreadOf(before) : 1;
+    return zoomedAt(panned(camera, to.x - from.x, to.y - from.y), viewport, to, factor, limits);
+  };
+
+  /**
+   * The camera that shows a whole board in the uncovered part of a viewport, centred, with a margin.
+   * @param {{w: number, h: number}} board  columns and rows
+   * @param {Viewport} viewport
+   * @param {ZoomLimits} [limits]
+   * @returns {Camera}
+   * @example Kit.boardCamera.fit({ w: 20, h: 10 }, { width: 800, height: 600 }) // { x: 10, y: 5, zoom: 37.6 }
+   */
+  const fit = (board, viewport, limits = ZOOM_LIMITS) => {
+    const open = opening(viewport);
+    const zoom = heldZoom(FIT_SHARE * Math.min(open.width / board.w, open.height / board.h), limits);
+    return { x: board.w / 2, y: board.h / 2, zoom };
+  };
+
+  /**
+   * The camera looking at a point: that point is drawn at the centre of the uncovered part, never under a panel.
+   * @param {Camera} camera
+   * @param {Point} point     in cells
+   * @param {number} [zoom]   pixels per cell; default: unchanged
+   * @returns {Camera}
+   */
+  const centredOn = (camera, point, zoom = camera.zoom) => ({ x: point.x, y: point.y, zoom });
+
+  /**
+   * A camera kept within reach of its board: its point never leaves the board, so a pan cannot lose the map, and
+   * its zoom stays inside the limits.
+   * @param {Camera} camera
+   * @param {{w: number, h: number}} board
+   * @param {ZoomLimits} [limits]
+   * @returns {Camera}
+   */
+  const held = (camera, board, limits = ZOOM_LIMITS) => ({ x: Kit.math.clamp(camera.x, 0, board.w), y: Kit.math.clamp(camera.y, 0, board.h), zoom: heldZoom(camera.zoom, limits) });
+
+  /**
+   * The cells that are at least partly inside a viewport, for drawing only those.
+   * @param {Camera} camera
+   * @param {Viewport} viewport
+   * @param {{w: number, h: number}} board
+   * @returns {CellRange} clipped to the board; x1 <= x0 or y1 <= y0 when none of the board is in view
+   * @complexity O(1)
+   */
+  const cellsInView = (camera, viewport, board) => {
+    const topLeft = toBoard(camera, viewport, { x: 0, y: 0 }), bottomRight = toBoard(camera, viewport, { x: viewport.width, y: viewport.height });
+    return {
+      x0: Kit.math.clamp(Math.floor(topLeft.x), 0, board.w),
+      y0: Kit.math.clamp(Math.floor(topLeft.y), 0, board.h),
+      x1: Kit.math.clamp(Math.ceil(bottomRight.x), 0, board.w),
+      y1: Kit.math.clamp(Math.ceil(bottomRight.y), 0, board.h),
+    };
+  };
+
+  /**
+   * The camera moved the least that brings a board point into the uncovered part of the viewport, with a margin
+   * around it (a keyboard cursor that walks off the edge pulls the view after it). Unchanged when already inside.
+   * @param {Camera} camera
+   * @param {Viewport} viewport
+   * @param {Point} point      in cells
+   * @param {number} [margin]  cells kept between the point and the rim of the opening; default 1
+   * @returns {Camera}
+   */
+  const revealed = (camera, viewport, point, margin = 1) => {
+    const open = opening(viewport);
+    // Half the opening in cells, less the margin; never negative, so a tiny opening simply centres the point.
+    const reachX = Math.max(0, open.width / (2 * camera.zoom) - margin), reachY = Math.max(0, open.height / (2 * camera.zoom) - margin);
+    return { ...camera, x: Kit.math.clamp(camera.x, point.x - reachX, point.x + reachX), y: Kit.math.clamp(camera.y, point.y - reachY, point.y + reachY) };
+  };
+
+  /**
+   * The camera part of the way from one camera to another, for a glide. The point moves in a straight line; the
+   * zoom moves by equal ratios, which is what looks like steady zooming.
+   * @param {Camera} from
+   * @param {Camera} to
+   * @param {number} progress  0 (from) to 1 (to)
+   * @returns {Camera}
+   */
+  const between = (from, to, progress) => {
+    const share = Kit.math.clamp(progress, 0, 1);
+    return { x: from.x + (to.x - from.x) * share, y: from.y + (to.y - from.y) * share, zoom: from.zoom * Math.pow(to.zoom / from.zoom, share) };
+  };
+
+  /** Are two cameras the same view? @param {Camera} first @param {Camera} second @returns {boolean} */
+  const isSame = (first, second) => first.x === second.x && first.y === second.y && first.zoom === second.zoom;
+
+  Kit.boardCamera = { ZOOM_LIMITS, opening, focusOf, toScreen, toBoard, panned, zoomedAt, pinched, fit, centredOn, held, cellsInView, revealed, between, isSame };
+})();

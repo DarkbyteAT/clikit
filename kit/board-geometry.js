@@ -1,0 +1,444 @@
+/**
+ * Kit board geometry: the questions a flat tabletop board is asked about points, cells, pieces and ink.
+ *
+ * Owns:  the cell under a point and snapping a point to the grid; where pieces are drawn (large ones, and several
+ *        on one cell) and which piece is under a point; distance along a ruler or a walked path in a table's own
+ *        units and rule; the cells an area template covers (cone, circle, line, square); which marks a point
+ *        touches and which of them a person may erase; the door under a point; which pieces a person may move.
+ * Does not own: what is allowed in a game (a caller passes capabilities as plain data and decides what to do
+ *        with an answer), sight and routes (kit/sight.js), the camera (kit/board-camera.js), input or drawing.
+ *        Rulers are straight: nothing here bends round a wall, because a wall a viewer has not seen must not
+ *        show in a distance.
+ *
+ * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer models
+ * @needs core space sight
+ */
+(() => {
+  /** @typedef {{x: number, y: number}} Cell   a column and a row */
+  /** @typedef {{x: number, y: number}} Point  a point in cells: (3.5, 2.5) is the centre of cell (3, 2) */
+  /**
+   * @typedef {Object} Scale   how far a cell is and how diagonals count: the vocabulary of Kit.measure and of a Kit.tabletop scene
+   * @property {number} [unitsPerCell]  distance units to a cell; default 5
+   * @property {string} [unitName]      what the unit is called; default 'ft'
+   * @property {string|function(Cell, Cell): number} [rule]  a key of Kit.measure.RULES, or a function giving the
+   *                                    distance in cells between two cells; default 'alternating'
+   */
+  /**
+   * @typedef {Object} Distance
+   * @property {number} cells      distance in cells under the rule
+   * @property {number} distance   the same in the scale's units
+   * @property {string} label      for example "35 ft"
+   */
+  /**
+   * @typedef {Object} PieceLike   the fields of a piece geometry reads
+   * @property {string} id
+   * @property {number} x          column of the top left cell of its footprint; fractions allowed
+   * @property {number} y          row of that cell
+   * @property {number} [size]     cells a side; default 1
+   * @property {string[]} [states] drawn states; a state the caller names as lying down is drawn beneath the others
+   */
+  /**
+   * @typedef {Object} PlacedPiece   where one piece is drawn
+   * @property {PieceLike} piece
+   * @property {number} x          column coordinate of the centre of its drawing, in cells
+   * @property {number} y          row coordinate of that centre
+   * @property {number} span       cells across its drawing: its size, or less when it shares a cell
+   */
+  /**
+   * @typedef {Object} MarkLike    the fields of a drawing geometry reads
+   * @property {string} id
+   * @property {string} [owner]
+   * @property {'stroke'|'line'|'box'|'circle'|'text'} kind
+   * @property {Point[]} points    stroke: the polyline; line, box: two corners; circle: centre and a rim point; text: where it starts
+   * @property {string} [text]
+   */
+  /**
+   * @typedef {Object} TemplateLike
+   * @property {string} shape      a key of TEMPLATE_SHAPES: 'cone', 'circle', 'line', 'square'
+   * @property {Point} origin      where it starts (cone, line) or its centre (circle, square)
+   * @property {number} [direction] radians, 0 = east, turning clockwise on screen; cone and line
+   * @property {number} size       scale units: length of a cone or line, radius of a circle, side of a square
+   * @property {number} [width]    scale units, line only; default one cell
+   */
+
+  const DEFAULT_SCALE = { unitsPerCell: 5, unitName: 'ft', rule: 'alternating' };
+  /** Distances are shown to this many parts of a unit: tenths. */
+  const SHOWN_PER_UNIT = 10;
+  /** The middle of a cell, measured from its corner. */
+  const HALF_CELL = 0.5;
+  /**
+   * How pieces that share a cell are drawn, by how many share it: offsets of each centre from the cell's centre
+   * and the share of the cell each is drawn across. Two sit corner to corner, three in a triangle, four in the
+   * corners; more than four are drawn as four with the rest beneath, which a caller's list still names.
+   * @type {Array<Array<{dx: number, dy: number, scale: number}>>}
+   */
+  const STACK_SLOTS = [
+    [{ dx: 0, dy: 0, scale: 1 }],
+    [{ dx: -0.2, dy: -0.2, scale: 0.62 }, { dx: 0.2, dy: 0.2, scale: 0.62 }],
+    [{ dx: 0, dy: -0.22, scale: 0.54 }, { dx: -0.23, dy: 0.2, scale: 0.54 }, { dx: 0.23, dy: 0.2, scale: 0.54 }],
+    [{ dx: -0.23, dy: -0.23, scale: 0.5 }, { dx: 0.23, dy: -0.23, scale: 0.5 }, { dx: -0.23, dy: 0.23, scale: 0.5 }, { dx: 0.23, dy: 0.23, scale: 0.5 }],
+  ];
+  /** Share of its cells a piece's disc is drawn across: the rest is the gap that shows the ground between neighbours. */
+  const PIECE_FILL = 0.84;
+  /**
+   * Opening of a cone, in radians: a cone is as wide at any distance as it is long to there (the common tabletop
+   * rule), so half its opening is the angle whose tangent is one half.
+   */
+  const CONE_OPENING = 2 * Math.atan(HALF_CELL);
+  /** A cell counts as inside a template when its centre is; this much slack keeps a centre exactly on the rim inside. */
+  const RIM_SLACK = 1e-9;
+  /** Height of a line of mark text in cells, and the width of one of its characters: enough to hit-test a note. */
+  const TEXT_LINE_HEIGHT = 0.5, TEXT_CHARACTER_WIDTH = 0.26;
+
+  /** @param {string} message @returns {never} */
+  function fail(message) {
+    throw new Error('Kit.boardGeometry: ' + message);
+  }
+
+  /** The cell a point lies in. @param {Point} point @returns {Cell} */
+  const cellAt = (point) => ({ x: Math.floor(point.x), y: Math.floor(point.y) });
+  /** The centre of a cell. @param {Cell} cell @returns {Point} */
+  const centreOf = (cell) => ({ x: cell.x + HALF_CELL, y: cell.y + HALF_CELL });
+
+  /**
+   * How a point is pulled to the grid, by mode id.
+   * @type {Object<string, function(Point): Point>}
+   */
+  const SNAPS = {
+    centre: (point) => centreOf(cellAt(point)),
+    corner: (point) => ({ x: Math.round(point.x), y: Math.round(point.y) }),
+    none: (point) => ({ x: point.x, y: point.y }),
+  };
+  /**
+   * A point pulled to the grid.
+   * @param {Point} point
+   * @param {string} [mode='centre']  a key of SNAPS: 'centre' (of the cell it lies in), 'corner' (the nearest grid corner), 'none'
+   * @returns {Point}
+   * @throws when the mode is not a key of SNAPS
+   */
+  const snap = (point, mode = 'centre') => (SNAPS[mode] || fail('unknown snap "' + mode + '" (known: ' + Object.keys(SNAPS).join(', ') + ')'))(point);
+
+  /** Cells a side of a piece: a whole number, at least 1. @param {PieceLike} piece @returns {number} */
+  const sizeOf = (piece) => Math.max(1, Math.round(piece.size || 1));
+
+  /**
+   * The cells a piece stands on.
+   * @param {PieceLike} piece
+   * @returns {Cell[]} size x size cells from its top left
+   * @complexity O(size^2)
+   */
+  const footprint = (piece) => {
+    const size = sizeOf(piece), left = Math.round(piece.x), top = Math.round(piece.y);
+    return Array.from({ length: size * size }, (_unused, index) => ({ x: left + (index % size), y: top + Math.floor(index / size) }));
+  };
+
+  /**
+   * Where each of several pieces sharing one cell is drawn.
+   * @param {number} count  how many share the cell, 1 or more
+   * @returns {Array<{dx: number, dy: number, scale: number}>} one slot per piece (the pieces past the fourth take
+   *   the fourth slot): the offset of its centre from the cell's centre in cells, and the share of the cell it spans
+   */
+  const stackSlots = (count) => {
+    const slots = STACK_SLOTS[Math.min(count, STACK_SLOTS.length) - 1] || STACK_SLOTS[0];
+    return Array.from({ length: Math.max(1, count) }, (_unused, index) => slots[Math.min(index, slots.length - 1)]);
+  };
+
+  /**
+   * Where every piece is drawn, in drawing order: pieces lying down first, then by row so a nearer piece overlaps
+   * a further one. Single-cell pieces on the same cell share it by STACK_SLOTS; a large piece is never shrunk.
+   * @param {PieceLike[]} pieces
+   * @param {function(PieceLike): boolean} [isUnder]  true for a piece drawn beneath the others (fallen); default: none
+   * @returns {PlacedPiece[]}
+   * @complexity O(n log n) time for the ordering, O(n) space, n = pieces
+   */
+  const placedPieces = (pieces, isUnder = () => false) => {
+    const sharing = new Map();
+    pieces.filter((piece) => sizeOf(piece) === 1).forEach((piece) => {
+      const key = Math.round(piece.x) + ',' + Math.round(piece.y);
+      sharing.set(key, [...(sharing.get(key) || []), piece]);
+    });
+    const placed = pieces.map((piece) => {
+      const size = sizeOf(piece);
+      const sharers = size === 1 ? sharing.get(Math.round(piece.x) + ',' + Math.round(piece.y)) : [piece];
+      const slot = stackSlots(sharers.length)[sharers.indexOf(piece)];
+      return { piece, x: piece.x + size / 2 + slot.dx, y: piece.y + size / 2 + slot.dy, span: size * slot.scale };
+    });
+    const layerOf = (row) => (isUnder(row.piece) ? 0 : 1);
+    // Sorting is stable, so pieces on one row keep the order the caller gave them.
+    return placed.sort((first, second) => layerOf(first) - layerOf(second) || first.y - second.y);
+  };
+
+  /**
+   * The piece under a point: the last drawn of those whose disc holds it, so what is on top is what is picked.
+   * @param {PieceLike[]} pieces
+   * @param {Point} point
+   * @param {function(PieceLike): boolean} [isUnder]  as for placedPieces
+   * @returns {PieceLike|null}
+   * @complexity O(n log n), n = pieces (it places them first)
+   */
+  const pieceAt = (pieces, point, isUnder) => {
+    const holds = (row) => Math.hypot(point.x - row.x, point.y - row.y) <= (row.span * PIECE_FILL) / 2;
+    const hit = placedPieces(pieces, isUnder).filter(holds).pop();
+    return hit ? hit.piece : null;
+  };
+
+  /**
+   * May this person move this piece?
+   * @param {{movePieces?: string[]|'all'}|undefined} can  capabilities; undefined: a spectator, who moves nothing
+   * @param {string} pieceId
+   * @returns {boolean}
+   */
+  const mayMove = (can, pieceId) => !!can && (can.movePieces === 'all' || (Array.isArray(can.movePieces) && can.movePieces.includes(pieceId)));
+
+  /**
+   * A scale with every field present.
+   * @param {Scale} [scale]
+   * @returns {{unitsPerCell: number, unitName: string, rule: string|function(Cell, Cell): number}}
+   * @throws when the rule is a name Kit.measure.RULES does not hold
+   */
+  const scaleOf = (scale = {}) => {
+    const whole = { ...DEFAULT_SCALE, ...scale };
+    if (typeof whole.rule === 'string' && !Kit.measure.RULES[whole.rule]) fail('unknown distance rule "' + whole.rule + '" (known: ' + Object.keys(Kit.measure.RULES).join(', ') + ', or a function (from, to) => cells)');
+    return whole;
+  };
+
+  /**
+   * Distance in cells of one straight run between two points under a scale's rule. A named rule counts the
+   * columns and rows between the points as Kit.measure counts steps, so two cell centres (or two corners) give
+   * exactly what the table's rule gives; a function rule is asked about the two cells the points lie in.
+   */
+  const runCells = (from, to, whole) => {
+    if (typeof whole.rule === 'function') return whole.rule(cellAt(from), cellAt(to));
+    const across = Math.abs(to.x - from.x), down = Math.abs(to.y - from.y);
+    return Kit.measure.RULES[whole.rule].between(Math.max(across, down) - Math.min(across, down), Math.min(across, down));
+  };
+
+  /**
+   * A distance in a table's units as it is shown: to the nearest tenth, so a 2.5 unit cell reads true.
+   * @param {number} distance  units
+   * @returns {number}
+   */
+  const rounded = (distance) => Math.round(distance * SHOWN_PER_UNIT) / SHOWN_PER_UNIT;
+
+  /** A distance in cells as cells, units and words. */
+  const distanceOf = (cells, whole) => {
+    const distance = rounded(cells * whole.unitsPerCell);
+    return { cells, distance, label: distance + ' ' + whole.unitName };
+  };
+
+  /**
+   * Length of a ruler: straight runs between its points, each counted by the scale's rule and added up. It
+   * never routes round anything.
+   * @param {Point[]} points   the ruler's ends and any waypoints between; fewer than two measure nothing
+   * @param {Scale} [scale]
+   * @returns {Distance}
+   * @complexity O(points)
+   * @example Kit.boardGeometry.rulerDistance([{ x: 0.5, y: 0.5 }, { x: 3.5, y: 4.5 }]).label // "25 ft": three diagonals and a straight under 5-10-5
+   */
+  const rulerDistance = (points, scale) => {
+    const whole = scaleOf(scale);
+    const cells = points.slice(1).reduce((total, point, index) => total + runCells(points[index], point, whole), 0);
+    return distanceOf(cells, whole);
+  };
+
+  /**
+   * Length of a walked path of neighbouring cells, counted over the whole path so a 5-10-5 rhythm carries round
+   * corners (Kit.measure.along).
+   * @param {Cell[]} cells     each next to the one before; fewer than two measure nothing
+   * @param {Scale} [scale]
+   * @returns {Distance}
+   * @complexity O(cells)
+   */
+  const pathDistance = (cells, scale) => {
+    const whole = scaleOf(scale);
+    const total = typeof whole.rule === 'function' ? cells.slice(1).reduce((sum, cell, index) => sum + /** @type {function(Cell, Cell): number} */ (whole.rule)(cells[index], cell), 0) : Kit.measure.along(cells, whole.rule);
+    return distanceOf(total, whole);
+  };
+
+  /**
+   * A drag's path grown to a new cell: the straight run of cells from where the path ends to the new cell is
+   * added, and a step back onto the cell before the last one takes the last step off again, so a hand that
+   * retraces its way shortens the path instead of doubling it.
+   * @param {Cell[]} path  at least one cell
+   * @param {Cell} cell    where the hand is now
+   * @returns {Cell[]} a new list
+   * @complexity O(path + cells added)
+   */
+  const pathExtended = (path, cell) => {
+    const last = path[path.length - 1], beforeLast = path[path.length - 2];
+    if (last.x === cell.x && last.y === cell.y) return path;
+    if (beforeLast && beforeLast.x === cell.x && beforeLast.y === cell.y) return path.slice(0, -1);
+    return path.concat(Kit.sight.cellsBetween(last, cell).slice(1));
+  };
+
+  /**
+   * @typedef {Object} TemplateShape
+   * @property {string} label
+   * @property {function(number, number, {length: number, width: number, direction: number}): boolean} covers
+   *   (offsetX, offsetY, measures) -> is a point this far from the origin, in cells, inside the shape?
+   */
+  /**
+   * Area templates by id: a cell is covered when its centre is inside the shape. Add a row to add a shape.
+   * @type {Object<string, TemplateShape>}
+   */
+  const TEMPLATE_SHAPES = {
+    /** Everything within the length of the origin, straight-line. */
+    circle: { label: 'Burst', covers: (offsetX, offsetY, { length }) => Math.hypot(offsetX, offsetY) <= length + RIM_SLACK },
+    /** A square of side length centred on the origin. */
+    square: { label: 'Block', covers: (offsetX, offsetY, { length }) => Math.max(Math.abs(offsetX), Math.abs(offsetY)) <= length / 2 + RIM_SLACK },
+    /** A wedge from the origin, as wide at any distance as it is long to there. */
+    cone: {
+      label: 'Cone',
+      covers: (offsetX, offsetY, { length, direction }) => {
+        const along = offsetX * Math.cos(direction) + offsetY * Math.sin(direction), aside = Math.abs(-offsetX * Math.sin(direction) + offsetY * Math.cos(direction));
+        return along > 0 && Math.hypot(offsetX, offsetY) <= length + RIM_SLACK && Math.atan2(aside, along) <= CONE_OPENING / 2 + RIM_SLACK;
+      },
+    },
+    /** A straight strip from the origin. */
+    line: {
+      label: 'Line',
+      covers: (offsetX, offsetY, { length, width, direction }) => {
+        const along = offsetX * Math.cos(direction) + offsetY * Math.sin(direction), aside = Math.abs(-offsetX * Math.sin(direction) + offsetY * Math.cos(direction));
+        return along >= -RIM_SLACK && along <= length + RIM_SLACK && aside <= width / 2 + RIM_SLACK;
+      },
+    },
+  };
+
+  /**
+   * The cells an area template covers: those whose centre lies inside the shape. Cells are not clipped to any
+   * board; filter with a grid's inside() if needed.
+   * @param {TemplateLike} template
+   * @param {Scale} [scale]     converts the template's size and width from units to cells
+   * @returns {Cell[]} row by row
+   * @throws when the shape is not a key of TEMPLATE_SHAPES
+   * @complexity O((size in cells)^2) time and space
+   * @example Kit.boardGeometry.templateCells({ shape: 'circle', origin: { x: 5, y: 5 }, size: 10 }).length // 12: the cells whose centres are within 2 cells of the corner (5, 5)
+   */
+  const templateCells = (template, scale) => {
+    const shape = TEMPLATE_SHAPES[template.shape] || fail('unknown template shape "' + template.shape + '" (known: ' + Object.keys(TEMPLATE_SHAPES).join(', ') + ')');
+    const whole = scaleOf(scale);
+    const measures = { length: template.size / whole.unitsPerCell, width: template.width === undefined ? 1 : template.width / whole.unitsPerCell, direction: template.direction || 0 };
+    // Nothing a shape covers is further from the origin than its length (or half its width, for a short wide line).
+    const reach = Math.ceil(Math.max(measures.length, measures.width / 2)) + 1;
+    const firstX = Math.floor(template.origin.x) - reach, firstY = Math.floor(template.origin.y) - reach;
+    const side = 2 * reach + 1;
+    return Array.from({ length: side * side }, (_unused, index) => ({ x: firstX + (index % side), y: firstY + Math.floor(index / side) })).filter((cell) =>
+      shape.covers(cell.x + HALF_CELL - template.origin.x, cell.y + HALF_CELL - template.origin.y, measures)
+    );
+  };
+
+  /** The four corners of the box two points span, as a closed polyline. @param {Point[]} points @returns {Point[]} */
+  const boxOutline = ([first, second]) => [first, { x: second.x, y: first.y }, second, { x: first.x, y: second.y }, first];
+
+  /**
+   * How far a point is from the ink of each kind of mark, in cells.
+   * @type {Object<string, function(MarkLike, Point): number>}
+   */
+  const MARK_DISTANCES = {
+    stroke: (mark, point) => Kit.line.nearest(mark.points, point).d,
+    line: (mark, point) => Kit.line.nearest(mark.points, point).d,
+    box: (mark, point) => Kit.line.nearest(boxOutline(mark.points), point).d,
+    circle: (mark, point) => Math.abs(Math.hypot(point.x - mark.points[0].x, point.y - mark.points[0].y) - Math.hypot(mark.points[1].x - mark.points[0].x, mark.points[1].y - mark.points[0].y)),
+    // A note is hit anywhere on its words: zero inside the box they fill, else the distance to that box.
+    text: (mark, point) => {
+      const start = mark.points[0], width = (mark.text || '').length * TEXT_CHARACTER_WIDTH;
+      const outsideX = Math.max(start.x - point.x, 0, point.x - (start.x + width)), outsideY = Math.max(start.y - point.y, 0, point.y - (start.y + TEXT_LINE_HEIGHT));
+      return Math.hypot(outsideX, outsideY);
+    },
+  };
+
+  /**
+   * Distance from a point to the ink of a mark.
+   * @param {MarkLike} mark
+   * @param {Point} point
+   * @returns {number} cells; Infinity for a mark with no points or a kind this file does not know
+   * @complexity O(points of the mark)
+   */
+  const markDistance = (mark, point) => {
+    const measure = MARK_DISTANCES[mark.kind];
+    const needed = mark.kind === 'stroke' || mark.kind === 'text' ? 1 : 2;
+    return measure && Array.isArray(mark.points) && mark.points.length >= needed ? measure(mark, point) : Infinity;
+  };
+
+  /**
+   * The marks whose ink passes within a tolerance of a point (an eraser's tip).
+   * @param {MarkLike[]} marks
+   * @param {Point} point
+   * @param {number} tolerance  cells
+   * @returns {MarkLike[]}
+   * @complexity O(points of all marks)
+   */
+  const marksAt = (marks, point, tolerance) => marks.filter((mark) => markDistance(mark, point) <= tolerance);
+
+  /**
+   * The marks a person may erase: all of them, their own, or none, by the capability they were given.
+   * @param {MarkLike[]} marks
+   * @param {{erase?: 'none'|'own'|'all'}} [can]  capabilities; absent erases nothing
+   * @param {string|null} [viewer]               this person's id, compared with each mark's owner for 'own'
+   * @returns {MarkLike[]}
+   * @complexity O(marks)
+   */
+  const erasable = (marks, can, viewer = null) => {
+    const erase = (can && can.erase) || 'none';
+    if (erase === 'all') return marks;
+    return erase === 'own' && viewer !== null ? marks.filter((mark) => mark.owner === viewer) : [];
+  };
+
+  /**
+   * Does this door stand open? A door is open when it stops neither a step nor a line of sight.
+   * @param {{blocksMove?: boolean, blocksSight?: boolean}} terrain  the terrain of a cell or of a boundary
+   * @returns {boolean}
+   */
+  const isOpenDoor = (terrain) => terrain.blocksMove !== true && terrain.blocksSight !== true;
+
+  /**
+   * The door under a point: a door that fills the cell the point lies in, or else a door on the boundary of
+   * that cell nearest the point, when that boundary is within the tolerance.
+   * @param {{get: function(number, number): *, edges?: {at: function(number, number, string): *}|null}} board
+   * @param {Point} point
+   * @param {number} tolerance  cells from a boundary within which its door is pressed
+   * @returns {{x: number, y: number, side: 'north'|'west'|null, isOpen: boolean}|null} the door as the board stores
+   *   it (an edge is the north or west side of a cell; side null is a door filling a cell); null when none
+   * @complexity O(1)
+   */
+  const doorAt = (board, point, tolerance) => {
+    const cell = cellAt(point), terrain = board.get(cell.x, cell.y);
+    if (terrain && terrain.isDoor) return { x: cell.x, y: cell.y, side: null, isOpen: isOpenDoor(terrain) };
+    if (!board.edges) return null;
+    const insideX = point.x - cell.x, insideY = point.y - cell.y;
+    const nearest = [
+      { side: 'north', gap: insideY },
+      { side: 'south', gap: 1 - insideY },
+      { side: 'west', gap: insideX },
+      { side: 'east', gap: 1 - insideX },
+    ]
+      .filter((candidate) => candidate.gap <= tolerance)
+      .sort((first, second) => first.gap - second.gap)
+      .map((candidate) => board.edges.at(cell.x, cell.y, candidate.side))
+      .find((row) => row && row.isDoor);
+    return nearest ? { x: nearest.x, y: nearest.y, side: nearest.side, isOpen: isOpenDoor(nearest) } : null;
+  };
+
+  /**
+   * The cells within a brush of a point (a fog brush, a wide eraser), clipped to a board.
+   * @param {Point} point
+   * @param {number} radius            cells; 0 is the one cell under the point
+   * @param {{w: number, h: number}} board
+   * @returns {Cell[]}
+   * @complexity O(radius^2)
+   */
+  const brushCells = (point, radius, board) => {
+    const reach = Math.ceil(radius), centre = cellAt(point), side = 2 * reach + 1;
+    return Array.from({ length: side * side }, (_unused, index) => ({ x: centre.x - reach + (index % side), y: centre.y - reach + Math.floor(index / side) })).filter(
+      (cell) => cell.x >= 0 && cell.y >= 0 && cell.x < board.w && cell.y < board.h && Math.hypot(cell.x + HALF_CELL - point.x, cell.y + HALF_CELL - point.y) <= radius + HALF_CELL
+    );
+  };
+
+  Kit.boardGeometry = {
+    DEFAULT_SCALE, SNAPS, STACK_SLOTS, PIECE_FILL, CONE_OPENING, TEMPLATE_SHAPES,
+    cellAt, centreOf, snap, sizeOf, footprint, stackSlots, placedPieces, pieceAt, mayMove, scaleOf, rulerDistance, pathDistance, pathExtended,
+    templateCells, markDistance, marksAt, erasable, isOpenDoor, doorAt, brushCells, rounded,
+  };
+})();

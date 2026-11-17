@@ -1,0 +1,427 @@
+/**
+ * Kit board picture: what is drawn of a flat tabletop board, as plain data, before anything draws it.
+ *
+ * Owns:  the named layers and their order (LAYERS); the tables of looks a product adds rows to (LIGHT levels,
+ *        TERRAIN_LOOKS, PIECE_STATES, TARGET_LOOKS, FIGURES, DETAIL_BANDS, PING); and the draw lists made from a
+ *        board's data: ground runs, wall and door segments, the fog's darkness map, reach and template cells with
+ *        their rims, marks, rulers, ping rings, the rows of the piece layer with what a screen reader is told
+ *        of each, and the words for one cell. Also `cut`: a scene reduced to what a light map shows, for a
+ *        server that must not send a viewer what their character does not know.
+ * Does not own: painting (kit/board-draw.js runs these lists on a canvas), input, the camera, or any rule of
+ *        sight: the light map is handed in. The one rule this file keeps is the leak rule: a cell whose light
+ *        is 0, or that holds no terrain, puts nothing in any list but the fog's, so no later stage has anything
+ *        of it to show.
+ *
+ * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+ *
+ * @layer models
+ * @needs core sight board-geometry
+ */
+(() => {
+  /** @typedef {{x: number, y: number}} Cell */
+  /** @typedef {{x: number, y: number}} Point */
+  /** @typedef {{x0: number, y0: number, x1: number, y1: number}} CellRange  columns x0 to x1 - 1, rows y0 to y1 - 1 */
+  /**
+   * @typedef {Object} TerrainLook   how one kind of terrain is drawn
+   * @property {string} fill        a theme token name ('--board-floor') or any CSS colour
+   * @property {string} [detail]    the texture drawn when cells are large enough: 'flags', 'cobbles', 'planks', 'rough', 'water' or 'none'
+   * @property {boolean} [raised]   stands above the floor (a wall, a shut door): drawn with a lit top and a shadow at its foot
+   * @property {string} [prop]      a thing standing on the cell, drawn over its ground: 'pillar', 'crate', 'brazier', 'threshold'
+   */
+  /**
+   * @typedef {Object} PieceState   one drawn state of a piece
+   * @property {string} label       what a screen reader is told ("their turn")
+   * @property {Object<string, string>} [vars]  CSS custom properties set on the piece (see kit/ui/board.js for the ones it reads)
+   * @property {string} [mark]      a character drawn across the piece
+   * @property {boolean} [under]    drawn beneath standing pieces (a fallen creature)
+   */
+  /**
+   * @typedef {Object} GroundRun    every seen cell of one look, to be painted in one go
+   * @property {string} lookId
+   * @property {TerrainLook} look
+   * @property {number[]} cells     x0, y0, x1, y1, ... one pair a cell
+   */
+  /**
+   * @typedef {Object} WallSegment
+   * @property {number} x0  one end, in cells
+   * @property {number} y0
+   * @property {number} x1  the other end
+   * @property {number} y1
+   * @property {'wall'|'door'|'door-open'|'low'|'veil'} kind   low: stops a step and not sight (a window, a rail); veil: stops sight only
+   */
+
+  /** The layers of a board, in drawing order. A page adds its own over any of them by name. */
+  const LAYERS = ['ground', 'art', 'grid', 'walls', 'overlays', 'marks', 'pieces', 'fog', 'effects'];
+
+  /**
+   * Named light levels, as brightness from 0 (never seen: nothing of the cell is drawn) to 1 (seen now).
+   * `dimmed` is for ground a viewer remembers, or that a game master sees and no player does.
+   */
+  const LIGHT = { lit: 1, dimmed: 0.45, dark: 0 };
+
+  /**
+   * How each kind of terrain is drawn, by terrain id. A product adds or replaces rows; an id with no row is
+   * drawn by what it does (see lookOf).
+   * @type {Object<string, TerrainLook>}
+   */
+  const TERRAIN_LOOKS = {
+    floor: { fill: '--board-floor', detail: 'flags' },
+    wall: { fill: '--board-wall', detail: 'none', raised: true },
+    rough: { fill: '--board-rough', detail: 'rough' },
+    door: { fill: '--board-door', detail: 'planks', raised: true },
+    'door-open': { fill: '--board-floor', detail: 'flags', prop: 'threshold' },
+    pillar: { fill: '--board-floor', detail: 'flags', prop: 'pillar' },
+    crate: { fill: '--board-floor', detail: 'flags', prop: 'crate' },
+    brazier: { fill: '--board-floor', detail: 'flags', prop: 'brazier' },
+    water: { fill: '--board-water', detail: 'water' },
+    wood: { fill: '--board-wood', detail: 'planks' },
+    grass: { fill: '--board-grass', detail: 'rough' },
+  };
+
+  /**
+   * The drawn states of a piece, by id. A piece lists the ids it is in; a product adds rows.
+   * @type {Object<string, PieceState>}
+   */
+  const PIECE_STATES = {
+    turn: { label: 'their turn', vars: { '--piece-halo': 'var(--board-turn)', '--piece-halo-beat': 'running' } },
+    targeted: { label: 'targeted', vars: { '--piece-halo': 'var(--board-danger)' } },
+    hidden: { label: 'hidden from players', vars: { '--piece-opacity': '0.5', '--piece-ring-style': 'dashed' } },
+    down: { label: 'down', under: true, mark: '✕', vars: { '--piece-filter': 'grayscale(0.85) brightness(0.72)', '--piece-scale': '0.86', '--piece-lift': '0px' } },
+    dead: { label: 'dead', under: true, mark: '†', vars: { '--piece-filter': 'grayscale(1) brightness(0.5)', '--piece-scale': '0.8', '--piece-lift': '0px', '--piece-opacity': '0.75' } },
+  };
+
+  /** How a highlighted cell is drawn, by kind: the token its colour comes from. @type {Object<string, {colour: string}>} */
+  const TARGET_LOOKS = {
+    target: { colour: '--board-danger' },
+    danger: { colour: '--board-danger' },
+    ally: { colour: '--board-good' },
+    note: { colour: '--board-accent' },
+  };
+
+  /**
+   * Drawn figures for a piece with no picture and no glyph: one closed outline each, in a 24 by 24 box, filled by
+   * the even-odd rule so a hole (an eye socket) is a second outline.
+   * @type {Object<string, string>}
+   */
+  const FIGURES = {
+    blade: 'M12 1.5 L14.2 13.5 L12 15.6 L9.8 13.5 Z M7 15.6 H17 V17.4 H7 Z M10.9 17.4 H13.1 V21 L12 22.5 L10.9 21 Z',
+    shield: 'M12 2 L20 5 V11 C20 16.5 16.6 20.4 12 22 C7.4 20.4 4 16.5 4 11 V5 Z M12 5.2 L7 7 V11 C7 14.6 9 17.3 12 18.6 Z',
+    staff: 'M12 1.5 a3.4 3.4 0 1 0 0.01 0 Z M12 3.6 a1.3 1.3 0 1 1 -0.01 0 Z M11 8.4 H13 V22.5 H11 Z',
+    bow: 'M7 2 C19.5 5 19.5 19 7 22 C14.2 17.5 14.2 6.5 7 2 Z M3 11.2 H15.4 V9.4 L19.6 12 L15.4 14.6 V12.8 H3 Z',
+    beast: 'M4.5 4 L9 8 H15 L19.5 4 L18.6 11.5 C18.6 16.5 15.6 20.5 12 21.5 C8.4 20.5 5.4 16.5 5.4 11.5 Z M8.6 11 a1.3 1.3 0 1 0 0.01 0 Z M15.4 11 a1.3 1.3 0 1 0 0.01 0 Z',
+    skull: 'M12 2 C6.6 2 3.5 5.8 3.5 10.4 C3.5 13.4 5 15.5 7 16.7 V20.5 H17 V16.7 C19 15.5 20.5 13.4 20.5 10.4 C20.5 5.8 17.4 2 12 2 Z M8.4 8.6 a2.1 2.1 0 1 0 0.01 0 Z M15.6 8.6 a2.1 2.1 0 1 0 0.01 0 Z M11 20.5 V17.6 H13 V20.5 Z',
+    flame: 'M12 1.8 C13.4 7 19 9 19 15 A7 7 0 0 1 5 15 C5 11.2 7.8 10 9 6.2 C10.4 8 11.6 6.4 12 1.8 Z M12 12.5 C10.6 14.4 9.8 15.6 9.8 17 A2.2 2.2 0 0 0 14.2 17 C14.2 15.6 13.4 14.4 12 12.5 Z',
+    crown: 'M3 7.5 L7.6 12.6 L12 4.5 L16.4 12.6 L21 7.5 L19.2 19.5 H4.8 Z M7 16 H17 V17.6 H7 Z',
+    eye: 'M1.8 12 C6 4.8 18 4.8 22.2 12 C18 19.2 6 19.2 1.8 12 Z M12 8.2 a3.8 3.8 0 1 0 0.01 0 Z',
+    wing: 'M12 6.5 C9 1 1.6 3 2.8 9.2 C3.6 13.2 8 13.4 11 11.2 V19.5 H13 V11.2 C16 13.4 20.4 13.2 21.2 9.2 C22.4 3 15 1 12 6.5 Z',
+  };
+
+  /**
+   * How much of the ground's texture is drawn, by how large a cell is on screen: below `plainFrom` pixels a
+   * cell is one flat colour (a whole large board is in view and a frame must stay cheap), from `fullFrom` it
+   * has its full texture, and between them its tone varies without the texture's lines.
+   */
+  const DETAIL_BANDS = { plainFrom: 9, fullFrom: 22 };
+
+  /**
+   * How a ping is drawn over its life, in milliseconds and cells: rings leave the point one after another and
+   * fade as they grow, and the whole ping fades out over its last part.
+   */
+  const PING = { lifeMs: 3200, ringEveryMs: 620, ringLifeMs: 1500, rings: 3, radius: 1.5, fadeFromShare: 0.7, pullRadius: 2.2 };
+
+  /** Darkness is stored a byte a cell: 255 is black, 0 is fully lit. */
+  const FULL_DARKNESS = 255;
+  const HALF_CELL = 0.5;
+
+  /**
+   * The brightness of a cell: 1 when no light map was given, 0 outside the board.
+   * @param {{w: number, h: number}} board
+   * @param {ArrayLike<number>|null|undefined} light  one brightness a cell, index y * board.w + x
+   * @param {number} x
+   * @param {number} y
+   * @returns {number} 0 to 1
+   */
+  const lightAt = (board, light, x, y) => {
+    if (x < 0 || y < 0 || x >= board.w || y >= board.h) return 0;
+    if (!light) return 1;
+    const level = Number(light[y * board.w + x]);
+    return level > 0 ? Math.min(1, level) : 0;
+  };
+
+  /**
+   * May anything of this cell be drawn? Only when it has light and the board holds terrain for it.
+   * @param {{w: number, h: number, get: function(number, number): *}} board
+   * @param {ArrayLike<number>|null|undefined} light
+   * @param {number} x
+   * @param {number} y
+   * @returns {boolean}
+   */
+  const isSeen = (board, light, x, y) => lightAt(board, light, x, y) > 0 && !!board.get(x, y);
+
+  /**
+   * The look of a terrain: its own row, or for an id with none, the look of what it does: something that stops
+   * both a step and a line of sight is drawn as wall, something slow to cross as rough ground, anything else as floor.
+   * @param {{id?: string, blocksSight?: boolean, blocksMove?: boolean, moveCost?: number}} terrain
+   * @param {Object<string, TerrainLook>} [looks]  default TERRAIN_LOOKS
+   * @returns {{id: string, look: TerrainLook}}
+   */
+  const lookOf = (terrain, looks = TERRAIN_LOOKS) => {
+    if (terrain.id && looks[terrain.id]) return { id: terrain.id, look: looks[terrain.id] };
+    const standIn = terrain.blocksSight && terrain.blocksMove ? 'wall' : terrain.moveCost > 1 ? 'rough' : 'floor';
+    return { id: standIn, look: looks[standIn] || TERRAIN_LOOKS[standIn] };
+  };
+
+  /** The whole board as a range. @param {{w: number, h: number}} board @returns {CellRange} */
+  const wholeRange = (board) => ({ x0: 0, y0: 0, x1: board.w, y1: board.h });
+
+  /**
+   * How much texture to draw at a zoom. @param {number} pixelsPerCell @returns {'flat'|'plain'|'full'}
+   */
+  const detailFor = (pixelsPerCell) => (pixelsPerCell < DETAIL_BANDS.plainFrom ? 'flat' : pixelsPerCell < DETAIL_BANDS.fullFrom ? 'plain' : 'full');
+
+  /**
+   * The ground of a range of cells as runs of one look each, so a painter sets a colour once per look. Cells
+   * that are not seen are in no run.
+   * @param {{w: number, h: number, get: function(number, number): *}} board
+   * @param {ArrayLike<number>|null|undefined} light
+   * @param {CellRange} [range]                       default: the whole board
+   * @param {Object<string, TerrainLook>} [looks]     default TERRAIN_LOOKS
+   * @returns {GroundRun[]}
+   * @complexity O(cells of the range) time and space. Hot path (once per redraw, 16,384 cells on the largest
+   *   board), so it is an index loop that makes one object per look, not one per cell.
+   */
+  const ground = (board, light, range = wholeRange(board), looks = TERRAIN_LOOKS) => {
+    const runs = new Map();
+    for (let y = range.y0; y < range.y1; y++) {
+      for (let x = range.x0; x < range.x1; x++) {
+        if (!isSeen(board, light, x, y)) continue;
+        const { id, look } = lookOf(board.get(x, y), looks);
+        const run = runs.get(id) || { lookId: id, look, cells: [] };
+        if (!run.cells.length) runs.set(id, run);
+        run.cells.push(x, y);
+      }
+    }
+    return [...runs.values()];
+  };
+
+  /** What a boundary row is drawn as. */
+  const wallKindOf = (row) => {
+    if (row.isDoor) return row.blocksMove === true || row.blocksSight === true ? 'door' : 'door-open';
+    if (row.blocksSight === true && row.blocksMove === true) return 'wall';
+    return row.blocksMove === true ? 'low' : 'veil';
+  };
+
+  /**
+   * The walls and doors on cell boundaries, as segments. A boundary is drawn only when a cell beside it is
+   * seen, so a wall deep in the dark is in no list.
+   * @param {{w: number, h: number, get: function(number, number): *, edges?: {rows: Array<Object>}|null}} board
+   * @param {ArrayLike<number>|null|undefined} light
+   * @param {CellRange} [range]  default: the whole board; a boundary on the rim of the range is included
+   * @returns {WallSegment[]}
+   * @complexity O(edge rows) time, O(rows drawn) space
+   */
+  const walls = (board, light, range = wholeRange(board)) => {
+    const rows = board.edges ? board.edges.rows : [];
+    const isInRange = (row) => row.x >= range.x0 - 1 && row.y >= range.y0 - 1 && row.x <= range.x1 && row.y <= range.y1;
+    // An edge row is the north or the west side of its cell: the cell across it is the one above or to the left.
+    const isBesideSeen = (row) => isSeen(board, light, row.x, row.y) || (row.side === 'north' ? isSeen(board, light, row.x, row.y - 1) : isSeen(board, light, row.x - 1, row.y));
+    return rows.filter((row) => isInRange(row) && isBesideSeen(row)).map((row) => ({ x0: row.x, y0: row.y, x1: row.side === 'north' ? row.x + 1 : row.x, y1: row.side === 'north' ? row.y : row.y + 1, kind: wallKindOf(row) }));
+  };
+
+  /**
+   * The fog over a range of cells: one byte of darkness a cell, with a rim of one cell all round so a painter
+   * that softens the map has the neighbours of every cell in view. A cell that is not seen is fully dark.
+   * @param {{w: number, h: number, get: function(number, number): *}} board
+   * @param {ArrayLike<number>|null|undefined} light
+   * @param {CellRange} [range]  default: the whole board
+   * @returns {{x0: number, y0: number, columns: number, rows: number, darkness: Uint8ClampedArray, isClear: boolean}}
+   *   the cell of the first byte, the size of the map, the bytes row by row, and whether no byte holds any darkness
+   * @complexity O(cells of the range) time and space; an index loop, as it runs once per redraw
+   */
+  const fog = (board, light, range = wholeRange(board)) => {
+    const x0 = range.x0 - 1, y0 = range.y0 - 1, columns = range.x1 - range.x0 + 2, rows = range.y1 - range.y0 + 2;
+    const darkness = new Uint8ClampedArray(Math.max(0, columns * rows));
+    let isClear = true;
+    for (let row = 0; row < rows; row++) {
+      for (let column = 0; column < columns; column++) {
+        const x = x0 + column, y = y0 + row;
+        const dark = isSeen(board, light, x, y) ? Math.round((1 - lightAt(board, light, x, y)) * FULL_DARKNESS) : FULL_DARKNESS;
+        darkness[row * columns + column] = dark;
+        if (dark > 0) isClear = false;
+      }
+    }
+    return { x0, y0, columns, rows, darkness, isClear };
+  };
+
+  /**
+   * The rim of a set of cells: each side of a cell that faces a cell outside the set, as a segment.
+   * @param {Cell[]} cells
+   * @returns {Array<{x0: number, y0: number, x1: number, y1: number}>}
+   * @complexity O(cells) time and space
+   */
+  const rimOf = (cells) => {
+    const held = new Set(cells.map((cell) => cell.x + ',' + cell.y));
+    const sides = [
+      { stepX: 0, stepY: -1, of: (cell) => ({ x0: cell.x, y0: cell.y, x1: cell.x + 1, y1: cell.y }) },
+      { stepX: 0, stepY: 1, of: (cell) => ({ x0: cell.x, y0: cell.y + 1, x1: cell.x + 1, y1: cell.y + 1 }) },
+      { stepX: -1, stepY: 0, of: (cell) => ({ x0: cell.x, y0: cell.y, x1: cell.x, y1: cell.y + 1 }) },
+      { stepX: 1, stepY: 0, of: (cell) => ({ x0: cell.x + 1, y0: cell.y, x1: cell.x + 1, y1: cell.y + 1 }) },
+    ];
+    return cells.flatMap((cell) => sides.filter((side) => !held.has(cell.x + side.stepX + ',' + (cell.y + side.stepY))).map((side) => side.of(cell)));
+  };
+
+  /**
+   * What the overlay layer draws: the cells a piece may reach with their rim, a path through cell centres,
+   * highlighted cells, and each area template as its cells, their rim and the shape itself.
+   * @param {Object} [overlays]   { reach, path, targets, templates } as kit/ui/board.js documents them
+   * @param {Object} [scale]      Kit.boardGeometry Scale: converts template sizes to cells
+   * @returns {{reach: {cells: Array<Cell & {cost: number}>, rim: Array<Object>}|null, path: {points: Point[], colour: (string|undefined)}|null,
+   *   targets: Array<{x: number, y: number, colour: string, label: (string|undefined)}>,
+   *   templates: Array<{id: string, shape: string, colour: (string|undefined), origin: Point, direction: number, length: number, width: number, cells: Cell[], rim: Array<Object>}>}}
+   * @complexity O(reach cells + path cells + targets + template cells)
+   */
+  const overlayShapes = (overlays = {}, scale) => {
+    const whole = Kit.boardGeometry.scaleOf(scale);
+    const reachCells = overlays.reach && Array.isArray(overlays.reach.cells) ? overlays.reach.cells : null;
+    return {
+      reach: reachCells ? { cells: reachCells, rim: rimOf(reachCells) } : null,
+      path: overlays.path && overlays.path.cells && overlays.path.cells.length ? { points: overlays.path.cells.map(Kit.boardGeometry.centreOf), colour: overlays.path.colour } : null,
+      targets: (overlays.targets || []).map((target) => ({ x: target.x, y: target.y, colour: (TARGET_LOOKS[target.kind] || TARGET_LOOKS.target).colour, label: target.label })),
+      templates: (overlays.templates || []).map((template) => {
+        const cells = Kit.boardGeometry.templateCells(template, whole);
+        return {
+          id: template.id, shape: template.shape, colour: template.colour, origin: template.origin, direction: template.direction || 0,
+          length: template.size / whole.unitsPerCell, width: template.width === undefined ? 1 : template.width / whole.unitsPerCell, cells, rim: rimOf(cells),
+        };
+      }),
+    };
+  };
+
+  /**
+   * A ruler as what is drawn: its points, the distance at its far end, and the distance of each run for a
+   * ruler with waypoints.
+   * @param {Point[]} points
+   * @param {Object} [scale]   Kit.boardGeometry Scale
+   * @returns {{points: Point[], label: string, runs: Array<{at: Point, label: string}>}} runs: the middle of each
+   *   run and its own distance; empty for a ruler of one run, whose label says it all
+   * @complexity O(points)
+   */
+  const rulerShape = (points, scale) => {
+    const total = Kit.boardGeometry.rulerDistance(points, scale);
+    const runs = points.length > 2 ? points.slice(1).map((point, index) => ({ at: { x: (points[index].x + point.x) / 2, y: (points[index].y + point.y) / 2 }, label: Kit.boardGeometry.rulerDistance([points[index], point], scale).label })) : [];
+    return { points, label: total.label, runs };
+  };
+
+  /**
+   * The pings still alive at a moment, each with the rings to draw. A ping fades by its own time: nothing here
+   * keeps or drops one, the list handed in is simply read.
+   * @param {Array<{id: string, x: number, y: number, at: number, colour?: string, name?: string, pullsView?: boolean}>} pings  `at` in milliseconds
+   * @param {number} now                  milliseconds on the same clock
+   * @param {boolean} [isStill=false]     true under reduced motion: one ring that does not move, fading
+   * @returns {Array<{id: string, x: number, y: number, colour: (string|undefined), name: (string|undefined), alpha: number, rings: Array<{radius: number, alpha: number}>}>}
+   *   radius in cells, alpha 0 to 1
+   * @complexity O(pings)
+   */
+  const pingRings = (pings, now, isStill = false) =>
+    pings
+      .filter((ping) => now >= ping.at && now - ping.at < PING.lifeMs)
+      .map((ping) => {
+        const age = now - ping.at, reach = ping.pullsView ? PING.pullRadius : PING.radius;
+        const lifeShare = age / PING.lifeMs;
+        const alpha = lifeShare < PING.fadeFromShare ? 1 : 1 - (lifeShare - PING.fadeFromShare) / (1 - PING.fadeFromShare);
+        const moving = Array.from({ length: PING.rings }, (_unused, index) => (age - index * PING.ringEveryMs) / PING.ringLifeMs)
+          .filter((ringShare) => ringShare >= 0)
+          // Rings leave again and again for as long as the ping lives.
+          .map((ringShare) => ringShare % 1)
+          .map((ringShare) => ({ radius: reach * (0.15 + 0.85 * ringShare), alpha: 1 - ringShare }));
+        return { id: ping.id, x: ping.x, y: ping.y, colour: ping.colour, name: ping.name, alpha, rings: isStill ? [{ radius: reach * HALF_CELL, alpha: 1 }] : moving };
+      });
+
+  /**
+   * The rows of the piece layer, in drawing order, each with the classes, custom properties and words its
+   * states give it. The words are what a screen reader is told: the name, then each state's label, then each
+   * badge's label, then its height.
+   * @param {Array<Object>} pieces                       Piece rows as kit/ui/board.js documents them
+   * @param {Object} [options]
+   * @param {string|null} [options.selected]             id of the chosen piece
+   * @param {Object<string, PieceState>} [options.states]  default PIECE_STATES
+   * @param {Object} [options.scale]                     Kit.boardGeometry Scale: converts an aura to cells
+   * @returns {Array<{id: string, piece: Object, x: number, y: number, span: number, stateIds: string[], vars: Object<string, string>, marks: string[],
+   *   isSelected: boolean, isUnder: boolean, label: string, auraCells: number, auraColour: (string|undefined)}>}
+   *   x, y: the centre of its drawing in cells; span: cells across; auraCells: radius from its centre, 0 for none
+   * @complexity O(n log n), n = pieces
+   */
+  const pieceRows = (pieces, { selected = null, states = PIECE_STATES, scale } = {}) => {
+    const whole = Kit.boardGeometry.scaleOf(scale);
+    const knownStates = (piece) => (piece.states || []).filter((id) => states[id]);
+    const isUnder = (piece) => knownStates(piece).some((id) => states[id].under === true);
+    return Kit.boardGeometry.placedPieces(pieces, isUnder).map((placed) => {
+      const piece = /** @type {Object} */ (placed.piece), stateIds = knownStates(piece);
+      const aura = typeof piece.aura === 'number' ? { radius: piece.aura } : piece.aura;
+      const spoken = [piece.name, ...stateIds.map((id) => states[id].label), ...(piece.badges || []).map((badge) => badge.label), piece.elevation ? 'height ' + piece.elevation : ''];
+      return {
+        id: piece.id, piece, x: placed.x, y: placed.y, span: placed.span, stateIds,
+        vars: Object.assign({}, ...stateIds.map((id) => states[id].vars || {})),
+        marks: stateIds.map((id) => states[id].mark).filter(Boolean),
+        isSelected: piece.id === selected, isUnder: isUnder(piece),
+        label: spoken.filter(Boolean).join(', '),
+        // An aura is measured from the piece's edge, so half its own size is added to reach from its centre.
+        auraCells: aura && aura.radius > 0 ? aura.radius / whole.unitsPerCell + Kit.boardGeometry.sizeOf(piece) / 2 : 0,
+        auraColour: aura ? aura.colour : undefined,
+      };
+    });
+  };
+
+  /**
+   * The words for one cell, as read out when a keyboard cursor lands on it: where it is, what the ground is and
+   * who stands there. A cell that is not seen says only that.
+   * @param {{w: number, h: number, get: function(number, number): *}} board
+   * @param {ArrayLike<number>|null|undefined} light
+   * @param {Array<Object>} pieces   Piece rows
+   * @param {Cell} cell
+   * @returns {string} for example "Column 5, row 3. Floor. Wren, their turn."
+   * @complexity O(pieces)
+   */
+  const cellLabel = (board, light, pieces, cell) => {
+    const place = 'Column ' + (cell.x + 1) + ', row ' + (cell.y + 1);
+    if (!isSeen(board, light, cell.x, cell.y)) return place + '. Not seen.';
+    const standing = pieceRows(pieces).filter((row) => Kit.boardGeometry.footprint(row.piece).some((foot) => foot.x === cell.x && foot.y === cell.y));
+    const terrain = board.get(cell.x, cell.y);
+    return [place, terrain.label || terrain.id || 'Ground', ...standing.map((row) => row.label)].join('. ') + '.';
+  };
+
+  /**
+   * A scene reduced to what a light map shows: the same board with every unlit cell empty, only the walls and
+   * doors that touch a lit cell, and only the pieces standing on a lit cell (and those `keeps` names, such
+   * as the viewer's own). What it returns holds nothing of the dark part, so it can be sent to a viewer who must
+   * not learn it. Art is passed through untouched: a picture is one file, so a server that must hide part of a
+   * map sends a picture of its own for that viewer.
+   * @param {Object} scene
+   * @param {{w: number, h: number, get: function(number, number): *, edges?: {rows: Array<Object>}|null}} scene.board
+   * @param {ArrayLike<number>} scene.light             one brightness a cell
+   * @param {Array<Object>} [scene.pieces]
+   * @param {function(Object): boolean} [keeps]         a piece kept whatever the light; default: none
+   * @returns {{board: {w: number, h: number, get: function(number, number): *, edges: Object|null}, light: number[], pieces: Array<Object>}}
+   *   plain data but for `board.get` and the Kit.edges set
+   * @complexity O(cells + edge rows + pieces x size^2) time and space
+   */
+  const cut = ({ board, light, pieces = [] }, keeps = () => false) => {
+    const kept = Array.from({ length: board.w * board.h }, (_unused, index) => {
+      const x = index % board.w, y = Math.floor(index / board.w);
+      return isSeen(board, light, x, y) ? board.get(x, y) : null;
+    });
+    const levels = kept.map((terrain, index) => (terrain ? lightAt(board, light, index % board.w, Math.floor(index / board.w)) : 0));
+    const isKept = (x, y) => x >= 0 && y >= 0 && x < board.w && y < board.h && kept[y * board.w + x] !== null;
+    const edgeRows = (board.edges ? board.edges.rows : []).filter((row) => isKept(row.x, row.y) || (row.side === 'north' ? isKept(row.x, row.y - 1) : isKept(row.x - 1, row.y)));
+    return {
+      board: { w: board.w, h: board.h, get: (x, y) => (isKept(x, y) ? kept[y * board.w + x] : null), edges: edgeRows.length ? Kit.edges(edgeRows) : null },
+      light: levels,
+      pieces: pieces.filter((piece) => keeps(piece) || Kit.boardGeometry.footprint(piece).some((foot) => isKept(foot.x, foot.y))),
+    };
+  };
+
+  Kit.boardPicture = {
+    LAYERS, LIGHT, TERRAIN_LOOKS, PIECE_STATES, TARGET_LOOKS, FIGURES, DETAIL_BANDS, PING,
+    lightAt, isSeen, lookOf, detailFor, ground, walls, fog, rimOf, overlayShapes, rulerShape, pingRings, pieceRows, cellLabel, cut,
+  };
+})();
