@@ -19380,6 +19380,8 @@ The tool a key picks on the rail, for a page that wants the rail's shortcuts.
 
 **Returns** *string\|null* a tool id the person may use, or null
 
+**Complexity** O(tools): the rail's rows are looked through once
+
 ## board-show.js
 
 > Kit board show: the screen that shows the 2D board working, as a game master, as a player and on a phone.

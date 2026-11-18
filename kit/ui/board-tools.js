@@ -147,6 +147,7 @@
    * @param {Object} [can]  capabilities
    * @param {string[]} [ids]  the tool ids the rail offers, when not all (its `tools` prop)
    * @returns {string|null} a tool id the person may use, or null
+   * @complexity O(tools): the rail's rows are looked through once
    */
   const boardToolForKey = (key, can = {}, ids) => {
     const row = allowedTools(can, ids).find((candidate) => candidate.key === String(key).toLowerCase());
