@@ -1051,6 +1051,8 @@ const RAIL = {
   option: 36,
   /** A rail of one tool and no clear button: narrower than that tool's options. */
   few: { tools: ['draw'], can: { draw: true } },
+  /** How wide a lying rail grows to lay its options out in rows, CSS pixels, when its buttons are narrower; never past the screen. */
+  optionsWide: 240,
   /** The room a standing rail is given for the check that it too breaks into lines, CSS pixels: less than nine buttons tall. */
   standingRoom: 200,
   /** What the pure rule answers: [buttons, the most a line has room for, buttons in each full line]. */
@@ -1192,7 +1194,8 @@ async function railChecks({ page, settle, shot }) {
     await page.evaluate(() => document.querySelector('#bare-rail .ui-board-tools-button').click());
     await brief();
     const few = await layout();
-    check('a phone ' + wide + ": the options of a rail of one tool are inside the rail's own box and the screen", few.buttons.length === 1 && few.options.length > 0 && outsideRail(few.options).length === 0 && outOfReach(few.options, 0).length === 0 && outOfReach(few.buttons, 0).length === 0, { options: few.options.length, outsideRail: outsideRail(few.options), outOfReach: outOfReach(few.options, 0) });
+    const fewWide = few.box.right - few.box.left;
+    check('a phone ' + wide + ": a rail of one tool widens to lay that tool's options out in rows, inside its own box and the screen", few.buttons.length === 1 && few.options.length > 0 && fewWide >= RAIL.optionsWide && outsideRail(few.options).length === 0 && outOfReach(few.options, 0).length === 0 && outOfReach(few.buttons, 0).length === 0, { options: few.options.length, wide: fewWide, outsideRail: outsideRail(few.options), outOfReach: outOfReach(few.options, 0) });
   }
 
   // ---- the board screen on a phone: the page keeps what it draws off the rail, however tall the rail stands
