@@ -136,7 +136,7 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [board-draw.js](#board-drawjs) (16) - Kit board draw: paints the picture of a board (kit/board-picture.js) on 2D canvas contexts, in colours read from theme tokens.
 - [board-sample.js](#board-samplejs) (21) - Kit board sample: one small scene that uses everything a 2D board can show, and the page-side sums a board leaves to its page.
 - [ui/board.js](#uiboardjs) (1) - Kit ui board: a 2D tabletop board a page mounts.
-- [ui/board-tools.js](#uiboard-toolsjs) (2) - Kit ui board tools: a small rail for choosing what the hand does on a board.
+- [ui/board-tools.js](#uiboard-toolsjs) (3) - Kit ui board tools: a small rail for choosing what the hand does on a board.
 - [board-show.js](#board-showjs) (7) - Kit board show: the screen that shows the 2D board working, as a game master, as a player and on a phone.
 - [ui/gallery.js](#uigalleryjs) (0) - Kit ui gallery: every component of kit/ui/ in every state, on one screen, under any skin.
 - [shell.js](#shelljs) (3) - Kit shell: the renderer, the frame loop, the game lifecycle and the menu.
@@ -19345,6 +19345,10 @@ html`<${Kit.ui.Board} board=${board} light=${light} pieces=${pieces} can=${{ mov
 > Owns:  `Kit.ui.BoardTools`: one button a tool (only those the person may use), the options of the tool in
 >        hand (ink colour and shape, the shape and size of an area, the fog brush), and a clear-all button for
 >        someone who may clear. It keeps no tool of its own: the page holds the tool and hands it back in.
+>        The rail never grows past the room it has along its length (`--board-tools-room`; lying down, the
+>        screen's width unless the page says otherwise): buttons that do not fit one line go onto a second,
+>        shared out evenly, so every tool stays on the screen at a size a thumb takes. Lying down, the options
+>        are the top of the rail's own panel, so the rail's box is everything it covers.
 > Does not own: the board (kit/ui/board.js takes the same `tool` and `can`), what a tool does
 >        (kit/board-gestures.js), or where the rail sits (the page places it; it lies down when told to).
 >
@@ -19360,11 +19364,13 @@ A rail of board tools. The page holds the tool: hand it in, and take the next on
 - `[props.can]` *Object* - the same capabilities the board is handed; tools the person may not use are not shown. May be a signal
 - `[props.scale]` *Object* - the board's scale, for naming area sizes in its units
 - `[props.tools]` *string[]* - which tool ids to offer, when not all
-- `[props.lying]` *boolean* - lay the rail along the bottom of a narrow screen instead of standing it up
+- `[props.lying]` *boolean* - lay the rail along the bottom of a narrow screen instead of standing it up. Lying, it is never wider than `--board-tools-room` (a length; the screen less 8 pixels a side when not set) and takes a second row for what does not fit; standing, it is limited (and takes a second column) only when the page sets that token
 - `[props.label='Board tools']` *string*
 - `props.onTool` *function(Object): void* - the tool the person picked, with the options it was last used with
 - `[props.onMarksCleared]` *function(): void* - the person asked to clear every drawing (shown only with can.clearAll)
 - `[props.class]` *string*
+
+**Complexity** O(tools): each button is drawn once, and the rail's room is read from the page once a drawing
 
 ```js
 html`<${Kit.ui.BoardTools} tool=${tool} can=${can} onTool=${(next) => (tool.value = next)} />`
@@ -19381,6 +19387,23 @@ The tool a key picks on the rail, for a page that wants the rail's shortcuts.
 **Returns** *string\|null* a tool id the person may use, or null
 
 **Complexity** O(tools): the rail's rows are looked through once
+
+### `Kit.ui.boardToolsPerLine(count, most)`
+
+How many buttons each line of the rail holds: as few lines as will do, then shared out evenly, so nine
+buttons where seven fit are five and four, never seven and two. Even lines keep every button near the
+middle of the screen, where either thumb reaches, and in the same place on a narrow phone and a wide one.
+
+- `count` *number* - the buttons on the rail
+- `most` *number* - the most one line has room for; Infinity when the rail has all the room it wants
+
+**Returns** *number* the buttons in every line but the last, which holds the rest; at least 1
+
+**Complexity** O(1)
+
+```js
+boardToolsPerLine(9, 7) // 5
+```
 
 ## board-show.js
 

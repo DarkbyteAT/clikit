@@ -2165,3 +2165,43 @@ never run the lint or the types, and debt built up unseen.
   That is a product decision; today `--board-void` colours it.
 - **Revisit if.** Regions number in the dozens (then chips need a legend instead), a page needs a region drawn
   under the fog (then a region names its layer), or the simulated distances prove wrong in a trial with people.
+
+## The rail on a narrow screen: a second line, shared evenly, with the options in the same panel
+
+- **Need.** A game master's rail holds nine buttons (eight tools and the clear button). Lying along the bottom of
+  a phone 390 pixels wide it was 440 wide and centred, so the first and last buttons were cut off, with no wrap
+  and no scroll: a tool she may use could not be pressed. Seen in the kit's own phone picture.
+- **Alternatives.** (1) *A rail that scrolls sideways, its ends showing there is more* (`ScrollPane` already does
+  this): one row, but two of nine tools (three at 320) are hidden until a swipe, among them the fog brush, a
+  game master's most used; the swipe runs along the bottom of the screen and starts at its sides, where a
+  phone's own gestures (back, switch app) are taken first. (2) *Smaller buttons*: nine in 320 pixels are 28
+  pixels each, under the 44 a thumb takes, with erase and clear side by side. (3) *A second line.*
+- **Chosen: a second line.** Every tool stays in view at 44 pixels and one press away; the tool in hand cannot
+  be scrolled out of sight. The cost is 47 pixels of board when a seat's tools do not fit one line (a player's
+  seven fit one line at 390).
+- **Shared evenly, not broken where the room ends.** Nine where seven fit are five and four, not seven and two
+  (`Kit.ui.boardToolsPerLine`). Even lines are narrower (242 pixels), so every button sits in the middle of the
+  screen where either thumb reaches, and five and four fit 320 as well as 390, so the buttons are in the same
+  places on every phone. The clear button goes to the far end of the last line: the empty place, where there
+  is one, lies between wiping every drawing and the tools.
+- **How the room is known.** The rail's limit is a style (`--board-tools-room`; lying, the screen less 8 pixels
+  a side by default), so a page says it in CSS. The component reads the limit, its own padding and a button's
+  size from the page as it is drawn (before the browser paints) and on a resize, and cuts its buttons into
+  lines. Until it has measured, and if the limit is not a length, the lying rail's own style breaks the line
+  where the room ends: never off the screen, only not evenly shared. Standing, there is no limit unless the
+  page gives one; then it breaks into lines side by side by the same rule.
+- **The options moved into the panel when lying.** They were a second panel floating above the rail, which a
+  page could not know the size of: on the kit's own screen the report line was drawn over them, and a rail of
+  few tools placed in the middle pushed them off the side. Lying, they are now the top of the rail's panel, so
+  the rail's box is everything it covers; a page measures one box. The kit's screen does (a `ResizeObserver`
+  on the rail) and moves its report line and the board's bottom inset with it. Standing, they still open beside
+  the rail.
+- **Fingers on the options.** Where the pointer is a finger the chips and ink dots are 36 pixels with 6 between
+  them (they were 30 and 26 with 4). Not 44: the pen's options with the field for words would cover half a
+  short phone. 36 with the wider gap puts their middles 42 apart.
+- **Found on the way.** The kit's screen marked a phone with an empty live attribute, which a signal takes off
+  instead of setting: a window narrowed to a phone's width (or a phone turned upright) laid the rail down but
+  left the panels where a desk has them. The attribute now has a word for a value.
+- **Revisit if.** A seat's tools pass ten (three lines on a 320 phone: then group them, or put the rare ones
+  behind one button), or a page needs the rail's room as a share of a box (then the component watches its own
+  box instead of reading a length).

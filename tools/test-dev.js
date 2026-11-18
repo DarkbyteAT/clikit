@@ -914,7 +914,7 @@ test('declarations of the component library: every component the kit documents r
   assert.ok(!/"(Button|Tabs)": any/.test(declared), 'control: the two that were once any are not');
 });
 
-test('the board\'s contract: every prop, event and layer kit/BOARD.md names is one the board reads, and it names every one the board reads', () => {
+test('the board\'s contract: every prop, event and layer kit/BOARD.md names is one the board reads, and it names every one the board reads; the rail\'s props too', () => {
   const kitFile = (name) => fs.readFileSync(path.join(__dirname, '..', 'kit', name), 'utf8');
   const contract = kitFile('BOARD.md'), component = kitFile('ui/board.js'), picture = kitFile('board-picture.js');
   /** The body of a block of the contract or the code that opens with `opening` and ends at the first line that is only `closing`. */
@@ -942,6 +942,13 @@ test('the board\'s contract: every prop, event and layer kit/BOARD.md names is o
   // Each data prop is read where the component says it is: a name in the list that nothing reads would be a promise kept by nobody.
   const unread = dataProps.filter((name) => !new RegExp('props\\.' + name + '\\b|plain\\.' + name + '\\b|\\b' + name + ':').test(component.replace(/const DATA_PROPS = \[[^\]]*\];/, '')));
   assert.deepStrictEqual(unread, [], 'every data prop is read somewhere in kit/ui/board.js');
+  // The rail: the props its contract names are the ones the component takes apart, `class` among them.
+  const rail = kitFile('ui/board-tools.js');
+  const railTakes = blockOf(rail, 'const BoardTools = ({', '})').split(',').map((part) => part.trim().split(/[ :=]/)[0]);
+  assert.ok(railTakes.length > 6, 'control: the rail was read: ' + railTakes.join(' '));
+  assert.deepStrictEqual(sorted(members(blockOf(contract, 'type BoardToolsProps = {', '\n};'))), sorted(railTakes), 'BoardToolsProps in kit/BOARD.md and the props of Kit.ui.BoardTools are the same');
+  // What the contract says of the rail's room is what its rules read.
+  assert.ok(contract.includes('`--board-tools-room`') && /max-width: var\(--board-tools-room, calc\(100vw - 16px\)\)/.test(rail), 'the room the contract names (the screen less 8 pixels a side) is the one the rail is limited to');
 });
 
 test('declarations of the component library: a ref made empty takes an element, and a ref said to hold an element may be emptied again', () => {

@@ -299,6 +299,35 @@ type BoardIntent = { type: 'pieceMoved' | 'pieceChosen' | 'pieceHovered' | 'cell
 
 `Kit.ui.BoardTools` (the rail) has its own two: `onTool(tool: Tool)` and `onMarksCleared()`.
 
+## The rail
+
+`Kit.ui.BoardTools` is optional and outside the board: the page holds the tool, hands it to both, and places the rail.
+
+```ts
+type BoardToolsProps = {
+  tool?: Tool;                        // the tool in hand; default { id: 'select' }. May be a signal
+  can?: Capabilities;                 // the same as the board's: a tool this person may not use has no button. May be a signal
+  scale?: Scale;                      // for naming area sizes in the board's units
+  tools?: ToolId[];                   // which tools to offer, when not all
+  lying?: boolean;                    // lie along the bottom of a narrow screen instead of standing
+  label?: string;                     // default 'Board tools'
+  onTool(tool: Tool): void;           // the tool picked, with the options it was last used with
+  onMarksCleared?(): void;            // the clear button; shown only with can.clearAll
+  class?: string;
+};
+```
+
+Every button is 40 CSS pixels a side, 44 where the pointer is a finger, and none is ever off the screen:
+
+- **Lying**, the rail is never wider than `--board-tools-room` (a length; the screen's width less 8 pixels a side
+  when the page sets none). Buttons that do not fit one line go onto a second, shared out evenly
+  (`Kit.ui.boardToolsPerLine`): the nine of a seat that may do everything are five and four on a phone 390 or
+  320 pixels wide, in the same places on both. The clear button is the last, at the far end of its line. The
+  options of the tool in hand are the top of the same panel, so **the rail's box is everything it covers**: under a
+  finger it is 56 pixels tall with one line, 103 with two, and taller while a tool with options is in hand.
+- **Standing**, the options open beside the rail. It is one line unless the page sets `--board-tools-room` to
+  the height it has, when it breaks into more lines side by side.
+
 ## What the hand does
 
 | Input | With tool | Result |
@@ -402,7 +431,10 @@ The board decides nothing about the game. The page:
 - answers every event by handing in new data. Nothing changes on the board beyond a short local preview;
 - names its own drawn states, looks, figures and objects as rows laid over the kit's tables, and its colours as
   `palette` keys;
-- says which pieces are foes (the `foe` state) and anything else a shape should tell.
+- says which pieces are foes (the `foe` state) and anything else a shape should tell;
+- places the rail and keeps its own panels off it: a lying rail's height changes with the seat's tools and the
+  tool in hand, so the page measures the rail's box (a `ResizeObserver`), moves what sits above it, and hands the
+  board that much more of `insets.bottom`. `kit/board-show.js` does this.
 
 ## What is not proven
 
@@ -416,3 +448,8 @@ The board decides nothing about the game. The page:
 - The barbs of a foe are small on a one-cell piece at a fitted zoom (a few pixels a point).
 - Ground beyond the map cannot be given a texture.
 - Words drawn on the board cannot be edited or moved afterwards, and no gesture sets a piece's `facing`.
+- The rail's reach is tested with a mouse press at each button's middle in a headless browser 390 and 320
+  pixels wide, not with a thumb. The pen's options with the field for words make the lying rail about 280
+  pixels tall: on a screen 568 pixels tall that leaves the board little room under a page's own panels.
+- `--board-tools-room` must be a length: a share of a box (`100%`) is not measured, and the rail then breaks
+  its lines where they end instead of sharing them evenly.
