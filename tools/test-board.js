@@ -63,6 +63,13 @@ const PINCH = { first: { id: 11, x: 600 }, second: { id: 12, x: 700 }, y: 700, s
  * pass `most` (the same shares, at their largest).
  */
 const BARBS = { zooms: { roomy: 72, fitted: 30, far: 14 }, share: { reach: 0.3, half: 0.14 }, least: { reach: 12, half: 9 }, most: { reach: 0.5, half: 0.19 }, slack: 0.75 };
+/**
+ * Figures beside names (kit/ui/board.js, showFiguresFrom). `oldDefault` is the bar before it was lowered: the
+ * game master's fitted desk lies under it, so a test there shows the lowered default at work. `crowded` is a cell
+ * under the default and over the band where names hide (Kit.boardPicture.DETAIL_BANDS.fullFrom), so a name shows
+ * and its figures must not. `least` is how many heroes with figures the game master's sample board must show.
+ */
+const FIGURES = { oldDefault: 44, crowded: 24, least: 4 };
 const BARE = {
   /** Where it is mounted in the window, CSS pixels: a desktop's worth, and a phone's. */
   desk: { left: 300, top: 120, width: 800, height: 600 },
@@ -1131,18 +1138,39 @@ async function adoptionChecks({ page, settle, shot }) {
 
   await bare(() => window.bare.dispose());
 
-  // figures on names: by default only where a cell is large; a page may show them always
+  // figures on names: by default from a cell where names do not crowd, which a desk's fitted zoom is; a page may show them always
+  // The game master's board on the screen, fitted to a desk: every hero's figures beside its name, not only the chosen one's.
+  await page.evaluate(() => Kit.boardShow.set({ seat: 'gm', selected: null }));
+  await settle();
+  await page.evaluate(() => Array.from(document.querySelectorAll('.board-show button')).find((button) => button.textContent.trim() === 'Fit').click());
+  await settle();
+  const desk = await page.evaluate(() => {
+    const named = Array.from(document.querySelectorAll('.board-show .ui-board [data-piece]')).filter((piece) => piece.querySelector('.ui-board-piece-name em'));
+    const hidden = named.filter((piece) => Array.from(piece.querySelectorAll('.ui-board-piece-name em')).some((aside) => getComputedStyle(aside).display === 'none'));
+    return { zoom: Kit.boardShow.state().camera.zoom, withFigures: named.length, hidden: hidden.map((piece) => piece.dataset.piece) };
+  });
+  await shot('board-figures-desk');
+  check("the game master's board fitted to a desk (under the old bar of 44 a cell) shows the figures of every piece that has them", desk.zoom < FIGURES.oldDefault && desk.withFigures >= FIGURES.least && desk.hidden.length === 0, desk);
   // null, not undefined: a value that is not there is not carried to the page, and the prop would have no signal to set.
   await page.evaluate(mountBare, [BARE.phone, BARE, { pieces, showFiguresFrom: null }]);
+  // The board hands over its handle once it has mounted.
   await settle();
-  const small = { zoom: await bare(() => window.bare.handle.camera().zoom), figures: (await drawnAs()).acting.figures };
+  await bare((cellPixels) => window.bare.handle.centreOn({ x: 5, y: 4 }, cellPixels), FIGURES.crowded);
+  // Away from every piece: a piece pointed at shows its figures at any size.
+  await page.mouse.move(1, 1);
+  await settle();
+  const crowded = { zoom: await bare(() => window.bare.handle.camera().zoom), seen: (await drawnAs()).acting, name: await bare(() => getComputedStyle(document.querySelector('#bare-board [data-piece="acting"] .ui-board-piece-name')).display) };
+  check('where cells are small enough for names to crowd, a name shows and its figures do not', crowded.name !== 'none' && crowded.seen.figures.length > 0 && crowded.seen.figures.every((display) => display === 'none'), crowded);
   await bare(setBare, { showFiguresFrom: 0 });
   await settle();
   const always = (await drawnAs()).acting.figures;
   await bare(setBare, { showFiguresFrom: 400 });
+  await bare(() => window.bare.handle.fit());
   await settle();
   const never = (await drawnAs()).acting.figures;
-  check('on a board fitted small a name carries no hit points by default; showFiguresFrom 0 shows them at any zoom, and a high bar hides them', small.zoom < 44 && small.figures[0] === 'none' && always[0] !== 'none' && never[0] === 'none', { small, always, never });
+  check('showFiguresFrom 0 shows figures at any zoom, and a high bar hides them', always[0] !== 'none' && never[0] === 'none', { always, never });
+  await bare(setBare, { showFiguresFrom: 0 });
+  await settle();
   await shot('board-figures-always');
   await bare(() => window.bare.dispose());
 }

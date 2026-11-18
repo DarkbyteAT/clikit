@@ -61,10 +61,25 @@
   /** Names are placed again each time a cell grows or shrinks by this many CSS pixels: a label's size against the cells changes with the zoom. */
   const NAME_STEP_PIXELS = 4;
   /**
-   * From this many CSS pixels a cell a name has room for what stands beside it (the bar's figures, a height);
-   * below it they show only on the piece pointed at, chosen or focused. The default of props.showFiguresFrom.
+   * What the default of props.showFiguresFrom guards against: crowding at small cells. A name's type stops
+   * shrinking at NAME_BOX.font.least (10 CSS pixels, below 45 pixels a cell), so as cells shrink a name with its
+   * figures grows against them. Figures show while a typical such name, at that least type, spans no more than
+   * `mostCells` cells: wider, it reaches past the next piece on either side and the names of a row of heroes
+   * cover each other or are held back. The old bar, 44 pixels, came out at two cells, which hid every hero's hit
+   * points at a desk's fitted zoom (about 38 pixels a cell on a 26 by 18 map at 1440 by 900).
    */
-  const ROOMY_CELL_PIXELS = 44;
+  const FIGURES_ROOM = {
+    /** Letters of a typical name with its figures: 'Isolde 22/22'. */
+    typicalLetters: 12,
+    /** The most cells such a name may span before names crowd. */
+    mostCells: 3,
+  };
+  /**
+   * From this many CSS pixels a cell a name has room for what stands beside it (the bar's figures, a height);
+   * below it they show only on the piece pointed at, chosen or focused. The default of props.showFiguresFrom:
+   * 28 with the tables as they are (a name of 12 letters at 10 pixels is about 83 pixels, three cells of 28).
+   */
+  const ROOMY_CELL_PIXELS = Math.ceil(((FIGURES_ROOM.typicalLetters * NAME_BOX.letter + NAME_BOX.padding) * NAME_BOX.font.least) / FIGURES_ROOM.mostCells);
   /** A piece's bar is drawn as running low below this share of it. */
   const LOW_BAR_SHARE = 0.34;
   /** Times, in milliseconds. */
@@ -1023,7 +1038,7 @@
    *   Every one of these tables, and props.regionLooks and props.objectPainters, is the kit's rows with the page's laid over them: handing one row of your own loses none of the kit's; a row of the same name replaces the kit's whole
    * @param {Object<string, function(CanvasRenderingContext2D, {palette: Object<string, string>}, number, number): void>} [props.objectPainters]  things that stand on a cell, by the id a terrain look's `prop` names:
    *   rows laid over Kit.boardDraw.PROPS. Each paints one cell at (x, y) on a context whose unit is one cell; `frame.palette` holds the board's tokens and the page's colours as colours a canvas takes
-   * @param {number} [props.showFiguresFrom=44]  the cell size, in CSS pixels, from which every name carries its piece's figures (`barLabel`, `elevation`); below it only the piece pointed at, chosen or focused shows them.
+   * @param {number} [props.showFiguresFrom=28]  the cell size, in CSS pixels, from which every name carries its piece's figures (`barLabel`, `elevation`); below it only the piece pointed at, chosen or focused shows them. The default is where a name of 12 letters with figures, at the least type, spans three cells: below that names crowd. A desk's fitted zoom (about 38) is above it.
    *   0 shows them always (a game master reading hit points at a glance on a board fitted small); names with figures are longer, so fewer fit beside their pieces
    * @param {{min?: number, max?: number, fitMax?: number}} [props.zoomLimits]  pixels a cell: the least, the most, and the most "fit" may choose (default 6, 160, 72)
    * @param {Object} [props.tool]             { id: 'select' | 'pan' | 'ruler' | 'ping' | 'draw' | 'erase' | 'template' | 'fog', ...options }.

@@ -199,7 +199,7 @@ type BoardProps = {
   ambient?: number;                   // 0..1, default 1: how bright ground is that no glow reaches
   palette?: Record<string, string>;   // the page's colours by key; any colour handed to the board may be one of these keys
   figures?: Record<string, string | { picture: string }>;   // what a piece is drawn as by its figure: rows laid over Kit.boardPicture.FIGURES
-  showFiguresFrom?: number;           // pixels a cell from which every name carries its piece's barLabel and elevation; default 44; 0: always
+  showFiguresFrom?: number;           // pixels a cell from which every name carries its piece's barLabel and elevation; default 28 (where a name of 12 letters with its figures spans three cells: below it names crowd; a desk's fitted zoom is about 38); 0: always
   zoomLimits?: { min?: number; max?: number; fitMax?: number };   // pixels a cell; defaults 6, 160, 72
   tool?: Tool;                        // default { id: 'select' }
   can?: Capabilities;

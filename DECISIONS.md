@@ -2273,3 +2273,17 @@ with a highlight, 1.6 times the cobbles over the small patch it fills): it is st
   share one generator across loot, offers and dice, and replay would depend on the order of calls between them.
 - **Revisit if.** Other draw sites (`pickWeighted`, `shuffle` in a model) need the same option; then a shared
   `rng` convention in one place is better than option by option.
+
+## Figures beside names: shown from where names crowd, not from two cells
+
+**Decision.** `showFiguresFrom` defaults to 28 CSS pixels a cell (was 44), worked out in `kit/ui/board.js` from
+the name table: the cell size at which a name of 12 letters with its figures ('Isolde 22/22'), at the least type
+of 10 pixels, spans three cells. Below it only the piece pointed at, chosen or focused shows its figures.
+
+**Why.** The bar guards against crowding: a name's type stops shrinking below 45 pixels a cell, so as cells shrink
+a name with figures grows against them, and wider than three cells it reaches past the next piece on either side,
+where the names of a row of heroes cover each other or are held back. 44 was two cells, which hid every hero's hit
+points but the chosen one's at a desk's fitted zoom (about 38 pixels a cell): a game master read them one by one.
+Rejected: 0 (always), which crowds a phone's whole-board fit at 14 pixels a cell; asking the screen to pass its
+own value, which leaves every other page with the bad default. A player is shown only the figures the page hands.
+
