@@ -40,13 +40,15 @@
 
   /**
    * The one drawing of a banner, shared by `Banner` and the queue so the two cannot drift apart.
-   * @param {{title: string, text?: string, tone?: string, action?: {label: string, onClick: function(): void}, onDismiss?: function(): void, dismissLabel?: string, role?: string, id?: string, class?: string}} props
+   * @param {{title: string, text?: string, tone?: string, icon?: *, action?: {label: string, onClick: function(): void}, onDismiss?: function(): void, dismissLabel?: string, actionClass?: string, dismissClass?: string, sound?: ?string, children?: *, role?: string, id?: string, class?: string}} props
    */
-  const BannerBody = ({ title, text, tone, action, onDismiss, dismissLabel = DEFAULT_DISMISS_LABEL, role, id, class: className }) =>
+  const BannerBody = ({ title, text, tone, icon, action, onDismiss, dismissLabel = DEFAULT_DISMISS_LABEL, actionClass, dismissClass, sound, children, role, id, class: className }) =>
     html`<div id=${id} class=${classes('ui-banner', className)} role=${role} data-tone=${tone}>
+      ${icon ? html`<span class="ui-banner-icon" aria-hidden="true">${icon}</span>` : null}
       <div class="ui-banner-text"><b>${title}</b>${text ? html`<span>${text}</span>` : null}</div>
-      ${action ? html`<${Button} variant="primary" onClick=${action.onClick}>${action.label}<//>` : null}
-      ${onDismiss ? html`<${Button} variant="quiet" onClick=${onDismiss}>${dismissLabel}<//>` : null}
+      ${action ? html`<${Button} variant="primary" class=${actionClass} sound=${sound} onClick=${action.onClick}>${action.label}<//>` : null}
+      ${onDismiss ? html`<${Button} variant="quiet" class=${dismissClass} sound=${sound} onClick=${onDismiss}>${dismissLabel}<//>` : null}
+      ${children}
     </div>`;
 
   /** A queued banner: it leaves the queue when dismissed or acted on. */
@@ -68,19 +70,27 @@
 
   /**
    * A banner drawn where you put it: in the flow of the page, at the width of its container, never over other
-   * content. It is a live region (spoken when it appears; a "bad" one interrupts), and stays until you stop drawing it.
+   * content. It is a live region (spoken when it appears), and stays until you stop drawing it. A "bad" banner interrupts
+   * what is being read out unless you say `urgency="polite"`; any other banner waits its turn unless you say `urgency="assertive"`.
    * @param {Object} props
    * @param {string} props.title the first line
    * @param {string} [props.text] a second line of detail
    * @param {'good'|'warn'|'bad'} [props.tone] colours the edge; leave out for a neutral banner
+   * @param {'polite'|'assertive'} [props.urgency] how hard it is read out, apart from how it looks: `assertive` interrupts (role alert), `polite` waits (role status). Left out it follows the tone, so a "bad" banner is assertive and the others polite
+   * @param {*} [props.icon] drawn before the text, as decoration only (hidden from assistive technology): put the meaning in the title
    * @param {{label: string, onClick: function(): void}} [props.action] a button on the banner
    * @param {function(): void} [props.onDismiss] shows a dismiss button that calls this; you stop drawing the banner
    * @param {string} [props.dismissLabel='Dismiss'] the word on that button
+   * @param {string} [props.actionClass] extra CSS classes on the action button
+   * @param {string} [props.dismissClass] extra CSS classes on the dismiss button
+   * @param {?string} [props.sound] the Kit.sfx name both buttons play on a press (the Button's own when left out); null for silence
+   * @param {*} [props.children] drawn after the text and the two buttons: pass your own controls here, and leave out `action` and `onDismiss`, to replace the kit's buttons with yours
    * @param {string} [props.id]
    * @param {string} [props.class] extra CSS classes
    * @example html`<${Banner} tone="bad" title="That move was refused" text=${reason} onDismiss=${() => (refusal.value = null)} />`
+   * @example html`<${Banner} tone="warn" urgency="polite" icon=${hourglass} title="The game master paused"><button class="mine" onClick=${go}>Go</button><//>`
    */
-  const Banner = ({ tone, ...rest }) => html`<${BannerBody} tone=${tone} role=${tone === 'bad' ? 'alert' : 'status'} ...${rest} />`;
+  const Banner = ({ tone, urgency, ...rest }) => html`<${BannerBody} tone=${tone} role=${Kit.uiLogic.bannerRole(tone, urgency)} ...${rest} />`;
 
   /** The two regions; mounted once, on first use, at the end of <body>. */
   const Notices = () =>
@@ -134,6 +144,7 @@
     .ui-toast, .ui-banner { color: var(--ink); background: var(--panel); border: var(--border) solid var(--line); box-shadow: var(--shadow); backdrop-filter: blur(var(--blur)); animation: ui-notice-in .18s ease-out; }
     .ui-toast { padding: 8px 14px; border-radius: 999px; font: 600 14px var(--body); max-width: 100%; }
     .ui-banner { pointer-events: auto; width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-gap); padding: 8px var(--ui-pad); border-radius: var(--radius-lg); }
+    .ui-banner-icon { flex: none; display: inline-flex; align-items: center; }
     .ui-banner-text { flex: 1 1 160px; display: flex; flex-direction: column; min-width: 0; }
     .ui-banner-text b { font: 700 var(--ui-title-size) var(--display); }
     .ui-banner-text span { font-size: var(--ui-detail-size); color: var(--dim); }

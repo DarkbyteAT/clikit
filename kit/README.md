@@ -198,9 +198,9 @@ const pick = await ctx.ui.dialog({ title: 'Bait', variant: 'sheet', body: (close
 | `ui/tabs.js` | `Tabs` |
 | `ui/collection.js` | `Card`, `List`, `Grid` (single and multiple selection) |
 | `ui/field.js` | `TextField`, `TextArea` (many lines as pasted, a counted limit), `Select` (named options, the system's own picker), `FileField` (a chosen file read once and handed over as `{ name, text, bytes }`, a refusal said in words), `Toggle`, `Slider` |
-| `ui/disclosure.js` | `Disclosure`: one line that opens and shuts (`aria-expanded`), by pointer, touch or keyboard |
+| `ui/disclosure.js` | `Disclosure`: one line that opens and shuts (`aria-expanded`), by pointer, touch or keyboard; `variant="plain"` draws the line bare |
 | `ui/dialog.js` | `Dialog`, `Sheet`, `openDialog` (native `<dialog>`: focus trap, Escape, backdrop, focus returned) |
-| `ui/notice.js` | `Banner` (drawn where you put it, in the page's flow), `notify` (toast queue), `announce` (banner queue over the whole window) |
+| `ui/notice.js` | `Banner` (drawn where you put it, in the page's flow; `urgency` says how hard it is read out apart from its tone, `icon` is a leading slot, `actionClass`, `dismissClass` and `sound` shape its two buttons and `children` replace them with yours), `notify` (toast queue), `announce` (banner queue over the whole window) |
 | `ui/popover.js` | `Popover`, `Tooltip` |
 | `ui/gallery.js` | the component gallery screen |
 | `ui/menu.js` | loaded after the shell: the main menu's search field and scrolling list of cards |
@@ -261,8 +261,8 @@ ones its elements read; what its canvases are painted with is every `--board-*` 
 | `TextArea` | `ui/field.js` | `ui-field` `ui-label` `ui-input` `ui-textarea` `ui-field-foot` `ui-field-note` `ui-field-count` | `aria-invalid` `data-error` | `--ink` `--panel` `--line` `--hot` `--ui-note-size` |
 | `Select` | `ui/field.js` | `ui-field` `ui-label` `ui-input` `ui-select-box` `ui-select` `ui-field-note` | `aria-invalid` `data-error` | `--ink` `--panel` `--line` `--hot` `--ui-note-size` |
 | `FileField` | `ui/field.js` | `ui-field` `ui-label` `ui-input` `ui-file` `ui-field-note` | `aria-invalid` `aria-busy` `data-error` | `--accent` `--accent-ink` `--accent-edge` `--line` `--hot` |
-| `Banner` | `ui/notice.js` | `ui-banner` `ui-banner-text` | `data-tone` | `--ink` `--panel` `--line` `--accent` `--hot` `--ui-good` `--ui-title-size` `--ui-detail-size` |
-| `Disclosure` | `ui/disclosure.js` | `ui-disclosure` `ui-disclosure-summary` `ui-disclosure-text` `ui-disclosure-mark` `ui-disclosure-panel` | `data-open` `aria-expanded` `hidden` | `--ink` `--panel` `--line` `--dim` `--ui-title-size` `--ui-panel-size` |
+| `Banner` | `ui/notice.js` | `ui-banner` `ui-banner-icon` `ui-banner-text` | `data-tone` | `--ink` `--panel` `--line` `--accent` `--hot` `--ui-good` `--ui-title-size` `--ui-detail-size` |
+| `Disclosure` | `ui/disclosure.js` | `ui-disclosure` `ui-disclosure-summary` `ui-disclosure-text` `ui-disclosure-mark` `ui-disclosure-panel` | `data-open` `data-variant` `aria-expanded` `hidden` | `--ink` `--panel` `--line` `--dim` `--ui-title-size` `--ui-panel-size` |
 | `ScrollPane` | `ui/scroll.js` | `ui-scroll` `ui-fill` | `data-axis` `data-snap` `data-fade` `data-safe` `data-more-before` `data-more-after` `data-more-before-x` `data-more-after-x` | `--ui-fade` `--line` `--accent` |
 | `Button` | `ui/button.js` | `ui-button` `ui-button-text` | `data-variant` `aria-pressed` `aria-busy` | `--ink` `--panel` `--line` `--accent` `--accent-ink` `--hot` `--ui-hit` `--ui-button-size` |
 | `Tabs` | `ui/tabs.js` | `ui-tabs` `ui-tablist` `ui-tabpanel` `ui-fill` | `aria-selected` | `--panel` `--line` `--dim` `--accent` `--accent-ink` `--ui-hit` `--ui-tab-size` |

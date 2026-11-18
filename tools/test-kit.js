@@ -4916,7 +4916,15 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
 }
 // ---- kit/ui/logic.js: a stylesheet with no specificity ----
 {
-  const { lowSpecificityCss } = Kit.uiLogic;
+  const { lowSpecificityCss, bannerRole } = Kit.uiLogic;
+  test('uiLogic bannerRole: urgency decides when given, the tone decides when not', () => {
+    assert.strictEqual(bannerRole('bad'), 'alert', 'a bad banner is read out at once, as it always was');
+    assert.strictEqual(bannerRole('warn'), 'status');
+    assert.strictEqual(bannerRole(undefined), 'status');
+    assert.strictEqual(bannerRole('bad', 'polite'), 'status', 'a bad line that stands for minutes is not an alert');
+    assert.strictEqual(bannerRole('good', 'assertive'), 'alert', 'a good one can still be urgent');
+    assert.strictEqual(bannerRole(undefined, 'assertive'), 'alert');
+  });
   test('uiLogic lowSpecificityCss: every selector goes inside :where() behind html body, keeping lists, bodies and order', () => {
     assert.strictEqual(lowSpecificityCss('.a { color: red; }'), 'html body :where(.a) { color: red; }');
     assert.strictEqual(lowSpecificityCss('.a, .b:hover { color: red; }'), 'html body :where(.a), html body :where(.b:hover) { color: red; }', 'each selector of a list is wrapped on its own');

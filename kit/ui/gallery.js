@@ -278,9 +278,14 @@
             <${Banner} title="Plain notice with no tone" text="Nothing is wrong." />
             <${DismissibleBanner} />
             <${Banner} id="gallery-spoken-banner" title="Un mot de son choix" text="The dismiss word is the caller's." tone="good" onDismiss=${() => {}} dismissLabel="Fermer" />
+            <${Banner} id="gallery-quiet-banner" tone="bad" urgency="polite" icon=${html`<i class="gallery-icon"></i>`} title="Bad to look at, polite to hear" text="A standing line: it takes a native control of the page's own, and no alert is spoken.">
+              <button type="button" id="gallery-own-control" class="gallery-own-control">Go there</button>
+            <//>
+            <${Banner} id="gallery-classed-banner" tone="warn" title="Its buttons wear the page's classes, and make no sound" action=${{ label: 'Act', onClick: () => {} }} onDismiss=${() => {}} actionClass="gallery-act" dismissClass="gallery-dis" sound=${null} />
             <${Disclosure} id="gallery-disclosure" summary=${computed(() => (isDisclosureOpen.value ? 'Rolled 14: hide the working' : 'Rolled 14: show the working'))} open=${isDisclosureOpen}>The d20 showed 11 and the bonus added 3, against a target of 13.<//>
             <${Disclosure} summary="Open to begin with" open>Beneath the line, as long as it is wanted. A long line of summary text wraps within the width it is given, on a phone as on a desk.<//>
             <${Disclosure} summary="Disabled" disabled>Never seen.<//>
+            <${Disclosure} id="gallery-plain-disclosure" variant="plain" summary="A folded line, plain">Only the arrow and the words, until it is opened.<//>
           <//>
 
           <${Section} title="Two-way scroll pane" note="axis both: a map larger than its box pans by finger, wheel and arrow keys, fading each edge that has more beyond it.">
@@ -309,6 +314,8 @@
     .gallery-head p, .gallery-note { margin: 0; color: var(--dim); font-size: 13px; }
     .gallery-head { display: flex; flex-direction: column; gap: 8px; }
     .gallery-skins .ui-button { text-transform: capitalize; font-size: 13px; }
+    .gallery-icon { width: 14px; height: 14px; border-radius: 50%; background: var(--accent); }
+    .gallery-own-control { min-width: var(--ui-hit); min-height: var(--ui-hit); padding: 0 14px; color: var(--ink); background: transparent; border: 1px solid var(--line); border-radius: var(--radius); font: 700 14px var(--display); }
     .gallery-section { display: flex; flex-direction: column; gap: 10px; padding: var(--ui-pad); border-radius: var(--radius-lg); background: var(--panel); border: var(--border) solid var(--line); box-shadow: var(--shadow); }
     .gallery-section h3 { margin: 0; font: 700 18px var(--display); }
     .gallery-demo { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
