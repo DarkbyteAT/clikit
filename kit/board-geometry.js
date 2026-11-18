@@ -558,8 +558,8 @@
   /**
    * Where the label chip of each of several outlined sets goes. A chip rides its set's edge: it is centred on
    * the first of the set's anchors that lies in the opening and where its box, kept inside the opening, meets
-   * nothing blocked (a piece, a name) and no chip placed before it. When every such place meets something the
-   * first one is taken all the same; a set with no anchor in the opening gets no chip (its edge is out of view).
+   * nothing blocked (a piece, a name) and no chip placed before it. When every such place meets something, the
+   * first that meets no other chip is taken, else the first; a set with no anchor in the opening gets no chip.
    * All lengths are in one unit of the caller's choosing: a painter hands in pixels.
    * @param {Array<{id: string, anchors: Point[], width: number, height: number}>} chips  in the order they claim
    *   room; each with its anchors best first, and the size of its box
@@ -572,6 +572,11 @@
    * @complexity O(chips x anchors x (blocked + chips)) at worst; a chip whose first anchor is free costs O(blocked + chips)
    * @example Kit.boardGeometry.chipPlaces([{ id: 'a', anchors: [{ x: 50, y: 20 }], width: 40, height: 10 }])[0] // { id: 'a', x: 30, y: 15, isClear: true }
    */
+  /**
+   * How far outside the opening an anchor may lie and still count as in it, in the caller's unit (a painter's
+   * pixels): an anchor put on the opening's rim, carried through a camera's sums, lands a rounding error off it.
+   */
+  const CHIP_RIM_SLACK = 0.5;
   const chipPlaces = (chips, { blocked = [], opening = { x0: -Infinity, y0: -Infinity, x1: Infinity, y1: Infinity }, margin = 0 } = {}) => {
     const kept = (middle, length, from, to) => Kit.math.clamp(middle - length / 2, from + margin, Math.max(from + margin, to - margin - length));
     const taken = [], placed = [];
@@ -580,11 +585,14 @@
         const x = kept(anchor.x, chip.width, opening.x0, opening.x1), y = kept(anchor.y, chip.height, opening.y0, opening.y1);
         return { x0: x, y0: y, x1: x + chip.width, y1: y + chip.height };
       };
-      const inView = chip.anchors.filter((anchor) => anchor.x >= opening.x0 && anchor.x <= opening.x1 && anchor.y >= opening.y0 && anchor.y <= opening.y1);
+      const inView = chip.anchors.filter((anchor) => anchor.x >= opening.x0 - CHIP_RIM_SLACK && anchor.x <= opening.x1 + CHIP_RIM_SLACK && anchor.y >= opening.y0 - CHIP_RIM_SLACK && anchor.y <= opening.y1 + CHIP_RIM_SLACK);
       if (!inView.length) return;
       const isFree = (box) => ![...blocked, ...taken].some((other) => boxesMeet(box, other));
-      const clear = inView.map(boxAt).find(isFree);
-      const box = clear || boxAt(inView[0]);
+      const isClearOfChips = (box) => !taken.some((other) => boxesMeet(box, other));
+      const boxes = inView.map(boxAt);
+      const clear = boxes.find(isFree);
+      // With nowhere free a chip would rather cover a piece than another chip: a chip on a chip hides its words whole.
+      const box = clear || boxes.find(isClearOfChips) || boxes[0];
       taken.push(box);
       placed.push({ id: chip.id, x: box.x0, y: box.y0, isClear: !!clear });
     });

@@ -467,6 +467,9 @@
 
     /** Glide the camera to another, or jump there when the person asked for stillness. */
     const glideTo = (camera, reason) => {
+      // The view is no longer the fit from the moment another place is asked for: new panels arriving before the
+      // glide ends must not fit the board again over what the page asked.
+      local.isFitted = reason === 'fit';
       if (local.isStill || !local.camera) {
         moveCamera(camera, reason);
         return;
@@ -956,6 +959,15 @@
       camera: () => ({ ...local.camera }),
       /** How long the last paint of each canvas took, in milliseconds, and how many frames were painted. */
       stats: () => ({ ...local.stats }),
+      /**
+       * The label chips of the regions as they are drawn now: each one's region id, its words and its box, in CSS
+       * pixels of the board's box. For a page that keeps its own things clear of them, and for a test.
+       * @returns {Array<{id: string, label: string, x: number, y: number, width: number, height: number, isClear: boolean}>}
+       */
+      labels: () => {
+        if (!local.root || !local.camera || !boardOf() || !local.palette) return [];
+        return Kit.boardDraw.regionChips(local.contexts.regions, frameOf()).map(({ row, ...chip }) => chip);
+      },
     };
 
     /**
@@ -1063,7 +1075,7 @@
    * @param {{top?: number, right?: number, bottom?: number, left?: number}} [props.insets]  CSS pixels panels cover on each side
    * @param {string} [props.label]            what a screen reader calls the board
    * @param {function(Object): void} [props.onIntent]  every event, as { type, ... }; each also has its own callback (onPieceMoved, onPinged ...)
-   * @param {function(Object): void} [props.onReady]   handed { fit, centreOn, toBoard, toClient, camera, stats } once mounted
+   * @param {function(Object): void} [props.onReady]   handed { fit, centreOn, toBoard, toClient, camera, stats, labels } once mounted
    * @complexity a repaint is O(cells in view + things drawn); a pan or zoom repaints, moves one element and restyles none; a render is O(pieces)
    * @example html`<${Kit.ui.Board} board=${board} light=${light} pieces=${pieces} can=${{ movePieces: ['wren'] }} onPieceMoved=${(move) => send(move)} />`
    */

@@ -721,6 +721,47 @@
       .sort((first, second) => first.y - second.y || first.x - second.x);
 
   /**
+   * Whether a point lies inside some outline loops: a ray from it to the right crosses their runs an odd number
+   * of times. A hole is a loop of its own, so a point in a hole is outside.
+   * @param {Point[][]} loops  from Kit.boardGeometry.outline
+   * @param {Point} point
+   * @returns {boolean}
+   * @complexity O(c), c = corners of the loops
+   */
+  const isInside = (loops, point) =>
+    loops.reduce(
+      (inside, loop) =>
+        loop.reduce((flipped, corner, index) => {
+          const next = loop[(index + 1) % loop.length];
+          // Only an upright run crosses a level ray; its lower end is counted and its upper end is not, so a ray through a corner is counted once.
+          const crosses = corner.x === next.x && (corner.y > point.y) !== (next.y > point.y) && corner.x > point.x;
+          return crosses ? !flipped : flipped;
+        }, inside),
+      false
+    );
+
+  /**
+   * Where a region's label may go in a box: the places of edgePlaces in it, or, when the region holds the whole
+   * box and so none of its edge is in it, the points of the box nearest its edge, nearest first. A region that
+   * covers all of a view still carries a label, at the side of the view where its edge lies beyond; a region
+   * wholly out of the box offers nothing.
+   * @param {Point[][]} loops  from Kit.boardGeometry.outline
+   * @param {{x0: number, y0: number, x1: number, y1: number}} within  the box, in cells
+   * @returns {Point[]}
+   * @complexity O(c log c), c = corners of the loops
+   * @example Kit.boardPicture.labelPlaces([[{ x: 0, y: 0 }, { x: 9, y: 0 }, { x: 9, y: 9 }, { x: 0, y: 9 }]], { x0: 2, y0: 3, x1: 4, y1: 5 })[0] // { x: 2, y: 4.5 }
+   */
+  const labelPlaces = (loops, within) => {
+    const onEdge = edgePlaces(loops, within);
+    if (onEdge.length || !isInside(loops, { x: (within.x0 + within.x1) / 2, y: (within.y0 + within.y1) / 2 })) return onEdge;
+    const keptIn = (place) => ({ x: Kit.math.clamp(place.x, within.x0, within.x1), y: Kit.math.clamp(place.y, within.y0, within.y1) });
+    return edgePlaces(loops)
+      .map((place) => ({ at: keptIn(place), away: Math.hypot(place.x - keptIn(place).x, place.y - keptIn(place).y) }))
+      .sort((first, second) => first.away - second.away)
+      .map((candidate) => candidate.at);
+  };
+
+  /**
    * A region's cells sorted by how many regions lie on each, as outlines: what lets the layer draw a region more
    * thinly where others lie over it.
    * @param {Cell[]} cells   the region's own cells, each once
@@ -910,6 +951,6 @@
 
   Kit.boardPicture = {
     LAYERS, LIGHT, TERRAIN_LOOKS, PIECE_STATES, PIECE_EFFECTS, PIECE_EFFECT, REGION_LOOKS, TARGET_LOOKS, FIGURES, DETAIL_BANDS, PING, TABLES, tablesFor,
-    lightAt, isSeen, lookOf, lookGlows, detailFor, ground, walls, fog, veil, rimOf, seenRuns, seenOverlays, overlayShapes, rulerShape, pingRings, effectRows, pieceRows, regionRows, regionWords, edgePlaces, cellLabel, seenRange, cut,
+    lightAt, isSeen, lookOf, lookGlows, detailFor, ground, walls, fog, veil, rimOf, seenRuns, seenOverlays, overlayShapes, rulerShape, pingRings, effectRows, pieceRows, regionRows, regionWords, edgePlaces, labelPlaces, isInside, cellLabel, seenRange, cut,
   };
 })();

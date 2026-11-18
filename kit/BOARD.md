@@ -259,6 +259,7 @@ type BoardHandle = {
   toClient(point: Point): { x: number; y: number };
   camera(): Camera;
   stats(): { underMs: number; lightMs: number; regionsMs: number; overMs: number; paints: number };
+  labels(): Array<{ id: string; label: string; x: number; y: number; width: number; height: number; isClear: boolean }>;   // the regions' label chips as drawn now, CSS pixels of the board's box
 };
 ```
 
@@ -387,6 +388,8 @@ Kit.boardGeometry.chipPlaces(chips, { blocked?, opening?, margin? }): Array<{ id
 Kit.boardPicture.regionRows(regions: Region[], { looks?, outlineOf? }?): Array<{ id; label; look: RegionLook; order: number; loops: Point[][]; anchors: Point[]; hatchParts: RegionPart[]; tintParts: RegionPart[] }>
 type RegionPart = { shared: number; loops: Point[][] };   // the region's cells that 'shared' hatched (or tinted) regions lie on, 1 to 4, as outlines
 Kit.boardPicture.edgePlaces(loops: Point[][], within?: { x0; y0; x1; y1 }): Point[]   // where a label may ride an outline: the middle of each straight run, or of its part inside a box
+Kit.boardPicture.labelPlaces(loops: Point[][], within: { x0; y0; x1; y1 }): Point[]   // edgePlaces in the box; for a region that holds the whole box, the box's points nearest its edge
+Kit.boardCamera.insetsClearOf(size: { width; height }, covers: Array<{ x0; y0; x1; y1 }>, { least?: Insets, gap?: number }?): Required<Insets>   // insets leaving the most room clear of measured panels
 Kit.boardPicture.regionWords(regions: Region[], cell: Cell): string               // ' In: Wren sees, Players see.' or ''
 Kit.boardPicture.tablesFor(given?: Record<string, object>, kit?): Record<string, object>   // the kit's tables with a product's rows laid over them
 Kit.boardPicture.cut(scene: { board, light, pieces? }, options?: { keeps?(piece): boolean; pieceLight?: number }): { board, light, pieces }   // only what the light shows; pieces only in sight (pieceLight defaults to LIGHT.lit) or kept by name. A function in place of the options throws
@@ -417,10 +420,10 @@ module exports a name this table does not hold, or the table holds one that is n
 | Module | A page may rely on | The kit's own |
 |---|---|---|
 | `Kit.boardGeometry` | `DEFAULT_SCALE` `DEFAULT_CELL_PIXELS` `PIECE_FILL` `NAME_PLACES` `cellAt` `snap` `footprint` `stackSlots` `pieceAt` `rulerDistance` `pathDistance` `templateCells` `marksAt` `erasable` `doorAt` `outline` `inset` `chipPlaces` | `SNAPS` `STACK_SLOTS` `NAME_BOX` `CONE_OPENING` `TEMPLATE_SHAPES` `isRow` `centreOf` `sizeOf` `placedPieces` `nameBox` `namePlaces` `nameAt` `mayMove` `scaleOf` `pathExtended` `markDistance` `isOpenDoor` `brushCells` `rounded` |
-| `Kit.boardCamera` | `ZOOM_LIMITS` `limitsOf` `toScreen` `toBoard` `panned` `zoomedAt` `fit` `cellsInView` | `opening` `keptInOpening` `focusOf` `pinched` `centredOn` `held` `revealed` `between` `isSame` |
-| `Kit.boardPicture` | `LAYERS` `LIGHT` `TERRAIN_LOOKS` `PIECE_STATES` `PIECE_EFFECTS` `REGION_LOOKS` `TARGET_LOOKS` `FIGURES` `TABLES` `tablesFor` `regionRows` `regionWords` `edgePlaces` `cut` | `PIECE_EFFECT` `DETAIL_BANDS` `PING` `lightAt` `isSeen` `lookOf` `lookGlows` `detailFor` `ground` `walls` `fog` `veil` `rimOf` `seenRuns` `seenOverlays` `overlayShapes` `rulerShape` `pingRings` `effectRows` `pieceRows` `cellLabel` `seenRange` |
+| `Kit.boardCamera` | `ZOOM_LIMITS` `limitsOf` `toScreen` `toBoard` `panned` `zoomedAt` `fit` `cellsInView` `insetsClearOf` | `opening` `keptInOpening` `focusOf` `pinched` `centredOn` `held` `revealed` `between` `isSame` |
+| `Kit.boardPicture` | `LAYERS` `LIGHT` `TERRAIN_LOOKS` `PIECE_STATES` `PIECE_EFFECTS` `REGION_LOOKS` `TARGET_LOOKS` `FIGURES` `TABLES` `tablesFor` `regionRows` `regionWords` `edgePlaces` `labelPlaces` `cut` | `PIECE_EFFECT` `DETAIL_BANDS` `PING` `lightAt` `isSeen` `lookOf` `lookGlows` `detailFor` `ground` `walls` `fog` `veil` `rimOf` `seenRuns` `seenOverlays` `overlayShapes` `rulerShape` `pingRings` `effectRows` `pieceRows` `cellLabel` `seenRange` `isInside` |
 | `Kit.boardGestures` | none: the tools and what a hand does are typed above, as the tool prop and the events | `TUNING` `TOOLS` `KEYS` `initial` `step` `preview` `isPressing` `holds` `toolOf` |
-| `Kit.boardDraw` | `BOARD_TOKEN_DEFAULTS` `PROPS` `palette` | `TEXTURES` `GROUND` `EDGE` `OVERLAY` `INK` `EFFECT` `POOL` `REGION` `HATCHES` `PAINTERS` `paint` `channelsOf` `cellNoise` |
+| `Kit.boardDraw` | `BOARD_TOKEN_DEFAULTS` `PROPS` `palette` | `TEXTURES` `GROUND` `EDGE` `OVERLAY` `INK` `EFFECT` `POOL` `REGION` `HATCHES` `PAINTERS` `paint` `regionChips` `channelsOf` `cellNoise` |
 
 
 ## Regions
@@ -445,8 +448,9 @@ shown, a hazard, claimed ground. The board:
   CIELAB, and that any two closer than 25 differ in line and in hatching both. The first four are hatched four
   ways with four lines; the fifth and sixth have no hatching, for a set that holds others;
 - draws each label on a chip that rides the region's edge, with a swatch of its look, clear of pieces, of names
-  and of other chips, inside the room the insets leave, on the part of the edge that is in view; a region whose
-  edge is wholly out of view has no chip;
+  and of other chips, inside the room the insets leave, on the part of the edge that is in view. A region that
+  holds the whole view has its chip at the side of the view nearest its edge; only a region wholly out of view has
+  none. With nowhere free a chip covers a piece rather than another chip; `handle.labels()` says where each went;
 - draws regions on a canvas of their own, over the fog and the dark and under the pieces. That canvas has no
   pixels while no region is handed in;
 - takes no press on a region and changes no gesture; nothing of a region moves.

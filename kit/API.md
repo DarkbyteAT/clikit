@@ -129,11 +129,11 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [paint-mesh.js](#paint-meshjs) (1) - Kit paint-mesh: a painted book as something a renderer can draw.
 - [stadium.js](#stadiumjs) (8) - Kit stadium: a sports ground dressed from data.
 - [ui/disclosure.js](#uidisclosurejs) (1) - Kit ui disclosure: one line that opens to show more beneath it, and shuts again.
-- [board-camera.js](#board-camerajs) (17) - Kit board camera: where a flat board sits on a screen, as plain data and the maths over it.
+- [board-camera.js](#board-camerajs) (18) - Kit board camera: where a flat board sits on a screen, as plain data and the maths over it.
 - [board-geometry.js](#board-geometryjs) (36) - Kit board geometry: the questions a flat tabletop board is asked about points, cells, pieces and ink.
 - [board-gestures.js](#board-gesturesjs) (9) - Kit board gestures: what a person's hand on a flat tabletop board means, as a pure state machine.
-- [board-picture.js](#board-picturejs) (36) - Kit board picture: what is drawn of a flat tabletop board, as plain data, before anything draws it.
-- [board-draw.js](#board-drawjs) (16) - Kit board draw: paints the picture of a board (kit/board-picture.js) on 2D canvas contexts, in colours read from theme tokens.
+- [board-picture.js](#board-picturejs) (38) - Kit board picture: what is drawn of a flat tabletop board, as plain data, before anything draws it.
+- [board-draw.js](#board-drawjs) (17) - Kit board draw: paints the picture of a board (kit/board-picture.js) on 2D canvas contexts, in colours read from theme tokens.
 - [board-sample.js](#board-samplejs) (21) - Kit board sample: one small scene that uses everything a 2D board can show, and the page-side sums a board leaves to its page.
 - [ui/board.js](#uiboardjs) (1) - Kit ui board: a 2D tabletop board a page mounts.
 - [ui/board-tools.js](#uiboard-toolsjs) (3) - Kit ui board tools: a small rail for choosing what the hand does on a board.
@@ -17656,6 +17656,25 @@ The part of a viewport no panel covers.
 
 **Returns** *{x: number, y: number, width: number, height: number}* its top left corner and size, in pixels
 
+### `Kit.boardCamera.insetsClearOf(size, covers, { least = {}, gap = 0 } = {})`
+
+The insets that leave the largest part of a board's box clear of the panels laid over it. Each side may be
+pushed in past any of the panels; of every way of clearing them all, the one leaving the most room is taken.
+A page measures its panels and hands the result to a board as `insets`, so "fit", "centre" and every label
+the board keeps inside its opening land clear of them, however large the panels grow.
+
+- `size` *{width: number, height: number}* - the board's box, CSS pixels
+- `covers` *Array\<{x0: number, y0: number, x1: number, y1: number}\>* - the panels, CSS pixels from the box's top left corner; a panel with no area, or wholly outside the box, covers nothing
+- `[options]` *{least?: Insets, gap?: number}* - least: insets kept whatever the panels (a bar the page does not measure); gap: room kept between a panel and the opening, CSS pixels
+
+**Returns** *Required\<Insets\>* `least` when no part of the box is clear
+
+**Complexity** O(n^5) time, O(n) space, for n panels: each side tries n + 1 places, and each of the (n + 1)^4 boxes is checked against every panel. A page has a handful of panels: eight cost about 50,000 steps.
+
+```js
+Kit.boardCamera.insetsClearOf({ width: 800, height: 600 }, [{ x0: 0, y0: 0, x1: 300, y1: 100 }]) // { top: 100, right: 0, bottom: 0, left: 0 }
+```
+
 ### `Kit.boardCamera.keptInOpening(viewport, centre, size, margin = 0)`
 
 Where to put a box so that all of it lies in the uncovered part of a viewport: centred on a pixel when
@@ -18227,25 +18246,7 @@ Kit.boardGeometry.inset([{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 2, y: 1 }, { x: 0,
 
 ### `Kit.boardGeometry.chipPlaces(chips, { blocked = [], opening = { x0: -Infinity, y0: -Infinity, x1: Infinity, y1: Infinity }, margin = 0 } = {})`
 
-Where the label chip of each of several outlined sets goes. A chip rides its set's edge: it is centred on
-the first of the set's anchors that lies in the opening and where its box, kept inside the opening, meets
-nothing blocked (a piece, a name) and no chip placed before it. When every such place meets something the
-first one is taken all the same; a set with no anchor in the opening gets no chip (its edge is out of view).
-All lengths are in one unit of the caller's choosing: a painter hands in pixels.
-
-- `chips` *Array\<{id: string, anchors: Point[], width: number, height: number}\>* - in the order they claim room; each with its anchors best first, and the size of its box
-- `[options]` *Object*
-- `[options.blocked]` *Array\<{x0: number, y0: number, x1: number, y1: number}\>* - boxes no chip should cover
-- `[options.opening]` *{x0: number, y0: number, x1: number, y1: number}* - the box chips are kept inside; default: unbounded
-- `[options.margin=0]` *number* - kept clear between a chip and the opening's edge
-
-**Returns** *Array\<{id: string, x: number, y: number, isClear: boolean}\>* the top left corner of each chip that has a place, in the order given; isClear is false for one that had to cover something
-
-**Complexity** O(chips x anchors x (blocked + chips)) at worst; a chip whose first anchor is free costs O(blocked + chips)
-
-```js
-Kit.boardGeometry.chipPlaces([{ id: 'a', anchors: [{ x: 50, y: 20 }], width: 40, height: 10 }])[0] // { id: 'a', x: 30, y: 15, isClear: true }
-```
+_Undocumented: add a JSDoc block in the source._
 
 ### Types
 
@@ -18817,6 +18818,36 @@ lies in the box, and nothing for a run outside it: an edge half out of view stil
 Kit.boardPicture.edgePlaces([[{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 2 }, { x: 0, y: 2 }]], { x0: 3, y0: -1, x1: 9, y1: 9 })[0] // { x: 3.5, y: 0 }
 ```
 
+### `Kit.boardPicture.labelPlaces(loops, within)`
+
+Where a region's label may go in a box: the places of edgePlaces in it, or, when the region holds the whole
+box and so none of its edge is in it, the points of the box nearest its edge, nearest first. A region that
+covers all of a view still carries a label, at the side of the view where its edge lies beyond; a region
+wholly out of the box offers nothing.
+
+- `loops` *Point[][]* - from Kit.boardGeometry.outline
+- `within` *{x0: number, y0: number, x1: number, y1: number}* - the box, in cells
+
+**Returns** *Point[]*
+
+**Complexity** O(c log c), c = corners of the loops
+
+```js
+Kit.boardPicture.labelPlaces([[{ x: 0, y: 0 }, { x: 9, y: 0 }, { x: 9, y: 9 }, { x: 0, y: 9 }]], { x0: 2, y0: 3, x1: 4, y1: 5 })[0] // { x: 2, y: 4.5 }
+```
+
+### `Kit.boardPicture.isInside(loops, point)`
+
+Whether a point lies inside some outline loops: a ray from it to the right crosses their runs an odd number
+of times. A hole is a loop of its own, so a point in a hole is outside.
+
+- `loops` *Point[][]* - from Kit.boardGeometry.outline
+- `point` *Point*
+
+**Returns** *boolean*
+
+**Complexity** O(c), c = corners of the loops
+
 ### `Kit.boardPicture.cellLabel(board, light, pieces, cell)`
 
 The words for one cell, as read out when a keyboard cursor lands on it: where it is, what the ground is and
@@ -19046,6 +19077,19 @@ layer each names.
 - `layerNames` *string[]* - which of Kit.boardPicture.LAYERS this canvas holds, in order
 
 **Complexity** O(cells in view + things drawn). Measured with the largest board (128 by 128, 441 pieces, 49 lights) whole in view: 2.2 to 2.9 ms for the ground canvas, 0.7 ms for the light (DECISIONS.md, "The 2D board").
+
+### `Kit.boardDraw.regionChips(context, frame)`
+
+Where the label chips of the regions go, in CSS pixels of the board's box: each rides its region's edge where
+it covers no piece, no name and no other chip (Kit.boardGeometry.chipPlaces), inside the part of the board's
+box no panel covers. A region with any of its cells in view has a chip; one wholly out of view has none.
+
+- `context` *CanvasRenderingContext2D* - any context of the board's: the words are measured in it
+- `frame` *Object* - as kit/ui/board.js builds it (its regions are rows of Kit.boardPicture.regionRows)
+
+**Returns** *Array\<{id: string, label: string, x: number, y: number, width: number, height: number, isClear: boolean, row: Object}\>* the top left corner and size of each chip, in the order the regions were handed in
+
+**Complexity** O(regions x edge places x (pieces + regions)) at worst
 
 ### `Kit.boardDraw.channelsOf(colour)`
 
@@ -19381,7 +19425,7 @@ Every prop, type and event is listed with its shape in the typed declarations a 
 - `[props.insets]` *{top?: number, right?: number, bottom?: number, left?: number}* - CSS pixels panels cover on each side
 - `[props.label]` *string* - what a screen reader calls the board
 - `[props.onIntent]` *function(Object): void* - every event, as { type, ... }; each also has its own callback (onPieceMoved, onPinged ...)
-- `[props.onReady]` *function(Object): void* - handed { fit, centreOn, toBoard, toClient, camera, stats } once mounted
+- `[props.onReady]` *function(Object): void* - handed { fit, centreOn, toBoard, toClient, camera, stats, labels } once mounted
 
 **Complexity** a repaint is O(cells in view + things drawn); a pan or zoom repaints, moves one element and restyles none; a render is O(pieces)
 

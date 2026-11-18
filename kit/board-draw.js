@@ -1245,24 +1245,29 @@
   };
 
   /**
-   * The label chips of the regions, in CSS pixels: each rides its region's edge where it covers no piece, no
-   * name and no other chip (Kit.boardGeometry.chipPlaces), inside the part of the board's box no panel covers.
-   * A chip carries a swatch of its region's look beside its words, so the words are tied to the pattern as
-   * well as to the colour.
+   * Where the label chips of the regions go, in CSS pixels of the board's box: each rides its region's edge where
+   * it covers no piece, no name and no other chip (Kit.boardGeometry.chipPlaces), inside the part of the board's
+   * box no panel covers. A region with any of its cells in view has a chip; one wholly out of view has none.
+   * @param {CanvasRenderingContext2D} context  any context of the board's: the words are measured in it
+   * @param {Object} frame  as kit/ui/board.js builds it (its regions are rows of Kit.boardPicture.regionRows)
+   * @returns {Array<{id: string, label: string, x: number, y: number, width: number, height: number, isClear: boolean, row: Object}>}
+   *   the top left corner and size of each chip, in the order the regions were handed in
+   * @complexity O(regions x edge places x (pieces + regions)) at worst
    */
-  const paintRegionChips = (context, frame, rows) => {
-    const labelled = rows.filter((row) => row.label);
-    if (!labelled.length) return;
+  const regionChips = (context, frame) => {
+    const labelled = (frame.regions || []).filter((row) => row.label);
+    if (!labelled.length) return [];
     context.font = '700 ' + REGION.chipFont + 'px ' + frame.fontFamily;
     const height = REGION.chipFont + 2 * REGION.chipPadY;
     const open = Kit.boardCamera.opening(frame.viewport);
     const opening = { x0: open.x, y0: open.y, x1: open.x + open.width, y1: open.y + open.height };
-    // A chip rides the part of its region's edge that is in view: an edge half off the screen still carries one.
+    // A chip rides the part of its region's edge that is in view: an edge half off the screen still carries one,
+    // and a region that holds the whole view carries one at the side its edge lies beyond.
     const from = Kit.boardCamera.toBoard(frame.camera, frame.viewport, { x: opening.x0, y: opening.y0 }), to = Kit.boardCamera.toBoard(frame.camera, frame.viewport, { x: opening.x1, y: opening.y1 });
     const inView = { x0: from.x, y0: from.y, x1: to.x, y1: to.y };
     const chips = labelled.map((row) => ({
       id: row.id,
-      anchors: Kit.boardPicture.edgePlaces(row.loops, inView).map((anchor) => screenOf(frame, anchor)),
+      anchors: Kit.boardPicture.labelPlaces(row.loops, inView).map((anchor) => screenOf(frame, anchor)),
       width: 2 * REGION.chipPadX + REGION.chipSwatch + REGION.chipGap + context.measureText(row.label).width,
       height,
     }));
@@ -1270,13 +1275,24 @@
       const corner = screenOf(frame, { x: box.x0, y: box.y0 }), far = screenOf(frame, { x: box.x1, y: box.y1 });
       return { x0: corner.x, y0: corner.y, x1: far.x, y1: far.y };
     });
-    Kit.boardGeometry.chipPlaces(chips, { blocked, opening, margin: REGION.chipMargin }).forEach((place) => {
+    return Kit.boardGeometry.chipPlaces(chips, { blocked, opening, margin: REGION.chipMargin }).map((place) => {
       const row = labelled.find((candidate) => candidate.id === place.id), chip = chips.find((candidate) => candidate.id === place.id);
+      return { id: place.id, label: row.label, x: place.x, y: place.y, width: chip.width, height, isClear: place.isClear, row };
+    });
+  };
+
+  /**
+   * The label chips of the regions, where regionChips puts them. A chip carries a swatch of its region's look
+   * beside its words, so the words are tied to the pattern as well as to the colour.
+   */
+  const paintRegionChips = (context, frame) => {
+    regionChips(context, frame).forEach((place) => {
+      const row = place.row, height = place.height;
       const stroke = colourOf(frame, row.look.stroke, '--board-region-1'), fill = colourOf(frame, row.look.fill, '--board-region-1');
       context.globalAlpha = REGION.chipAlpha;
       context.fillStyle = frame.palette['--board-label'];
       context.beginPath();
-      context.roundRect(place.x, place.y, chip.width, height, height * HALF);
+      context.roundRect(place.x, place.y, place.width, height, height * HALF);
       context.fill();
       context.globalAlpha = 1;
       context.strokeStyle = stroke;
@@ -1315,7 +1331,7 @@
     const pixel = 1 / frame.camera.zoom;
     rows.forEach((row) => paintRegion(context, frame, row, pixel));
     toScreenSpace(context, frame);
-    paintRegionChips(context, frame, rows);
+    paintRegionChips(context, frame);
   };
 
   /** The looks of a plate of text: a name on dark with a coloured edge, a distance on vellum. */
@@ -1514,5 +1530,5 @@
     });
   };
 
-  Kit.boardDraw = { BOARD_TOKEN_DEFAULTS, TEXTURES, PROPS, GROUND, EDGE, OVERLAY, INK, EFFECT, POOL, REGION, HATCHES, PAINTERS, palette, paint, channelsOf, cellNoise };
+  Kit.boardDraw = { BOARD_TOKEN_DEFAULTS, TEXTURES, PROPS, GROUND, EDGE, OVERLAY, INK, EFFECT, POOL, REGION, HATCHES, PAINTERS, palette, paint, regionChips, channelsOf, cellNoise };
 })();

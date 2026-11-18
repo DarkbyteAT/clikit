@@ -84,6 +84,37 @@
   };
 
   /**
+   * The insets that leave the largest part of a board's box clear of the panels laid over it. Each side may be
+   * pushed in past any of the panels; of every way of clearing them all, the one leaving the most room is taken.
+   * A page measures its panels and hands the result to a board as `insets`, so "fit", "centre" and every label
+   * the board keeps inside its opening land clear of them, however large the panels grow.
+   * @param {{width: number, height: number}} size  the board's box, CSS pixels
+   * @param {Array<{x0: number, y0: number, x1: number, y1: number}>} covers  the panels, CSS pixels from the box's
+   *   top left corner; a panel with no area, or wholly outside the box, covers nothing
+   * @param {{least?: Insets, gap?: number}} [options]  least: insets kept whatever the panels (a bar the page does
+   *   not measure); gap: room kept between a panel and the opening, CSS pixels
+   * @returns {Required<Insets>} `least` when no part of the box is clear
+   * @complexity O(n^5) time, O(n) space, for n panels: each side tries n + 1 places, and each of the (n + 1)^4
+   *   boxes is checked against every panel. A page has a handful of panels: eight cost about 50,000 steps.
+   * @example Kit.boardCamera.insetsClearOf({ width: 800, height: 600 }, [{ x0: 0, y0: 0, x1: 300, y1: 100 }]) // { top: 100, right: 0, bottom: 0, left: 0 }
+   */
+  const insetsClearOf = (size, covers, { least = {}, gap = 0 } = {}) => {
+    const floor = insetsOf({ ...size, insets: least });
+    const inside = covers.filter((cover) => cover.x1 > Math.max(cover.x0, 0) && cover.y1 > Math.max(cover.y0, 0) && cover.x0 < size.width && cover.y0 < size.height);
+    // Every place a side may stand: where the floor puts it, or just past a panel.
+    const lefts = [floor.left, ...inside.map((cover) => cover.x1 + gap)].filter((x) => x >= floor.left);
+    const tops = [floor.top, ...inside.map((cover) => cover.y1 + gap)].filter((y) => y >= floor.top);
+    const rights = [size.width - floor.right, ...inside.map((cover) => cover.x0 - gap)].filter((x) => x <= size.width - floor.right);
+    const bottoms = [size.height - floor.bottom, ...inside.map((cover) => cover.y0 - gap)].filter((y) => y <= size.height - floor.bottom);
+    const isClear = (box) => !inside.some((cover) => cover.x0 < box.x1 && cover.x1 > box.x0 && cover.y0 < box.y1 && cover.y1 > box.y0);
+    const boxes = lefts.flatMap((x0) => rights.flatMap((x1) => tops.flatMap((y0) => bottoms.map((y1) => ({ x0, y0, x1, y1 })))));
+    const room = (box) => (box.x1 - box.x0) * (box.y1 - box.y0);
+    const best = boxes.filter((box) => box.x1 > box.x0 && box.y1 > box.y0 && isClear(box)).reduce((most, box) => (!most || room(box) > room(most) ? box : most), null);
+    if (!best) return floor;
+    return { top: best.y0, right: size.width - best.x1, bottom: size.height - best.y1, left: best.x0 };
+  };
+
+  /**
    * Where to put a box so that all of it lies in the uncovered part of a viewport: centred on a pixel when
    * there is room, else pushed in from the side it would cross. What a label does, so that none is drawn under
    * a panel. A box larger than the opening starts at its top left.
@@ -269,5 +300,5 @@
   /** Are two cameras the same view? @param {Camera} first @param {Camera} second @returns {boolean} */
   const isSame = (first, second) => first.x === second.x && first.y === second.y && first.zoom === second.zoom;
 
-  Kit.boardCamera = { ZOOM_LIMITS, limitsOf, opening, keptInOpening, focusOf, toScreen, toBoard, panned, zoomedAt, pinched, fit, centredOn, held, cellsInView, revealed, between, isSame };
+  Kit.boardCamera = { ZOOM_LIMITS, limitsOf, opening, insetsClearOf, keptInOpening, focusOf, toScreen, toBoard, panned, zoomedAt, pinched, fit, centredOn, held, cellsInView, revealed, between, isSame };
 })();

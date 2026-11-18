@@ -2316,6 +2316,20 @@ for (const file of ['board-camera', 'board-geometry', 'board-picture', 'board-ge
     same(boardCamera.keptInOpening({ width: 800, height: 600 }, { x: 790, y: 595 }, size), { x: 720, y: 580 }, 'no panels: the viewport is the opening');
     same(boardCamera.keptInOpening({ width: 100, height: 600, insets: { left: 60 } }, { x: 80, y: 300 }, size), { x: 60, y: 290 }, 'a box wider than the opening starts at its left');
   });
+  test('board camera: insets measured from panels leave the board the most room clear of all of them', () => {
+    const insets = boardCamera.insetsClearOf;
+    same(insets({ width: 800, height: 600 }, [{ x0: 0, y0: 0, x1: 300, y1: 100 }]), { top: 100, right: 0, bottom: 0, left: 0 }, 'a panel in a corner is cleared by the side that loses less');
+    same(insets({ width: 800, height: 600 }, [], { least: { top: 56 } }), { top: 56, right: 0, bottom: 0, left: 0 }, 'no panels: the least insets, and nothing more');
+    same(insets({ width: 800, height: 600 }, [{ x0: 900, y0: 0, x1: 1000, y1: 600 }, { x0: 10, y0: 10, x1: 10, y1: 90 }]), { top: 0, right: 0, bottom: 0, left: 0 }, 'a panel outside the box, or with no area, covers nothing');
+    same(insets({ width: 800, height: 600 }, [{ x0: 0, y0: 0, x1: 800, y1: 600 }], { least: { left: 4 } }), { top: 0, right: 0, bottom: 0, left: 4 }, 'panels that cover everything leave the least insets');
+    // The kit's board screen at a desk: the title over the top left, the rail below it, the report and the sight switches on the right, the hint along the bottom.
+    const desk = [{ x0: 16, y0: 58, x1: 372, y1: 214 }, { x0: 16, y0: 216, x1: 72, y1: 656 }, { x0: 1140, y0: 58, x1: 1424, y1: 359 }, { x0: 493, y0: 853, x1: 947, y1: 884 }];
+    same(insets({ width: 1440, height: 900 }, desk, { least: { top: 56 }, gap: 8 }), { top: 222, right: 308, bottom: 55, left: 80 }, 'a desk: clear of the title by the top, of the rail by the left, a gap from each');
+    // On a phone: the title and the sight switches at the top, the report line over the rail at the bottom.
+    const phone = [{ x0: 10, y0: 58, x1: 380, y1: 170 }, { x0: 10, y0: 176, x1: 380, y1: 250 }, { x0: 10, y0: 690, x1: 380, y1: 721 }, { x0: 73, y0: 729, x1: 317, y1: 832 }];
+    same(insets({ width: 390, height: 844 }, phone, { least: { top: 56 }, gap: 8 }), { top: 258, right: 0, bottom: 162, left: 0 }, 'a phone: the band between the sight switches and the report line');
+    same(insets({ width: 390, height: 844 }, phone.filter((_, index) => index !== 2), { least: { top: 56 }, gap: 8 }).bottom, 844 - 729 + 8, 'without the report line the band would reach down to the rail (the measure can see it)');
+  });
   test('board geometry: a name sits where it covers no other piece, no object and no other name', () => {
     const at = (id, x, y, name = 'Wren', more = {}) => ({ id, x, y, name, ...more });
     const places = (pieces, options) => Object.fromEntries(boardGeometry.namePlaces(boardGeometry.placedPieces(pieces), options));
@@ -2685,6 +2699,7 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', 'board-draw.js
     same(boardGeometry.chipPlaces([chip('a', [{ x: 50, y: 20 }, { x: 150, y: 20 }])], { blocked: [{ x0: 45, y0: 10, x1: 60, y1: 30 }] }), [{ id: 'a', x: 130, y: 15, isClear: true }], 'a piece on the first place sends it to the next');
     same(boardGeometry.chipPlaces([chip('a', [{ x: 50, y: 20 }]), chip('b', [{ x: 60, y: 22 }, { x: 60, y: 80 }])]), [{ id: 'a', x: 30, y: 15, isClear: true }, { id: 'b', x: 40, y: 75, isClear: true }], 'a later chip keeps clear of an earlier one');
     same(boardGeometry.chipPlaces([chip('a', [{ x: 50, y: 20 }]), chip('b', [{ x: 60, y: 22 }])]), [{ id: 'a', x: 30, y: 15, isClear: true }, { id: 'b', x: 40, y: 17, isClear: false }], 'with nowhere free the first place is taken all the same, and it says so');
+    same(boardGeometry.chipPlaces([chip('a', [{ x: 50, y: 20 }]), chip('b', [{ x: 60, y: 22 }, { x: 150, y: 20 }])], { blocked: [{ x0: 145, y0: 10, x1: 160, y1: 30 }] }), [{ id: 'a', x: 30, y: 15, isClear: true }, { id: 'b', x: 130, y: 15, isClear: false }], 'with nowhere free a chip covers a piece rather than another chip');
     const opening = { x0: 0, y0: 0, x1: 100, y1: 60 };
     same(boardGeometry.chipPlaces([chip('a', [{ x: 2, y: 59 }])], { opening, margin: 4 }), [{ id: 'a', x: 4, y: 46, isClear: true }], 'a chip at the rim is pushed inside the opening, a margin from its edge');
     same(boardGeometry.chipPlaces([chip('a', [{ x: 300, y: 20 }]), chip('b', [{ x: 300, y: 20 }, { x: 50, y: 20 }])], { opening }), [{ id: 'b', x: 30, y: 15, isClear: true }], 'an edge out of view carries no chip; one partly in view uses the part that is');
@@ -2732,6 +2747,13 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', 'board-draw.js
     const box = [[{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 2 }, { x: 0, y: 2 }]];
     same(boardPicture.edgePlaces(box, { x0: 3, y0: -1, x1: 9, y1: 9 }), [{ x: 3.5, y: 0 }, { x: 4, y: 1 }, { x: 3.5, y: 2 }], 'with a view, a run half out of it offers the middle of the part in view, and a run outside it nothing');
     same(boardPicture.edgePlaces(box, { x0: 5, y0: 0, x1: 9, y1: 9 }), [], 'an outline wholly out of view offers no place');
+    const hall = [[{ x: 0, y: 0 }, { x: 9, y: 0 }, { x: 9, y: 9 }, { x: 0, y: 9 }]];
+    same(boardPicture.labelPlaces(hall, { x0: 2, y0: 3, x1: 4, y1: 5 }), [{ x: 2, y: 4.5 }, { x: 4, y: 3 }, { x: 4, y: 5 }, { x: 4, y: 4.5 }], 'a region that holds the whole view offers the points of the view nearest its edge, nearest first');
+    same(boardPicture.labelPlaces(box, { x0: 3, y0: -1, x1: 9, y1: 9 }), boardPicture.edgePlaces(box, { x0: 3, y0: -1, x1: 9, y1: 9 }), 'with some of its edge in view, the places on that part of the edge');
+    same(boardPicture.labelPlaces(box, { x0: 5, y0: 0, x1: 9, y1: 9 }), [], 'a region wholly out of view offers none');
+    const ring = boardGeometry.outline(cellsOf(['###', '#.#', '###']));
+    same([boardPicture.isInside(ring, { x: 0.5, y: 0.5 }), boardPicture.isInside(ring, { x: 1.5, y: 1.5 }), boardPicture.isInside(ring, { x: 5, y: 1.5 })], [true, false, false], 'a point in a hole is outside, as is one beyond the outline');
+    same(boardPicture.labelPlaces(ring, { x0: 1.2, y0: 1.2, x1: 1.8, y1: 1.8 }), [], 'a view inside a hole offers no place');
     let asked = 0;
     boardPicture.regionRows([{ id: 'a', cells }], { outlineOf: (given) => { asked += given === cells ? 1 : 0; return [[{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }]]; } });
     assert.strictEqual(asked, 1, 'a caller that remembers outlines is asked with the very array it handed in');
