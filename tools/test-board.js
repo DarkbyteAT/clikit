@@ -68,15 +68,20 @@ const BARBS = { zooms: { roomy: 72, fitted: 30, far: 14 }, share: { reach: 0.3, 
  * game master's fitted desk lies under it, so a test there shows the lowered default at work. `crowded` is a cell
  * under the default and over the band where names hide (Kit.boardPicture.DETAIL_BANDS.fullFrom), so a name shows
  * and its figures must not. `least` is how many heroes with figures the game master's sample board must show.
+ * `zoomSlack`: how far, in pixels a cell, the view may end from `crowded` and still be the view the check is about.
  */
-const FIGURES = { oldDefault: 44, crowded: 24, least: 4 };
+const FIGURES = { oldDefault: 44, crowded: 24, least: 4, zoomSlack: 0.01 };
 /**
  * A foe's barbs read without colour (kit/ui/board.js, .ui-board-piece-barbs): read in grey off two screenshots,
  * as drawn and with the barbs hidden. Across each barb, halfway along it, the spread of grey (0 to 255) as drawn,
  * less the spread on the same line with what lies under the barbs alone (halo, rings, floor). `contrast` is the
  * least that must be on every barb of a foe, and what no side of a non-foe may reach: a fifth of the scale. Barbs
  * of the foe's colour alone measured 0 to 30 here (the targeted foe's lost in its halo), with the pale edge 55 and
- * over (the least where the chosen ring crosses a barb far out). `margin`:
+ * over (the least where the chosen ring crosses a barb far out). Why 55 against 50 is a safe margin here: two
+ * runs of this check read every one of the twenty numbers the same to the unit (the software renderer of the
+ * headless browser draws a still board the same each time, and the halo is held still), and every friend reads
+ * 0 at both zooms, so nothing but a barb puts grey there. A barb without its edge reads 30 or less, which the
+ * bar refuses. The check prints its readings, so a margin that shrinks is seen before it is crossed. `margin`:
  * CSS pixels scanned past the barb's own half-width on each side. Zooms in CSS pixels a cell: a desk's fitted
  * zoom, and far out where discs are small.
  */
@@ -468,7 +473,8 @@ const isNear = (pixel, colour, slack = CHANNEL_SLACK) => colour.every((channel, 
 
 /**
  * Runs in the page: takes a board's long-press timer, and the frame that timer asks for, out of the browser's
- * hands. `window.heldPress.timeIsUp()` runs the timer the board last set; `frameComes()` runs what it asked
+ * hands. `window.heldPress.timeIsUp(isBoardPress)` runs the timer the board last set, and throws when a press on
+ * the board set none (the board's delay changed); `frameComes()` runs what it asked
  * of the next frame; `timersSet()` says how many times the board has set that timer since it was taken;
  * `release()` gives the browser its own functions back. Every other timer and frame runs as ever.
  */
@@ -483,7 +489,11 @@ const holdLongPress = () => {
     return 0;
   };
   window.heldPress = {
-    timeIsUp: () => {
+    timeIsUp: (isBoardPress = true) => {
+      // A board whose long-press delay is no longer `longPressMs + 1` sets a timer this helper lets through: the
+      // press would then be timed by the machine again, and a drag test would race. Say so, rather than pass by luck.
+      // A press made off the board (on a panel's words) sets no timer, rightly.
+      if (isBoardPress && !held.timersSet) throw new Error('holdLongPress caught no long-press timer: the board set no timer of ' + longPressMs + ' ms since the press. Its delay changed (kit/ui/board.js, TUNING.longPressMs); match it here.');
       // Whatever the timer asks of the next frame is kept, not run.
       window.requestAnimationFrame = (callback) => held.asked.push(callback);
       if (held.timer) held.timer();
@@ -522,15 +532,16 @@ const pressAndDrag = async (page, from, to, steps) => {
   const firstStep = Math.hypot(to.x - from.x, to.y - from.y) / steps;
   if (firstStep <= slop) throw new Error('pressAndDrag: a first step of ' + firstStep + ' CSS pixels does not pass the mouse\'s slop (' + slop + '), so the board would rightly hear a still press. Drag further, or in fewer steps.');
   await page.mouse.move(from.x, from.y);
+  const isBoardPress = await page.evaluate((point) => !!(document.elementFromPoint(point.x, point.y) || document.body).closest('.ui-board'), from);
   await page.evaluate(holdLongPress);
   await page.mouse.down();
   await page.mouse.move(at(1).x, at(1).y);
   await page.waitForTimeout(LONG_PRESS_WAIT_MS);
-  await page.evaluate(() => {
-    window.heldPress.timeIsUp();
+  await page.evaluate((isOnBoard) => {
+    window.heldPress.timeIsUp(isOnBoard);
     window.heldPress.frameComes();
     window.heldPress.release();
-  });
+  }, isBoardPress);
   for (let step = 2; step <= steps; step++) await page.mouse.move(at(step).x, at(step).y);
 };
 /** Runs in the page: the sum of every byte of one of the screen's board canvases, to tell whether it changed. */
@@ -1308,7 +1319,7 @@ async function adoptionChecks({ page, settle, shot }) {
   await page.mouse.move(1, 1);
   await settle();
   const crowded = { zoom: await bare(() => window.bare.handle.camera().zoom), seen: (await drawnAs()).acting, name: await bare(() => getComputedStyle(document.querySelector('#bare-board [data-piece="acting"] .ui-board-piece-name')).display) };
-  check('where cells are small enough for names to crowd, a name shows and its figures do not', crowded.name !== 'none' && crowded.seen.figures.length > 0 && crowded.seen.figures.every((display) => display === 'none'), crowded);
+  check('where cells are small enough for names to crowd (the view at ' + FIGURES.crowded + ' pixels a cell), a name shows and its figures do not', Math.abs(crowded.zoom - FIGURES.crowded) < FIGURES.zoomSlack && crowded.name !== 'none' && crowded.seen.figures.length > 0 && crowded.seen.figures.every((display) => display === 'none'), crowded);
   await bare(setBare, { showFiguresFrom: 0 });
   await settle();
   const always = (await drawnAs()).acting.figures;
@@ -1644,6 +1655,8 @@ async function barbGreyChecks({ page, settle, shot }) {
   const noneAt = (zoom) => friends.every((id) => seen[zoom][id].most < BARB_GREY.contrast);
   check("in grey, every barb of a foe stands out from what lies under it, targeted (a halo of its own hue), acting and chosen, at a desk's fitted zoom and far out", readAt('fitted') && readAt('far'), seen);
   check('in grey, a friend in the same states and colour has nothing standing out where a barb would be', noneAt('fitted') && noneAt('far'), seen);
+  // The readings, passed or not: the margin over the bar is a number to watch, not only a verdict.
+  console.log('       barb grey readings (least on each foe, most on each friend; bar ' + BARB_GREY.contrast + '): ' + JSON.stringify(seen));
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await bare(() => window.bare.dispose());
 }

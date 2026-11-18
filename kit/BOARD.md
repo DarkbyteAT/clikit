@@ -516,7 +516,10 @@ The board decides nothing about the game. The page:
 - A region's chip is placed against pieces, names and other chips, not against rulers, cursors or pings.
 - A foe's barb stands past its disc the larger of three tenths of the disc and 12 CSS pixels, but never more
   than half the disc: so 12 pixels for a disc from 24 to 40 pixels across, three tenths of it above, and half of
-  it below 24 (a cell under 29, a piece sharing its cell, a far zoom), where barbs are small again. A state that
+  it below 24 (a cell under 29, a piece sharing its cell, a far zoom). Below a 24 pixel disc the barbs are
+  therefore the largest they are beside the disc, not small: a foe with barbs spans twice a hero's width. At a
+  phone's whole-board fit (14 pixels a cell, a disc of about 12) a foe is about 24 pixels across and a hero 12.
+  This is kept on purpose: a barb shorter than half the disc is a speck that no longer reads as a spike. A state that
   scales the piece (`down`, `dead`) scales its barbs with it. At every size a pale edge and a dark line round
   it (`--board-barb-edge`) keep them apart from a halo of their own hue and from the ground, in grey. A barb reaches over the rim of a piece on the next cell: by 4 pixels
   at 48 a cell, by about 7 between 29 and 36 a cell.

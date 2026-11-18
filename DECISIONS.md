@@ -2180,7 +2180,7 @@ never run the lint or the types, and debt built up unseen.
   be scrolled out of sight. The cost is 47 pixels of board when a seat's tools do not fit one line (a player's
   seven fit one line at 390).
 - **Shared evenly, not broken where the room ends.** Nine where seven fit are five and four, not seven and two
-  (`Kit.ui.boardToolsPerLine`). Even lines are narrower (242 pixels), so every button sits in the middle of the
+  (`Kit.ui.boardToolsPerLine`). Even lines are narrower (244 pixels at 390, measured from 73 to 317), so every button sits in the middle of the
   screen where either thumb reaches, and five and four fit 320 as well as 390, so the buttons are in the same
   places on every phone. The clear button goes to the far end of the last line: the empty place, where there
   is one, lies between wiping every drawing and the tools.
