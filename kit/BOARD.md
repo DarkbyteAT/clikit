@@ -348,6 +348,7 @@ Kit.boardGeometry.outline(cells: Cell[]): Point[][]                             
 Kit.boardGeometry.inset(loop: Point[], distance: number): Point[]                 // a loop of outline moved into its set
 Kit.boardGeometry.chipPlaces(chips, { blocked?, opening?, margin? }): Array<{ id: string; x: number; y: number; isClear: boolean }>   // where label chips go: clear of boxes and of each other, inside an opening
 Kit.boardPicture.regionRows(regions: Region[], { looks?, outlineOf? }?): Array<{ id; label; look: RegionLook; order: number; loops: Point[][]; anchors: Point[] }>
+Kit.boardPicture.edgePlaces(loops: Point[][], within?: { x0; y0; x1; y1 }): Point[]   // where a label may ride an outline: the middle of each straight run, or of its part inside a box
 Kit.boardPicture.regionWords(regions: Region[], cell: Cell): string               // ' In: Wren sees, Players see.' or ''
 Kit.boardPicture.tablesFor(given?: Record<string, object>, kit?): Record<string, object>   // the kit's tables with a product's rows laid over them
 Kit.boardPicture.cut(scene: { board, light, pieces? }, options?: { keeps?(piece): boolean; pieceLight?: number }): { board, light, pieces }   // only what the light shows; pieces only in sight (pieceLight defaults to LIGHT.lit) or kept by name. A function in place of the options throws
@@ -369,7 +370,8 @@ shown, a hazard, claimed ground. The board:
   CIELAB, and that any two closer than 25 differ in line and in hatching both. The first four are hatched four
   ways with four lines; the fifth and sixth have no hatching, for a set that holds others;
 - draws each label on a chip that rides the region's edge, with a swatch of its look, clear of pieces, of names
-  and of other chips, inside the room the insets leave; a region whose edge is out of view has no chip;
+  and of other chips, inside the room the insets leave, on the part of the edge that is in view; a region whose
+  edge is wholly out of view has no chip;
 - draws regions on a canvas of their own, over the fog and the dark and under the pieces. That canvas has no
   pixels while no region is handed in;
 - takes no press on a region and changes no gesture; nothing of a region moves.
@@ -381,7 +383,9 @@ targets and templates at unseen ground does not apply, and who may be handed a r
 Cost, measured in headless Chromium at 1440 by 900 (software rendering, machine under load): on the largest
 board (128 a side) with three overlapping regions of 4,330, 5,944 and 3,222 cells, working out the three
 outlines takes 3.3 ms, done once for each array of cells handed in; the first paint took 45 ms (it also makes
-the hatching tiles), and a paint while panning 0.5 to 0.7 ms.
+the hatching tiles), and a paint while panning 0.5 to 0.7 ms. Three regions of 110 to 134 cells on a 26 by 18
+board (the kit's screen): 3.5 to 5.2 ms the first paint, 0.2 ms a repaint. These are times in the painter, not
+the browser's raster.
 
 ## The page's job
 

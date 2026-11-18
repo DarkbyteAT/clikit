@@ -2680,6 +2680,9 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', 'board-draw.js
     same(boardPicture.regionRows(null), [], 'no regions, no rows');
     same(written(rows[0].loops), ['0,0 2,0 2,1 0,1'], 'each row carries its outline');
     same(rows[0].anchors, [{ x: 1, y: 0 }, { x: 0, y: 0.5 }, { x: 2, y: 0.5 }, { x: 1, y: 1 }], 'and the middles of its edge\'s runs, topmost first: where its label may ride');
+    const box = [[{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 2 }, { x: 0, y: 2 }]];
+    same(boardPicture.edgePlaces(box, { x0: 3, y0: -1, x1: 9, y1: 9 }), [{ x: 3.5, y: 0 }, { x: 4, y: 1 }, { x: 3.5, y: 2 }], 'with a view, a run half out of it offers the middle of the part in view, and a run outside it nothing');
+    same(boardPicture.edgePlaces(box, { x0: 5, y0: 0, x1: 9, y1: 9 }), [], 'an outline wholly out of view offers no place');
     let asked = 0;
     boardPicture.regionRows([{ id: 'a', cells }], { outlineOf: (given) => { asked += given === cells ? 1 : 0; return [[{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }]]; } });
     assert.strictEqual(asked, 1, 'a caller that remembers outlines is asked with the very array it handed in');

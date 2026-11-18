@@ -132,7 +132,7 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [board-camera.js](#board-camerajs) (17) - Kit board camera: where a flat board sits on a screen, as plain data and the maths over it.
 - [board-geometry.js](#board-geometryjs) (36) - Kit board geometry: the questions a flat tabletop board is asked about points, cells, pieces and ink.
 - [board-gestures.js](#board-gesturesjs) (9) - Kit board gestures: what a person's hand on a flat tabletop board means, as a pure state machine.
-- [board-picture.js](#board-picturejs) (35) - Kit board picture: what is drawn of a flat tabletop board, as plain data, before anything draws it.
+- [board-picture.js](#board-picturejs) (36) - Kit board picture: what is drawn of a flat tabletop board, as plain data, before anything draws it.
 - [board-draw.js](#board-drawjs) (16) - Kit board draw: paints the picture of a board (kit/board-picture.js) on 2D canvas contexts, in colours read from theme tokens.
 - [board-sample.js](#board-samplejs) (21) - Kit board sample: one small scene that uses everything a 2D board can show, and the page-side sums a board leaves to its page.
 - [ui/board.js](#uiboardjs) (1) - Kit ui board: a 2D tabletop board a page mounts.
@@ -18756,6 +18756,23 @@ the way someone who does not see the board tells the regions apart.
 **Returns** *string* for example " In: Wren sees, The party sees." or '' when the cell is in no labelled region
 
 **Complexity** O(total cells of the regions)
+
+### `Kit.boardPicture.edgePlaces(loops, within = { x0: -Infinity, y0: -Infinity, x1: Infinity, y1: Infinity })`
+
+The places a label chip may ride some outline loops, in the order they are tried: the middle of every
+straight run, topmost first and leftmost among those. Given a box, the middle of the part of each run that
+lies in the box, and nothing for a run outside it: an edge half out of view still offers the part in view.
+
+- `loops` *Point[][]* - from Kit.boardGeometry.outline: every run lies along a row or a column
+- `[within]` *{x0: number, y0: number, x1: number, y1: number}* - cells; default: unbounded
+
+**Returns** *Point[]*
+
+**Complexity** O(c log c), c = corners of the loops
+
+```js
+Kit.boardPicture.edgePlaces([[{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 2 }, { x: 0, y: 2 }]], { x0: 3, y0: -1, x1: 9, y1: 9 })[0] // { x: 3.5, y: 0 }
+```
 
 ### `Kit.boardPicture.cellLabel(board, light, pieces, cell)`
 

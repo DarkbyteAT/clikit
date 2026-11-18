@@ -2144,13 +2144,14 @@ never run the lint or the types, and debt built up unseen.
   A region is not: showing a game master what a hero sees on ground dark for her is the purpose. So the board
   draws what it is handed and the page decides who is handed a region; the kit's screen hands them to the game
   master's seat only, held by a browser check on the other seats' DOM and canvas.
-- **Labels.** A chip rides the middle of a straight run of the region's edge, topmost first, at the first place
+- **Labels.** A chip rides the middle of the part in view of a straight run of the region's edge (`Kit.boardPicture.edgePlaces`), topmost first, at the first place
   where it meets no piece, no name and no earlier chip (`Kit.boardGeometry.chipPlaces`), kept inside the room
   the insets leave. It carries a swatch of the look, so the words are tied to the pattern.
 - **Cost** (headless Chromium, software rendering, 1440 by 900, machine under load). Largest board, three
   overlapping regions of 4,330, 5,944 and 3,222 cells: the three outlines 3.3 ms, worked out once for each
   array of cells and kept; first paint 45 ms (with the hatching tiles); 0.5 to 0.7 ms a paint while panning.
-  The sample scene with three regions at twice the pixel density: 3.5 ms a paint. In node, 8,192 cells in one
+  The sample scene with three regions of 110 to 134 cells at twice the pixel density: 3.5 to 5.2 ms the first
+  paint, 0.2 ms a repaint after a piece moves. These are times in the painter; the browser's own raster is not in them. In node, 8,192 cells in one
   block 6 ms, and as a chequerboard (8,192 loops) 19 ms.
 - **What the first page met, fixed in the same lane.** A product's rows are laid over the kit's tables in one
   place (`Kit.boardPicture.tablesFor`): `pieceStates || PIECE_STATES` had replaced the table, so a page with

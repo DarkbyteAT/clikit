@@ -35,8 +35,8 @@
   const PHONE_CELL_PIXELS = 46;
   /** What the panels cover on each side of the board, in CSS pixels, so "centre" and "fit" land clear of them. */
   const INSETS = { desk: { top: 56, left: 76, right: 316, bottom: 16 }, phone: { top: 118, bottom: 84 } };
-  /** How much more of a phone's top the game master's row of sight switches covers, in CSS pixels. */
-  const PHONE_SIGHT_ROW = 102;
+  /** How much more of a phone's top the game master's sight switches cover, in CSS pixels: two rows of them on a narrow phone, below the title. */
+  const PHONE_SIGHT_ROW = 138;
   /**
    * A swatch of a region look for a switch, as lines in a 14 by 14 box: the hatching the board draws for it.
    * The outline's dashes are the swatch's border. A product's page draws its own; these mirror Kit.boardDraw.

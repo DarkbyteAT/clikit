@@ -684,15 +684,26 @@
   };
 
   /**
-   * The middle of every straight run of some outline loops, topmost first and leftmost among those: the places
-   * a label chip may ride an outline, in the order they are tried.
-   * @param {Point[][]} loops  from Kit.boardGeometry.outline
+   * The places a label chip may ride some outline loops, in the order they are tried: the middle of every
+   * straight run, topmost first and leftmost among those. Given a box, the middle of the part of each run that
+   * lies in the box, and nothing for a run outside it: an edge half out of view still offers the part in view.
+   * @param {Point[][]} loops  from Kit.boardGeometry.outline: every run lies along a row or a column
+   * @param {{x0: number, y0: number, x1: number, y1: number}} [within]  cells; default: unbounded
    * @returns {Point[]}
    * @complexity O(c log c), c = corners of the loops
+   * @example Kit.boardPicture.edgePlaces([[{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 2 }, { x: 0, y: 2 }]], { x0: 3, y0: -1, x1: 9, y1: 9 })[0] // { x: 3.5, y: 0 }
    */
-  const outlineAnchors = (loops) =>
+  const edgePlaces = (loops, within = { x0: -Infinity, y0: -Infinity, x1: Infinity, y1: Infinity }) =>
     loops
-      .flatMap((loop) => loop.map((corner, index) => ({ x: (corner.x + loop[(index + 1) % loop.length].x) / 2, y: (corner.y + loop[(index + 1) % loop.length].y) / 2 })))
+      .flatMap((loop) =>
+        loop.map((corner, index) => {
+          const next = loop[(index + 1) % loop.length];
+          const x0 = Math.max(Math.min(corner.x, next.x), within.x0), x1 = Math.min(Math.max(corner.x, next.x), within.x1);
+          const y0 = Math.max(Math.min(corner.y, next.y), within.y0), y1 = Math.min(Math.max(corner.y, next.y), within.y1);
+          return x0 > x1 || y0 > y1 ? null : { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+        })
+      )
+      .filter(Boolean)
       .sort((first, second) => first.y - second.y || first.x - second.x);
 
   /**
@@ -716,7 +727,7 @@
         const named = Kit.boardGeometry.isRow(table, region.look) ? table[region.look] : REGION_LOOKS[byPlace[order % byPlace.length]];
         const look = region.colour ? { ...named, stroke: region.colour, fill: region.colour } : named;
         const loops = outlineOf(region.cells || []);
-        return { id: region.id, label: region.label || '', look, order, loops, anchors: outlineAnchors(loops) };
+        return { id: region.id, label: region.label || '', look, order, loops, anchors: edgePlaces(loops) };
       })
       .filter((row) => row.loops.length > 0);
   };
@@ -840,6 +851,6 @@
 
   Kit.boardPicture = {
     LAYERS, LIGHT, TERRAIN_LOOKS, PIECE_STATES, PIECE_EFFECTS, PIECE_EFFECT, REGION_LOOKS, TARGET_LOOKS, FIGURES, DETAIL_BANDS, PING, TABLES, tablesFor,
-    lightAt, isSeen, lookOf, lookGlows, detailFor, ground, walls, fog, veil, rimOf, seenRuns, seenOverlays, overlayShapes, rulerShape, pingRings, effectRows, pieceRows, regionRows, regionWords, cellLabel, seenRange, cut,
+    lightAt, isSeen, lookOf, lookGlows, detailFor, ground, walls, fog, veil, rimOf, seenRuns, seenOverlays, overlayShapes, rulerShape, pingRings, effectRows, pieceRows, regionRows, regionWords, edgePlaces, cellLabel, seenRange, cut,
   };
 })();

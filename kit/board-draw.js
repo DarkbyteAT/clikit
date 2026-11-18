@@ -1238,12 +1238,12 @@
     const height = REGION.chipFont + 2 * REGION.chipPadY;
     const open = Kit.boardCamera.opening(frame.viewport);
     const opening = { x0: open.x, y0: open.y, x1: open.x + open.width, y1: open.y + open.height };
-    // Only the anchors in view are worth turning into pixels: a large region has thousands.
+    // A chip rides the part of its region's edge that is in view: an edge half off the screen still carries one.
     const from = Kit.boardCamera.toBoard(frame.camera, frame.viewport, { x: opening.x0, y: opening.y0 }), to = Kit.boardCamera.toBoard(frame.camera, frame.viewport, { x: opening.x1, y: opening.y1 });
-    const isInView = (anchor) => anchor.x >= from.x && anchor.x <= to.x && anchor.y >= from.y && anchor.y <= to.y;
+    const inView = { x0: from.x, y0: from.y, x1: to.x, y1: to.y };
     const chips = labelled.map((row) => ({
       id: row.id,
-      anchors: row.anchors.filter(isInView).map((anchor) => screenOf(frame, anchor)),
+      anchors: Kit.boardPicture.edgePlaces(row.loops, inView).map((anchor) => screenOf(frame, anchor)),
       width: 2 * REGION.chipPadX + REGION.chipSwatch + REGION.chipGap + context.measureText(row.label).width,
       height,
     }));
