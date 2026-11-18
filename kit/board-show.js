@@ -33,16 +33,31 @@
   const colourKeyOf = (person) => (Object.keys(PALETTE).includes(person.id) ? person.id : person.colour);
   /** How large a cell is when a phone opens on the viewer's own piece, in CSS pixels: a piece a thumb can press. */
   const PHONE_CELL_PIXELS = 46;
-  /** What the panels cover on each side of the board, in CSS pixels, so "centre" and "fit" land clear of them. A phone's bottom is its rail, which is measured: see PHONE_RAIL. */
-  const INSETS = { desk: { top: 56, left: 76, right: 316, bottom: 16 }, phone: { top: 118 } };
+  /**
+   * What the screen hands the board as insets is measured: every panel's box and the rail's, each frame, so
+   * "centre", "fit" and the board's labels land clear of them however tall a panel grows (a second row of sight
+   * switches, the rail's options, a report line, a phone's safe area). These are the parts that are not the
+   * page's to measure, CSS pixels: the shell's own bar across the top (back, restart and the screen's name).
+   */
+  const UNMEASURED_INSETS = { top: 56 };
+  /** Room kept between a panel and the part of the board the panels leave, in CSS pixels: a label's chip does not touch a panel's border. */
+  const PANEL_GAP = 8;
+  /**
+   * A short phone with a tool's options open: the rail stands tall, and between it and the title and the sight
+   * switches the board would be a strip (13 CSS pixels at 320 by 568 with the pen in hand). While the share of the
+   * screen's area left to the board would be under `leastBoardShare`, the screen folds the `panels` away; they
+   * come back when the rail is short again. A share, not pixels, so it holds on every phone: a phone with the
+   * select tool leaves the board a quarter (320 by 568) to a half (390 by 844), which is kept; with the pen in hand
+   * unfolded it was a twentieth at 320 by 568, and folded it is over a third.
+   */
+  const FOLD = { leastBoardShare: 0.2, panels: '.board-show-title, .board-show-sight' };
   /**
    * The rail along a phone's bottom, CSS pixels: how tall one row of it is (what it is taken to be until it is
-   * measured), how far it sits above the screen's bottom edge, and the room left clear above it. The rail takes
-   * a second row when a seat's tools do not fit one, so the page measures it and moves what sits above it.
+   * measured), how far it sits above the screen's bottom edge, and the room between it and the report line
+   * above it. The rail takes a second row when a seat's tools do not fit one, so the page measures it and moves
+   * the report line up.
    */
-  const PHONE_RAIL = { oneRow: 56, below: 12, above: 18, toReport: 8 };
-  /** How much more of a phone's top the game master's sight switches cover, in CSS pixels: two rows of them on a narrow phone, below the title. */
-  const PHONE_SIGHT_ROW = 138;
+  const PHONE_RAIL = { oneRow: 56, below: 12, toReport: 8 };
   /**
    * A swatch of a region look for a switch, as lines in a 14 by 14 box: the hatching the board draws for it.
    * The outline's dashes are the swatch's border. A product's page draws its own; these mirror Kit.boardDraw.
@@ -118,6 +133,7 @@
     .board-show[data-phone] .board-show-report h3, .board-show[data-phone] .board-show-report dl, .board-show[data-phone] .board-show-report li:not(:first-child) { display: none; }
     .board-show[data-phone] .board-show-report ol { min-height: 0; }
     .board-show[data-phone] .board-show-view, .board-show[data-phone] .board-show-hint { display: none; }
+    .board-show[data-folded] .board-show-title, .board-show[data-folded] .board-show-sight { display: none; }
   `);
 
   /** A point as a person would say it. */
@@ -264,12 +280,52 @@
       if (id) tool.value = { ...(Kit.boardGestures.TOOLS[id].defaults || {}), id };
     };
 
-    /** What the panels cover: on a phone the rail along the bottom, as tall as it stands, and the game master's row of sight switches covers more of the top. */
-    const insets = computed(() => {
-      if (!isPhone.value) return INSETS.desk;
-      const bottom = PHONE_RAIL.below + railTall.value + PHONE_RAIL.above;
-      return { top: INSETS.phone.top + (sightRows.value.length ? PHONE_SIGHT_ROW : 0), bottom };
-    });
+    /** What the panels cover: the insets that leave the board the most room clear of every panel, as they were last measured. */
+    const insets = signal({ ...UNMEASURED_INSETS });
+    /** @type {{current: HTMLElement|null}} */ const root = { current: null };
+    /** Whether the title and the sight switches are folded away, so a short phone's board is not a strip. */
+    const isFolded = signal(false);
+    /** The box each foldable panel had when it last showed: what it would cover were it shown again. @type {Map<Element, Object>} */
+    const foldedBoxes = new Map();
+    /**
+     * Fold the title and the sight switches away while, shown, they would leave the board under FOLD's share of
+     * the screen, and bring them back once they would not. A folded panel is judged by its last box, so folding
+     * it does not itself unfold it.
+     * @param {{width: number, height: number}} size  the board's box, CSS pixels
+     * @param {Array<Object>} covers  the boxes of what shows now
+     * @param {function(Element): Object} boxOf
+     * @param {function(Object): boolean} hasArea
+     */
+    const foldIfCramped = (size, covers, boxOf, hasArea) => {
+      const foldable = Array.from(root.current.querySelectorAll(FOLD.panels));
+      Array.from(foldedBoxes.keys()).filter((element) => !foldable.includes(element)).forEach((element) => foldedBoxes.delete(element));
+      foldable.filter((element) => hasArea(boxOf(element))).forEach((element) => foldedBoxes.set(element, boxOf(element)));
+      const hidden = foldable.filter((element) => !hasArea(boxOf(element)) && foldedBoxes.has(element)).map((element) => foldedBoxes.get(element));
+      const shown = Kit.boardCamera.insetsClearOf(size, [...covers, ...hidden], { least: UNMEASURED_INSETS, gap: PANEL_GAP });
+      const share = ((size.width - shown.left - shown.right) * (size.height - shown.top - shown.bottom)) / (size.width * size.height);
+      isFolded.value = isPhone.value && share < FOLD.leastBoardShare;
+    };
+    /**
+     * Measure every panel and the rail against the board's box and hand the board new insets when they change.
+     * Run once a frame: a panel moves without changing size (the report line rises over a rail that grew), which
+     * no ResizeObserver hears. Each frame costs one box read for each of a handful of elements, after the frame's
+     * layout is done.
+     */
+    const measureCovers = () => {
+      const board = root.current && root.current.querySelector('.ui-board');
+      if (!board) return;
+      const frame = board.getBoundingClientRect(), size = { width: frame.width, height: frame.height };
+      const boxOf = (element) => {
+        const box = element.getBoundingClientRect();
+        return { x0: box.left - frame.left, y0: box.top - frame.top, x1: box.right - frame.left, y1: box.bottom - frame.top };
+      };
+      const hasArea = (box) => box.x1 > box.x0 && box.y1 > box.y0;
+      const covers = Array.from(root.current.querySelectorAll('.board-show-panel, .board-show-rail')).map(boxOf).filter(hasArea);
+      const next = Kit.boardCamera.insetsClearOf(size, covers, { least: UNMEASURED_INSETS, gap: PANEL_GAP });
+      foldIfCramped(size, covers, boxOf, hasArea);
+      const rounded = Object.fromEntries(Object.entries(next).map(([side, pixels]) => [side, Math.round(pixels)]));
+      if (Object.keys(rounded).some((side) => rounded[side] !== insets.value[side])) insets.value = rounded;
+    };
 
     /** The board, handed plain values. A component of its own, so only it is drawn again when the table changes. */
     const Stage = () => {
@@ -335,7 +391,7 @@
     };
     const zoomBy = (factor) => handle.current && handle.current.centreOn(handle.current.camera(), handle.current.camera().zoom * factor);
     // A live attribute is taken off when its value is empty, so "on" is a word: with '' a window narrowed to a phone's width was never laid out as one.
-    const view_ = html`<div class=${computed(() => classes('board-show'))} data-phone=${computed(() => (isPhone.value ? 'true' : undefined))} style=${computed(() => '--board-show-rail-tall: ' + railTall.value + 'px')} onKeyDown=${onKeyDown}>
+    const view_ = html`<div ref=${(element) => (root.current = element)} class=${computed(() => classes('board-show'))} data-phone=${computed(() => (isPhone.value ? 'true' : undefined))} data-folded=${computed(() => (isFolded.value ? 'true' : undefined))} style=${computed(() => '--board-show-rail-tall: ' + railTall.value + 'px')} onKeyDown=${onKeyDown}>
       <${Stage} />
       <${Title} />
       <div class="board-show-rail" ref=${watchRail}><${BoardTools} tool=${tool} can=${computed(() => view.value.can)} scale=${computed(() => view.value.scale)} lying=${isPhone} onTool=${(next) => (tool.value = next)} onMarksCleared=${() => (table.value = { ...table.value, marks: [] })} /></div>
@@ -388,6 +444,7 @@
         cost.value = handle.current.stats();
       }
       isPhone.value = window.innerWidth < PHONE_WIDTH;
+      measureCovers();
       if (isLarge.value) return;
       sinceMove += dt;
       sincePing += dt;
@@ -418,7 +475,7 @@
     const ping = (personId = 'di', point = PING_AT, pullsView = false) => pingFrom(personId, point, pullsView);
     /** Everything this seat's board is handed that says something of the table: for a script that checks nothing leaks. */
     const handed = () => ({ ...view.value, overlays: overlays.value, selected: selected.value, regions: regions.value });
-    return { view: view_, set, tick, ping, land: landOn, ask: onIntent, handed, state: () => ({ seat: seat.value, tool: tool.value.id, selected: selected.value, isLarge: isLarge.value, pieces: view.value.pieces.length, report: report.value[0], cost: cost.value, camera: handle.current ? handle.current.camera() : null }) };
+    return { view: view_, set, tick, ping, land: landOn, ask: onIntent, handed, state: () => ({ seat: seat.value, tool: tool.value.id, selected: selected.value, isLarge: isLarge.value, pieces: view.value.pieces.length, report: report.value[0], cost: cost.value, camera: handle.current ? handle.current.camera() : null, insets: insets.value, labels: handle.current ? handle.current.labels() : [] }) };
   };
 
   /**
@@ -441,7 +498,8 @@
     ping: (_personId, _point, _pullsView) => {},
     /**
      * What the screen shows now, for a script to assert on.
-     * @returns {Object|null} { seat, tool, selected, isLarge, pieces, report, cost, camera }; null before the screen opens
+     * @returns {Object|null} { seat, tool, selected, isLarge, pieces, report, cost, camera, insets, labels }; null before the screen opens.
+     *   insets: what the panels cover, as handed to the board; labels: the regions' label chips as drawn (Board's handle.labels())
      */
     state: () => null,
     /**

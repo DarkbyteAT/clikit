@@ -199,7 +199,7 @@ type BoardProps = {
   ambient?: number;                   // 0..1, default 1: how bright ground is that no glow reaches
   palette?: Record<string, string>;   // the page's colours by key; any colour handed to the board may be one of these keys
   figures?: Record<string, string | { picture: string }>;   // what a piece is drawn as by its figure: rows laid over Kit.boardPicture.FIGURES
-  showFiguresFrom?: number;           // pixels a cell from which every name carries its piece's barLabel and elevation; default 28 (where a name of 12 letters with its figures spans three cells: below it names crowd; a desk's fitted zoom is about 38); 0: always
+  showFiguresFrom?: number;           // pixels a cell from which every name carries its piece's barLabel and elevation; default 28 (where a name of 12 letters with its figures spans three cells: below it names crowd; a desk's fitted zoom is about 33); 0: always
   zoomLimits?: { min?: number; max?: number; fitMax?: number };   // pixels a cell; defaults 6, 160, 72
   tool?: Tool;                        // default { id: 'select' }
   can?: Capabilities;
@@ -485,9 +485,11 @@ The board decides nothing about the game. The page:
 - names its own drawn states, looks, figures and objects as rows laid over the kit's tables, and its colours as
   `palette` keys;
 - says which pieces are foes (the `foe` state) and anything else a shape should tell;
-- places the rail and keeps its own panels off it: a lying rail's height changes with the seat's tools and the
-  tool in hand, so the page measures the rail's box (a `ResizeObserver`), moves what sits above it, and hands the
-  board that much more of `insets.bottom`. `kit/board-show.js` does this.
+- places the rail and its own panels, measures their boxes, and hands the board the insets that clear them
+  (`Kit.boardCamera.insetsClearOf`). A lying rail's height changes with the seat's tools and the tool in hand, and
+  a panel can grow (a second row of switches) or move (a report line over a taller rail), so the measuring is
+  done again whenever they may have changed. `kit/board-show.js` measures every panel and the rail each frame;
+  on a short phone with a tool's options open it also folds its title and sight switches away.
 
 ## Driving the board from a test
 

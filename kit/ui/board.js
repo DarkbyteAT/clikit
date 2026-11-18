@@ -66,7 +66,7 @@
    * figures grows against them. Figures show while a typical such name, at that least type, spans no more than
    * `mostCells` cells: wider, it reaches past the next piece on either side and the names of a row of heroes
    * cover each other or are held back. The old bar, 44 pixels, came out at two cells, which hid every hero's hit
-   * points at a desk's fitted zoom (about 38 pixels a cell on a 26 by 18 map at 1440 by 900).
+   * points at a desk's fitted zoom (about 33 pixels a cell on a 26 by 18 map at 1440 by 900, under the kit screen's panels).
    */
   const FIGURES_ROOM = {
     /** Letters of a typical name with its figures: 'Isolde 22/22'. */
@@ -1064,7 +1064,7 @@
    *   Every one of these tables, and props.regionLooks and props.objectPainters, is the kit's rows with the page's laid over them: handing one row of your own loses none of the kit's; a row of the same name replaces the kit's whole
    * @param {Object<string, function(CanvasRenderingContext2D, {palette: Object<string, string>}, number, number): void>} [props.objectPainters]  things that stand on a cell, by the id a terrain look's `prop` names:
    *   rows laid over Kit.boardDraw.PROPS. Each paints one cell at (x, y) on a context whose unit is one cell; `frame.palette` holds the board's tokens and the page's colours as colours a canvas takes
-   * @param {number} [props.showFiguresFrom=28]  the cell size, in CSS pixels, from which every name carries its piece's figures (`barLabel`, `elevation`); below it only the piece pointed at, chosen or focused shows them. The default is where a name of 12 letters with figures, at the least type, spans three cells: below that names crowd. A desk's fitted zoom (about 38) is above it.
+   * @param {number} [props.showFiguresFrom=28]  the cell size, in CSS pixels, from which every name carries its piece's figures (`barLabel`, `elevation`); below it only the piece pointed at, chosen or focused shows them. The default is where a name of 12 letters with figures, at the least type, spans three cells: below that names crowd. A desk's fitted zoom (about 33) is above it.
    *   0 shows them always (a game master reading hit points at a glance on a board fitted small); names with figures are longer, so fewer fit beside their pieces
    * @param {{min?: number, max?: number, fitMax?: number}} [props.zoomLimits]  pixels a cell: the least, the most, and the most "fit" may choose (default 6, 160, 72)
    * @param {Object} [props.tool]             { id: 'select' | 'pan' | 'ruler' | 'ping' | 'draw' | 'erase' | 'template' | 'fog', ...options }.

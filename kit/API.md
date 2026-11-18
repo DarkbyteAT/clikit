@@ -19416,7 +19416,7 @@ Every prop, type and event is listed with its shape in the typed declarations a 
 - `[props.terrainLooks]` *Object\<string, Object\>* - how each kind of terrain is drawn, by terrain id: rows laid over Kit.boardPicture.TERRAIN_LOOKS
 - `[props.effectLooks]` *Object\<string, {colour: string, ring?: boolean, text?: string}\>* - passing effects by kind: rows laid over Kit.boardPicture.PIECE_EFFECTS. Every one of these tables, and props.regionLooks and props.objectPainters, is the kit's rows with the page's laid over them: handing one row of your own loses none of the kit's; a row of the same name replaces the kit's whole
 - `[props.objectPainters]` *Object\<string, function(CanvasRenderingContext2D, {palette: Object\<string, string\>}, number, number): void\>* - things that stand on a cell, by the id a terrain look's `prop` names: rows laid over Kit.boardDraw.PROPS. Each paints one cell at (x, y) on a context whose unit is one cell; `frame.palette` holds the board's tokens and the page's colours as colours a canvas takes
-- `[props.showFiguresFrom=28]` *number* - the cell size, in CSS pixels, from which every name carries its piece's figures (`barLabel`, `elevation`); below it only the piece pointed at, chosen or focused shows them. The default is where a name of 12 letters with figures, at the least type, spans three cells: below that names crowd. A desk's fitted zoom (about 38) is above it. 0 shows them always (a game master reading hit points at a glance on a board fitted small); names with figures are longer, so fewer fit beside their pieces
+- `[props.showFiguresFrom=28]` *number* - the cell size, in CSS pixels, from which every name carries its piece's figures (`barLabel`, `elevation`); below it only the piece pointed at, chosen or focused shows them. The default is where a name of 12 letters with figures, at the least type, spans three cells: below that names crowd. A desk's fitted zoom (about 33) is above it. 0 shows them always (a game master reading hit points at a glance on a board fitted small); names with figures are longer, so fewer fit beside their pieces
 - `[props.zoomLimits]` *{min?: number, max?: number, fitMax?: number}* - pixels a cell: the least, the most, and the most "fit" may choose (default 6, 160, 72)
 - `[props.tool]` *Object* - { id: 'select' | 'pan' | 'ruler' | 'ping' | 'draw' | 'erase' | 'template' | 'fog', ...options }. `picksNames: true` (with 'select') says the page is asking for a creature: a press on a name label then chooses its piece; otherwise a label is ground and the press goes to the cell beneath it
 - `[props.can]` *Object* - what this person may do; absent: look, pan, zoom, choose and measure
@@ -19543,7 +19543,7 @@ Ping the board as one of the company.
 
 What the screen shows now, for a script to assert on.
 
-**Returns** *Object\|null* { seat, tool, selected, isLarge, pieces, report, cost, camera }; null before the screen opens
+**Returns** *Object\|null* { seat, tool, selected, isLarge, pieces, report, cost, camera, insets, labels }; null before the screen opens. insets: what the panels cover, as handed to the board; labels: the regions' label chips as drawn (Board's handle.labels())
 
 ### `Kit.boardShow.land(_pieceId, _kind, _text)`
 

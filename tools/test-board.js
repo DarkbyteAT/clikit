@@ -219,6 +219,11 @@ const REGIONS = {
   /** The sight switches turned on for the seat checks, and how many a game master has. */
   sight: ['wren', 'bram', 'players'],
   switches: 5,
+  /** The switches a reviewer turned on when labels went under the panels, and how many steps of the screen's zoom in followed. */
+  everySight: ['wren', 'bram', 'isolde', 'players'],
+  zoomSteps: 2,
+  /** A view held inside one region: `hall` holds every cell the view shows, `far` none of them. Cells, and pixels a cell. */
+  inside: { hall: { from: { x: 0, y: 0 }, to: { x: 8, y: 7 } }, far: { from: { x: 10, y: 6 }, to: { x: 11, y: 7 } }, centre: { x: 3.5, y: 3.5 }, zoom: 120 },
 };
 /** Every cell of a block of the map. */
 const blockCells = ({ from, to }) => {
@@ -235,6 +240,46 @@ const regionsCanvas = (selector) => {
   for (let index = 3; index < data.length; index += 4) painted += data[index];
   return { width: canvas.width, height: canvas.height, painted };
 };
+
+/**
+ * Runs in the page: each region the board screen's board is handed, whether any of its cells lies in the part of
+ * the board the panels leave (the opening), and its label chip as the board drew it: whether the chip lies wholly
+ * in the opening, whether it meets any panel of the page as the page lays it out (measured here, not taken from
+ * the screen), whether it meets another chip, and how solid the regions canvas is at the chip's middle.
+ */
+const showLabels = () => {
+  const shown = Kit.boardShow.state(), handed = Kit.boardShow.handed().regions;
+  const board = document.querySelector('.board-show .ui-board').getBoundingClientRect();
+  const viewport = { width: board.width, height: board.height, insets: shown.insets };
+  const open = Kit.boardCamera.opening(viewport);
+  const panels = Array.from(document.querySelectorAll('.board-show-panel, .board-show-rail'))
+    .map((element) => element.getBoundingClientRect())
+    .filter((box) => box.width > 0 && box.height > 0)
+    .map((box) => ({ x0: box.left - board.left, y0: box.top - board.top, x1: box.right - board.left, y1: box.bottom - board.top }));
+  const meets = (first, second) => first.x0 < second.x1 && second.x0 < first.x1 && first.y0 < second.y1 && second.y0 < first.y1;
+  const isCellInView = (cell) => {
+    const corner = Kit.boardCamera.toScreen(shown.camera, viewport, cell), far = Kit.boardCamera.toScreen(shown.camera, viewport, { x: cell.x + 1, y: cell.y + 1 });
+    return far.x > open.x && corner.x < open.x + open.width && far.y > open.y && corner.y < open.y + open.height;
+  };
+  const canvas = document.querySelector('.board-show .ui-board-regions'), ratio = canvas.width / board.width;
+  const chips = shown.labels.map((label) => ({ id: label.id, x0: label.x, y0: label.y, x1: label.x + label.width, y1: label.y + label.height }));
+  return handed.map((region) => {
+    const chip = chips.find((candidate) => candidate.id === region.id);
+    if (!chip) return { id: region.id, isInView: region.cells.some(isCellInView), chip: null };
+    const middle = canvas.getContext('2d').getImageData(Math.round(((chip.x0 + chip.x1) / 2) * ratio), Math.round(((chip.y0 + chip.y1) / 2) * ratio), 1, 1).data;
+    return {
+      id: region.id,
+      isInView: region.cells.some(isCellInView),
+      chip: [chip.x0, chip.y0, chip.x1, chip.y1].map(Math.round),
+      isInOpening: chip.x0 >= open.x && chip.y0 >= open.y && chip.x1 <= open.x + open.width && chip.y1 <= open.y + open.height,
+      underPanels: panels.filter((panel) => meets(chip, panel)).length,
+      overChips: chips.filter((other) => other !== chip && meets(chip, other)).length,
+      middleAlpha: middle[3],
+    };
+  });
+};
+/** Whether every region with a cell in view has a chip, drawn, wholly in the opening, under no panel and on no other chip; and none out of view has one. */
+const labelsReadable = (labels) => labels.every((label) => (label.isInView ? !!label.chip && label.isInOpening && label.underPanels === 0 && label.overChips === 0 && label.middleAlpha >= SOLID_ALPHA : !label.chip));
 
 const args = process.argv.slice(2);
 const shotsDir = args.includes('--shots') ? path.resolve(args[args.indexOf('--shots') + 1]) : null;
@@ -1089,6 +1134,23 @@ async function regionChecks({ page, settle, shot }) {
   const edgeAt = (await bare((point) => window.bare.handle.toClient(point), REGIONS.top.edgeMiddle)).y - board.top;
   const kept = { edgeBelowPanel: edgeAt - panel, underPanel: await painted({ ...board, bottom: board.top + panel + REGIONS.strip }, 'dark'), anywhere: await painted(board, 'dark') };
   check('a label on an edge at the rim of a panel is moved out from under it', kept.edgeBelowPanel >= 0 && kept.edgeBelowPanel < REGIONS.chipHalf.y && kept.underPanel === 0 && kept.anywhere > REGIONS.chipPixels, kept);
+
+  // (g2) a region that holds the whole view still has its label; one wholly out of view has none
+  const inside = REGIONS.inside;
+  await bare(setBare, { pieces: [], insets: {}, regions: [{ id: 'hall', cells: blockCells(inside.hall), look: 'plain', label: 'Isolde sees' }, { id: 'far', cells: blockCells(inside.far), look: 'plain', label: 'Wren sees' }] });
+  await settle();
+  await bare(([point, zoom]) => window.bare.handle.centreOn(point, zoom), [inside.centre, inside.zoom]);
+  await settle();
+  await settle();
+  const held = await bare(() => {
+    const handle = window.bare.handle, host = document.querySelector('#bare-board').getBoundingClientRect();
+    const view = { from: handle.toBoard(host.left, host.top), to: handle.toBoard(host.right, host.bottom) };
+    return { view, labels: handle.labels().map((label) => ({ id: label.id, isInside: label.x >= 0 && label.y >= 0 && label.x + label.width <= host.width && label.y + label.height <= host.height })) };
+  });
+  const hallHoldsView = held.view.from.x >= inside.hall.from.x && held.view.to.x <= inside.hall.to.x + 1 && held.view.from.y >= inside.hall.from.y && held.view.to.y <= inside.hall.to.y + 1;
+  const farOutOfView = held.view.to.x <= inside.far.from.x;
+  const hallLabel = held.labels.find((label) => label.id === 'hall');
+  check('a region that holds the whole view still has its label, inside the view; a region wholly out of view has none', hallHoldsView && farOutOfView && !!hallLabel && hallLabel.isInside && !held.labels.some((label) => label.id === 'far'), held);
   await bare(() => window.bare.dispose());
 
   // (h) on the board screen: a game master's switches are off until she turns one on, and no other seat is handed a region
@@ -1121,6 +1183,23 @@ async function regionChecks({ page, settle, shot }) {
   await settle();
   const back = await seatHolds();
   check('back in the game master\'s seat the three regions are drawn again (the reader can see one)', back.handed === REGIONS.sight.length && back.painted > 0, back);
+
+  // (i) every hero's label, and the players', readable at a desk: inside the part of the board the panels leave, at the fit and zoomed in
+  await page.evaluate((sight) => Kit.boardShow.set({ seat: 'gm', sight }), REGIONS.everySight);
+  await settle();
+  const clickView = (words) => page.evaluate((label) => Array.from(document.querySelectorAll('.board-show-view button')).find((button) => button.textContent.trim() === label || button.getAttribute('aria-label') === label).click(), words);
+  await clickView('Fit');
+  await settle();
+  const atFit = await page.evaluate(showLabels);
+  await shot('board-regions-labels-fit');
+  for (let step = 0; step < REGIONS.zoomSteps; step += 1) {
+    await clickView('Zoom in');
+    await settle();
+  }
+  const zoomedIn = await page.evaluate(showLabels);
+  await shot('board-regions-labels-zoomed');
+  check('every region with a cell in view has its label wholly inside the part of the board the panels leave, under no panel and on no other label, at the fit and zoomed in twice', atFit.length === REGIONS.everySight.length && labelsReadable(atFit) && labelsReadable(zoomedIn) && zoomedIn.some((label) => label.isInView), { atFit, zoomedIn });
+  await clickView('Fit');
   await page.evaluate(() => Kit.boardShow.set({ sight: [] }));
   await settle();
 }
@@ -1297,6 +1376,12 @@ const RAIL = {
   optionsWide: 240,
   /** The room a standing rail is given for the check that it too breaks into lines, CSS pixels: less than nine buttons tall. */
   standingRoom: 200,
+  /**
+   * The board screen on a phone: the share of the screen's area the board must keep with a tool's options open
+   * (below it the board was a strip 13 pixels tall at 320 by 568), and the panels a phone's opening must clear.
+   */
+  leastBoardShare: 0.2,
+  phonePanels: ['.board-show-title', '.board-show-sight', '.board-show-report', '.board-show-rail'],
   /** What the pure rule answers: [buttons, the most a line has room for, buttons in each full line]. */
   perLine: [[9, 7, 5], [9, 6, 5], [9, 9, 9], [9, Infinity, 9], [7, 6, 4], [10, 5, 5], [11, 5, 4], [6, 5, 3], [1, 1, 1], [0, 5, 1], [5, 0, 1]],
 };
@@ -1452,6 +1537,45 @@ async function railChecks({ page, settle, shot }) {
   const screen = await page.evaluate(railLayout, '.board-show');
   check("the board screen on a phone: the game master's rail and the pen's options are whole inside the screen and under nothing of the page's", screen.buttons.length === RAIL.tools.length + 1 && String(screen.lines) === String(RAIL.lines) && outOfReach(screen.buttons, 0).length === 0 && screen.options.length > 0 && outOfReach(screen.options, 0).length === 0, { lines: screen.lines, buttons: outOfReach(screen.buttons, 0), options: outOfReach(screen.options, 0) });
   await shot('rail-screen-phone');
+
+  // ---- the board screen on a phone: the part of the board the panels leave lies under none of them, the report line included
+  /** Runs in the page: the opening the screen hands its board, and each named panel's box, as boxes of the board's. */
+  const phoneOpening = (selectors) => {
+    const board = document.querySelector('.board-show .ui-board').getBoundingClientRect();
+    const open = Kit.boardCamera.opening({ width: board.width, height: board.height, insets: Kit.boardShow.state().insets });
+    const opening = { x0: open.x, y0: open.y, x1: open.x + open.width, y1: open.y + open.height };
+    const panels = selectors.map((selector) => {
+      const element = document.querySelector(selector);
+      const box = element ? element.getBoundingClientRect() : { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+      return { selector, isShown: box.width > 0 && box.height > 0, box: { x0: box.left - board.left, y0: box.top - board.top, x1: box.right - board.left, y1: box.bottom - board.top } };
+    });
+    const meets = (first, second) => first.x0 < second.x1 && second.x0 < first.x1 && first.y0 < second.y1 && second.y0 < first.y1;
+    return { opening, share: (open.width * open.height) / (board.width * board.height), under: panels.filter((panel) => panel.isShown && meets(opening, panel.box)).map((panel) => panel.selector), shown: panels.filter((panel) => panel.isShown).map((panel) => panel.selector) };
+  };
+  await page.setViewportSize(RAIL.phones[0]);
+  await settle();
+  await page.evaluate((sight) => Kit.boardShow.set({ seat: 'gm', tool: { id: 'select' }, sight }), REGIONS.everySight);
+  await settle();
+  await settle();
+  const onPhone = await page.evaluate(phoneOpening, RAIL.phonePanels);
+  const phoneLabels = await page.evaluate(showLabels);
+  await shot('board-regions-phone-labels');
+  check("a phone 390 by 844: the board's opening lies under none of its panels, the report line and the rail included, and every region's label in view is inside it", onPhone.shown.length === RAIL.phonePanels.length && onPhone.under.length === 0 && labelsReadable(phoneLabels), { onPhone, phoneLabels });
+
+  // ---- a short phone with a tool's options open: the title and the sight switches fold away, so the board is not a strip
+  await page.setViewportSize(RAIL.phones[1]);
+  await settle();
+  await page.evaluate(() => Kit.boardShow.set({ tool: { id: 'draw' } }));
+  await settle();
+  await settle();
+  const drawing = await page.evaluate(phoneOpening, RAIL.phonePanels);
+  await shot('board-short-phone-folded');
+  await page.evaluate(() => Kit.boardShow.set({ tool: { id: 'select' } }));
+  await settle();
+  await settle();
+  const selecting = await page.evaluate(phoneOpening, RAIL.phonePanels);
+  check('a phone 320 by 568 with the pen in hand: the title and the sight switches fold away and the board keeps at least ' + RAIL.leastBoardShare + ' of the screen, under no panel; with the plain tool they are back', drawing.share >= RAIL.leastBoardShare && drawing.under.length === 0 && !drawing.shown.includes('.board-show-title') && !drawing.shown.includes('.board-show-sight') && selecting.shown.length === RAIL.phonePanels.length && selecting.under.length === 0, { drawing, selecting });
+  await page.evaluate(() => Kit.boardShow.set({ sight: [] }));
 
   // ---- the desk: one standing line, as it was (the checks above can pass, so their failing means something)
   await page.setViewportSize(WINDOW);

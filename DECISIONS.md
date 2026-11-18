@@ -2298,3 +2298,20 @@ melted into the halo and the Bone Warden showed none. Small and stacked foes wer
 drop shadow did nothing: a filter is drawn before a clip on the same box, so it was cut away with the rest.
 Rejected: a barb colour of its own (still colour, and a page's ring colours vary); larger barbs (they already
 reach over the next cell's rim). The approved mock draws its barbs with a pale edge.
+
+## The board screen's insets: measured from its panels, the largest clear box
+
+**Decision.** `kit/board-show.js` measures every panel and the rail each frame and hands the board the insets
+`Kit.boardCamera.insetsClearOf` works out: of every way of pushing the four sides in past the panels, the one
+that leaves the largest box clear of all of them, a gap of 8 pixels from each. The board places each region's
+label inside that box, and a region that holds the whole view now has its label at the side nearest its edge
+instead of none. On a phone whose board would keep under a fifth of the screen (320 by 568 with the pen in hand:
+a strip 13 pixels tall), the screen folds its title and sight switches away until the rail is short again.
+
+**Why.** Fixed insets (left 76, top 56) left the title panel over the board's top left: "Players see" read "rs
+see" under it and "Isolde sees" was hidden whole. On a phone the report line sat in the board's band. Rejected:
+handing the panels to the board as boxes its labels avoid, with the opening left as it was (fit and centre would
+still land under the title; two ways of saying "covered"); the largest box by its shorter side (at a desk it
+clears the title by the left and fits the 26 by 18 map at 27 pixels a cell, under the 28 where every name shows
+its figures). The cost: a desk's fitted zoom falls from 38 to 33 pixels a cell, since the board now keeps below
+the title as well as beside the rail.
