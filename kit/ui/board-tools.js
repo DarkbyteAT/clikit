@@ -4,6 +4,10 @@
  * Owns:  `Kit.ui.BoardTools`: one button a tool (only those the person may use), the options of the tool in
  *        hand (ink colour and shape, the shape and size of an area, the fog brush), and a clear-all button for
  *        someone who may clear. It keeps no tool of its own: the page holds the tool and hands it back in.
+ *        The rail never grows past the room it has along its length (`--board-tools-room`; lying down, the
+ *        screen's width unless the page says otherwise): buttons that do not fit one line go onto a second,
+ *        shared out evenly, so every tool stays on the screen at a size a thumb takes. Lying down, the options
+ *        are the top of the rail's own panel, so the rail's box is everything it covers.
  * Does not own: the board (kit/ui/board.js takes the same `tool` and `can`), what a tool does
  *        (kit/board-gestures.js), or where the rail sits (the page places it; it lies down when told to).
  *
@@ -12,7 +16,7 @@
  */
 (() => {
   if (!Kit.ui.html) return;
-  const { html, read, classes, css, useRef } = Kit.ui;
+  const { html, read, classes, css, useRef, useEffect, useSignal } = Kit.ui;
   const { TOOLS, toolOf } = Kit.boardGestures;
   const { TEMPLATE_SHAPES, DEFAULT_SCALE } = Kit.boardGeometry;
 
@@ -49,20 +53,33 @@
   const AREA_CELLS = [1, 2, 3, 4, 6, 8, 12];
   /** The fog brush sizes, in cells of radius. */
   const BRUSH_CELLS = [0, 1, 2];
+  /**
+   * What the rail's lines are measured along, as the names the browser gives them: its width when it lies down,
+   * its height when it stands. `room` is the style that limits the rail, `edges` the two sides its padding and
+   * border are added up on.
+   */
+  const ALONG = {
+    lying: { room: 'maxWidth', size: 'offsetWidth', gap: 'columnGap', edges: ['Left', 'Right'] },
+    standing: { room: 'maxHeight', size: 'offsetHeight', gap: 'rowGap', edges: ['Top', 'Bottom'] },
+  };
 
   css(`
-    .ui-board-tools { position: relative; display: flex; flex-direction: column; gap: 3px; padding: 5px; pointer-events: auto; width: max-content;
+    .ui-board-tools { position: relative; display: flex; gap: 3px; padding: 5px; pointer-events: auto; width: max-content; max-height: var(--board-tools-room, none);
       background: var(--panel); border: var(--border) solid var(--line); border-radius: var(--radius-lg); backdrop-filter: blur(var(--blur)); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5); }
-    .ui-board-tools[data-lying] { flex-direction: row; }
+    .ui-board-tools-line { display: flex; flex-direction: column; gap: 3px; }
+    .ui-board-tools[data-lying] { flex-direction: column; max-height: none; max-width: var(--board-tools-room, calc(100vw - 16px)); }
+    .ui-board-tools[data-lying] .ui-board-tools-line { flex-direction: row; flex-wrap: wrap; }
     .ui-board-tools-button { display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--radius); color: var(--dim); transition: background var(--ui-speed, 0.12s), color var(--ui-speed, 0.12s); }
     @media (pointer: coarse) { .ui-board-tools-button { width: 44px; height: 44px; } }
     .ui-board-tools-button:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 9%, transparent); }
     .ui-board-tools-button[aria-pressed="true"] { color: var(--accent-ink); background: var(--accent); box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 45%, transparent); }
     .ui-board-tools-button svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
     .ui-board-tools-rule { align-self: stretch; margin: 2px 4px; border-top: var(--border) solid var(--line); border-left: var(--border) solid var(--line); }
+    .ui-board-tools[data-lying] .ui-board-tools-rule { margin-left: auto; }
     .ui-board-tools-options { position: absolute; left: calc(100% + 8px); top: 0; display: flex; flex-direction: column; gap: 6px; padding: 8px; width: max-content; max-width: 240px;
       background: var(--panel); border: var(--border) solid var(--line); border-radius: var(--radius-lg); backdrop-filter: blur(var(--blur)); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5); }
-    .ui-board-tools[data-lying] .ui-board-tools-options { left: 0; top: auto; bottom: calc(100% + 8px); }
+    .ui-board-tools[data-lying] .ui-board-tools-options { position: static; order: -1; width: 0; min-width: 100%; max-width: none; padding: 3px 3px 8px; background: none; border: 0; border-bottom: var(--border) solid var(--line); border-radius: 0; backdrop-filter: none; box-shadow: none; }
+    .ui-board-tools[data-lying][data-options] { min-width: min(240px, var(--board-tools-room, calc(100vw - 16px))); }
     .ui-board-tools-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
     .ui-board-tools-words { flex: 1; min-width: 150px; height: 32px; padding: 0 10px; border-radius: var(--radius); font: 500 13px var(--body); color: var(--ink); background: color-mix(in srgb, var(--ink) 8%, transparent); border: var(--border) solid var(--line); }
     .ui-board-tools-words:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -70,6 +87,12 @@
     .ui-board-tools-chip[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
     .ui-board-tools-ink { width: 26px; height: 26px; padding: 0; border-radius: 50%; background: var(--ink-colour); box-shadow: inset 0 0 0 2px rgba(0, 0, 0, 0.45); }
     .ui-board-tools-ink[aria-pressed="true"] { box-shadow: inset 0 0 0 2px rgba(0, 0, 0, 0.45), 0 0 0 2px var(--panel), 0 0 0 4px var(--ink-colour); }
+    @media (pointer: coarse) {
+      .ui-board-tools-row { gap: 6px; }
+      .ui-board-tools-chip { min-width: 36px; height: 36px; }
+      .ui-board-tools-words { height: 36px; }
+      .ui-board-tools-ink { width: 36px; height: 36px; }
+    }
   `, { lowSpecificity: true });
 
   /** A drawing of the rail's own, by its path. */
@@ -106,6 +129,49 @@
       can.pingPullsView ? [html`<div class="ui-board-tools-row"><${Chip} label="Bring everyone's view here" isOn=${tool.pullsView === true} onPick=${() => change({ pullsView: !tool.pullsView })} /></div>`] : [],
   };
 
+  /**
+   * How many buttons each line of the rail holds: as few lines as will do, then shared out evenly, so nine
+   * buttons where seven fit are five and four, never seven and two. Even lines keep every button near the
+   * middle of the screen, where either thumb reaches, and in the same place on a narrow phone and a wide one.
+   * @param {number} count  the buttons on the rail
+   * @param {number} most   the most one line has room for; Infinity when the rail has all the room it wants
+   * @returns {number} the buttons in every line but the last, which holds the rest; at least 1
+   * @complexity O(1)
+   * @example boardToolsPerLine(9, 7) // 5
+   */
+  const boardToolsPerLine = (count, most) => {
+    const lines = Math.ceil(count / Math.max(1, most));
+    return Math.max(1, Math.ceil(count / Math.max(1, lines)));
+  };
+
+  /** A length the browser gives as text ('5px'), as a number of CSS pixels; 0 when it is not one. */
+  const pixels = (text) => parseFloat(text) || 0;
+
+  /**
+   * How many of the rail's buttons one line has room for, read from the rail as it stands in the page: its
+   * limit along its length, less its own padding and border and the place the rule before the clear button
+   * takes, shared among buttons a gap apart.
+   * @param {HTMLElement} rail  the rail's root element
+   * @returns {number} at least 1; Infinity when nothing limits the rail (or the limit is not a length: a share of a box is not known here)
+   */
+  const roomInLine = (rail) => {
+    const along = rail.hasAttribute('data-lying') ? ALONG.lying : ALONG.standing;
+    const style = getComputedStyle(rail);
+    const button = rail.querySelector('.ui-board-tools-button');
+    if (!button || !style[along.room].endsWith('px')) return Infinity;
+    const gap = pixels(getComputedStyle(/** @type {Element} */ (button.parentElement))[along.gap]);
+    const [before, after] = along.edges;
+    const frame = pixels(style['padding' + before]) + pixels(style['padding' + after]) + pixels(style['border' + before + 'Width']) + pixels(style['border' + after + 'Width']);
+    const rule = /** @type {HTMLElement|null} */ (rail.querySelector('.ui-board-tools-rule'));
+    // The rule's leading margin takes up the line's spare room when the rail lies down, so only its trailing margin is its own: the two are alike.
+    const ruleTakes = rule ? rule[along.size] + 2 * pixels(getComputedStyle(rule)['margin' + after]) + gap : 0;
+    const fits = Math.floor((pixels(style[along.room]) - frame - ruleTakes + gap) / (/** @type {HTMLElement} */ (button)[along.size] + gap));
+    return Math.max(1, fits);
+  };
+
+  /** A list cut into runs of `size`, the last holding what is left. */
+  const runsOf = (list, size) => Array.from({ length: Math.ceil(list.length / size) }, (_, index) => list.slice(index * size, (index + 1) * size));
+
   /** The tool rows a person may use, in rail order. */
   const allowedTools = (can, ids) => TOOL_ROWS.filter((row) => (!ids || ids.includes(row.id)) && (!TOOLS[row.id].needs || TOOLS[row.id].needs(can)));
 
@@ -116,11 +182,12 @@
    * @param {Object} [props.can]        the same capabilities the board is handed; tools the person may not use are not shown. May be a signal
    * @param {Object} [props.scale]      the board's scale, for naming area sizes in its units
    * @param {string[]} [props.tools]    which tool ids to offer, when not all
-   * @param {boolean} [props.lying]     lay the rail along the bottom of a narrow screen instead of standing it up
+   * @param {boolean} [props.lying]     lay the rail along the bottom of a narrow screen instead of standing it up. Lying, it is never wider than `--board-tools-room` (a length; the screen less 8 pixels a side when not set) and takes a second row for what does not fit; standing, it is limited (and takes a second column) only when the page sets that token
    * @param {string} [props.label='Board tools']
    * @param {function(Object): void} props.onTool           the tool the person picked, with the options it was last used with
    * @param {function(): void} [props.onMarksCleared]       the person asked to clear every drawing (shown only with can.clearAll)
    * @param {string} [props.class]
+   * @complexity O(tools): each button is drawn once, and the rail's room is read from the page once a drawing
    * @example html`<${Kit.ui.BoardTools} tool=${tool} can=${can} onTool=${(next) => (tool.value = next)} />`
    */
   const BoardTools = ({ tool, can, scale, tools, lying, label = 'Board tools', onTool, onMarksCleared, class: className }) => {
@@ -134,9 +201,31 @@
     const pick = (id) => onTool({ ...(TOOLS[id].defaults || {}), ...(remembered.current[id] || {}), id });
     const change = (options) => onTool({ ...filled, ...options });
     const options = OPTIONS[inHand.id] ? OPTIONS[inHand.id](filled, change, whole, allowed) : [];
-    return html`<div class=${classes('ui-board-tools', className)} role="toolbar" aria-label=${label} aria-orientation=${read(lying) ? 'horizontal' : 'vertical'} data-lying=${read(lying) ? '' : undefined}>
-      ${allowedTools(allowed, read(tools)).map((row) => html`<button type="button" class="ui-board-tools-button" aria-label=${TOOLS[row.id].label} title=${TOOLS[row.id].label + ' (' + row.key.toUpperCase() + ')'} aria-keyshortcuts=${row.key} aria-pressed=${inHand.id === row.id ? 'true' : 'false'} onClick=${() => pick(row.id)}><${Icon} path=${row.icon} /></button>`)}
-      ${allowed.clearAll && onMarksCleared ? html`<span class="ui-board-tools-rule"></span><button type="button" class="ui-board-tools-button" aria-label="Clear all drawings" title="Clear all drawings" onClick=${onMarksCleared}><${Icon} path=${CLEAR_ICON} /></button>` : null}
+
+    // How many buttons a line has room for. Not known until the rail is in the page: until then it is one line,
+    // which a lying rail's own style already breaks where the room ends, so nothing is ever off the screen.
+    const fits = useSignal(Infinity);
+    const rail = useRef(null);
+    // Measured as the rail goes into the page and after each drawing of it, before the browser paints.
+    const measured = (element) => {
+      rail.current = element;
+      if (element) fits.value = roomInLine(element);
+    };
+    useEffect(() => {
+      const again = () => rail.current && (fits.value = roomInLine(rail.current));
+      window.addEventListener('resize', again);
+      return () => window.removeEventListener('resize', again);
+    }, []);
+
+    const toolButton = (row) => html`<button type="button" class="ui-board-tools-button" aria-label=${TOOLS[row.id].label} title=${TOOLS[row.id].label + ' (' + row.key.toUpperCase() + ')'} aria-keyshortcuts=${row.key} aria-pressed=${inHand.id === row.id ? 'true' : 'false'} onClick=${() => pick(row.id)}><${Icon} path=${row.icon} /></button>`;
+    // The clear button is the rail's last: lying down, its rule pushes it to the far end of its line, so an empty place, where there is one, lies between wiping every drawing and the tools.
+    const clearButton = () => html`<span class="ui-board-tools-rule"></span><button type="button" class="ui-board-tools-button" aria-label="Clear all drawings" title="Clear all drawings" onClick=${onMarksCleared}><${Icon} path=${CLEAR_ICON} /></button>`;
+    const buttons = allowedTools(allowed, read(tools)).map((row) => () => toolButton(row));
+    if (allowed.clearAll && onMarksCleared) buttons.push(clearButton);
+    const lines = runsOf(buttons, boardToolsPerLine(buttons.length, fits.value));
+
+    return html`<div ref=${measured} class=${classes('ui-board-tools', className)} role="toolbar" aria-label=${label} aria-orientation=${read(lying) ? 'horizontal' : 'vertical'} data-lying=${read(lying) ? '' : undefined} data-options=${options.length ? '' : undefined}>
+      ${lines.map((line) => html`<div class="ui-board-tools-line" role="none">${line.map((draw) => draw())}</div>`)}
       ${options.length ? html`<div class="ui-board-tools-options" role="group" aria-label=${TOOLS[inHand.id].label + ' options'}>${options}</div>` : null}
     </div>`;
   };
@@ -154,5 +243,5 @@
     return row ? row.id : null;
   };
 
-  Object.assign(Kit.ui, { BoardTools, boardToolForKey });
+  Object.assign(Kit.ui, { BoardTools, boardToolForKey, boardToolsPerLine });
 })();

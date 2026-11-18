@@ -33,8 +33,14 @@
   const colourKeyOf = (person) => (Object.keys(PALETTE).includes(person.id) ? person.id : person.colour);
   /** How large a cell is when a phone opens on the viewer's own piece, in CSS pixels: a piece a thumb can press. */
   const PHONE_CELL_PIXELS = 46;
-  /** What the panels cover on each side of the board, in CSS pixels, so "centre" and "fit" land clear of them. */
-  const INSETS = { desk: { top: 56, left: 76, right: 316, bottom: 16 }, phone: { top: 118, bottom: 84 } };
+  /** What the panels cover on each side of the board, in CSS pixels, so "centre" and "fit" land clear of them. A phone's bottom is its rail, which is measured: see PHONE_RAIL. */
+  const INSETS = { desk: { top: 56, left: 76, right: 316, bottom: 16 }, phone: { top: 118 } };
+  /**
+   * The rail along a phone's bottom, CSS pixels: how tall one row of it is (what it is taken to be until it is
+   * measured), how far it sits above the screen's bottom edge, and the room left clear above it. The rail takes
+   * a second row when a seat's tools do not fit one, so the page measures it and moves what sits above it.
+   */
+  const PHONE_RAIL = { oneRow: 56, below: 12, above: 18, toReport: 8 };
   /** How much more of a phone's top the game master's sight switches cover, in CSS pixels: two rows of them on a narrow phone, below the title. */
   const PHONE_SIGHT_ROW = 138;
   /**
@@ -102,13 +108,13 @@
     .board-show-hint { left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); transform: translateX(-50%); padding: 7px 14px; border-radius: 99px; font-size: 12px; color: var(--dim); white-space: nowrap; }
     .board-show[data-phone] .board-show-title { left: 10px; right: 10px; max-width: none; padding: 8px 10px; }
     .board-show[data-phone] .board-show-title p { display: none; }
-    .board-show[data-phone] .board-show-rail { left: 50%; top: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); transform: translateX(-50%); }
+    .board-show[data-phone] .board-show-rail { left: 50%; top: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + ${PHONE_RAIL.below}px); transform: translateX(-50%); }
     .board-show[data-phone] .board-show-side { display: contents; }
     .board-show[data-phone] .board-show-side > .board-show-panel { position: absolute; }
     .board-show[data-phone] .board-show-sight { top: calc(env(safe-area-inset-top, 0px) + 176px); left: 10px; right: 10px; padding: 6px 8px; }
     .board-show[data-phone] .board-show-sight h3 { display: none; }
     .board-show[data-phone] .board-show-sight-switch { height: 28px; padding: 0 8px 0 6px; font-size: 11.5px; }
-    .board-show[data-phone] .board-show-report { top: auto; right: 10px; left: 10px; width: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + 74px); padding: 6px 10px; }
+    .board-show[data-phone] .board-show-report { top: auto; right: 10px; left: 10px; width: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + var(--board-show-rail-tall, ${PHONE_RAIL.oneRow}px) + ${PHONE_RAIL.below + PHONE_RAIL.toReport}px); padding: 6px 10px; }
     .board-show[data-phone] .board-show-report h3, .board-show[data-phone] .board-show-report dl, .board-show[data-phone] .board-show-report li:not(:first-child) { display: none; }
     .board-show[data-phone] .board-show-report ol { min-height: 0; }
     .board-show[data-phone] .board-show-view, .board-show[data-phone] .board-show-hint { display: none; }
@@ -155,6 +161,14 @@
     const cost = signal({ underMs: 0, lightMs: 0, regionsMs: 0, overMs: 0 });
     const isLarge = signal(false);
     const isPhone = signal(window.innerWidth < PHONE_WIDTH);
+    /** How tall the rail stands in the page, CSS pixels: one row until it is measured. */
+    const railTall = signal(PHONE_RAIL.oneRow);
+    const railSizes = new ResizeObserver((entries) => (railTall.value = Math.round(/** @type {HTMLElement} */ (entries[0].target).offsetHeight)));
+    /** Watches the rail's box for as long as it is in the page. */
+    const watchRail = (element) => {
+      railSizes.disconnect();
+      if (element) railSizes.observe(element);
+    };
     /** @type {{current: Object|null}} */ const handle = { current: null };
     const bigTable = large(LARGE_SIDE);
 
@@ -250,10 +264,11 @@
       if (id) tool.value = { ...(Kit.boardGestures.TOOLS[id].defaults || {}), id };
     };
 
-    /** What the panels cover: on a phone the game master's row of sight switches covers more of the top. */
+    /** What the panels cover: on a phone the rail along the bottom, as tall as it stands, and the game master's row of sight switches covers more of the top. */
     const insets = computed(() => {
       if (!isPhone.value) return INSETS.desk;
-      return sightRows.value.length ? { ...INSETS.phone, top: INSETS.phone.top + PHONE_SIGHT_ROW } : INSETS.phone;
+      const bottom = PHONE_RAIL.below + railTall.value + PHONE_RAIL.above;
+      return { top: INSETS.phone.top + (sightRows.value.length ? PHONE_SIGHT_ROW : 0), bottom };
     });
 
     /** The board, handed plain values. A component of its own, so only it is drawn again when the table changes. */
@@ -319,10 +334,11 @@
       if (isPhone.value) openView();
     };
     const zoomBy = (factor) => handle.current && handle.current.centreOn(handle.current.camera(), handle.current.camera().zoom * factor);
-    const view_ = html`<div class=${computed(() => classes('board-show'))} data-phone=${computed(() => (isPhone.value ? '' : undefined))} onKeyDown=${onKeyDown}>
+    // A live attribute is taken off when its value is empty, so "on" is a word: with '' a window narrowed to a phone's width was never laid out as one.
+    const view_ = html`<div class=${computed(() => classes('board-show'))} data-phone=${computed(() => (isPhone.value ? 'true' : undefined))} style=${computed(() => '--board-show-rail-tall: ' + railTall.value + 'px')} onKeyDown=${onKeyDown}>
       <${Stage} />
       <${Title} />
-      <div class="board-show-rail"><${BoardTools} tool=${tool} can=${computed(() => view.value.can)} scale=${computed(() => view.value.scale)} lying=${isPhone} onTool=${(next) => (tool.value = next)} onMarksCleared=${() => (table.value = { ...table.value, marks: [] })} /></div>
+      <div class="board-show-rail" ref=${watchRail}><${BoardTools} tool=${tool} can=${computed(() => view.value.can)} scale=${computed(() => view.value.scale)} lying=${isPhone} onTool=${(next) => (tool.value = next)} onMarksCleared=${() => (table.value = { ...table.value, marks: [] })} /></div>
       <div class="board-show-side"><${Report} /><${Sight} /></div>
       <div class="board-show-panel board-show-view" role="group" aria-label="View">
         <button type="button" aria-label="Zoom out" onClick=${() => zoomBy(0.8)}>−</button>
