@@ -96,7 +96,7 @@ type Piece = {
   glyph?: string;              // one or two characters, drawn when there is no picture
   figure?: string;             // what it is: a row of the figures table (props.figures, default Kit.boardPicture.FIGURES), used when there is no picture and no glyph
   colour?: string;             // the ring: whose it is, or which side it is on. A CSS colour, or a key of props.palette
-  states?: string[];           // ids of the drawn-states table: 'turn', 'targeted', 'hidden', 'foe' (barbs round the disc: told from a friend by shape, not by ring colour alone), 'down', 'dead', 'remembered' (last seen here, not in sight now), or rows the product adds
+  states?: string[];           // ids of the drawn-states table: 'turn', 'targeted', 'hidden', 'foe' (barbs round the disc, never under 12 CSS pixels long at a fitted zoom: told from a friend by shape, not by ring colour alone), 'down', 'dead', 'remembered' (last seen here, not in sight now), or rows the product adds
   badges?: Badge[];            // small marks on its rim
   bar?: number | null;         // 0..1 draws a bar as an arc round it; null or absent draws none
   barLabel?: string;           // short text beside the name, such as '21/22'; spoken after the name. Shown on every name from props.showFiguresFrom pixels a cell, and below that on the piece pointed at, chosen or focused
@@ -233,9 +233,11 @@ type Region = {
 type RegionLook = {
   stroke: string;              // the outline and the hatching: a key of props.palette, a --board-* token by name, or a CSS colour
   line: 'solid' | 'dashed' | 'dotted' | 'dash-dot';
-  fill: string;                // the tint, read as stroke is
-  fillOpacity: number;         // 0..1
-  hatch: 'none' | 'rising' | 'falling' | 'level' | 'upright';
+  fill: string;                // the tint's colour, read as stroke is (the hatching is not drawn in it)
+  fillOpacity: number;         // 0..1: how strong the tint is where the region lies alone
+  hatch: 'none' | 'rising' | 'falling' | 'level' | 'upright';   // thin lines across the region, in stroke
+  hatchGap?: number;           // CSS pixels between the hatching's lines where the region lies alone: 4 to 40, default 9
+  hatchOpacity?: number;       // 0..1: how strongly the lines are drawn, default 0.6
 };
 
 /** Paints one cell's object at (x, y) on a context whose unit is one cell; frame.palette holds the tokens and the page's colours as colours a canvas takes. */
@@ -266,6 +268,12 @@ cursors and the preview of the tool in hand are `effects`, above everything. All
 them. The elements (pieces, names, the rail) are restyled with one class of the page's own as every `Kit.ui` component is:
 the classes, attributes and tokens that may be relied on are the `Board` and `BoardTools` rows of the promised-surface
 table in `kit/README.md`.
+
+The darkness is laid over everything on the ground alike, so an object lighter than the stones round it stays
+lighter at night. No object's default colour is lighter than `--board-edge`, the lit top of a wall (a flame and
+the brass of a chest aside; `tools/test-kit.js` holds this over every painter of `Kit.boardDraw.PROPS`): a page
+that sets a token lighter than that, or paints an object of its own in a light colour, gets a thing that
+stands out of the dark.
 
 Ground beyond the map and ground never seen are the same dark: the token `--board-void` (and `--board-fog` for the
 fog laid over unseen cells, which defaults to it). There is no texture for it: a map picture (`art`) that runs past
@@ -376,13 +384,43 @@ Kit.boardCamera.cellsInView(camera, viewport, board): { x0, y0, x1, y1 }
 Kit.boardGeometry.outline(cells: Cell[]): Point[][]                               // the closed loops round a set of cells: turn corners only, clockwise outside, anticlockwise round a hole; O(cells)
 Kit.boardGeometry.inset(loop: Point[], distance: number): Point[]                 // a loop of outline moved into its set
 Kit.boardGeometry.chipPlaces(chips, { blocked?, opening?, margin? }): Array<{ id: string; x: number; y: number; isClear: boolean }>   // where label chips go: clear of boxes and of each other, inside an opening
-Kit.boardPicture.regionRows(regions: Region[], { looks?, outlineOf? }?): Array<{ id; label; look: RegionLook; order: number; loops: Point[][]; anchors: Point[] }>
+Kit.boardPicture.regionRows(regions: Region[], { looks?, outlineOf? }?): Array<{ id; label; look: RegionLook; order: number; loops: Point[][]; anchors: Point[]; hatchParts: RegionPart[]; tintParts: RegionPart[] }>
+type RegionPart = { shared: number; loops: Point[][] };   // the region's cells that 'shared' hatched (or tinted) regions lie on, 1 to 4, as outlines
 Kit.boardPicture.edgePlaces(loops: Point[][], within?: { x0; y0; x1; y1 }): Point[]   // where a label may ride an outline: the middle of each straight run, or of its part inside a box
 Kit.boardPicture.regionWords(regions: Region[], cell: Cell): string               // ' In: Wren sees, Players see.' or ''
 Kit.boardPicture.tablesFor(given?: Record<string, object>, kit?): Record<string, object>   // the kit's tables with a product's rows laid over them
 Kit.boardPicture.cut(scene: { board, light, pieces? }, options?: { keeps?(piece): boolean; pieceLight?: number }): { board, light, pieces }   // only what the light shows; pieces only in sight (pieceLight defaults to LIGHT.lit) or kept by name. A function in place of the options throws
 type Viewport = { width: number; height: number; insets?: Insets };   // CSS pixels
+Kit.boardGeometry.PIECE_FILL: number             // 0.84: the share of its cell (of its cells, for a large piece) a piece's disc is drawn across; the rest is the ground that shows between two neighbours
+Kit.boardGeometry.DEFAULT_CELL_PIXELS: number    // 48: the cell size names are placed for when none is given; a board at an ordinary zoom
+Kit.boardGeometry.DEFAULT_SCALE: Scale           // { unitsPerCell: 5, unitName: 'ft', rule: 'alternating' }: the scale of a board that hands none
+Kit.boardGeometry.NAME_PLACES                    // the default of props.namePlaces
+Kit.boardCamera.ZOOM_LIMITS: Required<ZoomLimits>   // { min: 6, max: 160, fitMax: 72 }: CSS pixels a cell
+Kit.boardCamera.limitsOf(limits?: ZoomLimits): Required<ZoomLimits>   // the limits in force: what a page left out is the default
+Kit.boardPicture.LAYERS: LayerName[]             // the named layers, in drawing order
+Kit.boardPicture.LIGHT                           // { lit: 1, dimmed: 0.45, dark: 0 }: named levels for props.light
+Kit.boardPicture.TABLES                          // the kit's tables by the prop that carries a product's rows: pieceStates, terrainLooks, figures, effectLooks, regionLooks
+Kit.boardDraw.BOARD_TOKEN_DEFAULTS: Record<string, string>   // every --board-* token and its default
+Kit.boardDraw.PROPS: Record<string, ObjectPainter>           // the objects the kit draws, by the id a terrain look names as its prop
+Kit.boardDraw.palette(element: Element, named?: Record<string, string>): Record<string, string>   // the tokens (and a page's colour keys) as colours a canvas takes, read off an element; needs a browser
 ```
+
+### Every export, promised or not
+
+The five modules under the component export more than a page should lean on: the component, the painter and the
+tests share what they need through the same objects. This table names every export of each, once. **A page may
+rely on** the left column: its name and its shape hold, and a change to one is written here and in
+`DECISIONS.md`. **The kit's own** may change with no notice: a page that needs one asks for it to be moved
+across. Signatures and what each returns are in [`API.md`](API.md). `tools/test-dev.js` fails when a
+module exports a name this table does not hold, or the table holds one that is not exported.
+
+| Module | A page may rely on | The kit's own |
+|---|---|---|
+| `Kit.boardGeometry` | `DEFAULT_SCALE` `DEFAULT_CELL_PIXELS` `PIECE_FILL` `NAME_PLACES` `cellAt` `snap` `footprint` `stackSlots` `pieceAt` `rulerDistance` `pathDistance` `templateCells` `marksAt` `erasable` `doorAt` `outline` `inset` `chipPlaces` | `SNAPS` `STACK_SLOTS` `NAME_BOX` `CONE_OPENING` `TEMPLATE_SHAPES` `isRow` `centreOf` `sizeOf` `placedPieces` `nameBox` `namePlaces` `nameAt` `mayMove` `scaleOf` `pathExtended` `markDistance` `isOpenDoor` `brushCells` `rounded` |
+| `Kit.boardCamera` | `ZOOM_LIMITS` `limitsOf` `toScreen` `toBoard` `panned` `zoomedAt` `fit` `cellsInView` | `opening` `keptInOpening` `focusOf` `pinched` `centredOn` `held` `revealed` `between` `isSame` |
+| `Kit.boardPicture` | `LAYERS` `LIGHT` `TERRAIN_LOOKS` `PIECE_STATES` `PIECE_EFFECTS` `REGION_LOOKS` `TARGET_LOOKS` `FIGURES` `TABLES` `tablesFor` `regionRows` `regionWords` `edgePlaces` `cut` | `PIECE_EFFECT` `DETAIL_BANDS` `PING` `lightAt` `isSeen` `lookOf` `lookGlows` `detailFor` `ground` `walls` `fog` `veil` `rimOf` `seenRuns` `seenOverlays` `overlayShapes` `rulerShape` `pingRings` `effectRows` `pieceRows` `cellLabel` `seenRange` |
+| `Kit.boardGestures` | none: the tools and what a hand does are typed above, as the tool prop and the events | `TUNING` `TOOLS` `KEYS` `initial` `step` `preview` `isPressing` `holds` `toolOf` |
+| `Kit.boardDraw` | `BOARD_TOKEN_DEFAULTS` `PROPS` `palette` | `TEXTURES` `GROUND` `EDGE` `OVERLAY` `INK` `EFFECT` `POOL` `REGION` `HATCHES` `PAINTERS` `paint` `channelsOf` `cellNoise` |
 
 
 ## Regions
@@ -393,6 +431,14 @@ shown, a hazard, claimed ground. The board:
 - outlines each set along its outer edge, holes included, with no line between two cells of one region; tints it
   faintly in the look's `fill`; and hatches it in the look's `stroke`. The outline is drawn just inside the
   set's own edge, a little deeper for each later region of the list, so regions that share an edge show every line;
+- **covers a cell no more under several regions than under one.** Where two, three or four hatched regions lie
+  on a cell, each keeps one of its lines in two, three or four there (the lines kept are lines of its hatching
+  where it lies alone, so none jumps at the edge of another region), and where several tinted regions lie on a
+  cell each tint is that much fainter. Three characters' sight on one room is the ordinary case for a game
+  master: the ground and the pieces under all three show as they do under one, and each region still runs its
+  own lines its own way there. More than four on a cell are drawn as four are. A region with no hatching (a
+  look for a set that holds others) thins nobody's lines; a look may set its own `hatchGap` and
+  `hatchOpacity`;
 - ships six looks (`Kit.boardPicture.REGION_LOOKS`: first to sixth) that differ in colour and in pattern. Their
   colours are the tokens `--board-region-1` to `--board-region-6` (the Okabe and Ito set). `tools/test-kit.js`
   simulates protanopia, deuteranopia and tritanopia over the six and holds that no two come closer than 15 in
@@ -410,11 +456,14 @@ is shown what a character sees on ground that is dark on her own board. So the r
 targets and templates at unseen ground does not apply, and who may be handed a region is the page's decision.
 
 Cost, measured in headless Chromium at 1440 by 900 (software rendering, machine under load): on the largest
-board (128 a side) with three overlapping regions of 4,330, 5,944 and 3,222 cells, working out the three
-outlines takes 3.3 ms, done once for each array of cells handed in; the first paint took 45 ms (it also makes
-the hatching tiles), and a paint while panning 0.5 to 0.7 ms. Three regions of 110 to 134 cells on a 26 by 18
-board (the kit's screen): 3.5 to 5.2 ms the first paint, 0.2 ms a repaint. These are times in the painter, not
-the browser's raster.
+board (128 a side) with three overlapping regions of 4,330, 5,944 and 3,222 cells, working out the rows (the
+three outlines, and each region's cells sorted by how many regions share them) takes 10 to 11 ms, done once for
+each array of regions handed in (it was 3.7 ms before the regions were thinned where they overlap); the first
+paint took 4.4 ms, a paint while panning 0.6 to 1.1 ms, and **the paint after each step of zoom 41 to 68 ms**
+(48 to 51 before the thinning: it is the cost of filling outlines of thousands of corners at a new size, not of
+the thinning). Three regions of 96 to 116 cells on a 26 by 18 board (the kit's screen): 2.5 ms the first paint
+(1.6 before), 0.2 to 0.6 ms a repaint, zoomed or panned. These are times in the painter, not the browser's
+raster.
 
 ## The page's job
 
@@ -436,6 +485,20 @@ The board decides nothing about the game. The page:
   tool in hand, so the page measures the rail's box (a `ResizeObserver`), moves what sits above it, and hands the
   board that much more of `insets.bottom`. `kit/board-show.js` does this.
 
+## Driving the board from a test
+
+- **Press `.ui-board`, not a canvas.** The board's root takes every pointer event over the ground; the
+  canvases under it take none (they are pictures). A script that clicks a canvas element waits for it to be
+  the thing under the pointer and times out; the same click on `.ui-board` at the same place works. With
+  Playwright: `page.locator('.ui-board').click({ position })`, or `page.mouse` at a point of the window. A
+  piece is its own button (`[data-piece="<id>"]`) inside the root, and takes its own presses.
+- Where a cell is in the window: `handle.toClient(point)` from `onReady`, or
+  `Kit.boardCamera.toScreen(handle.camera(), viewport, point)` plus the root's corner.
+- What colour a token is on this page, as a canvas holds it: `Kit.boardDraw.palette(element)['--board-danger']`.
+- The canvases can be read (`getImageData`): `.ui-board-under` (ground, walls, marks), `.ui-board-light`,
+  `.ui-board-regions` and `.ui-board-over` (fog, effects), each a `.ui-board-canvas`.
+  `tools/test-board.js` does all of this and is the worked example.
+
 ## What is not proven
 
 - No real finger has touched it: two fingers, a long press and finger slop are tested as pointer events in a
@@ -445,7 +508,12 @@ The board decides nothing about the game. The page:
 - A name is placed by an estimate of its width, not by measuring the drawn text. Names are kept off
   neighbouring pieces, not clear of panels; region chips, rulers, cursors and pings are kept inside the insets.
 - A region's chip is placed against pieces, names and other chips, not against rulers, cursors or pings.
-- The barbs of a foe are small on a one-cell piece at a fitted zoom (a few pixels a point).
+- A foe's barbs are never under 12 CSS pixels long and 18 across where they leave the disc (what they are at 48
+  pixels a cell), until a disc under 24 pixels (a cell under 29), which carries barbs half its own width: at
+  the farthest zooms they are small again. A barb reaches over the rim of a piece on the next cell: by 4 pixels
+  at 48 a cell, by about 7 between 29 and 36 a cell.
+- On the largest board with regions of thousands of cells, the paint after each step of zoom takes 41 to 68 ms
+  in headless Chromium (see Regions): a wheel zoom there is not smooth. Not looked into.
 - Ground beyond the map cannot be given a texture.
 - Words drawn on the board cannot be edited or moved afterwards, and no gesture sets a piece's `facing`.
 - The rail's reach is tested with a mouse press at each button's middle in a headless browser 390 and 320

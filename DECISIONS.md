@@ -2205,3 +2205,59 @@ never run the lint or the types, and debt built up unseen.
 - **Revisit if.** A seat's tools pass ten (three lines on a 320 phone: then group them, or put the rare ones
   behind one button), or a page needs the rail's room as a share of a box (then the component watches its own
   box instead of reading a length).
+
+## Overlapping regions: what lies on a cell does not grow with the number of regions on it
+
+**Decision.** Where several regions lie on a cell, each is drawn that much more thinly there: a hatched region
+keeps one of its lines in as many as there are hatched regions on the cell, and a tinted one's tint is divided by
+the number of tinted regions on it. Three regions on a cell cover it as one does. A look may also set its own
+`hatchGap` and `hatchOpacity`; the six looks' defaults are unchanged.
+
+**Why.** A page showed three characters' sight on one room: the three hatchings made a mesh over the cobbles,
+the crates and a brazier's glow. One region read well and two were told apart, so the fault was the sum, not
+any one look. Three players is the ordinary table.
+
+- **Thinning by the kit, not a fainter look.** A fainter or wider hatching on the look makes the lone region
+  (the common case on most cells) read worse so that the overlap reads better, and the page would have to know
+  how many regions overlap where. The kit knows, cell by cell.
+- **The lines kept are lines of the lone hatching.** The tile of a part shared by three is three times the
+  lone tile with one line in it, pinned to the same corner, so a line that crosses into an overlap either goes
+  on or stops: none jumps sideways. Each region keeps its own direction and its own outline (solid, dashed,
+  dotted), which is what tells the three apart without colour.
+- **The tint is divided, not left.** Three tints at 0.14 are a wash of 0.36 over the room; divided, the room
+  under three is tinted as under one.
+- **A region with no hatching thins nobody.** The fifth and sixth looks are for a set that holds others (what
+  the players are shown, round what each hero sees): counting it would thin every hero's lines everywhere.
+- **Four at most.** One line in five of a nine pixel hatching is a line every 45 pixels: on a cell of 36 that is
+  no hatching at all. More than four on a cell are drawn as four are, and the cover grows again from there.
+- **Cost.** Each region's cells are sorted by how many share them and outlined part by part, once for each
+  array of regions handed in: 10 to 11 ms on the largest board with 13,496 region cells (3.7 ms before), 2.5 ms
+  the first paint of three on the kit's screen (1.6 before); repaints as before. When the hatched regions are
+  also the tinted ones (the first four looks) the parts are worked out once for both.
+- **Revisit if.** Five or more regions on a cell become ordinary (then group them, or draw a count), or a page
+  wants overlaps drawn at full strength (then a switch on the prop, not on the look).
+
+## A foe's barbs: a least size in CSS pixels
+
+**Decision.** A barb stands three tenths of the disc past it, and never less than it does at 48 pixels a cell:
+12 CSS pixels long and 18 across where it leaves the disc. A disc under 24 pixels carries barbs half its width.
+
+**Why.** At a desk's fitted zoom (36 pixels a cell and under) the barbs were nine pixels long and seven across
+at the disc, less where a page draws a ring of its own round the disc: a foe was told by the colour of its ring
+again, which is what the barbs are there to prevent. They were clear on a phone, where a cell is larger: so the
+floor is what they are there. Longer was not free: a barb already reached 4 pixels over the rim of a piece on
+the next cell at 48 a cell, and now reaches about 7 between 29 and 36 a cell. Wider at the root is where most
+of the gain is (twice the area at 36 a cell) and costs nothing. Turning the barbs to the corners, where there is
+more room, was not done: the owner knows them as the four points of a compass.
+
+## Object colours: nothing lighter than the lit top of a wall
+
+**Decision.** The token of a bale of hay is darker (`--board-straw`: `#84703a`, was `#b3943f`), a bale's lower
+part lies in its own shade, and a unit test runs every painter of `Kit.boardDraw.PROPS`, notes each token it
+paints in, and fails if any but the flame and a chest's brass is lighter than `--board-edge`.
+
+**Why.** The darkness is laid over the ground and everything on it alike, so a thing lighter than the stones
+stays as much lighter at night: the bales were 1.6 times the brightness of the cobbles by day and so at night
+too, a flat yellow among dim stones. The rule is over the table, not the bale: the next object added in a light
+colour fails the test. Measured the same way, the lightest thing left is a statue's figure (the wall-top stone
+with a highlight, 1.6 times the cobbles over the small patch it fills): it is stone among stones and was left.

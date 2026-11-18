@@ -37,7 +37,7 @@
     '--board-rough-detail': '#5a6a3c', // the moss and grass in it
     '--board-water': '#1f4a5c',
     '--board-wood': '#5b4330', // planks: a door, a crate, a dais
-    '--board-straw': '#b3943f', // a bale of hay
+    '--board-straw': '#84703a', // a bale of hay: dry straw, no lighter than the lit top of a wall, so a bale in the dark does not glow among the stones
     '--board-grass': '#3b4d2c',
     '--board-grid': '#fff0d0', // the lines between cells, drawn faint
     '--board-edge': '#8a7b68', // the lit top of a wall on a cell boundary
@@ -415,7 +415,7 @@
     outline: 0.035, shadowDrop: 0.07, shadowAlpha: 0.45, line: 0.045, lineAlpha: 0.55, lightAlpha: 0.14, lidShare: 0.7, litArc: 0.78,
     barrel: 0.33, chest: { width: 0.66, height: 0.46 }, table: { width: 0.84, height: 0.6 }, cart: { width: 0.8, height: 0.5, wheel: { width: 0.3, height: 0.09 } },
     well: { rim: 0.4, shaft: 0.25 }, statue: { plinth: 0.7, figure: 0.24 }, torch: 0.13, campfire: { log: 0.11, reach: 0.26, flame: 0.2 },
-    hay: { width: 0.76, height: 0.56, twineAt: [0.3, 0.7] }, trough: { width: 0.88, height: 0.4, wall: 0.07 },
+    hay: { width: 0.76, height: 0.56, twineAt: [0.3, 0.7], underFrom: 0.58, underAlpha: 0.2 }, trough: { width: 0.88, height: 0.4, wall: 0.07 },
   };
   /** Where the seams between the planks of a table top or a cart bed lie, as shares of its span. */
   const PLANK_SHARES = [0.25, 0.5, 0.75];
@@ -564,8 +564,11 @@
     },
     // A bale: straw bound by two lines of twine, with the lie of the straw ruled along it.
     hay: (context, frame, x, y) => {
-      const { width, height, twineAt } = OBJECT.hay, left = x + HALF - width * HALF, top = y + HALF - height * HALF;
+      const { width, height, twineAt, underFrom, underAlpha } = OBJECT.hay, left = x + HALF - width * HALF, top = y + HALF - height * HALF;
       paintBox(context, frame, left, top, width, height, '--board-straw');
+      // A bale is round on top: its lower part lies in its own shade, so it is not one flat sheet of colour.
+      context.fillStyle = shadeOf(underAlpha);
+      context.fillRect(left, top + height * underFrom, width, height * (1 - underFrom));
       context.lineWidth = OBJECT.line * HALF;
       context.strokeStyle = shadeOf(OBJECT.lineAlpha * HALF);
       strokeLines(context, PLANK_SHARES.map((share) => [left, top + height * share, left + width, top + height * share]));

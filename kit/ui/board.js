@@ -112,7 +112,10 @@
       background: radial-gradient(circle closest-side, transparent 44%, color-mix(in srgb, var(--piece-halo, transparent) 96%, transparent) 50%, color-mix(in srgb, var(--piece-halo, transparent) 50%, transparent) 70%, transparent 100%);
       animation: ui-board-beat 2.4s ease-in-out infinite; animation-play-state: var(--piece-halo-beat, paused); }
     @keyframes ui-board-beat { 0%, 100% { opacity: 0.8; } 38% { opacity: 1; transform: scale(1.04); } 62% { opacity: 0.66; } 80% { opacity: 0.94; } }
-    .ui-board-piece-barbs { display: var(--piece-barbs, none); position: absolute; inset: -30%; background: var(--piece-colour); clip-path: polygon(50% 0, 64% 36%, 100% 50%, 64% 64%, 50% 100%, 36% 64%, 0 50%, 36% 36%); pointer-events: none;
+    /* A foe's barbs stand three tenths of the disc past it. Zoomed out they are never smaller than they are at the default 48 pixels a cell (12 CSS pixels long, 18 across the root), until a disc under 24 pixels, which carries barbs half its own width. */
+    .ui-board-piece-barbs { --barb-reach: max(30%, min(12px, 50%)); --barb-half: max(14%, min(9px, 19%)); --barb-near: calc(50% - var(--barb-half)); --barb-far: calc(50% + var(--barb-half));
+      display: var(--piece-barbs, none); position: absolute; inset: calc(-1 * var(--barb-reach)); background: var(--piece-colour); pointer-events: none;
+      clip-path: polygon(50% 0, var(--barb-far) var(--barb-near), 100% 50%, var(--barb-far) var(--barb-far), 50% 100%, var(--barb-near) var(--barb-far), 0 50%, var(--barb-near) var(--barb-near));
       filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.8)); }
     .ui-board-piece-disc { position: absolute; inset: 0; border-radius: 50%; background: var(--board-piece-rim); filter: var(--piece-filter, none);
       box-shadow: 0 calc(var(--piece-unit) * 0.09) calc(var(--piece-unit) * 0.1) rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(0, 0, 0, 0.5); }
@@ -245,6 +248,7 @@
       frameId: 0,
       /** @type {*} */ pressTimer: 0,
       pressFrame: 0,
+      /** @type {Object|null} the press the long-press timer is running for, as the gesture machine holds it */ armedPress: null,
       /** @type {*} */ pendingTimer: 0,
       /** @type {Map<string, {x: number, y: number, fromX: number, fromY: number}>} */ pendingMoves: new Map(),
       /** @type {Array<Object>} */ pendingMarks: [],
@@ -500,11 +504,17 @@
      * the question waits for the next frame, and a browser hands a frame the pointer moves that were waiting
      * before it runs the frame's callbacks. So a drag begun while the page was too busy to hear it move (a
      * long frame, a loaded machine) is heard as a drag first, and is not taken for a press that stayed still.
+     *
+     * The time is the press's own. A finger never lies quite still, and each tremble inside the slop is a step
+     * of the same press: it keeps the timer it was given when it was made, or it would never be a long one.
      */
     const armLongPress = () => {
+      const press = isPressing(local.gesture) ? local.gesture.gesture : null;
+      if (press && press === local.armedPress) return;
       clearTimeout(local.pressTimer);
       cancelAnimationFrame(local.pressFrame);
-      if (!isPressing(local.gesture)) return;
+      local.armedPress = press;
+      if (!press) return;
       const ask = () => input({ type: 'tick', time: performance.now() });
       local.pressTimer = setTimeout(() => (local.pressFrame = requestAnimationFrame(ask)), TUNING.longPressMs + 1);
     };

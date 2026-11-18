@@ -914,6 +914,50 @@ test('declarations of the component library: every component the kit documents r
   assert.ok(!/"(Button|Tabs)": any/.test(declared), 'control: the two that were once any are not');
 });
 
+test('the board\'s contract: every export of the modules under the board is in kit/BOARD.md once, as one a page may rely on or as the kit\'s own', () => {
+  const kitFile = (name) => fs.readFileSync(path.join(__dirname, '..', 'kit', name), 'utf8');
+  const contract = kitFile('BOARD.md');
+  const MODULES = { boardGeometry: 'board-geometry.js', boardCamera: 'board-camera.js', boardPicture: 'board-picture.js', boardGestures: 'board-gestures.js', boardDraw: 'board-draw.js' };
+  const ticked = (cell) => [...cell.matchAll(/`(\w+)`/g)].map((match) => match[1]);
+  /** The two lists the contract's table holds for a module: the names in the second and the third cell of its row. */
+  const listed = (name, text = contract) => {
+    const heading = '### Every export, promised or not';
+    assert.ok(text.includes(heading), 'kit/BOARD.md has its table of exports');
+    const row = text.slice(text.indexOf(heading)).split('\n').find((line) => line.startsWith('| `Kit.' + name + '` |'));
+    assert.ok(row, 'the table of exports has a row for Kit.' + name);
+    const cells = row.split('|');
+    return { promised: ticked(cells[2]), own: ticked(cells[3]) };
+  };
+  /** The names a module puts on Kit: the object its file assigns. */
+  const exported = (name, source) => {
+    const assigned = new RegExp('Kit\\.' + name + ' = \\{([^}]*)\\}').exec(source);
+    assert.ok(assigned, 'Kit.' + name + ' is assigned as one object');
+    return assigned[1].split(',').map((part) => part.trim()).filter(Boolean);
+  };
+  /** What is wrong between a module's exports and the two lists: nothing, when each export is in exactly one. */
+  const faults = (names, lists) => ({
+    unlisted: names.filter((entry) => !lists.promised.includes(entry) && !lists.own.includes(entry)),
+    twice: lists.promised.filter((entry) => lists.own.includes(entry)),
+    gone: [...lists.promised, ...lists.own].filter((entry) => !names.includes(entry)),
+  });
+  const clean = { unlisted: [], twice: [], gone: [] };
+  Object.entries(MODULES).forEach(([name, file]) => {
+    const names = exported(name, kitFile(file));
+    assert.ok(names.length >= 9, 'control: the exports of Kit.' + name + ' were read: ' + names.length);
+    assert.deepStrictEqual(faults(names, listed(name)), clean, 'every export of Kit.' + name + ' is in the table once, and the table names nothing else');
+    // What the contract writes out as Kit.<module>.<name> anywhere, it promises.
+    const written = [...new Set([...contract.matchAll(new RegExp('Kit\\.' + name + '\\.(\\w+)', 'g'))].map((match) => match[1]))];
+    assert.deepStrictEqual(written.filter((entry) => !listed(name).promised.includes(entry)), [], 'every Kit.' + name + ' name the contract writes out is in the column a page may rely on');
+  });
+  // What a page is known to read is promised.
+  assert.ok(listed('boardGeometry').promised.includes('PIECE_FILL') && listed('boardCamera').promised.includes('limitsOf') && listed('boardDraw').promised.includes('PROPS'), 'PIECE_FILL, limitsOf and PROPS are promised');
+  // Controls: an export the table lacks, one in both columns and a name that is not exported are each a fault.
+  const geometry = exported('boardGeometry', kitFile(MODULES.boardGeometry)), lists = listed('boardGeometry');
+  assert.deepStrictEqual(faults([...geometry, 'newcomer'], lists).unlisted, ['newcomer'], 'control: a new export is a fault until the table names it');
+  assert.deepStrictEqual(faults(geometry, { promised: lists.promised, own: [...lists.own, 'PIECE_FILL'] }).twice, ['PIECE_FILL'], 'control: a name in both columns is a fault');
+  assert.deepStrictEqual(faults(geometry.filter((entry) => entry !== 'rounded'), lists).gone, ['rounded'], 'control: a name the module no longer exports is a fault');
+});
+
 test('the board\'s contract: every prop, event and layer kit/BOARD.md names is one the board reads, and it names every one the board reads; the rail\'s props too', () => {
   const kitFile = (name) => fs.readFileSync(path.join(__dirname, '..', 'kit', name), 'utf8');
   const contract = kitFile('BOARD.md'), component = kitFile('ui/board.js'), picture = kitFile('board-picture.js');
@@ -947,6 +991,12 @@ test('the board\'s contract: every prop, event and layer kit/BOARD.md names is o
   const railTakes = blockOf(rail, 'const BoardTools = ({', '})').split(',').map((part) => part.trim().split(/[ :=]/)[0]);
   assert.ok(railTakes.length > 6, 'control: the rail was read: ' + railTakes.join(' '));
   assert.deepStrictEqual(sorted(members(blockOf(contract, 'type BoardToolsProps = {', '\n};'))), sorted(railTakes), 'BoardToolsProps in kit/BOARD.md and the props of Kit.ui.BoardTools are the same');
+  // A region look: the fields the contract types are the ones the code's own description of a look has. This
+  // compares names. What a field's comment says (the hatching was once said to take the fill's colour) is prose,
+  // and no comparison of names reads prose.
+  const lookFields = [...blockOf(picture, '@typedef {Object} RegionLook', '*/').matchAll(/@property \{[^}]+\} \[?(\w+)\]?/g)].map((match) => match[1]);
+  assert.ok(lookFields.length >= 5, 'control: the look was read: ' + lookFields.join(' '));
+  assert.deepStrictEqual(sorted(members(blockOf(contract, 'type RegionLook = {', '\n};'))), sorted(lookFields), 'RegionLook in kit/BOARD.md and in kit/board-picture.js have the same fields');
   // What the contract says of the rail's room is what its rules read.
   assert.ok(contract.includes('`--board-tools-room`') && /max-width: var\(--board-tools-room, calc\(100vw - 16px\)\)/.test(rail), 'the room the contract names (the screen less 8 pixels a side) is the one the rail is limited to');
 });

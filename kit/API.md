@@ -18732,6 +18732,12 @@ reads a light map. That is the point of the layer (a game master is shown what a
 that is dark on her own board), and it is why the page, not the board, decides who is handed a region.
 A region with no cells has no row.
 
+What lies on a cell does not grow with the number of regions on it. Each row carries its cells sorted by how
+many hatched regions lie on them (`hatchParts`) and by how many tinted ones do (`tintParts`): where three
+hatched regions overlap each keeps one line in three, and each tint is a third as strong, so the ground and
+the pieces under three regions are covered as they are under one, and each region's lines still run its own
+way there. A region with no hatching (one that holds others) thins nobody's lines.
+
 - `regions` *Region[]\|null\|undefined* - drawn in this order
 - `[options]` *Object*
 - `[options.looks]` *Object\<string, RegionLook\>* - rows laid over REGION_LOOKS
@@ -18739,7 +18745,7 @@ A region with no cells has no row.
 
 **Returns** *RegionRow[]*
 
-**Complexity** O(total cells) for the outlines, plus O(c log c) to order each region's anchors, c = its outline's corners
+**Complexity** O(total cells) for the outlines and the counts, plus O(c log c) to order each region's anchors, c = its outline's corners
 
 ```js
 Kit.boardPicture.regionRows([{ id: 'sees', cells: [{ x: 2, y: 3 }], label: 'Wren sees' }])[0].look.hatch // 'rising'
@@ -18848,9 +18854,11 @@ map sends a picture of its own for that viewer.
 - **RegionLook** - how one kind of region is drawn.
   - `stroke` *string* - the outline's colour: a --board-* token name, a key of the page's palette or any CSS colour
   - `line` *'solid'\|'dashed'\|'dotted'\|'dash-dot'* - how the outline is drawn
-  - `fill` *string* - the colour of the tint and of the hatching, named as `stroke` is
-  - `fillOpacity` *number* - 0 to 1: how strongly the region tints the ground under it
-  - `hatch` *'none'\|'rising'\|'falling'\|'level'\|'upright'* - thin lines across the region: rising to the right, falling to the right, lying level, standing upright, or none
+  - `fill` *string* - the colour of the tint, named as `stroke` is (the hatching is drawn in `stroke`)
+  - `fillOpacity` *number* - 0 to 1: how strongly the region tints the ground under it where it lies alone. Where several tinted regions lie on a cell each is that much fainter, so together they tint it as one does
+  - `hatch` *'none'\|'rising'\|'falling'\|'level'\|'upright'* - thin lines across the region, in `stroke`: rising to the right, falling to the right, lying level, standing upright, or none. Where several hatched regions lie on a cell each keeps one line in that many, so the ground under three is covered as under one
+  - `[hatchGap]` *number* - CSS pixels between the hatching's lines where the region lies alone, 4 to 40; default Kit.boardDraw.REGION.hatchGap (9)
+  - `[hatchOpacity]` *number* - 0 to 1: how strongly the hatching's lines are drawn; default Kit.boardDraw.REGION.hatchAlpha (0.6)
 - **Region** - a named set of cells drawn over the board: who sees what, a hazard, claimed ground, a zone
   - `id` *string*
   - `cells` *Cell[]* - any cells, in any order: the set need not be one piece or a shape with a name
@@ -18864,6 +18872,11 @@ map sends a picture of its own for that viewer.
   - `order` *number* - its place in the list: later regions are drawn over earlier ones, each with its line a step further inside its edge
   - `loops` *Point[][]* - its outline (Kit.boardGeometry.outline)
   - `anchors` *Point[]* - where its label chip may ride, best first: the middle of each straight run of its outline, topmost first
+  - `hatchParts` *RegionPart[]* - its cells by how many hatched regions lie on them; empty when its look has no hatching
+  - `tintParts` *RegionPart[]* - its cells by how many tinted regions lie on them; empty when its look has no tint
+- **RegionPart** - the cells of a region that the same number of regions lie on
+  - `shared` *number* - how many regions lie on these cells, this one included; never more than 4
+  - `loops` *Point[][]* - their outline
 - **GroundRun** - every seen cell of one look, to be painted in one go
   - `lookId` *string*
   - `look` *TerrainLook*
@@ -18958,6 +18971,7 @@ chip keep their weight whatever the zoom.
   mostDepth           the deepest a line goes, in cells: on a board zoomed far out the steps are not allowed to cross a cell
   dashes              the outline's dashes by `line` (drawn with round ends: a dash of nearly nothing is a dot)
   hatchGap, hatchWidth, hatchAlpha   between hatching lines, their weight, and how strongly they are drawn
+  hatchGaps           the least and the most a look may set its own gap to (`hatchGap`), CSS pixels: closer is a tint, further is not a pattern
   hatchShift          how far each later region's hatching is moved, in gaps: two regions with one hatching still show both
   chip...             the label chip: its type size, the room round its words, its swatch of the region's look, the gap after it, and how far it keeps from the opening's edge
 

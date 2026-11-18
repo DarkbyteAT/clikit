@@ -777,20 +777,18 @@
       const look = region.colour ? { ...named, stroke: region.colour, fill: region.colour } : named;
       return { region, order, look, cells: eachOnce(region.cells), loops: outlineOf(region.cells || []) };
     });
-    const hatched = sharedCounts(drawn.filter((row) => isHatched(row.look)).map((row) => row.cells));
-    const tinted = sharedCounts(drawn.filter((row) => isTinted(row.look)).map((row) => row.cells));
+    const hatchedRows = drawn.filter((row) => isHatched(row.look)), tintedRows = drawn.filter((row) => isTinted(row.look));
+    // The same regions are most often both hatched and tinted: then they are counted and cut into parts once.
+    const isOneSet = hatchedRows.length === tintedRows.length && hatchedRows.every((row, index) => row === tintedRows[index]);
+    const hatched = sharedCounts(hatchedRows.map((row) => row.cells));
+    const tinted = isOneSet ? hatched : sharedCounts(tintedRows.map((row) => row.cells));
     return drawn
       .filter((row) => row.loops.length > 0)
-      .map(({ region, order, look, cells, loops }) => ({
-        id: region.id,
-        label: region.label || '',
-        look,
-        order,
-        loops,
-        anchors: edgePlaces(loops),
-        hatchParts: isHatched(look) ? sharedParts(cells, hatched, outlineOf, loops) : [],
-        tintParts: isTinted(look) ? sharedParts(cells, tinted, outlineOf, loops) : [],
-      }));
+      .map(({ region, order, look, cells, loops }) => {
+        const hatchParts = isHatched(look) ? sharedParts(cells, hatched, outlineOf, loops) : [];
+        const tintParts = isOneSet ? hatchParts : isTinted(look) ? sharedParts(cells, tinted, outlineOf, loops) : [];
+        return { id: region.id, label: region.label || '', look, order, loops, anchors: edgePlaces(loops), hatchParts, tintParts };
+      });
   };
 
   /**

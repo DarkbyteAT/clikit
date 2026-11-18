@@ -40,6 +40,11 @@ const PIECES = { player: 10, gameMaster: 12 };
 const DRAG = { cells: 2, steps: 8, slack: 3 };
 /** How long a press is held before the test says its time is up, in milliseconds: past the half second of a long press. */
 const LONG_PRESS_WAIT_MS = 650;
+/**
+ * A finger at rest on the bare board: the open cell it lies on, the pointer it is, and where it trembles to,
+ * CSS pixels from where it came down: each well inside a finger's slop (Kit.boardGestures.TUNING.slop.touch, 10).
+ */
+const TREMBLE = { cell: { x: 8, y: 6 }, pointerId: 21, offsets: [{ x: 3, y: 0 }, { x: 0, y: 3 }, { x: -3, y: -2 }] };
 /** The pan tried on a piece that is not the player's: how far the hand goes, CSS pixels, and how close the board must follow. */
 const PAN = { x: 60, y: 10, slack: 4 };
 /** Where the note is placed: this many cells south of Wren, on the open floor of the nave's door. */
@@ -51,6 +56,13 @@ const PINCH = { first: { id: 11, x: 600 }, second: { id: 12, x: 700 }, y: 700, s
  * A board mounted by the test itself, over the screen, with props it knows: what the checks of one prop at a
  * time are made on. The map is open floor with one crate; a letter is a row of Kit.boardSample.TERRAIN.
  */
+/**
+ * A foe's barbs (kit/ui/board.js, .ui-board-piece-barbs), read at three sizes of cell in CSS pixels. Where there
+ * is room a barb stands `share.reach` of the disc past it and is `share.half` of the barbs' box to each side
+ * at its root; zoomed out it is never under `least` (CSS pixels), unless the disc is so small that this would
+ * pass `most` (the same shares, at their largest).
+ */
+const BARBS = { zooms: { roomy: 72, fitted: 30, far: 14 }, share: { reach: 0.3, half: 0.14 }, least: { reach: 12, half: 9 }, most: { reach: 0.5, half: 0.19 }, slack: 0.75 };
 const BARE = {
   /** Where it is mounted in the window, CSS pixels: a desktop's worth, and a phone's. */
   desk: { left: 300, top: 120, width: 800, height: 600 },
@@ -311,6 +323,21 @@ const cellsBox = ([from, to]) => {
   const first = Kit.boardCamera.toScreen(camera, { width: box.width, height: box.height }, from), last = Kit.boardCamera.toScreen(camera, { width: box.width, height: box.height }, { x: to.x + 1, y: to.y + 1 });
   return { left: box.left + first.x, top: box.top + first.y, right: box.left + last.x, bottom: box.top + last.y };
 };
+/**
+ * Runs in the page: a piece's disc and the barbs round it, CSS pixels: how wide the disc is, how wide the box
+ * of the barbs, how far a barb stands past the disc, and half the width of a barb where it leaves the middle.
+ * The last is read off a probe laid in the barbs' own box, where the style's share of that box is a length.
+ */
+const barbsOf = (id) => {
+  const piece = document.querySelector('#bare-board [data-piece="' + id + '"]'), barbs = piece.querySelector('.ui-board-piece-barbs');
+  const probe = document.createElement('i');
+  probe.style.cssText = 'position: absolute; left: 0; top: 0; height: 1px; width: var(--barb-half);';
+  barbs.appendChild(probe);
+  const half = probe.getBoundingClientRect().width;
+  probe.remove();
+  const disc = piece.getBoundingClientRect().width, box = barbs.getBoundingClientRect().width;
+  return { disc, box, reach: (box - disc) / 2, half };
+};
 /** Runs in the page: a colour of the board's tokens as three bytes. */
 const tokenBytes = (token) => {
   const COLOUR_CHANNELS = 3;
@@ -319,29 +346,19 @@ const tokenBytes = (token) => {
 const isNear = (pixel, colour, slack = CHANNEL_SLACK) => colour.every((channel, index) => Math.abs(pixel[index] - channel) <= slack);
 
 /**
- * Press at a point of the window and drag to another, in steps, leaving the button down. The press and the
- * first move are sent together: on a loaded machine a round trip between them can outlast the half second
- * after which a press that has not moved is a ping.
- */
-const pressAndDrag = async (page, from, to, steps) => {
-  const at = (step) => ({ x: from.x + ((to.x - from.x) * step) / steps, y: from.y + ((to.y - from.y) * step) / steps });
-  await page.mouse.move(from.x, from.y);
-  await Promise.all([page.mouse.down(), page.mouse.move(at(1).x, at(1).y)]);
-  for (let step = 2; step <= steps; step++) await page.mouse.move(at(step).x, at(step).y);
-};
-/**
  * Runs in the page: takes a board's long-press timer, and the frame that timer asks for, out of the browser's
  * hands. `window.heldPress.timeIsUp()` runs the timer the board last set; `frameComes()` runs what it asked
- * of the next frame; `release()` gives the browser its own functions back. Every other timer and frame runs
- * as ever.
+ * of the next frame; `timersSet()` says how many times the board has set that timer since it was taken;
+ * `release()` gives the browser its own functions back. Every other timer and frame runs as ever.
  */
 const holdLongPress = () => {
   const real = { setTimeout: window.setTimeout, requestAnimationFrame: window.requestAnimationFrame };
   const longPressMs = Kit.boardGestures.TUNING.longPressMs + 1;
-  const held = { timer: null, asked: [] };
+  const held = { timer: null, asked: [], timersSet: 0 };
   window.setTimeout = (callback, delay, ...rest) => {
     if (delay !== longPressMs) return real.setTimeout.call(window, callback, delay, ...rest);
     held.timer = callback;
+    held.timersSet += 1;
     return 0;
   };
   window.heldPress = {
@@ -353,11 +370,47 @@ const holdLongPress = () => {
       window.requestAnimationFrame = real.requestAnimationFrame;
     },
     frameComes: () => held.asked.splice(0).forEach((callback) => callback(performance.now())),
+    timersSet: () => held.timersSet,
     release: () => {
       window.setTimeout = real.setTimeout;
       delete window.heldPress;
     },
   };
+};
+/**
+ * Press at a point of the window and drag to another, in steps, leaving the button down.
+ *
+ * The board's long-press timer is in the test's hands (holdLongPress) for the press and the first move, so
+ * neither the driver nor the machine's load decides whether the press was a still one. With a button down
+ * Playwright asks the page two things before it sends a move (it sets its own watch for a native drag), so the
+ * first move is made about half a second after the press on a quiet machine and later on a loaded one, and a
+ * press that has not moved for half a second is rightly a ping.
+ *
+ * With the first move heard the hand holds on past the time of a long press, and the test says that time is up
+ * and lets the frame come: a board that takes a drag under way for a still press reports its ping here, on any
+ * machine. So the first step must pass the mouse's slop: short of it the press is a still one.
+ * @param {Object} page a Playwright page showing a board
+ * @param {{x: number, y: number}} from where the press is made, CSS pixels of the window
+ * @param {{x: number, y: number}} to where the drag ends, CSS pixels of the window
+ * @param {number} steps how many mouse moves the drag is made of
+ * @returns {Promise<void>}
+ */
+const pressAndDrag = async (page, from, to, steps) => {
+  const at = (step) => ({ x: from.x + ((to.x - from.x) * step) / steps, y: from.y + ((to.y - from.y) * step) / steps });
+  const slop = await page.evaluate(() => Kit.boardGestures.TUNING.slop.mouse);
+  const firstStep = Math.hypot(to.x - from.x, to.y - from.y) / steps;
+  if (firstStep <= slop) throw new Error('pressAndDrag: a first step of ' + firstStep + ' CSS pixels does not pass the mouse\'s slop (' + slop + '), so the board would rightly hear a still press. Drag further, or in fewer steps.');
+  await page.mouse.move(from.x, from.y);
+  await page.evaluate(holdLongPress);
+  await page.mouse.down();
+  await page.mouse.move(at(1).x, at(1).y);
+  await page.waitForTimeout(LONG_PRESS_WAIT_MS);
+  await page.evaluate(() => {
+    window.heldPress.timeIsUp();
+    window.heldPress.frameComes();
+    window.heldPress.release();
+  });
+  for (let step = 2; step <= steps; step++) await page.mouse.move(at(step).x, at(step).y);
 };
 /** Runs in the page: the sum of every byte of one of the screen's board canvases, to tell whether it changed. */
 const canvasSum = (canvasName) => {
@@ -423,7 +476,8 @@ async function showChecks({ page, settle, shot, state }) {
   check('dragging Wren two cells reports the move with its distance', /^Wren moved 10 ft/.test(moved.report), moved.report);
   const landed = await page.evaluate(middleOf, 'wren');
   check('and she stands where she was put', Math.abs(landed.x - (wren.x + DRAG.cells * wren.cell)) < DRAG.slack, { from: wren.x, to: landed.x });
-  wrenAt = { x: wrenAt.x + DRAG.cells, y: wrenAt.y };
+  // Where the page put her, not where the drag meant her to go: if the drag failed, the checks after it still look in the right place.
+  wrenAt = { x: wrenAt.x + Math.round((landed.x - wren.x) / wren.cell), y: wrenAt.y };
   const foe = await page.evaluate(middleOf, 'warden');
   await page.mouse.move(foe.x, foe.y);
   await page.mouse.down();
@@ -553,6 +607,13 @@ async function bareChecks({ page, settle, shot }) {
   await page.evaluate(mountBare, [BARE.desk, BARE, {}]);
   await settle();
   const layout = await page.evaluate(bareLayout);
+  // What kit/BOARD.md tells a tester ("Driving the board from a test"): a press goes to the board's root, never to a canvas.
+  const pressed = await bare(() => {
+    const root = document.querySelector('#bare-board .ui-board'), box = root.getBoundingClientRect();
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height - 4);
+    return { canvases: Array.from(root.querySelectorAll('.ui-board-canvas')).map((canvas) => getComputedStyle(canvas).pointerEvents), hit: hit ? hit.className : null, isRoot: hit === root };
+  });
+  check('the canvases take no pointer event: over the ground the thing under the pointer is the board\'s root', pressed.canvases.length === 4 && pressed.canvases.every((value) => value === 'none') && pressed.isRoot, pressed);
 
   // (a) a name label never takes a tap meant for the ground under it
   const label = layout.alone.name, tapAt = { x: (label.left + label.right) / 2, y: (label.top + label.bottom) / 2 };
@@ -695,6 +756,26 @@ async function bareChecks({ page, settle, shot }) {
   const lateDrag = await pressedLong(true), stillHold = await pressedLong(false);
   await bare(() => window.heldPress.release());
   check('a drag whose first move is heard after the long press\'s time is up, but before the next frame, is a drag; a press still unmoved at that frame is a ping', String(lateDrag) === 'pieceMoved' && String(stillHold) === 'pinged', { lateDrag, stillHold });
+
+  // a finger never lies quite still: a press that trembles inside the slop is one press, timed from when it was
+  // made. A board that set its timer again at each tremble would never hear a long press from a real finger.
+  await bare(holdLongPress);
+  await bare(() => window.bare.intents.splice(0));
+  const restingAt = await page.evaluate(cellsBox, [TREMBLE.cell, TREMBLE.cell]);
+  const finger = (type, offset) =>
+    bare(([eventType, x, y, pointerId]) => document.querySelector('#bare-board .ui-board').dispatchEvent(new PointerEvent(eventType, { pointerId, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y, bubbles: true, cancelable: true, button: 0, buttons: eventType === 'pointerup' ? 0 : 1 })), [type, (restingAt.left + restingAt.right) / 2 + offset.x, (restingAt.top + restingAt.bottom) / 2 + offset.y, TREMBLE.pointerId]);
+  await finger('pointerdown', { x: 0, y: 0 });
+  for (const offset of TREMBLE.offsets) await finger('pointermove', offset);
+  const timersSet = await bare(() => window.heldPress.timersSet());
+  await page.waitForTimeout(LONG_PRESS_WAIT_MS);
+  await bare(() => {
+    window.heldPress.timeIsUp();
+    window.heldPress.frameComes();
+  });
+  await finger('pointerup', { x: 0, y: 0 });
+  const trembling = { timersSet, heard: await bare(() => window.bare.intents.map((intent) => intent.type).filter((type) => type === 'pinged' || type === 'cellChosen')) };
+  await bare(() => window.heldPress.release());
+  check('a finger that trembles inside the slop is one press, timed from when it was made: the board sets its long-press timer once, and the press is a ping when that time is up', trembling.timersSet === 1 && String(trembling.heard) === 'pinged', trembling);
 
   // (page team d) a press on a name label picks its piece only while the tool says names are being picked
   const nameOf = async (id) => {
@@ -1005,6 +1086,24 @@ async function adoptionChecks({ page, settle, shot }) {
   check('with only a row of the page\'s own in figures, a kit figure and the page\'s figure are both drawings', first.acting.drawing && first.own.drawing, first);
   check('a foe carries barbs that stand out past its disc, and no other piece does; a screen reader hears "foe" and the hit points', first.unseen.barbs === 'block' && first.unseen.barbsReach > 4 && first.acting.barbs === 'none' && first.own.barbs === 'none' && /, foe/.test(first.unseen.spoken) && /^Wren, 27\/30, their turn$/.test(first.acting.spoken), first);
   await shot('board-foe-barbs');
+  // The barbs keep their share of the disc where there is room, and a least size in CSS pixels zoomed out.
+  const barbsAt = async (zoom) => {
+    await bare((cellPixels) => window.bare.handle.centreOn({ x: 6, y: 4 }, cellPixels), zoom);
+    await settle();
+    return bare(barbsOf, 'unseen');
+  };
+  const barbs = { roomy: await barbsAt(BARBS.zooms.roomy), fitted: await barbsAt(BARBS.zooms.fitted), far: await barbsAt(BARBS.zooms.far) };
+  await shot('board-foe-barbs-fitted');
+  const isAbout = (value, wanted) => Math.abs(value - wanted) <= BARBS.slack;
+  check(
+    'a foe\'s barbs are three tenths of its disc where a cell is large, never under 12 CSS pixels long and 18 across at a fitted zoom, and half the disc when the disc is too small to carry that',
+    isAbout(barbs.roomy.reach, barbs.roomy.disc * BARBS.share.reach) && isAbout(barbs.roomy.half, barbs.roomy.box * BARBS.share.half) &&
+      isAbout(barbs.fitted.reach, BARBS.least.reach) && isAbout(barbs.fitted.half, BARBS.least.half) &&
+      isAbout(barbs.far.reach, barbs.far.disc * BARBS.most.reach) && isAbout(barbs.far.half, barbs.far.box * BARBS.most.half),
+    barbs,
+  );
+  await bare(() => window.bare.handle.fit());
+  await settle();
 
   // terrainLooks and effectLooks: the kit's crate is still an object, and a hit is still drawn in the danger colour
   const crate = BARE.map.flatMap((row, y) => [...row].map((letter, x) => (letter === 'c' ? { x, y } : null))).filter(Boolean)[0];

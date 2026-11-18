@@ -2778,6 +2778,38 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', 'board-draw.js
     ['hay', 'trough'].forEach((id) => assert.ok(boardPicture.TERRAIN_LOOKS[id].prop === id && typeof boardDraw.PROPS[id] === 'function', id + ' has a look and a painter'));
     assert.ok(Object.values(boardPicture.TERRAIN_LOOKS).every((look) => !look.prop || typeof boardDraw.PROPS[look.prop] === 'function'), 'every object a kit look names is one the painter draws');
   });
+  test('board objects: nothing that stands on the ground is painted lighter than the lit top of a wall, so no object glows in the dark; fire and brass aside', () => {
+    // Each painter is run on a context that only notes the colours it is given, with a palette that answers a
+    // token with the token's own name: what is noted is every token the painter's objects are painted in.
+    const used = new Set();
+    const noting = new Proxy(function context() {}, {
+      get: () => noting,
+      apply: () => noting,
+      set: (_target, name, value) => {
+        if (/Style$/.test(String(name)) && String(value).startsWith('--board-')) used.add(value);
+        return true;
+      },
+    });
+    // A door's leaf asks which way the way through it runs: a board of one row, seen, answers.
+    const ground = Kit.grid(3, 1, { fill: () => ({ id: 'floor', blocksMove: false }) });
+    const frame = { palette: new Proxy({}, { get: (_target, token) => token }), board: ground, light: [1, 1, 1] };
+    Object.values(boardDraw.PROPS).forEach((painter) => painter(noting, frame, 1, 0));
+    // What gives light or catches it is meant to stand out of the dark: a flame, and the brass of a chest's clasp.
+    const LIGHTS = ['--board-glow', '--board-accent'];
+    const linear = (channel) => (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+    // Relative luminance (WCAG) of a colour written as six hex digits, alone or as the fallback of a var().
+    const brightness = (colour) => {
+      const hex = /#([0-9a-f]{6})/i.exec(colour)[1];
+      const [red, green, blue] = [0, 2, 4].map((at) => linear(parseInt(hex.slice(at, at + 2), 16) / 255));
+      return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+    };
+    const most = brightness(boardDraw.BOARD_TOKEN_DEFAULTS['--board-edge']);
+    const bodies = [...used].filter((token) => !LIGHTS.includes(token));
+    ['--board-straw', '--board-wood', '--board-wall', '--board-water', '--board-door-leaf'].forEach((token) => assert.ok(bodies.includes(token), 'the painters were seen to take ' + token));
+    assert.ok(LIGHTS.every((token) => used.has(token)), 'and the fire and the brass, which are left out of the rule');
+    bodies.forEach((token) => assert.ok(brightness(boardDraw.BOARD_TOKEN_DEFAULTS[token]) <= most, token + ' (' + boardDraw.BOARD_TOKEN_DEFAULTS[token] + ') is no lighter than --board-edge'));
+    assert.ok(brightness('#b3943f') > most, 'control: the straw a bale had before, which stood out at night, is lighter than that');
+  });
   test('board reach: a page may say how strongly its reach is drawn', () => {
     const cells = [{ x: 1, y: 1, cost: 5 }];
     same([boardPicture.overlayShapes({ reach: { cells } }).reach.strength, boardPicture.overlayShapes({ reach: { cells, strength: 0.5 } }).reach.strength], [1, 0.5]);
