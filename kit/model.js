@@ -442,6 +442,9 @@
    * @param {string} [options.key='upgrades'] save key
    * @param {Object<string, number>} [options.slots] slot name to how many different rows with that `slot` may be owned
    *   at once, e.g. `{ weapon: 3 }`; a full slot stops new rows of it from being bought or offered (owned ones still level)
+   * @param {{shuffle: function(Array): Array, weighted: function(Array, function(*): number=): *}} [options.rng] random
+   *   source for `offer`, e.g. `Kit.rng(7)` (what `Kit.loot` takes); the same seed offers the same rows in the same
+   *   order. Defaults to the unseeded `Kit.math` draws
    * @returns {Object} `{ table, level(id), maxed(id), cost(id), unlocked(id), canBuy(id), buy(id), grant(id),
    *   offer(n, filter), desc(id, level), preview(id, statName, level), owned(), available(), affordable(), reset(),
    *   restore(), on(listener) }`
@@ -451,9 +454,10 @@
    * const upgrades = Kit.upgrades(UPGRADES, { stats, wallet, save: ctx.save });
    * if (upgrades.buy('pick')) sfx.play('coin');     // pays, levels up, updates stats
    * const choices = upgrades.offer(3);              // three random rows for a level-up screen
+   * const replayable = Kit.upgrades(UPGRADES, { rng: Kit.rng(7) });   // offers the same rows on every run
    * upgrades.on(({ id, level, row }) => redrawShop());
    */
-  Kit.upgrades = (rows, { stats, wallet, save, key = 'upgrades', slots = {} } = {}) => {
+  Kit.upgrades = (rows, { stats, wallet, save, key = 'upgrades', slots = {}, rng } = {}) => {
     const table = Kit.table(rows);
     const levels = { ...Kit.persist.load(save, key, {}) };
     const changes = Kit.persist.tracker(save, key, () => levels);
@@ -540,9 +544,9 @@
        */
       offer(count = 3, filter = () => true) {
         const candidates = table.filter((row) => canLevel(row) && filter(row));
-        if (!candidates.some((row) => row.weight !== undefined)) return Kit.math.shuffle(candidates).slice(0, count);
+        if (!candidates.some((row) => row.weight !== undefined)) return (rng ? rng.shuffle(candidates) : Kit.math.shuffle(candidates)).slice(0, count);
         const weightOf = (row) => (typeof row.weight === 'function' ? row.weight(level(row.id), row) : row.weight === undefined ? 1 : row.weight);
-        return Kit.math.sampleWeighted(candidates, count, weightOf);
+        return Kit.math.sampleWeighted(candidates, count, weightOf, rng ? rng.weighted : undefined);
       },
       /** A row's description text at a level (default: its current level). */
       desc(id, atLevel = level(id)) {
