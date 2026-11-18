@@ -23,12 +23,14 @@
    * @param {boolean|Object} [props.open=false] whether the panel is open: a signal you own (two-way), or the starting state, which the disclosure then keeps and follows when you pass another
    * @param {function(boolean): void} [props.onToggle] called with the new state when a person opens or shuts it
    * @param {boolean} [props.disabled] the line cannot be pressed
+   * @param {'boxed'|'plain'} [props.variant='boxed'] `plain` draws the summary as a bare line: no border, no fill, no side padding, only the arrow and the words
    * @param {string} [props.id] prefix of the ids it makes for its parts
    * @param {string} [props.class] extra CSS classes
    * @param {*} [props.children] the panel's content
    * @example html`<${Disclosure} summary="Rolled 14 (d20 + 3)">The d20 showed 11, and the bonus added 3.<//>`
+   * @example html`<${Disclosure} variant="plain" summary="Earlier moves">...<//>`
    */
-  const Disclosure = ({ summary, open = false, onToggle, disabled, id, class: className, children }) => {
+  const Disclosure = ({ summary, open = false, onToggle, disabled, variant = 'boxed', id, class: className, children }) => {
     const own = useSignal(isSignal(open) ? undefined : Boolean(open));
     useEffect(() => {
       if (!isSignal(open)) own.value = Boolean(open);
@@ -43,7 +45,7 @@
       state.value = !isOpen;
       if (onToggle) onToggle(!isOpen);
     };
-    return html`<div class=${classes('ui-disclosure', className)} data-open=${isOpen ? '' : undefined}>
+    return html`<div class=${classes('ui-disclosure', className)} data-variant=${variant} data-open=${isOpen ? '' : undefined}>
       <button
         type="button"
         id=${`${partId}-summary`}
@@ -68,6 +70,7 @@
       display: flex; align-items: center; gap: var(--ui-gap); min-height: var(--ui-hit); width: 100%; padding: 4px var(--ui-pad); text-align: left;
       color: var(--ink); background: var(--panel); border: var(--border) solid var(--line); border-radius: var(--radius); font: 600 var(--ui-title-size) var(--body);
     }
+    .ui-disclosure[data-variant="plain"] .ui-disclosure-summary { background: none; border-color: transparent; padding-inline: 0; border-radius: 0; }
     .ui-disclosure-summary:disabled { opacity: .5; cursor: not-allowed; }
     .ui-disclosure-text { flex: 1 1 auto; min-width: 0; }
     .ui-disclosure-mark { flex: none; width: 8px; height: 8px; border: solid var(--dim); border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(-45deg); transition: transform var(--ui-speed); }

@@ -245,5 +245,15 @@
     return output;
   };
 
-  Kit.uiLogic = { createQueue, enqueue, dismiss, rovingIndex, toggleSelection, isSelected, searchRows, clampFraction, placePanel, edgesBeyond, lowSpecificityCss };
+  /**
+   * The live-region role a banner takes: `alert` interrupts what a screen reader is saying, `status` waits its turn.
+   * Urgency is said on its own; left out, it follows the tone (a "bad" banner is urgent), which is what a banner did before urgency existed.
+   * @param {string|undefined} tone `'good'`, `'warn'`, `'bad'` or nothing
+   * @param {string|undefined} urgency `'assertive'`, `'polite'` or nothing (follow the tone)
+   * @returns {'alert'|'status'}
+   * @example bannerRole('bad', 'polite') // 'status': a line that stands for minutes is not an alert
+   */
+  const bannerRole = (tone, urgency) => ((urgency || (tone === 'bad' ? 'assertive' : 'polite')) === 'assertive' ? 'alert' : 'status');
+
+  Kit.uiLogic = { createQueue, enqueue, dismiss, rovingIndex, toggleSelection, isSelected, searchRows, clampFraction, placePanel, edgesBeyond, lowSpecificityCss, bannerRole };
 })();

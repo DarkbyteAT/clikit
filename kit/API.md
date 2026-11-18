@@ -38,7 +38,7 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [make.js](#makejs) (1) - Kit make: scene-building helpers.
 - [theme.js](#themejs) (10) - Kit theme: the customisation layer that lets each game's HUD look native to that game.
 - [ui.js](#uijs) (2) - Kit ui: the HUD, built from a few primitives.
-- [ui/logic.js](#uilogicjs) (11) - Kit ui logic: the decisions the components make, as pure functions.
+- [ui/logic.js](#uilogicjs) (12) - Kit ui logic: the decisions the components make, as pure functions.
 - [ui/core.js](#uicorejs) (17) - Kit ui core: the foundation every component in kit/ui/ stands on.
 - [ui/scroll.js](#uiscrolljs) (2) - Kit ui scroll: the scrollable pane.
 - [ui/button.js](#uibuttonjs) (1) - Kit ui button: the one pressable control.
@@ -306,7 +306,7 @@ remap(speed, 0, 20, 0.8, 1.4) // engine pitch from speed
 Easing functions: each maps progress 0..1 to eased progress, with f(0) = 0 and f(1) = 1.
 The `out*` shapes start fast and settle; outBack, outBounce and outElastic overshoot or bounce.
 
-### `Kit.math.sampleWeighted(rows, count, weightOf = (row) => (row.weight === undefined ? 1 : row.weight))`
+### `Kit.math.sampleWeighted(rows, count, weightOf = (row) => (row.weight === undefined ? 1 : row.weight), pickRow = Kit.math.pickWeighted)`
 
 Draws up to `count` different rows, each draw weighted: the "pick 3 of these, rarer ones less often" of offers and loot.
 A row is never drawn twice, and rows whose weight is 0 or less are never drawn at all.
@@ -314,11 +314,16 @@ A row is never drawn twice, and rows whose weight is 0 or less are never drawn a
 - `rows` *T[]* - the input is not changed
 - `count` *number* - how many to draw; fewer come back when fewer rows have a positive weight
 - `[weightOf]` *function(T): number* - defaults to `row.weight`, or 1 when that is missing
+- `[pickRow]` *function(T[], function(T): number): T* - draws one row by weight; defaults to the unseeded `Kit.math.pickWeighted`. Hand in a seeded one (`Kit.rng(7).weighted`) to make the draw repeatable.
 
 **Returns** *T[]* in draw order (heavier rows tend to come first)
 
 ```js
 Kit.math.sampleWeighted(UPGRADES, 3, (row) => (row.rare ? 0.2 : 1))
+```
+
+```js
+Kit.math.sampleWeighted(UPGRADES, 3, undefined, Kit.rng(7).weighted)   // the same three every run
 ```
 
 ### `Kit.math.rateLimiter(now)`
@@ -919,7 +924,7 @@ _Undocumented: add a JSDoc block in the source._
 
 **Complexity** O(currencies in `costs`); one save and one change event per currency paid
 
-### `Kit.upgrades(rows, { stats, wallet, save, key = 'upgrades', slots = {} } = {})`
+### `Kit.upgrades(rows, { stats, wallet, save, key = 'upgrades', slots = {}, rng } = {})`
 
 Creates upgrade state over a table of rows.
 
@@ -930,6 +935,7 @@ Creates upgrade state over a table of rows.
 - `[options.save]` *Save* - persists levels
 - `[options.key='upgrades']` *string* - save key
 - `[options.slots]` *Object\<string, number\>* - slot name to how many different rows with that `slot` may be owned at once, e.g. `{ weapon: 3 }`; a full slot stops new rows of it from being bought or offered (owned ones still level)
+- `[options.rng]` *{shuffle: function(Array): Array, weighted: function(Array, function(\*): number=): \*}* - random source for `offer`, e.g. `Kit.rng(7)` (what `Kit.loot` takes); the same seed offers the same rows in the same order. Defaults to the unseeded `Kit.math` draws
 
 **Returns** *Object* `{ table, level(id), maxed(id), cost(id), unlocked(id), canBuy(id), buy(id), grant(id), offer(n, filter), desc(id, level), preview(id, statName, level), owned(), available(), affordable(), reset(), restore(), on(listener) }`
 
@@ -939,6 +945,7 @@ Creates upgrade state over a table of rows.
 const upgrades = Kit.upgrades(UPGRADES, { stats, wallet, save: ctx.save });
 if (upgrades.buy('pick')) sfx.play('coin');     // pays, levels up, updates stats
 const choices = upgrades.offer(3);              // three random rows for a level-up screen
+const replayable = Kit.upgrades(UPGRADES, { rng: Kit.rng(7) });   // offers the same rows on every run
 upgrades.on(({ id, level, row }) => redrawShop());
 ```
 
@@ -5886,6 +5893,20 @@ does not, and the rules keep their order among themselves. The rules inside `@me
 lowSpecificityCss('.a, .b:hover { color: red; }') // 'html body :where(.a), html body :where(.b:hover) { color: red; }'
 ```
 
+### `Kit.uiLogic.bannerRole(tone, urgency)`
+
+The live-region role a banner takes: `alert` interrupts what a screen reader is saying, `status` waits its turn.
+Urgency is said on its own; left out, it follows the tone (a "bad" banner is urgent), which is what a banner did before urgency existed.
+
+- `tone` *string\|undefined* - `'good'`, `'warn'`, `'bad'` or nothing
+- `urgency` *string\|undefined* - `'assertive'`, `'polite'` or nothing (follow the tone)
+
+**Returns** *'alert'\|'status'*
+
+```js
+bannerRole('bad', 'polite') // 'status': a line that stands for minutes is not an alert
+```
+
 ### Types
 
 - **NoticeQueue**
@@ -6772,23 +6793,34 @@ Closes every dialog opened through openDialog (the HUD's dispose() calls this wh
 > @layer presentation
 > @needs core ui ui/logic ui/core ui/button
 
-### `Kit.ui.Banner({ tone, ...rest })`
+### `Kit.ui.Banner({ tone, urgency, ...rest })`
 
 A banner drawn where you put it: in the flow of the page, at the width of its container, never over other
-content. It is a live region (spoken when it appears; a "bad" one interrupts), and stays until you stop drawing it.
+content. It is a live region (spoken when it appears), and stays until you stop drawing it. A "bad" banner interrupts
+what is being read out unless you say `urgency="polite"`; any other banner waits its turn unless you say `urgency="assertive"`.
 
 - `props` *Object*
 - `props.title` *string* - the first line
 - `[props.text]` *string* - a second line of detail
 - `[props.tone]` *'good'\|'warn'\|'bad'* - colours the edge; leave out for a neutral banner
+- `[props.urgency]` *'polite'\|'assertive'* - how hard it is read out, apart from how it looks: `assertive` interrupts (role alert), `polite` waits (role status). Left out it follows the tone, so a "bad" banner is assertive and the others polite
+- `[props.icon]` *\** - drawn before the text, as decoration only (hidden from assistive technology): put the meaning in the title
 - `[props.action]` *{label: string, onClick: function(): void}* - a button on the banner
 - `[props.onDismiss]` *function(): void* - shows a dismiss button that calls this; you stop drawing the banner
 - `[props.dismissLabel='Dismiss']` *string* - the word on that button
+- `[props.actionClass]` *string* - extra CSS classes on the action button
+- `[props.dismissClass]` *string* - extra CSS classes on the dismiss button
+- `[props.sound]` *?string* - the Kit.sfx name both buttons play on a press (the Button's own when left out); null for silence
+- `[props.children]` *\** - drawn after the text and the two buttons: pass your own controls here, and leave out `action` and `onDismiss`, to replace the kit's buttons with yours
 - `[props.id]` *string*
 - `[props.class]` *string* - extra CSS classes
 
 ```js
 html`<${Banner} tone="bad" title="That move was refused" text=${reason} onDismiss=${() => (refusal.value = null)} />`
+```
+
+```js
+html`<${Banner} tone="warn" urgency="polite" icon=${hourglass} title="The game master paused"><button class="mine" onClick=${go}>Go</button><//>`
 ```
 
 ### `Kit.ui.notify(text, { tone, ms = DEFAULT_TOAST_MS } = {})`
@@ -17563,7 +17595,7 @@ everyone jumps in a wave.
 > @layer presentation
 > @needs core sfx ui ui/core
 
-### `Kit.ui.Disclosure({ summary, open = false, onToggle, disabled, id, class: className, children })`
+### `Kit.ui.Disclosure({ summary, open = false, onToggle, disabled, variant = 'boxed', id, class: className, children })`
 
 A summary line that opens and shuts a panel beneath it.
 
@@ -17572,12 +17604,17 @@ A summary line that opens and shuts a panel beneath it.
 - `[props.open=false]` *boolean\|Object* - whether the panel is open: a signal you own (two-way), or the starting state, which the disclosure then keeps and follows when you pass another
 - `[props.onToggle]` *function(boolean): void* - called with the new state when a person opens or shuts it
 - `[props.disabled]` *boolean* - the line cannot be pressed
+- `[props.variant='boxed']` *'boxed'\|'plain'* - `plain` draws the summary as a bare line: no border, no fill, no side padding, only the arrow and the words
 - `[props.id]` *string* - prefix of the ids it makes for its parts
 - `[props.class]` *string* - extra CSS classes
 - `[props.children]` *\** - the panel's content
 
 ```js
 html`<${Disclosure} summary="Rolled 14 (d20 + 3)">The d20 showed 11, and the bonus added 3.<//>`
+```
+
+```js
+html`<${Disclosure} variant="plain" summary="Earlier moves">...<//>`
 ```
 
 ## board-camera.js

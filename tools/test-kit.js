@@ -188,16 +188,38 @@ test('math.rateLimiter passes a key once per gap, per key', () => {
   now = 10.9; assert.strictEqual(ready('hit', 0.5), false, 'the gap restarts from the last pass, not the last attempt');
   assert.strictEqual(ready('hit', 0), true, 'no gap always passes');
 });
+// Seeded draws: the outcome is a fixed function of the seed, so this test decides the same way on every run.
+// Seeds 1..OFFER_SEEDS are one fixed sample; with weights 1000 : 1 the light row would lead about one seed in 1001.
+const OFFER_SEEDS = 200;
+const offerSeeds = Array.from({ length: OFFER_SEEDS }, (_, index) => index + 1);
+const offeredIds = (upgrades, count, filter) => upgrades.offer(count, filter).map((row) => row.id).join();
 test('upgrades.offer honours row weights and stays uniform without them', () => {
-  const u = Kit.upgrades([{ id: 'new', weight: (level) => (level ? 0 : 1000) }, { id: 'plain' }, { id: 'never', weight: 0 }, { id: 'done', max: 1, weight: 9 }]);
-  u.grant('done');
-  for (let i = 0; i < 20; i++) assert.strictEqual(u.offer(1)[0].id, 'new', 'heavy unowned row comes first');
-  assert.strictEqual(u.offer(5).map((r) => r.id).join(), 'new,plain', 'no zero-weight, no maxed, no repeats');
-  u.grant('new');
-  assert.strictEqual(u.offer(5).map((r) => r.id).join(), 'plain', 'a weight function sees the current level');
-  assert.strictEqual(u.offer(5, (r) => r.id !== 'plain').length, 0, 'filter still applies');
-  const flat = Kit.upgrades([{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
-  assert.strictEqual(flat.offer(3).map((r) => r.id).sort().join(), 'a,b,c', 'unweighted tables behave as before');
+  const heavyNew = [{ id: 'new', weight: (level) => (level ? 0 : 1000) }, { id: 'plain' }, { id: 'never', weight: 0 }, { id: 'done', max: 1, weight: 9 }];
+  const offerFor = (seed) => { const upgrades = Kit.upgrades(heavyNew, { rng: Kit.rng(seed) }); upgrades.grant('done'); return upgrades; };
+  const heavyFirst = offerSeeds.filter((seed) => offerFor(seed).offer(1)[0].id === 'new').length;
+  assert.ok(heavyFirst >= OFFER_SEEDS - 5, 'a 1000 : 1 row leads nearly every seeded draw: ' + heavyFirst + ' of ' + OFFER_SEEDS);
+  for (const seed of offerSeeds) assert.strictEqual(offeredIds(offerFor(seed), 5).split(',').sort().join(), 'new,plain', 'no zero-weight, no maxed, no repeats');
+  const owned = offerFor(1); owned.grant('new');
+  assert.strictEqual(offeredIds(owned, 5), 'plain', 'a weight function sees the current level');
+  assert.strictEqual(owned.offer(5, (row) => row.id !== 'plain').length, 0, 'filter still applies');
+  const flat = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+  const firstOfFlat = new Set(offerSeeds.map((seed) => Kit.upgrades(flat, { rng: Kit.rng(seed) }).offer(1)[0].id));
+  assert.strictEqual([...firstOfFlat].sort().join(), 'a,b,c', 'without weights every row can come first');
+  assert.strictEqual(Kit.upgrades(flat).offer(3).map((row) => row.id).sort().join(), 'a,b,c', 'no rng option: unweighted tables behave as before');
+});
+test('upgrades.offer with a seeded rng repeats for the same seed and follows the weights', () => {
+  const weighted = [{ id: 'light' }, { id: 'heavy', weight: 1000 }];
+  const flat = [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }, { id: 'e' }];
+  for (const rows of [weighted, flat]) {
+    const first = offeredIds(Kit.upgrades(rows, { rng: Kit.rng(7) }), 5), second = offeredIds(Kit.upgrades(rows, { rng: Kit.rng(7) }), 5);
+    assert.strictEqual(first, second, 'the same seed offers the same rows in the same order');
+  }
+  const orders = new Set(offerSeeds.map((seed) => offeredIds(Kit.upgrades(flat, { rng: Kit.rng(seed) }), 5)));
+  assert.ok(orders.size > 1, 'different seeds can offer different orders: ' + orders.size);
+  const swapped = [{ id: 'light', weight: 1000 }, { id: 'heavy' }];
+  const leaders = (rows) => offerSeeds.filter((seed) => Kit.upgrades(rows, { rng: Kit.rng(seed) }).offer(1)[0].id === 'heavy').length;
+  assert.ok(leaders(weighted) >= OFFER_SEEDS - 5, 'heavy leads when it holds the weight');
+  assert.ok(leaders(swapped) <= 5, 'with the weights swapped the other row leads');
 });
 test('upgrades: slots, excludes and requiresMax gate what can be bought and offered', () => {
   const rows = [
@@ -4975,7 +4997,15 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
 }
 // ---- kit/ui/logic.js: a stylesheet with no specificity ----
 {
-  const { lowSpecificityCss } = Kit.uiLogic;
+  const { lowSpecificityCss, bannerRole } = Kit.uiLogic;
+  test('uiLogic bannerRole: urgency decides when given, the tone decides when not', () => {
+    assert.strictEqual(bannerRole('bad'), 'alert', 'a bad banner is read out at once, as it always was');
+    assert.strictEqual(bannerRole('warn'), 'status');
+    assert.strictEqual(bannerRole(undefined), 'status');
+    assert.strictEqual(bannerRole('bad', 'polite'), 'status', 'a bad line that stands for minutes is not an alert');
+    assert.strictEqual(bannerRole('good', 'assertive'), 'alert', 'a good one can still be urgent');
+    assert.strictEqual(bannerRole(undefined, 'assertive'), 'alert');
+  });
   test('uiLogic lowSpecificityCss: every selector goes inside :where() behind html body, keeping lists, bodies and order', () => {
     assert.strictEqual(lowSpecificityCss('.a { color: red; }'), 'html body :where(.a) { color: red; }');
     assert.strictEqual(lowSpecificityCss('.a, .b:hover { color: red; }'), 'html body :where(.a), html body :where(.b:hover) { color: red; }', 'each selector of a list is wrapped on its own');

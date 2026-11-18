@@ -4,7 +4,7 @@
  * Owns:  running each check (unit tests, script tags, the kit module graph, the code-standard lint, Biome, the type ratchet, the
  *        smoke runs with their frame budgets, the browser tests of a screen), turning each tool's output into rows (pure parsers), scoping
  *        (`check miner` fails only on miner's own files; problems elsewhere are shown as warnings) and the table.
- * Does not own: the checks themselves (lint.js, typecheck.js, budgets.js, tools/smoke.js, tools/test-kit.js, tools/test-board.js).
+ * Does not own: the checks themselves (lint.js, typecheck.js, budgets.js, tools/smoke.js, tools/test-kit.js, tools/test-board.js, tools/test-ui.js).
  */
 'use strict';
 
@@ -28,7 +28,10 @@ const SMOKE_TIMEOUT_MS_PER_TARGET = 150000;
  * everything is checked or when its screen is named. `timeoutMs`: real time before the run is abandoned.
  * @type {Array<{script: string, screen: string, timeoutMs: number}>}
  */
-const PAGE_TESTS = [{ script: 'test-board.js', screen: 'board', timeoutMs: 900000 }];
+const PAGE_TESTS = [
+  { script: 'test-board.js', screen: 'board', timeoutMs: 900000 },
+  { script: 'test-ui.js', screen: 'gallery', timeoutMs: 900000 },
+];
 const DETAIL_WIDTH = 100;
 const MOST_FILES_NAMED = 3;
 

@@ -263,11 +263,33 @@ async function main() {
 
   // banner (in the page's flow)
   const bannerFacts = await read(`(() => { const banners = [...document.querySelectorAll('.gallery-section .ui-banner')]; return { count: banners.length, positions: [...new Set(banners.map((banner) => getComputedStyle(banner).position))], roles: banners.map((banner) => banner.getAttribute('role')).join(), insidePage: banners.every((banner) => banner.closest('.gallery-inner')), wide: banners.every((banner) => banner.getBoundingClientRect().right <= innerWidth + 1) }; })()`);
-  check('banner: drawn in the page where it is put, within the screen width, announced as a status (an alert when bad)', bannerFacts.count === 6 && bannerFacts.positions.join() === 'static' && bannerFacts.roles === 'status,status,alert,status,status,status' && bannerFacts.insidePage && bannerFacts.wide, bannerFacts);
+  check('banner: drawn in the page where it is put, within the screen width, announced as a status (an alert when bad)', bannerFacts.count === 8 && bannerFacts.positions.join() === 'static' && bannerFacts.roles === 'status,status,alert,status,status,status,status,status' && bannerFacts.insidePage && bannerFacts.wide, bannerFacts);
   await press('#gallery-inline-banner button');
   check('banner: dismissing removes it and the page offers it again', !(await read(`Boolean(document.getElementById('gallery-inline-banner'))`)) && (await read(`Boolean(document.getElementById('gallery-banner-again'))`)));
   await press('#gallery-banner-again');
 
+  const bannerOptions = await read(`(() => {
+    const quiet = document.getElementById('gallery-quiet-banner');
+    const classed = document.getElementById('gallery-classed-banner');
+    const played = [];
+    const play = Kit.sfx.play;
+    Kit.sfx.play = (name) => played.push(name);
+    classed.querySelectorAll('button').forEach((button) => button.click());
+    quiet.querySelector('button').click();
+    document.getElementById('gallery-spoken-banner').querySelector('button').click();
+    Kit.sfx.play = play;
+    return {
+      toneStaysBad: quiet.dataset.tone === 'bad',
+      role: quiet.getAttribute('role'),
+      iconHidden: quiet.querySelector('.ui-banner-icon')?.getAttribute('aria-hidden') === 'true',
+      iconBeforeText: quiet.firstElementChild.classList.contains('ui-banner-icon'),
+      ownControlKept: quiet.querySelectorAll('.ui-button').length === 0 && quiet.querySelectorAll('#gallery-own-control').length === 1,
+      classes: [...classed.querySelectorAll('.ui-button')].map((button) => button.className).join('|'),
+      silent: played.filter((name) => name === 'click').length,
+    };
+  })()`);
+  check('banner: urgency is said apart from tone (bad and polite is a status), an icon leads, the page\'s own control replaces the kit\'s', bannerOptions.toneStaysBad && bannerOptions.role === 'status' && bannerOptions.iconHidden && bannerOptions.iconBeforeText && bannerOptions.ownControlKept, bannerOptions);
+  check('banner: the page\'s classes reach the kit\'s two buttons, and a null sound silences them', bannerOptions.classes === 'ui-button gallery-act|ui-button gallery-dis' && bannerOptions.silent === 1, bannerOptions);
   // disclosure
   const disclosureState = `(() => { const summary = document.getElementById('gallery-disclosure-summary'); const panel = document.getElementById(summary.getAttribute('aria-controls')); return { expanded: summary.getAttribute('aria-expanded'), hidden: panel.hidden, label: panel.getAttribute('aria-labelledby') === summary.id, text: summary.textContent.trim() }; })()`;
   const closedDisclosure = await read(disclosureState);
@@ -282,6 +304,22 @@ async function main() {
   await page.keyboard.press('Space');
   await settle();
   check('disclosure: Space opens it', (await read(disclosureState)).expanded === 'true');
+  const plainFold = await read(`(() => {
+    const root = document.getElementById('gallery-plain-disclosure-summary').closest('.ui-disclosure');
+    const summary = root.querySelector('.ui-disclosure-summary');
+    const boxed = document.querySelector('.ui-disclosure[data-variant="boxed"] .ui-disclosure-summary');
+    const look = (element) => ({ border: getComputedStyle(element).borderTopColor, fill: getComputedStyle(element).backgroundColor, left: getComputedStyle(element).paddingLeft });
+    const style = document.createElement('style');
+    style.textContent = '.page-fold .ui-disclosure-summary { border-width: 5px; }';
+    document.head.append(style);
+    boxed.closest('.ui-disclosure').classList.add('page-fold');
+    const restyled = getComputedStyle(boxed).borderTopWidth;
+    boxed.closest('.ui-disclosure').classList.remove('page-fold');
+    style.remove();
+    return { plain: look(summary), boxed: look(boxed), restyled, variant: root.dataset.variant };
+  })()`);
+  check('disclosure: the plain variant draws the summary with no border colour, no fill and no side padding; the boxed one keeps them', plainFold.variant === 'plain' && plainFold.plain.border === 'rgba(0, 0, 0, 0)' && plainFold.plain.fill === 'rgba(0, 0, 0, 0)' && plainFold.plain.left === '0px' && plainFold.boxed.border !== 'rgba(0, 0, 0, 0)' && plainFold.boxed.left !== '0px', plainFold);
+  check('disclosure: one class of the page on the root restyles the summary (a descendant rule beats the component\'s weight)', plainFold.restyled === '5px', plainFold);
   check('disclosure: a disabled one cannot be pressed', await read(`[...document.querySelectorAll('.ui-disclosure-summary')].find((summary) => summary.textContent.trim() === 'Disabled').disabled`));
 
   // two-way scroll pane

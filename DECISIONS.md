@@ -2261,3 +2261,15 @@ stays as much lighter at night: the bales were 1.6 times the brightness of the c
 too, a flat yellow among dim stones. The rule is over the table, not the bale: the next object added in a light
 colour fails the test. Measured the same way, the lightest thing left is a statue's figure (the wall-top stone
 with a highlight, 1.6 times the cobbles over the small patch it fills): it is stone among stones and was left.
+
+## A random draw is repeatable when the caller hands in the source: `rng` on `Kit.upgrades`
+
+- **The need.** `offer` drew through the unseeded `Kit.math`, so a test of "a heavy row leads" could only be
+  statistical: twenty draws at 1000 to 1 failed about one run in fifty, and a game could not replay a level-up screen.
+- **Chosen: an `rng` option, the word `Kit.loot` already uses.** `Kit.upgrades(rows, { rng: Kit.rng(7) })` shuffles
+  and draws through that generator; `Kit.math.sampleWeighted` takes the row picker as an optional fourth argument
+  (default the unseeded one). With no option every call draws as before.
+- **Rejected: a `seed` number option.** It would make `Kit.upgrades` build its own generator, so a game could not
+  share one generator across loot, offers and dice, and replay would depend on the order of calls between them.
+- **Revisit if.** Other draw sites (`pickWeighted`, `shuffle` in a model) need the same option; then a shared
+  `rng` convention in one place is better than option by option.

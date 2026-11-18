@@ -217,15 +217,18 @@
    * @param {T[]} rows the input is not changed
    * @param {number} count how many to draw; fewer come back when fewer rows have a positive weight
    * @param {function(T): number} [weightOf] defaults to `row.weight`, or 1 when that is missing
+   * @param {function(T[], function(T): number): T} [pickRow] draws one row by weight; defaults to the unseeded
+   *   `Kit.math.pickWeighted`. Hand in a seeded one (`Kit.rng(7).weighted`) to make the draw repeatable.
    * @returns {T[]} in draw order (heavier rows tend to come first)
    * @example Kit.math.sampleWeighted(UPGRADES, 3, (row) => (row.rare ? 0.2 : 1))
+   * @example Kit.math.sampleWeighted(UPGRADES, 3, undefined, Kit.rng(7).weighted)   // the same three every run
    */
-  Kit.math.sampleWeighted = (rows, count, weightOf = (row) => (row.weight === undefined ? 1 : row.weight)) => {
+  Kit.math.sampleWeighted = (rows, count, weightOf = (row) => (row.weight === undefined ? 1 : row.weight), pickRow = Kit.math.pickWeighted) => {
     const remaining = rows.filter((row) => weightOf(row) > 0);
     const drawn = [];
     // Draw without replacement: each pick leaves the pool, so the next one is weighted among what is left.
     while (drawn.length < count && remaining.length) {
-      const row = Kit.math.pickWeighted(remaining, weightOf);
+      const row = pickRow(remaining, weightOf);
       remaining.splice(remaining.indexOf(row), 1);
       drawn.push(row);
     }
