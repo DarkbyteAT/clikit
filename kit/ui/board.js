@@ -80,6 +80,15 @@
    * 28 with the tables as they are (a name of 12 letters at 10 pixels is about 83 pixels, three cells of 28).
    */
   const ROOMY_CELL_PIXELS = Math.ceil(((FIGURES_ROOM.typicalLetters * NAME_BOX.letter + NAME_BOX.padding) * NAME_BOX.font.least) / FIGURES_ROOM.mostCells);
+  /**
+   * How a foe's barbs are outlined, so they read without colour (a page sets `--board-barb-edge`, or
+   * `--piece-barb-edge` and `--piece-barb-edge-width` in a pieceStates row).
+   *   edgePixels   width of the pale edge, CSS pixels: one and a half reads at a desk's fitted zoom and is a quarter
+   *                of the shortest barb drawn (half of a 12 pixel disc is 6 long)
+   *   shadePixels  blur of the dark line round the pale edge, CSS pixels: what keeps the edge from melting into pale floor
+   *   shade        that line's colour
+   */
+  const BARB_LOOK = { edgePixels: 1.5, shadePixels: 1, shade: 'rgba(0, 0, 0, 0.9)' };
   /** A piece's bar is drawn as running low below this share of it. */
   const LOW_BAR_SHARE = 0.34;
   /** Times, in milliseconds. */
@@ -127,11 +136,16 @@
       background: radial-gradient(circle closest-side, transparent 44%, color-mix(in srgb, var(--piece-halo, transparent) 96%, transparent) 50%, color-mix(in srgb, var(--piece-halo, transparent) 50%, transparent) 70%, transparent 100%);
       animation: ui-board-beat 2.4s ease-in-out infinite; animation-play-state: var(--piece-halo-beat, paused); }
     @keyframes ui-board-beat { 0%, 100% { opacity: 0.8; } 38% { opacity: 1; transform: scale(1.04); } 62% { opacity: 0.66; } 80% { opacity: 0.94; } }
-    /* A foe's barbs stand three tenths of the disc past it. Zoomed out they are never smaller than they are at the default 48 pixels a cell (12 CSS pixels long, 18 across the root), until a disc under 24 pixels, which carries barbs half its own width. */
+    /* A foe's barbs stand three tenths of the disc past it. Zoomed out they are never smaller than they are at the default 48 pixels a cell (12 CSS pixels long, 18 across the root), until a disc under 24 pixels, which carries barbs half its own width.
+       They are cut out on a child (::before) and outlined on this box: a filter is drawn before a clip on the same box, so an edge drawn there would be cut away.
+       The pale edge, then a dark line round it, keeps them readable without colour: on a halo of their own hue (a targeted foe), on pale floor and on dark. */
     .ui-board-piece-barbs { --barb-reach: max(30%, min(12px, 50%)); --barb-half: max(14%, min(9px, 19%)); --barb-near: calc(50% - var(--barb-half)); --barb-far: calc(50% + var(--barb-half));
-      display: var(--piece-barbs, none); position: absolute; inset: calc(-1 * var(--barb-reach)); background: var(--piece-colour); pointer-events: none;
-      clip-path: polygon(50% 0, var(--barb-far) var(--barb-near), 100% 50%, var(--barb-far) var(--barb-far), 50% 100%, var(--barb-near) var(--barb-far), 0 50%, var(--barb-near) var(--barb-near));
-      filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.8)); }
+      --barb-edge: var(--piece-barb-edge, var(--board-barb-edge)); --barb-edge-width: var(--piece-barb-edge-width, ${BARB_LOOK.edgePixels}px);
+      display: var(--piece-barbs, none); position: absolute; inset: calc(-1 * var(--barb-reach)); pointer-events: none;
+      filter: drop-shadow(var(--barb-edge-width) 0 0 var(--barb-edge)) drop-shadow(calc(-1 * var(--barb-edge-width)) 0 0 var(--barb-edge)) drop-shadow(0 var(--barb-edge-width) 0 var(--barb-edge)) drop-shadow(0 calc(-1 * var(--barb-edge-width)) 0 var(--barb-edge))
+        drop-shadow(0 0 ${BARB_LOOK.shadePixels}px ${BARB_LOOK.shade}); }
+    .ui-board-piece-barbs::before { content: ''; position: absolute; inset: 0; background: var(--piece-colour);
+      clip-path: polygon(50% 0, var(--barb-far) var(--barb-near), 100% 50%, var(--barb-far) var(--barb-far), 50% 100%, var(--barb-near) var(--barb-far), 0 50%, var(--barb-near) var(--barb-near)); }
     .ui-board-piece-disc { position: absolute; inset: 0; border-radius: 50%; background: var(--board-piece-rim); filter: var(--piece-filter, none);
       box-shadow: 0 calc(var(--piece-unit) * 0.09) calc(var(--piece-unit) * 0.1) rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(0, 0, 0, 0.5); }
     .ui-board-piece-face { position: absolute; inset: 3%; border-radius: 50%; overflow: hidden; display: grid; place-items: center;

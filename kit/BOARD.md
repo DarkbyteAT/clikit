@@ -96,7 +96,7 @@ type Piece = {
   glyph?: string;              // one or two characters, drawn when there is no picture
   figure?: string;             // what it is: a row of the figures table (props.figures, default Kit.boardPicture.FIGURES), used when there is no picture and no glyph
   colour?: string;             // the ring: whose it is, or which side it is on. A CSS colour, or a key of props.palette
-  states?: string[];           // ids of the drawn-states table: 'turn', 'targeted', 'hidden', 'foe' (barbs round the disc, never under 12 CSS pixels long at a fitted zoom: told from a friend by shape, not by ring colour alone), 'down', 'dead', 'remembered' (last seen here, not in sight now), or rows the product adds
+  states?: string[];           // ids of the drawn-states table: 'turn', 'targeted', 'hidden', 'foe' (barbs round the disc with a pale edge: told from a friend by shape, not by ring colour, and in grey; how long they are at each size is under What is not proven), 'down', 'dead', 'remembered' (last seen here, not in sight now), or rows the product adds
   badges?: Badge[];            // small marks on its rim
   bar?: number | null;         // 0..1 draws a bar as an arc round it; null or absent draws none
   barLabel?: string;           // short text beside the name, such as '21/22'; spoken after the name. Shown on every name from props.showFiguresFrom pixels a cell, and below that on the piece pointed at, chosen or focused
@@ -508,9 +508,11 @@ The board decides nothing about the game. The page:
 - A name is placed by an estimate of its width, not by measuring the drawn text. Names are kept off
   neighbouring pieces, not clear of panels; region chips, rulers, cursors and pings are kept inside the insets.
 - A region's chip is placed against pieces, names and other chips, not against rulers, cursors or pings.
-- A foe's barbs are never under 12 CSS pixels long and 18 across where they leave the disc (what they are at 48
-  pixels a cell), until a disc under 24 pixels (a cell under 29), which carries barbs half its own width: at
-  the farthest zooms they are small again. A barb reaches over the rim of a piece on the next cell: by 4 pixels
+- A foe's barb stands past its disc the larger of three tenths of the disc and 12 CSS pixels, but never more
+  than half the disc: so 12 pixels for a disc from 24 to 40 pixels across, three tenths of it above, and half of
+  it below 24 (a cell under 29, a piece sharing its cell, a far zoom), where barbs are small again. A state that
+  scales the piece (`down`, `dead`) scales its barbs with it. At every size a pale edge and a dark line round
+  it (`--board-barb-edge`) keep them apart from a halo of their own hue and from the ground, in grey. A barb reaches over the rim of a piece on the next cell: by 4 pixels
   at 48 a cell, by about 7 between 29 and 36 a cell.
 - On the largest board with regions of thousands of cells, the paint after each step of zoom takes 41 to 68 ms
   in headless Chromium (see Regions): a wheel zoom there is not smooth. Not looked into.

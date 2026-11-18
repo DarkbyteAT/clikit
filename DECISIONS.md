@@ -2287,3 +2287,14 @@ points but the chosen one's at a desk's fitted zoom (about 38 pixels a cell): a 
 Rejected: 0 (always), which crowds a phone's whole-board fit at 14 pixels a cell; asking the screen to pass its
 own value, which leaves every other page with the bad default. A player is shown only the figures the page hands.
 
+## A foe's barbs: a pale edge, so they read without colour
+
+**Decision.** The barbs are cut out on a child and outlined on their own box with a pale edge (`--board-barb-edge`,
+1.5 CSS pixels) and a dark line round it, drawn above the halo. A page sets the colour as a token, or the edge's
+colour and width as `--piece-barb-edge` and `--piece-barb-edge-width` in a `pieceStates` row.
+
+**Why.** A targeted foe's halo is the danger colour, and a foe's ring colour is often red too: in grey the barbs
+melted into the halo and the Bone Warden showed none. Small and stacked foes were faint the same way. The old
+drop shadow did nothing: a filter is drawn before a clip on the same box, so it was cut away with the rest.
+Rejected: a barb colour of its own (still colour, and a page's ring colours vary); larger barbs (they already
+reach over the next cell's rim). The approved mock draws its barbs with a pale edge.

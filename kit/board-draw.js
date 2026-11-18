@@ -46,6 +46,7 @@
     '--board-accent': 'var(--accent, #ffc27a)', // reach, paths, the chosen
     '--board-turn': '#ffd596', // the halo of whoever's turn it is
     '--board-danger': 'var(--hot, #ff7466)',
+    '--board-barb-edge': '#f3e6c8', // the pale edge round a foe's barbs: they read on a halo of their own hue, and without colour
     '--board-good': '#8fdca6',
     '--board-bar': '#8fdca6', // a piece's bar
     '--board-bar-low': '#f2a24e', // the bar when little is left

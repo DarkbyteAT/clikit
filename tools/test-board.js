@@ -70,6 +70,17 @@ const BARBS = { zooms: { roomy: 72, fitted: 30, far: 14 }, share: { reach: 0.3, 
  * and its figures must not. `least` is how many heroes with figures the game master's sample board must show.
  */
 const FIGURES = { oldDefault: 44, crowded: 24, least: 4 };
+/**
+ * A foe's barbs read without colour (kit/ui/board.js, .ui-board-piece-barbs): read in grey off two screenshots,
+ * as drawn and with the barbs hidden. Across each barb, halfway along it, the spread of grey (0 to 255) as drawn,
+ * less the spread on the same line with what lies under the barbs alone (halo, rings, floor). `contrast` is the
+ * least that must be on every barb of a foe, and what no side of a non-foe may reach: a fifth of the scale. Barbs
+ * of the foe's colour alone measured 0 to 30 here (the targeted foe's lost in its halo), with the pale edge 55 and
+ * over (the least where the chosen ring crosses a barb far out). `margin`:
+ * CSS pixels scanned past the barb's own half-width on each side. Zooms in CSS pixels a cell: a desk's fitted
+ * zoom, and far out where discs are small.
+ */
+const BARB_GREY = { contrast: 50, margin: 4, zooms: { fitted: 30, far: 14 } };
 const BARE = {
   /** Where it is mounted in the window, CSS pixels: a desktop's worth, and a phone's. */
   desk: { left: 300, top: 120, width: 800, height: 600 },
@@ -344,6 +355,64 @@ const barbsOf = (id) => {
   probe.remove();
   const disc = piece.getBoundingClientRect().width, box = barbs.getBoundingClientRect().width;
   return { disc, box, reach: (box - disc) / 2, half };
+};
+/**
+ * Runs in the page: where a piece of the bare board stands, CSS pixels of the window, and the side its name sits
+ * on (that side is not read for barbs: a name may lie over one).
+ */
+const standing = (id) => {
+  const piece = document.querySelector('#bare-board [data-piece="' + id + '"]');
+  const box = piece.getBoundingClientRect();
+  const place = (Array.from(piece.classList).find((entry) => entry.startsWith('is-name-')) || 'is-name-below').slice('is-name-'.length);
+  return { id, x: box.left + box.width / 2, y: box.top + box.height / 2, place };
+};
+/**
+ * Runs in the page: how well each piece's barbs read in grey, off two screenshots of the window (PNGs as base64):
+ * as drawn, and with every barb hidden (what lies under them: halo, rings, floor). For each side (up, right, down,
+ * left) but the one its name sits on: the spread of grey across the barb halfway along it as drawn, less the
+ * spread across the same line with the barbs hidden. Returns, by piece id, the least and the most over its sides.
+ * @param {[string, string, Array<{id: string, x: number, y: number, disc: number, box: number, reach: number, half: number, place: string}>, number]} input
+ * @returns {Promise<Object<string, {least: number, most: number}>>}
+ */
+const barbGrey = async ([drawnPng, underPng, pieces, margin]) => {
+  /** A PNG's pixels and the device pixels to a CSS pixel. */
+  const pixelsOf = async (png) => {
+    const image = new Image();
+    image.src = 'data:image/png;base64,' + png;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0);
+    return { width: canvas.width, ratio: image.naturalWidth / window.innerWidth, data: context.getImageData(0, 0, canvas.width, canvas.height).data };
+  };
+  const drawn = await pixelsOf(drawnPng), under = await pixelsOf(underPng);
+  // Grey as the eye weighs the three channels (Rec. 709 luma).
+  const greyAt = (picture, x, y) => {
+    const index = (Math.round(y * picture.ratio) * picture.width + Math.round(x * picture.ratio)) * 4;
+    return 0.2126 * picture.data[index] + 0.7152 * picture.data[index + 1] + 0.0722 * picture.data[index + 2];
+  };
+  /** The spread of grey along a line across the direction `angle`, at `distance` from the middle, `reach` to each side. */
+  const spread = (picture, piece, angle, distance, reach) => {
+    const greys = [];
+    for (let step = -reach; step <= reach; step += 1 / picture.ratio) {
+      greys.push(greyAt(picture, piece.x + Math.cos(angle) * distance - Math.sin(angle) * step, piece.y + Math.sin(angle) * distance + Math.cos(angle) * step));
+    }
+    return Math.max(...greys) - Math.min(...greys);
+  };
+  const SIDES = { right: 0, below: Math.PI / 2, left: Math.PI, above: -Math.PI / 2 };
+  return Object.fromEntries(
+    pieces.map((piece) => {
+      // A barb runs from its tip (the edge of its box) to where its sides meet the diagonals, `half` from the middle
+      // each way; halfway along, its half-width is that share of `half`.
+      const tip = piece.box / 2, distance = piece.disc / 2 + piece.reach / 2;
+      const reach = (piece.half * (tip - distance)) / (tip - piece.half) + margin;
+      const sides = Object.entries(SIDES).filter(([side]) => side !== piece.place);
+      const scores = sides.map(([, angle]) => spread(drawn, piece, angle, distance, reach) - spread(under, piece, angle, distance, reach));
+      return [piece.id, { least: Math.round(Math.min(...scores)), most: Math.round(Math.max(...scores)) }];
+    })
+  );
 };
 /** Runs in the page: a colour of the board's tokens as three bytes. */
 const tokenBytes = (token) => {
@@ -1406,6 +1475,56 @@ async function railChecks({ page, settle, shot }) {
 }
 
 /**
+ * A foe told from a friend without colour: in grey, its barbs stand out from what lies under them in every state
+ * a foe is drawn in (targeted, under a halo of its own hue; acting; chosen; far out, where its disc is small), and
+ * a friend in the same states has nothing there.
+ * @param {{page: Object, settle: function(): Promise<void>, shot: function(string): Promise<*>}} tools
+ */
+async function barbGreyChecks({ page, settle, shot }) {
+  const bare = (expression, argument) => page.evaluate(expression, argument);
+  const RED = '#e05252';
+  const pieces = [
+    { id: 'targeted-foe', x: 2, y: 2, name: 'Bone Warden', colour: RED, states: ['foe', 'targeted'] },
+    { id: 'acting-foe', x: 6, y: 2, name: 'Gnawer', colour: RED, states: ['foe', 'turn'] },
+    { id: 'chosen-foe', x: 10, y: 2, name: 'Acolyte', colour: RED, states: ['foe'] },
+    { id: 'targeted-friend', x: 2, y: 6, name: 'Bram', colour: RED, states: ['targeted'] },
+    { id: 'acting-friend', x: 6, y: 6, name: 'Wren', colour: RED, states: ['turn'] },
+  ];
+  const foes = pieces.filter((piece) => piece.states.includes('foe')).map((piece) => piece.id);
+  const friends = pieces.filter((piece) => !piece.states.includes('foe')).map((piece) => piece.id);
+  // Plain floor and no grid: the only thing under a barb is then the halo, and a cobble's own spread of grey
+  // neither hides a barb nor fakes one where a friend has none.
+  const plainFloor = { floor: { fill: '--board-floor', detail: 'plain' } };
+  await page.evaluate(mountBare, [BARE.desk, BARE, { pieces, selected: 'chosen-foe', terrainLooks: plainFloor, showGrid: false }]);
+  // A beating halo grows and fades: held still, the foe and the friend under it are read alike.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  // The board hands over its handle once it has mounted.
+  await settle();
+  const greyAt = async (zoom) => {
+    await bare((cellPixels) => window.bare.handle.centreOn({ x: 6, y: 4 }, cellPixels), zoom);
+    await settle();
+    // A friend has no barbs to measure: its lines are laid where a foe's of the same size are.
+    const size = await bare(barbsOf, foes[0]);
+    const where = await Promise.all(pieces.map((piece) => bare(standing, piece.id)));
+    const drawnPng = (await page.screenshot()).toString('base64');
+    const hiding = await page.addStyleTag({ content: '.ui-board-piece-barbs { visibility: hidden !important; }' });
+    const underPng = (await page.screenshot()).toString('base64');
+    await hiding.evaluate((element) => element.remove());
+    return bare(barbGrey, [drawnPng, underPng, where.map((spot) => ({ ...spot, ...size })), BARB_GREY.margin]);
+  };
+  const seen = { fitted: await greyAt(BARB_GREY.zooms.fitted) };
+  await shot('board-foe-barbs-grey-fitted');
+  seen.far = await greyAt(BARB_GREY.zooms.far);
+  await shot('board-foe-barbs-grey-far');
+  const readAt = (zoom) => foes.every((id) => seen[zoom][id].least >= BARB_GREY.contrast);
+  const noneAt = (zoom) => friends.every((id) => seen[zoom][id].most < BARB_GREY.contrast);
+  check("in grey, every barb of a foe stands out from what lies under it, targeted (a halo of its own hue), acting and chosen, at a desk's fitted zoom and far out", readAt('fitted') && readAt('far'), seen);
+  check('in grey, a friend in the same states and colour has nothing standing out where a barb would be', noneAt('fitted') && noneAt('far'), seen);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await bare(() => window.bare.dispose());
+}
+
+/**
  * Stillness when asked for, on the board screen.
  * @param {{page: Object, settle: function(): Promise<void>, shot: function(string): Promise<*>}} tools
  */
@@ -1444,6 +1563,7 @@ async function main() {
     await bareChecks(tools);
     await regionChecks(tools);
     await adoptionChecks(tools);
+    await barbGreyChecks(tools);
     await surfaceChecks(tools);
     await railChecks(tools);
     await stillChecks(tools);
