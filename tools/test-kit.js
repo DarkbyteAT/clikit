@@ -2667,6 +2667,33 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', 'board-draw.js
     same(boardGeometry.chipPlaces([chip('a', [{ x: 2, y: 59 }])], { opening, margin: 4 }), [{ id: 'a', x: 4, y: 46, isClear: true }], 'a chip at the rim is pushed inside the opening, a margin from its edge');
     same(boardGeometry.chipPlaces([chip('a', [{ x: 300, y: 20 }]), chip('b', [{ x: 300, y: 20 }, { x: 50, y: 20 }])], { opening }), [{ id: 'b', x: 30, y: 15, isClear: true }], 'an edge out of view carries no chip; one partly in view uses the part that is');
   });
+  test('region rows: where several regions lie on a cell each is drawn thinner, so three cover the ground as one does', () => {
+    const looks = boardPicture.REGION_LOOKS;
+    const row = (from, to) => Array.from({ length: to - from + 1 }, (_cell, index) => ({ x: from + index, y: 0 }));
+    const parts = (list) => list.map((part) => part.shared + ': ' + written(part.loops).join(' | '));
+    // Three hatched regions along one row of cells: a covers 0 to 5, b 2 to 7, c 4 to 9.
+    const three = boardPicture.regionRows([{ id: 'a', cells: row(0, 5), look: 'first' }, { id: 'b', cells: row(2, 7), look: 'second' }, { id: 'c', cells: row(4, 9), look: 'third' }]);
+    same(parts(three[0].hatchParts), ['1: 0,0 2,0 2,1 0,1', '2: 2,0 4,0 4,1 2,1', '3: 4,0 6,0 6,1 4,1'], 'the first region: alone on two cells, with one other on two, with two others on two');
+    same(parts(three[1].hatchParts), ['2: 2,0 4,0 4,1 2,1 | 6,0 8,0 8,1 6,1', '3: 4,0 6,0 6,1 4,1'], 'the second is nowhere alone: its cells shared with one other are two islands');
+    same(parts(three[2].tintParts), ['1: 8,0 10,0 10,1 8,1', '2: 6,0 8,0 8,1 6,1', '3: 4,0 6,0 6,1 4,1'], 'the tints are sorted the same way');
+    same(written(three[0].loops), ['0,0 6,0 6,1 0,1'], 'the outline is still the whole region\'s');
+    // A region with no hatching (one that holds the others) thins nobody's lines, but its tint is counted.
+    const held = boardPicture.regionRows([{ id: 'all', cells: row(0, 9), look: 'fifth' }, { id: 'a', cells: row(0, 5), look: 'first' }]);
+    same([held[0].hatchParts, parts(held[1].hatchParts)], [[], ['1: 0,0 6,0 6,1 0,1']], 'under a region with no hatching a hatched one keeps every line');
+    same([parts(held[0].tintParts), parts(held[1].tintParts)], [['1: 6,0 10,0 10,1 6,1', '2: 0,0 6,0 6,1 0,1'], ['2: 0,0 6,0 6,1 0,1']], 'both are tinted, so each tint is halved where both lie');
+    const untinted = boardPicture.regionRows([{ id: 'a', cells: row(0, 1), look: 'bare' }, { id: 'b', cells: row(0, 1), look: 'first' }], { looks: { bare: { ...looks.first, fillOpacity: 0, hatch: 'none' } } });
+    same([untinted[0].tintParts, untinted[0].hatchParts, parts(untinted[1].tintParts)], [[], [], ['1: 0,0 2,0 2,1 0,1']], 'a look with no tint and no hatching has no parts and thins nothing');
+    // A cell named twice by one region is one cell of it; six regions on a cell are drawn as thinly as four.
+    const twice = boardPicture.regionRows([{ id: 'a', cells: [...row(0, 1), { x: 0, y: 0 }], look: 'first' }, { id: 'b', cells: row(1, 2), look: 'second' }]);
+    same(parts(twice[0].hatchParts), ['1: 0,0 1,0 1,1 0,1', '2: 1,0 2,0 2,1 1,1'], 'a cell a region names twice is counted once');
+    const six = boardPicture.regionRows(['a', 'b', 'c', 'd', 'e', 'f'].map((id) => ({ id, cells: row(0, 0), look: 'first' })));
+    same(six.map((entry) => entry.hatchParts[0].shared), [4, 4, 4, 4, 4, 4], 'past four regions on a cell the lines grow no thinner');
+    // A region nobody shares a cell with is one part, and its outline is not worked out twice.
+    let asked = 0;
+    const alone = boardPicture.regionRows([{ id: 'a', cells: row(0, 3), look: 'first' }], { outlineOf: (cells) => { asked += 1; return boardGeometry.outline(cells); } });
+    same([parts(alone[0].hatchParts), parts(alone[0].tintParts), asked], [['1: 0,0 4,0 4,1 0,1'], ['1: 0,0 4,0 4,1 0,1'], 1], 'alone: one part, the region\'s own outline used again');
+  });
+
   test('region rows: the look is the named row, a page\'s row laid over the kit\'s, or the kit\'s row for the region\'s place', () => {
     const cells = [{ x: 0, y: 0 }, { x: 1, y: 0 }];
     const looks = boardPicture.REGION_LOOKS, names = Object.keys(looks);

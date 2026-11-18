@@ -1085,13 +1085,14 @@
    *   mostDepth           the deepest a line goes, in cells: on a board zoomed far out the steps are not allowed to cross a cell
    *   dashes              the outline's dashes by `line` (drawn with round ends: a dash of nearly nothing is a dot)
    *   hatchGap, hatchWidth, hatchAlpha   between hatching lines, their weight, and how strongly they are drawn
+   *   hatchGaps           the least and the most a look may set its own gap to (`hatchGap`), CSS pixels: closer is a tint, further is not a pattern
    *   hatchShift          how far each later region's hatching is moved, in gaps: two regions with one hatching still show both
    *   chip...             the label chip: its type size, the room round its words, its swatch of the region's look, the gap after it, and how far it keeps from the opening's edge
    */
   const REGION = {
     lineWidth: 2.5, casing: 2, casingAlpha: 0.6, depthStep: 4.5, depths: 4, mostDepth: 0.32,
     dashes: { solid: [], dashed: [8, 6.5], dotted: [0.1, 6], 'dash-dot': [10, 6, 0.1, 6] },
-    hatchGap: 9, hatchWidth: 1.3, hatchAlpha: 0.6, hatchShift: 0.34,
+    hatchGap: 9, hatchGaps: [4, 40], hatchWidth: 1.3, hatchAlpha: 0.6, hatchShift: 0.34,
     chipFont: 11, chipPadX: 7, chipPadY: 4, chipSwatch: 11, chipGap: 5, chipMargin: 6, chipAlpha: 0.94, chipSwatchAlpha: 0.3,
   };
   /**
@@ -1138,28 +1139,35 @@
    * A hatching as a pattern to fill with, or null for 'none' and for a hatching with no row.
    * @param {CanvasRenderingContext2D} context
    * @param {Object} frame
-   * @param {string} hatch      a row of HATCHES
+   * @param {Object} look       a RegionLook: its `hatch` (a row of HATCHES), and its own `hatchGap` and `hatchOpacity` when it sets them
    * @param {string} colour     a colour a canvas takes
    * @param {number} devicePixel  the size of one device pixel in the space the context is set to: the lines keep
    *                              their weight and their gap whatever that space is
    * @param {number} [order=0]  the region's place in the list: each later one's hatching is moved a little
+   * @param {number} [shared=1] how many hatched regions lie on the cells to be filled: one line in that many is kept
    * @returns {CanvasPattern|null}
    */
-  const hatchOf = (context, frame, hatch, colour, devicePixel, order = 0) => {
+  const hatchOf = (context, frame, look, colour, devicePixel, order = 0, shared = 1) => {
+    const hatch = look.hatch;
     if (!Kit.boardGeometry.isRow(HATCHES, hatch)) return null;
     const made = hatchesByPalette.get(frame.palette) || {};
     hatchesByPalette.set(frame.palette, made);
-    const key = hatch + ' ' + colour + ' ' + frame.pixelRatio;
+    const gap = Kit.math.clamp(Number.isFinite(look.hatchGap) ? look.hatchGap : REGION.hatchGap, REGION.hatchGaps[0], REGION.hatchGaps[1]);
+    const alpha = Kit.math.clamp(Number.isFinite(look.hatchOpacity) ? look.hatchOpacity : REGION.hatchAlpha, 0, 1);
+    const key = [hatch, colour, frame.pixelRatio, gap, alpha, shared].join(' ');
     if (!made[key]) {
       // A slanted line crosses its tile cornerwise: the tile is larger by the square root of two, so slanted
       // lines lie as far apart as level ones.
-      const side = Math.max(2, Math.round(REGION.hatchGap * frame.pixelRatio * (HATCHES[hatch].length > 1 ? Math.SQRT2 : 1)));
+      const lone = Math.max(2, Math.round(gap * frame.pixelRatio * (HATCHES[hatch].length > 1 ? Math.SQRT2 : 1)));
+      // A tile that many times larger holds one line where the lone tile's would hold that many: the lines kept
+      // are lines of the lone hatching, so a line does not jump where another region begins.
+      const side = lone * shared;
       const tile = document.createElement('canvas');
       tile.width = side;
       tile.height = side;
       const tileContext = tile.getContext('2d');
       tileContext.strokeStyle = colour;
-      tileContext.globalAlpha = REGION.hatchAlpha;
+      tileContext.globalAlpha = alpha;
       tileContext.lineWidth = REGION.hatchWidth * frame.pixelRatio;
       tileContext.beginPath();
       HATCHES[hatch].forEach(([x0, y0, x1, y1]) => {
@@ -1167,11 +1175,11 @@
         tileContext.lineTo(x1 * side, y1 * side);
       });
       tileContext.stroke();
-      made[key] = { pattern: context.createPattern(tile, 'repeat'), side };
+      made[key] = { pattern: context.createPattern(tile, 'repeat'), lone };
     }
     // The tile is pinned to the origin of the space it is laid in (the board's corner, for a region), so the
     // hatching does not swim when the view is panned. A shift along both axes moves every kind of hatching.
-    const shift = (order % Math.round(1 / REGION.hatchShift)) * REGION.hatchShift * made[key].side;
+    const shift = (order % Math.round(1 / REGION.hatchShift)) * REGION.hatchShift * made[key].lone;
     made[key].pattern.setTransform(new DOMMatrix().scale(devicePixel).translate(shift, shift * HALF));
     return made[key].pattern;
   };
@@ -1188,7 +1196,10 @@
   /**
    * One region, in board space: a faint tint in its look's `fill`, its hatching and its outline in its look's
    * `stroke`, the outline drawn just inside its own edge (deeper for each later region) over a dark line so it
-   * reads on lit stone and on the void alike. Both colours are read as every colour the board is handed: a key
+   * reads on lit stone and on the void alike. The tint and the hatching are laid part by part (see
+   * Kit.boardPicture.regionRows): where other regions lie on its cells the tint is that much fainter and the
+   * hatching keeps one line in that many, so what covers the ground does not grow with the number of regions.
+   * Both colours are read as every colour the board is handed: a key
    * of the page's palette, a board token by name, or any CSS colour.
    * @param {CanvasRenderingContext2D} context
    * @param {Object} frame
@@ -1197,17 +1208,21 @@
    */
   const paintRegion = (context, frame, row, pixel) => {
     const fill = colourOf(frame, row.look.fill, '--board-region-1'), stroke = colourOf(frame, row.look.stroke, '--board-region-1');
-    traceLoops(context, row.loops);
-    context.globalAlpha = Kit.math.clamp(row.look.fillOpacity || 0, 0, 1);
     context.fillStyle = fill;
-    context.fill();
+    row.tintParts.forEach((part) => {
+      traceLoops(context, part.loops);
+      context.globalAlpha = Kit.math.clamp(row.look.fillOpacity || 0, 0, 1) / part.shared;
+      context.fill();
+    });
     context.globalAlpha = 1;
     // The hatching is the outline's colour, not the tint's: a look that names two colours is told by its lines.
-    const hatch = hatchOf(context, frame, row.look.hatch, stroke, pixel / frame.pixelRatio, row.order);
-    if (hatch) {
+    row.hatchParts.forEach((part) => {
+      const hatch = hatchOf(context, frame, row.look, stroke, pixel / frame.pixelRatio, row.order, part.shared);
+      if (!hatch) return;
+      traceLoops(context, part.loops);
       context.fillStyle = hatch;
       context.fill();
-    }
+    });
     const depth = Math.min(REGION.mostDepth, ((REGION.lineWidth + REGION.casing) * HALF + (row.order % REGION.depths) * REGION.depthStep) * pixel);
     traceLoops(context, row.loops.map((loop) => Kit.boardGeometry.inset(loop, depth)));
     const dashes = Kit.boardGeometry.isRow(REGION.dashes, row.look.line) ? REGION.dashes[row.look.line] : REGION.dashes.solid;
@@ -1270,7 +1285,7 @@
       context.fillStyle = fill;
       context.fill();
       context.globalAlpha = 1;
-      const hatch = hatchOf(context, frame, row.look.hatch, stroke, 1 / frame.pixelRatio);
+      const hatch = hatchOf(context, frame, row.look, stroke, 1 / frame.pixelRatio);
       if (hatch) {
         context.fillStyle = hatch;
         context.fill();

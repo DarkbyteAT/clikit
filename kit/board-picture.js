@@ -50,9 +50,11 @@
    * @typedef {Object} RegionLook   how one kind of region is drawn. Looks differ in colour and in pattern, so two that lie over each other are told apart without telling colours apart
    * @property {string} stroke       the outline's colour: a --board-* token name, a key of the page's palette or any CSS colour
    * @property {'solid'|'dashed'|'dotted'|'dash-dot'} line   how the outline is drawn
-   * @property {string} fill         the colour of the tint and of the hatching, named as `stroke` is
-   * @property {number} fillOpacity  0 to 1: how strongly the region tints the ground under it
-   * @property {'none'|'rising'|'falling'|'level'|'upright'} hatch  thin lines across the region: rising to the right, falling to the right, lying level, standing upright, or none
+   * @property {string} fill         the colour of the tint, named as `stroke` is (the hatching is drawn in `stroke`)
+   * @property {number} fillOpacity  0 to 1: how strongly the region tints the ground under it where it lies alone. Where several tinted regions lie on a cell each is that much fainter, so together they tint it as one does
+   * @property {'none'|'rising'|'falling'|'level'|'upright'} hatch  thin lines across the region, in `stroke`: rising to the right, falling to the right, lying level, standing upright, or none. Where several hatched regions lie on a cell each keeps one line in that many, so the ground under three is covered as under one
+   * @property {number} [hatchGap]      CSS pixels between the hatching's lines where the region lies alone, 4 to 40; default Kit.boardDraw.REGION.hatchGap (9)
+   * @property {number} [hatchOpacity]  0 to 1: how strongly the hatching's lines are drawn; default Kit.boardDraw.REGION.hatchAlpha (0.6)
    */
   /**
    * @typedef {Object} Region   a named set of cells drawn over the board: who sees what, a hazard, claimed ground, a zone
@@ -70,6 +72,13 @@
    * @property {number} order       its place in the list: later regions are drawn over earlier ones, each with its line a step further inside its edge
    * @property {Point[][]} loops    its outline (Kit.boardGeometry.outline)
    * @property {Point[]} anchors    where its label chip may ride, best first: the middle of each straight run of its outline, topmost first
+   * @property {RegionPart[]} hatchParts  its cells by how many hatched regions lie on them; empty when its look has no hatching
+   * @property {RegionPart[]} tintParts   its cells by how many tinted regions lie on them; empty when its look has no tint
+   */
+  /**
+   * @typedef {Object} RegionPart   the cells of a region that the same number of regions lie on
+   * @property {number} shared      how many regions lie on these cells, this one included; never more than 4
+   * @property {Point[][]} loops    their outline
    */
   /**
    * @typedef {Object} GroundRun    every seen cell of one look, to be painted in one go
@@ -683,6 +692,11 @@
     });
   };
 
+  /** Where more regions than this lie on one cell, each is drawn as thinly as if this many did: lines further apart are no longer a pattern. */
+  const MOST_SHARED = 4;
+  /** A cell as the key of a map. */
+  const cellKey = (cell) => cell.x + ',' + cell.y;
+
   /**
    * The places a label chip may ride some outline loops, in the order they are tried: the middle of every
    * straight run, topmost first and leftmost among those. Given a box, the middle of the part of each run that
@@ -707,29 +721,76 @@
       .sort((first, second) => first.y - second.y || first.x - second.x);
 
   /**
+   * A region's cells sorted by how many regions lie on each, as outlines: what lets the layer draw a region more
+   * thinly where others lie over it.
+   * @param {Cell[]} cells   the region's own cells, each once
+   * @param {Map<string, number>} counts  how many regions lie on each cell, by cellKey
+   * @param {function(Cell[]): Point[][]} outlineOf
+   * @param {Point[][]} whole  the outline of all of `cells`, used again when no other region lies on any of them
+   * @returns {RegionPart[]} fewest sharing first
+   */
+  const sharedParts = (cells, counts, outlineOf, whole) => {
+    const byShared = new Map();
+    cells.forEach((cell) => {
+      const shared = Math.min(counts.get(cellKey(cell)) || 1, MOST_SHARED);
+      if (!byShared.has(shared)) byShared.set(shared, []);
+      byShared.get(shared).push(cell);
+    });
+    return [...byShared.keys()].sort((first, second) => first - second).map((shared) => ({ shared, loops: byShared.size === 1 ? whole : outlineOf(byShared.get(shared)) }));
+  };
+  /** How many of some regions lie on each cell, by cellKey. Each region's cells are given once. */
+  const sharedCounts = (cellLists) => {
+    const counts = new Map();
+    cellLists.forEach((cells) => cells.forEach((cell) => counts.set(cellKey(cell), (counts.get(cellKey(cell)) || 0) + 1)));
+    return counts;
+  };
+  /** A region's cells, each once however often it was named. */
+  const eachOnce = (cells) => [...new Map((cells || []).map((cell) => [cellKey(cell), cell])).values()];
+  /** Whether a look draws lines across its region, and whether it tints it. */
+  const isHatched = (look) => !!look.hatch && look.hatch !== 'none';
+  const isTinted = (look) => look.fillOpacity > 0;
+
+  /**
    * The rows of the region layer: each region with the look in force, its outline and where its label may ride.
    * A region is drawn on every cell it names, whether or not the viewer's light shows that cell: nothing here
    * reads a light map. That is the point of the layer (a game master is shown what a character sees on ground
    * that is dark on her own board), and it is why the page, not the board, decides who is handed a region.
    * A region with no cells has no row.
+   *
+   * What lies on a cell does not grow with the number of regions on it. Each row carries its cells sorted by how
+   * many hatched regions lie on them (`hatchParts`) and by how many tinted ones do (`tintParts`): where three
+   * hatched regions overlap each keeps one line in three, and each tint is a third as strong, so the ground and
+   * the pieces under three regions are covered as they are under one, and each region's lines still run its own
+   * way there. A region with no hatching (one that holds others) thins nobody's lines.
    * @param {Region[]|null|undefined} regions   drawn in this order
    * @param {Object} [options]
    * @param {Object<string, RegionLook>} [options.looks]  rows laid over REGION_LOOKS
    * @param {function(Cell[]): Point[][]} [options.outlineOf=Kit.boardGeometry.outline]  a caller that draws often hands one that remembers
    * @returns {RegionRow[]}
-   * @complexity O(total cells) for the outlines, plus O(c log c) to order each region's anchors, c = its outline's corners
+   * @complexity O(total cells) for the outlines and the counts, plus O(c log c) to order each region's anchors, c = its outline's corners
    * @example Kit.boardPicture.regionRows([{ id: 'sees', cells: [{ x: 2, y: 3 }], label: 'Wren sees' }])[0].look.hatch // 'rising'
    */
   const regionRows = (regions, { looks = {}, outlineOf = Kit.boardGeometry.outline } = {}) => {
     const table = { ...REGION_LOOKS, ...looks }, byPlace = Object.keys(REGION_LOOKS);
-    return (regions || [])
-      .map((region, order) => {
-        const named = Kit.boardGeometry.isRow(table, region.look) ? table[region.look] : REGION_LOOKS[byPlace[order % byPlace.length]];
-        const look = region.colour ? { ...named, stroke: region.colour, fill: region.colour } : named;
-        const loops = outlineOf(region.cells || []);
-        return { id: region.id, label: region.label || '', look, order, loops, anchors: edgePlaces(loops) };
-      })
-      .filter((row) => row.loops.length > 0);
+    const drawn = (regions || []).map((region, order) => {
+      const named = Kit.boardGeometry.isRow(table, region.look) ? table[region.look] : REGION_LOOKS[byPlace[order % byPlace.length]];
+      const look = region.colour ? { ...named, stroke: region.colour, fill: region.colour } : named;
+      return { region, order, look, cells: eachOnce(region.cells), loops: outlineOf(region.cells || []) };
+    });
+    const hatched = sharedCounts(drawn.filter((row) => isHatched(row.look)).map((row) => row.cells));
+    const tinted = sharedCounts(drawn.filter((row) => isTinted(row.look)).map((row) => row.cells));
+    return drawn
+      .filter((row) => row.loops.length > 0)
+      .map(({ region, order, look, cells, loops }) => ({
+        id: region.id,
+        label: region.label || '',
+        look,
+        order,
+        loops,
+        anchors: edgePlaces(loops),
+        hatchParts: isHatched(look) ? sharedParts(cells, hatched, outlineOf, loops) : [],
+        tintParts: isTinted(look) ? sharedParts(cells, tinted, outlineOf, loops) : [],
+      }));
   };
 
   /**

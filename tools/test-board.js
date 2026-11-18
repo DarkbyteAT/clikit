@@ -158,6 +158,17 @@ const REGIONS = {
   onlyFirst: [{ x: 2, y: 2 }, { x: 2, y: 3 }],
   both: [{ x: 5, y: 2 }, { x: 5, y: 3 }],
   onlySecond: [{ x: 9, y: 2 }, { x: 9, y: 3 }],
+  /** A third block over both: the cells of `both` lie in all three, and those of `onlyFirst` still in the first alone. Its look is the board's danger colour (pure red here), lying level. */
+  third: { from: { x: 3, y: 2 }, to: { x: 8, y: 6 } },
+  thirdLook: { stroke: '--board-danger', line: 'solid', fill: '--board-danger', fillOpacity: 0.1, hatch: 'level' },
+  /**
+   * How much of one region's hatching is left where three lie (a third, with room for where a pixel falls), how
+   * much the three together may put there against one alone, and how far a tint's alpha byte may move.
+   */
+  thinned: { ownMost: 0.6, togetherMost: 2, tintSlack: 4 },
+  /** A look's own hatching: lines twice as far apart leave between these shares of the pixels; a faint line's alpha byte is under `hatchAlpha` and over `faint.alpha` (a thin slanted line covers few pixels whole, so the bar is low; the probe has no tint). */
+  ownGap: { gap: 18, least: 0.3, most: 0.7 },
+  faint: { opacity: 0.2, alpha: 15 },
   /** A block whose top edge runs under the piece 'above' and its name: the first place its label would take. */
   room: { from: { x: 4, y: 3 }, to: { x: 6, y: 4 }, firstAnchor: { x: 5.5, y: 3 } },
   /** A block at the top of the map, for the label that must keep out from under a panel. */
@@ -849,6 +860,41 @@ async function regionChecks({ page, settle, shot }) {
   const isDrawn = (seen) => seen.line > 0 && seen.hatching > 0;
   check('a look\'s stroke and fill may be a key of the page\'s palette, a board token by name or a CSS colour', isDrawn(read.paletteKey) && isDrawn(read.token) && isDrawn(read.cssColour), read);
   check('the hatching is drawn in the stroke\'s colour, not the fill\'s', isDrawn(read.twoColours) && read.twoColoursTint === 0, read);
+  await bare(setBare, { regionLooks: REGIONS.looks });
+
+  // (e3) three regions on a cell cover the ground no more than one does, and each still shows its own lines
+  const block = (id, cells, look) => ({ id, cells: blockCells(cells), look });
+  await bare(setBare, { regionLooks: { ...REGIONS.looks, red: REGIONS.thirdLook }, regions: [block('first', REGIONS.first, 'green'), block('second', REGIONS.second, 'blue'), block('third', REGIONS.third, 'red')] });
+  await settle();
+  const hatchingIn = async ([from, to]) => {
+    const box = within(await boxOf(from, to), REGIONS.rim);
+    return { green: await painted(box, 'green', REGIONS.hatchAlpha), blue: await painted(box, 'blue', REGIONS.hatchAlpha), red: await painted(box, 'red', REGIONS.hatchAlpha) };
+  };
+  const three = { alone: await hatchingIn(REGIONS.onlyFirst), together: await hatchingIn(REGIONS.both) };
+  const together = three.together.green + three.together.blue + three.together.red;
+  await shot('board-regions-three');
+  check(
+    'where three regions lie on a cell each keeps about one line in three, all three still show, and together they cover the ground no more than one does alone',
+    three.alone.green > 0 && three.alone.blue === 0 && three.alone.red === 0 && three.together.green > 0 && three.together.blue > 0 && three.together.red > 0 && three.together.green <= three.alone.green * REGIONS.thinned.ownMost && together <= three.alone.green * REGIONS.thinned.togetherMost,
+    three,
+  );
+  // The tint: two tinted regions on a cell tint it as one does. A look with no hatching, so every pixel inside a cell is the tint alone.
+  const tintOf = async (cell) => {
+    const bytes = await bare(cellBytes, ['regions', cell, REGIONS.rim]);
+    return bytes[ALPHA];
+  };
+  await bare(setBare, { regionLooks: REGIONS.looks, regions: [block('first', REGIONS.first, 'plain'), block('second', REGIONS.second, 'plain')] });
+  await settle();
+  const tint = { alone: await tintOf(REGIONS.onlyFirst[0]), together: await tintOf(REGIONS.both[0]) };
+  check('where two tinted regions lie on a cell the tint is as strong as where one lies', tint.alone > 0 && Math.abs(tint.together - tint.alone) <= REGIONS.thinned.tintSlack, tint);
+  // A look's own gap and strength for its hatching.
+  const hatchOfLook = async (look, alpha) => {
+    await bare(setBare, { regionLooks: { ...REGIONS.looks, probe: { stroke: 'seat-green', line: 'solid', fill: 'seat-green', fillOpacity: 0, hatch: 'rising', ...look } }, regions: [block('probe', REGIONS.first, 'probe')] });
+    await settle();
+    return painted(within(await boxOf(...REGIONS.onlyFirst), REGIONS.rim), 'green', alpha);
+  };
+  const own = { plain: await hatchOfLook({}, REGIONS.hatchAlpha), wide: await hatchOfLook({ hatchGap: REGIONS.ownGap.gap }, REGIONS.hatchAlpha), faintSolid: await hatchOfLook({ hatchOpacity: REGIONS.faint.opacity }, REGIONS.hatchAlpha), faintSeen: await hatchOfLook({ hatchOpacity: REGIONS.faint.opacity }, REGIONS.faint.alpha) };
+  check('a look may set how far apart its hatching\'s lines lie and how strongly they are drawn', own.plain > 0 && own.wide >= own.plain * REGIONS.ownGap.least && own.wide <= own.plain * REGIONS.ownGap.most && own.faintSolid === 0 && own.faintSeen > 0, own);
   await bare(setBare, { regionLooks: REGIONS.looks });
 
   // (f) a label chip rides its region's edge clear of pieces, of names and of another region's chip
