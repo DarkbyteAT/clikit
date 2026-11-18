@@ -556,6 +556,11 @@
     });
 
   /**
+   * How far outside the opening an anchor may lie and still count as in it, in the caller's unit (a painter's
+   * pixels): an anchor put on the opening's rim, carried through a camera's sums, lands a rounding error off it.
+   */
+  const CHIP_RIM_SLACK = 0.5;
+  /**
    * Where the label chip of each of several outlined sets goes. A chip rides its set's edge: it is centred on
    * the first of the set's anchors that lies in the opening and where its box, kept inside the opening, meets
    * nothing blocked (a piece, a name) and no chip placed before it. When every such place meets something, the
@@ -572,11 +577,6 @@
    * @complexity O(chips x anchors x (blocked + chips)) at worst; a chip whose first anchor is free costs O(blocked + chips)
    * @example Kit.boardGeometry.chipPlaces([{ id: 'a', anchors: [{ x: 50, y: 20 }], width: 40, height: 10 }])[0] // { id: 'a', x: 30, y: 15, isClear: true }
    */
-  /**
-   * How far outside the opening an anchor may lie and still count as in it, in the caller's unit (a painter's
-   * pixels): an anchor put on the opening's rim, carried through a camera's sums, lands a rounding error off it.
-   */
-  const CHIP_RIM_SLACK = 0.5;
   const chipPlaces = (chips, { blocked = [], opening = { x0: -Infinity, y0: -Infinity, x1: Infinity, y1: Infinity }, margin = 0 } = {}) => {
     const kept = (middle, length, from, to) => Kit.math.clamp(middle - length / 2, from + margin, Math.max(from + margin, to - margin - length));
     const taken = [], placed = [];

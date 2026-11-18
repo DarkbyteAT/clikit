@@ -18246,7 +18246,25 @@ Kit.boardGeometry.inset([{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 2, y: 1 }, { x: 0,
 
 ### `Kit.boardGeometry.chipPlaces(chips, { blocked = [], opening = { x0: -Infinity, y0: -Infinity, x1: Infinity, y1: Infinity }, margin = 0 } = {})`
 
-_Undocumented: add a JSDoc block in the source._
+Where the label chip of each of several outlined sets goes. A chip rides its set's edge: it is centred on
+the first of the set's anchors that lies in the opening and where its box, kept inside the opening, meets
+nothing blocked (a piece, a name) and no chip placed before it. When every such place meets something, the
+first that meets no other chip is taken, else the first; a set with no anchor in the opening gets no chip.
+All lengths are in one unit of the caller's choosing: a painter hands in pixels.
+
+- `chips` *Array\<{id: string, anchors: Point[], width: number, height: number}\>* - in the order they claim room; each with its anchors best first, and the size of its box
+- `[options]` *Object*
+- `[options.blocked]` *Array\<{x0: number, y0: number, x1: number, y1: number}\>* - boxes no chip should cover
+- `[options.opening]` *{x0: number, y0: number, x1: number, y1: number}* - the box chips are kept inside; default: unbounded
+- `[options.margin=0]` *number* - kept clear between a chip and the opening's edge
+
+**Returns** *Array\<{id: string, x: number, y: number, isClear: boolean}\>* the top left corner of each chip that has a place, in the order given; isClear is false for one that had to cover something
+
+**Complexity** O(chips x anchors x (blocked + chips)) at worst; a chip whose first anchor is free costs O(blocked + chips)
+
+```js
+Kit.boardGeometry.chipPlaces([{ id: 'a', anchors: [{ x: 50, y: 20 }], width: 40, height: 10 }])[0] // { id: 'a', x: 30, y: 15, isClear: true }
+```
 
 ### Types
 
@@ -19515,7 +19533,7 @@ boardToolsPerLine(9, 7) // 5
 >        (kit/board-sample.js).
 >
 > @layer screens
-> @needs core ui/core ui/board ui/board-tools board-sample board-picture board-gestures
+> @needs core ui/core ui/board ui/board-tools board-camera board-sample board-picture board-gestures
 
 ### `Kit.boardShow`
 

@@ -12,7 +12,7 @@
  *        (kit/board-sample.js).
  *
  * @layer screens
- * @needs core ui/core ui/board ui/board-tools board-sample board-picture board-gestures
+ * @needs core ui/core ui/board ui/board-tools board-camera board-sample board-picture board-gestures
  */
 (() => {
   if (!Kit.ui.html) return;
