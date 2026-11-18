@@ -18010,11 +18010,15 @@ The cells a name label would cover, sitting at one of NAME_PLACES beside a place
 
 **Returns** *{x0: number, y0: number, x1: number, y1: number}* in cells
 
-### `Kit.boardGeometry.namePlaces(placed, { cellPixels = DEFAULT_CELL_PIXELS, isBlocked = () => false, places = NAME_PLACES, lettersOf = (piece) => String(piece.name || '').length } = {})`
+### `Kit.boardGeometry.namePlaces(placed, { cellPixels = DEFAULT_CELL_PIXELS, isBlocked = () => false, places = NAME_PLACES, lettersOf = (piece) => String(piece.name || '').length, opening = UNBOUNDED } = {})`
 
 Where each piece's name sits, so that as few as can be lie on a neighbouring piece, on an object or on
-another name. Pieces are placed in the order given: an earlier one keeps its place and a later one moves.
-A piece whose slot holds its name back (three or more sharing a cell) stays held.
+another name, and none whose piece stands in the opening runs out of it (under a panel). Pieces are placed
+in the order given: an earlier one keeps its place and a later one moves. Of the places a name may take, the
+first that lies in the opening and covers nothing is taken; else the first that lies in the opening (a name
+on a neighbour is still read, one under a panel is not); else the first. A piece whose middle is outside
+the opening is placed as if there were none. A piece whose slot holds its name back (three or more sharing
+a cell) stays held.
 
 - `placed` *Array\<{piece: PieceLike, x: number, y: number, span: number, name: string}\>* - rows of placedPieces
 - `[options]` *Object*
@@ -18022,6 +18026,7 @@ A piece whose slot holds its name back (three or more sharing a cell) stays held
 - `[options.isBlocked]` *function(number, number): boolean* - is something standing on this cell that a label should not cover
 - `[options.places=NAME_PLACES]` *Array\<{id: string, x: number, y: number}\>*
 - `[options.lettersOf]` *function(PieceLike): number* - how many letters a piece's label holds; default: its name's
+- `[options.opening]` *{x0: number, y0: number, x1: number, y1: number}* - the part of the board no panel covers, in cells; default: unbounded
 
 **Returns** *Map\<string, string\>* piece id to the id of a place, or 'held'
 
@@ -18244,7 +18249,7 @@ and both lines are seen.
 Kit.boardGeometry.inset([{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 2, y: 1 }, { x: 0, y: 1 }], 0.25)[0] // { x: 0.25, y: 0.25 }
 ```
 
-### `Kit.boardGeometry.chipPlaces(chips, { blocked = [], opening = { x0: -Infinity, y0: -Infinity, x1: Infinity, y1: Infinity }, margin = 0 } = {})`
+### `Kit.boardGeometry.chipPlaces(chips, { blocked = [], opening = UNBOUNDED, margin = 0 } = {})`
 
 Where the label chip of each of several outlined sets goes. A chip rides its set's edge: it is centred on
 the first of the set's anchors that lies in the opening and where its box, kept inside the opening, meets
@@ -18469,6 +18474,8 @@ veil wherever the viewer has not seen the ground: a drawing that runs onto unsee
 is laid over both and trimmed by the fog. Regions lie over the fog and the dark, uncut: a set of cells a page
 names must read where the ground is dark for the viewer too. Pieces and their names stand above all of it
 and are never cut by the dark at the edge of what is seen (a page hands a viewer only the pieces they may see).
+The regions' label chips lie above the pieces, so a chip that has nowhere free to go hides part of a piece
+rather than a piece hiding its words.
 
 ### `Kit.boardPicture.LIGHT`
 
@@ -19060,6 +19067,8 @@ chip keep their weight whatever the zoom.
   hatchGaps           the least and the most a look may set its own gap to (`hatchGap`), CSS pixels: closer is a tint, further is not a pattern
   hatchShift          how far each later region's hatching is moved, in gaps: two regions with one hatching still show both
   chip...             the label chip: its type size, the room round its words, its swatch of the region's look, the gap after it, and how far it keeps from the opening's edge
+  pieceClear          the ring round each piece's disc that a region's tint and hatching leave clear, so a piece's rim stands on plain ground:
+                      clear for `pieceClear` past the rim, then fading back in over `pieceFade` (a hole with a hard edge would read as one more line)
 
 ### `Kit.boardDraw.HATCHES`
 

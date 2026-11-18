@@ -20,7 +20,7 @@
 (() => {
   if (!Kit.ui.html) return;
   const { html, read, classes, css, useRef, useEffect, useSignal } = Kit.ui;
-  const { toScreen, toBoard, fit, held, cellsInView, centredOn, between, isSame } = Kit.boardCamera;
+  const { toScreen, toBoard, fit, held, cellsInView, centredOn, between, isSame, opening } = Kit.boardCamera;
   const { isRow, sizeOf, scaleOf, mayMove, outline, PIECE_FILL, NAME_BOX } = Kit.boardGeometry;
   const { PIECE_EFFECT, PING, TABLES, tablesFor, detailFor, overlayShapes, seenOverlays, pieceRows, effectRows, regionRows, regionWords, cellLabel, seenRange, lookGlows, lookOf, isSeen } = Kit.boardPicture;
   const { TUNING, KEYS, initial, step, preview, isPressing, holds, toolOf } = Kit.boardGestures;
@@ -41,7 +41,7 @@
     marksErased: 'onMarksErased', templatePlaced: 'onTemplatePlaced', fogPainted: 'onFogPainted', cameraChanged: 'onCameraChanged', pointerMoved: 'onPointerMoved',
   };
   /** Which named layers each canvas holds, lowest first. The pieces are elements between `regions` and `over`. */
-  const CANVAS_LAYERS = { under: ['ground', 'art', 'grid', 'walls', 'overlays', 'fog', 'marks'], light: ['light'], regions: ['regions'], over: ['pieces', 'effects'] };
+  const CANVAS_LAYERS = { under: ['ground', 'art', 'grid', 'walls', 'overlays', 'fog', 'marks'], light: ['light'], regions: ['regions'], over: ['pieces', 'regionLabels', 'effects'] };
   /** The canvas that has pixels only while a page hands regions in: most boards (every player's) never do. */
   const REGIONS_CANVAS = 'regions';
   const EVERY_CANVAS = Object.keys(CANVAS_LAYERS);
@@ -54,12 +54,17 @@
   const PROP_CANVASES = {
     board: EVERY_CANVAS, light: EVERY_CANVAS, layers: EVERY_CANVAS, palette: EVERY_CANVAS, terrainLooks: ['under', 'light'], objectPainters: ['under'], art: ['under'], showGrid: ['under'], overlays: ['under'], marks: ['under'],
     // A piece's aura is painted under it; the dark between pools of light is part of the fog, which also trims the pools.
-    // A region's label chip keeps clear of the pieces, so it is placed again when they move.
-    pieces: ['under', REGIONS_CANVAS], pieceStates: ['under'], glows: ['under', 'light'], ambient: ['under', 'light'], regions: [REGIONS_CANVAS], regionLooks: [REGIONS_CANVAS],
+    // A region's fill is cleared round each piece, and its label chip keeps clear of the pieces (drawn on 'over', above them): both follow a move.
+    pieces: ['under', REGIONS_CANVAS, 'over'], pieceStates: ['under'], glows: ['under', 'light'], ambient: ['under', 'light'], regions: [REGIONS_CANVAS, 'over'], regionLooks: [REGIONS_CANVAS, 'over'],
     scale: ['under', 'over'], tool: ['under', 'over'], rulers: ['over'], pings: ['over'], cursors: ['over'], effects: ['over'], effectLooks: ['over'],
   };
   /** Names are placed again each time a cell grows or shrinks by this many CSS pixels: a label's size against the cells changes with the zoom. */
   const NAME_STEP_PIXELS = 4;
+  /**
+   * The opening names are kept in is taken to this share of a cell: finer than a name's own estimate of its width
+   * is worth (Kit.boardGeometry.NAME_BOX), and coarse enough that a view nudged by a rounding error places no name again.
+   */
+  const NAME_OPENING_GRAIN = 0.05;
   /**
    * What the default of props.showFiguresFrom guards against: crowding at small cells. A name's type stops
    * shrinking at NAME_BOX.font.least (10 CSS pixels, below 45 pixels a cell), so as cells shrink a name with its
@@ -294,6 +299,8 @@
       holdsSelection: false,
       /** The cell size names are placed for, in steps of NAME_STEP_PIXELS; 0 while names are not shown. */
       nameStep: 0,
+      /** The opening names are kept in, in cells, as it was when the view last came to rest; null before the first view. @type {{x0: number, y0: number, x1: number, y1: number}|null} */
+      nameOpening: null,
       /** Is the view the fit, untouched by the hand since? Then a new size or new panels fit it again. */
       isFitted: false,
       isTakingProps: false,
@@ -390,15 +397,15 @@
       local.regionRows = { key, rows: regionRows(local.props.regions, { looks: tablesOf().regionLooks, outlineOf }) };
       return local.regionRows.rows;
     };
+    /** Each piece's disc, its middle and radius in cells: what the regions leave clear round. Nothing while no region is handed in. */
+    const pieceDiscs = () => (regionsOf().length ? rows().map((row) => ({ x: row.x, y: row.y, radius: (row.span * PIECE_FILL) / 2 })) : []);
     /** What a region's label chip keeps clear of, as boxes in cells: each piece's disc and its name. Nothing while no region is handed in. */
-    const regionBlocks = () => {
-      if (!regionsOf().length) return [];
-      return rows().flatMap((row) => {
-        const reach = (row.span * PIECE_FILL) / 2;
-        const disc = { x0: row.x - reach, y0: row.y - reach, x1: row.x + reach, y1: row.y + reach };
-        return row.nameBox ? [disc, row.nameBox] : [disc];
+    const regionBlocks = () =>
+      pieceDiscs().flatMap((disc, index) => {
+        const box = { x0: disc.x - disc.radius, y0: disc.y - disc.radius, x1: disc.x + disc.radius, y1: disc.y + disc.radius };
+        const name = rows()[index].nameBox;
+        return name ? [box, name] : [box];
       });
-    };
 
     /** What Kit.boardGestures reads: the board as it stands. */
     const contextOf = () => ({
@@ -428,6 +435,28 @@
     };
     const invalidateAll = () => invalidate(...EVERY_CANVAS);
 
+    /**
+     * Keep names inside the opening (the part of the board's box no panel covers, and so the screen's edges too)
+     * as it is once the view is at rest. While a hand pans or pinches, or a glide runs, the names keep the
+     * places they had: placing them again each step would restyle every piece on every frame of a pan, which
+     * the board never does. The opening is taken in cells, rounded to NAME_OPENING_GRAIN, so a view that comes
+     * back to rest where it was places nothing again.
+     * @complexity O(1) when the opening is unchanged; else one placing of every name, O(n * places * k) (Kit.boardGeometry.namePlaces), and a render of the pieces
+     */
+    const settleNameOpening = () => {
+      if (!local.root || !local.camera || !local.viewport.width) return;
+      if (local.glide || (local.shown && local.shown.isPanning)) return;
+      const open = opening(local.viewport);
+      const from = toBoard(local.camera, local.viewport, { x: open.x, y: open.y }), to = toBoard(local.camera, local.viewport, { x: open.x + open.width, y: open.y + open.height });
+      const grain = (value) => Math.round(value / NAME_OPENING_GRAIN) * NAME_OPENING_GRAIN;
+      const next = { x0: grain(from.x), y0: grain(from.y), x1: grain(to.x), y1: grain(to.y) };
+      const last = local.nameOpening;
+      if (last && last.x0 === next.x0 && last.y0 === next.y0 && last.x1 === next.x1 && last.y1 === next.y1) return;
+      local.nameOpening = next;
+      // While props are being taken the render that brought them draws the pieces itself.
+      if (!local.isTakingProps) rerender();
+    };
+
     /** Put the camera on the page: the size of a cell, where the board's corner is, how much detail the pieces show. */
     const applyCamera = () => {
       if (!local.root || !local.camera) return;
@@ -443,6 +472,7 @@
       }
       const layer = /** @type {HTMLElement} */ (local.root.querySelector('.ui-board-pieces'));
       layer.style.transform = 'translate(' + origin.x + 'px, ' + origin.y + 'px)';
+      settleNameOpening();
       invalidateAll();
     };
 
@@ -485,7 +515,7 @@
         local.pendingMoves.clear();
         local.pendingMarks = [];
         local.hiddenMarkIds = [];
-        invalidate('under');
+        invalidate('under', REGIONS_CANVAS);
         rerender();
       }, TIMING.pendingMs);
     };
@@ -559,11 +589,17 @@
       if (keys.under !== local.keys.under) invalidate('under');
       if (keys.over !== local.keys.over) invalidate('over');
       local.keys = keys;
+      // A pan or pinch that has just ended leaves the view at rest: the names are placed for where it lies.
+      if (before && before.isPanning && !shown.isPanning) settleNameOpening();
       armLongPress();
       local.root.toggleAttribute('data-panning', shown.isPanning);
       local.root.toggleAttribute('data-dragging', !!shown.drag);
       const dragKey = (drag) => (drag ? drag.id + ':' + drag.x + ':' + drag.y : '');
-      if (dragKey(before && before.drag) !== dragKey(shown.drag)) rerender();
+      if (dragKey(before && before.drag) !== dragKey(shown.drag)) {
+        // The regions leave a clear ring round each piece where it is drawn, the dragged one included.
+        if (regionsOf().length) invalidate(REGIONS_CANVAS);
+        rerender();
+      }
     };
 
     /**
@@ -743,11 +779,11 @@
     const rows = () => {
       const drag = local.shown && local.shown.drag, board = boardOf(), light = local.props.light, looks = tablesOf().terrainLooks;
       const pending = [...local.pendingMoves].map(([id, move]) => id + ':' + move.x + ':' + move.y).join(' ');
-      const key = [local.props.pieces, local.props.selected, statesOf(), local.props.scale, board, light, looks, local.props.namePlaces, local.nameStep, roomyFrom(), pending, drag ? drag.id + ':' + drag.x + ':' + drag.y : ''];
+      const key = [local.props.pieces, local.props.selected, statesOf(), local.props.scale, board, light, looks, local.props.namePlaces, local.nameStep, roomyFrom(), pending, drag ? drag.id + ':' + drag.x + ':' + drag.y : '', local.nameOpening];
       if (local.rows && local.rows.key.every((part, index) => part === key[index])) return local.rows.rows;
       // An object standing on a seen cell is something a name should not lie on.
       const isBlocked = (x, y) => isSeen(board, light, x, y) && !!lookOf(board.get(x, y), looks).look.prop;
-      const names = local.nameStep && board ? { cellPixels: local.nameStep * NAME_STEP_PIXELS, isBlocked, withFigures: local.nameStep * NAME_STEP_PIXELS >= roomyFrom(), places: local.props.namePlaces } : null;
+      const names = local.nameStep && board ? { cellPixels: local.nameStep * NAME_STEP_PIXELS, isBlocked, withFigures: local.nameStep * NAME_STEP_PIXELS >= roomyFrom(), places: local.props.namePlaces, opening: local.nameOpening || undefined } : null;
       local.rows = { key, rows: pieceRows(shownPieces(), { selected: local.props.selected, states: statesOf(), scale: local.props.scale, names }) };
       return local.rows.rows;
     };
@@ -783,6 +819,7 @@
         pieceEffects: effectRows(effectsOf(), rows(), now, { looks: tablesOf().effectLooks, isStill: local.isStill }),
         regions: regionsOf(),
         regionBlocks: regionBlocks(),
+        pieceDiscs: pieceDiscs(),
         cursors: local.props.cursors,
         cursorCell: local.isKeyboard && local.shown ? local.shown.cursor : null,
         dragSize: drag ? sizeOf((local.props.pieces || []).find((piece) => piece.id === drag.id) || {}) : 1,

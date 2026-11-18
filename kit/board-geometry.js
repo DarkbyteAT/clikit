@@ -250,24 +250,35 @@
     return hit ? hit.id : null;
   };
 
+  /** A box that holds everything: an opening when no panel covers the board. */
+  const UNBOUNDED = Object.freeze({ x0: -Infinity, y0: -Infinity, x1: Infinity, y1: Infinity });
+  /** Does a box hold a point (its rim included)? @param {Point} point @param {{x0: number, y0: number, x1: number, y1: number}} box @returns {boolean} */
+  const isPointInBox = (point, box) => point.x >= box.x0 && point.x <= box.x1 && point.y >= box.y0 && point.y <= box.y1;
+  /** Does the outer box hold all of the inner one? @param {{x0: number, y0: number, x1: number, y1: number}} inner @param {{x0: number, y0: number, x1: number, y1: number}} outer @returns {boolean} */
+  const isBoxInBox = (inner, outer) => inner.x0 >= outer.x0 && inner.y0 >= outer.y0 && inner.x1 <= outer.x1 && inner.y1 <= outer.y1;
   /** Do two boxes overlap? @param {{x0: number, y0: number, x1: number, y1: number}} first @param {{x0: number, y0: number, x1: number, y1: number}} second @returns {boolean} */
   const boxesMeet = (first, second) => first.x0 < second.x1 && second.x0 < first.x1 && first.y0 < second.y1 && second.y0 < first.y1;
 
   /**
    * Where each piece's name sits, so that as few as can be lie on a neighbouring piece, on an object or on
-   * another name. Pieces are placed in the order given: an earlier one keeps its place and a later one moves.
-   * A piece whose slot holds its name back (three or more sharing a cell) stays held.
+   * another name, and none whose piece stands in the opening runs out of it (under a panel). Pieces are placed
+   * in the order given: an earlier one keeps its place and a later one moves. Of the places a name may take, the
+   * first that lies in the opening and covers nothing is taken; else the first that lies in the opening (a name
+   * on a neighbour is still read, one under a panel is not); else the first. A piece whose middle is outside
+   * the opening is placed as if there were none. A piece whose slot holds its name back (three or more sharing
+   * a cell) stays held.
    * @param {Array<{piece: PieceLike, x: number, y: number, span: number, name: string}>} placed  rows of placedPieces
    * @param {Object} [options]
    * @param {number} [options.cellPixels=48]  CSS pixels a cell is drawn at
    * @param {function(number, number): boolean} [options.isBlocked]  is something standing on this cell that a label should not cover
    * @param {Array<{id: string, x: number, y: number}>} [options.places=NAME_PLACES]
    * @param {function(PieceLike): number} [options.lettersOf]  how many letters a piece's label holds; default: its name's
+   * @param {{x0: number, y0: number, x1: number, y1: number}} [options.opening]  the part of the board no panel covers, in cells; default: unbounded
    * @returns {Map<string, string>} piece id to the id of a place, or 'held'
    * @complexity O(n * places * k), n = pieces, k = pieces and names within a label's length of each (a hash by cell finds them)
    * @example Kit.boardGeometry.namePlaces(Kit.boardGeometry.placedPieces([{ id: 'a', x: 1, y: 1, name: 'Wren' }, { id: 'b', x: 1, y: 2, name: 'Bram' }])).get('a') // 'above': Bram stands below
    */
-  const namePlaces = (placed, { cellPixels = DEFAULT_CELL_PIXELS, isBlocked = () => false, places = NAME_PLACES, lettersOf = (piece) => String(piece.name || '').length } = {}) => {
+  const namePlaces = (placed, { cellPixels = DEFAULT_CELL_PIXELS, isBlocked = () => false, places = NAME_PLACES, lettersOf = (piece) => String(piece.name || '').length, opening = UNBOUNDED } = {}) => {
     // Everything a label might lie on is filed under each cell it touches, so a label looks only at its own cells.
     const filed = new Map();
     const cellsOf = (box) => {
@@ -303,7 +314,9 @@
       const own = places.find((place) => place.id === row.name);
       const order = own ? [own, ...places.filter((place) => place !== own)] : places;
       const boxOf = (place) => nameBox(row, place, letters, cellPixels);
-      const place = order.find((candidate) => isFree(boxOf(candidate), row)) || order[0];
+      // A piece out of the opening has no side that keeps its name in view, so every place fits it alike.
+      const fits = isPointInBox(row, opening) ? (place) => isBoxInBox(boxOf(place), opening) : () => true;
+      const place = order.find((candidate) => fits(candidate) && isFree(boxOf(candidate), row)) || order.find(fits) || order[0];
       chosen.set(row.piece.id, place.id);
       file({ owner: row, box: boxOf(place) });
     });
@@ -577,7 +590,7 @@
    * @complexity O(chips x anchors x (blocked + chips)) at worst; a chip whose first anchor is free costs O(blocked + chips)
    * @example Kit.boardGeometry.chipPlaces([{ id: 'a', anchors: [{ x: 50, y: 20 }], width: 40, height: 10 }])[0] // { id: 'a', x: 30, y: 15, isClear: true }
    */
-  const chipPlaces = (chips, { blocked = [], opening = { x0: -Infinity, y0: -Infinity, x1: Infinity, y1: Infinity }, margin = 0 } = {}) => {
+  const chipPlaces = (chips, { blocked = [], opening = UNBOUNDED, margin = 0 } = {}) => {
     const kept = (middle, length, from, to) => Kit.math.clamp(middle - length / 2, from + margin, Math.max(from + margin, to - margin - length));
     const taken = [], placed = [];
     chips.forEach((chip) => {
@@ -591,7 +604,8 @@
       const isClearOfChips = (box) => !taken.some((other) => boxesMeet(box, other));
       const boxes = inView.map(boxAt);
       const clear = boxes.find(isFree);
-      // With nowhere free a chip would rather cover a piece than another chip: a chip on a chip hides its words whole.
+      // With nowhere free a chip would rather cover a piece than another chip: a chip on a chip hides its words
+      // whole, while a chip is drawn above the pieces (Kit.boardDraw's regionLabels layer), so its words stay read.
       const box = clear || boxes.find(isClearOfChips) || boxes[0];
       taken.push(box);
       placed.push({ id: chip.id, x: box.x0, y: box.y0, isClear: !!clear });

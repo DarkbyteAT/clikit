@@ -102,8 +102,10 @@
    * is laid over both and trimmed by the fog. Regions lie over the fog and the dark, uncut: a set of cells a page
    * names must read where the ground is dark for the viewer too. Pieces and their names stand above all of it
    * and are never cut by the dark at the edge of what is seen (a page hands a viewer only the pieces they may see).
+   * The regions' label chips lie above the pieces, so a chip that has nowhere free to go hides part of a piece
+   * rather than a piece hiding its words.
    */
-  const LAYERS = ['ground', 'art', 'grid', 'walls', 'overlays', 'fog', 'marks', 'light', 'regions', 'pieces', 'effects'];
+  const LAYERS = ['ground', 'art', 'grid', 'walls', 'overlays', 'fog', 'marks', 'light', 'regions', 'pieces', 'regionLabels', 'effects'];
 
   /**
    * Named light levels, as brightness from 0 (never seen: nothing of the cell is drawn) to 1 (seen now).

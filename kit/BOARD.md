@@ -173,7 +173,7 @@ type ExtraLayer = {
   animated?: boolean;          // true: redrawn every frame (never under reduced motion, where it is drawn once)
   draw(context: CanvasRenderingContext2D, view: LayerView): void;   // the context is already in board coordinates: one unit is one cell
 };
-type LayerName = 'ground' | 'art' | 'grid' | 'walls' | 'overlays' | 'fog' | 'marks' | 'light' | 'regions' | 'pieces' | 'effects';
+type LayerName = 'ground' | 'art' | 'grid' | 'walls' | 'overlays' | 'fog' | 'marks' | 'light' | 'regions' | 'pieces' | 'regionLabels' | 'effects';
 type LayerView = { camera: Camera; pixelsPerCell: number; cells: { x0: number; y0: number; x1: number; y1: number }; time: number; reducedMotion: boolean };
 
 type BoardProps = {
@@ -192,10 +192,10 @@ type BoardProps = {
   glows?: Glow[];
   effects?: PieceEffect[];            // what just landed on a piece
   effectLooks?: Record<string, { colour: string; ring?: boolean; text?: string }>;   // rows laid over Kit.boardPicture.PIECE_EFFECTS (hit, miss, heal, note); a kind with no row is drawn as note
-  regions?: Region[];                 // named sets of cells, drawn in this order over the fog and the dark and under the pieces (see "Regions")
+  regions?: Region[];                 // named sets of cells, drawn in this order over the fog and the dark and under the pieces, their label chips above the pieces (see "Regions")
   regionLooks?: Record<string, RegionLook>;   // rows laid over Kit.boardPicture.REGION_LOOKS (first to sixth)
   fitTo?: 'seen' | 'board';           // what "fit" shows; default 'seen'
-  namePlaces?: Array<{ id: string; x: number; y: number }>;   // where a name may sit, in the order tried; default Kit.boardGeometry.NAME_PLACES
+  namePlaces?: Array<{ id: string; x: number; y: number }>;   // where a name may sit, in the order tried; default Kit.boardGeometry.NAME_PLACES. A name whose piece's middle is in the opening (the box the insets leave) takes the first place inside it, placed again each time the view comes to rest
   ambient?: number;                   // 0..1, default 1: how bright ground is that no glow reaches
   palette?: Record<string, string>;   // the page's colours by key; any colour handed to the board may be one of these keys
   figures?: Record<string, string | { picture: string }>;   // what a piece is drawn as by its figure: rows laid over Kit.boardPicture.FIGURES
@@ -263,7 +263,7 @@ type BoardHandle = {
 };
 ```
 
-Named layers, in drawing order: **ground, art, grid, walls, overlays, fog, marks, light, regions, pieces, effects**. Rulers, pings,
+Named layers, in drawing order: **ground, art, grid, walls, overlays, fog, marks, light, regions, pieces, regionLabels, effects**. Rulers, pings,
 cursors and the preview of the tool in hand are `effects`, above everything. All colours come from theme tokens
 (`--board-*`, defaults in `Kit.boardDraw.BOARD_TOKEN_DEFAULTS`, dark by default); a page restyles the board by setting
 them. The elements (pieces, names, the rail) are restyled with one class of the page's own as every `Kit.ui` component is:
@@ -450,9 +450,14 @@ shown, a hazard, claimed ground. The board:
 - draws each label on a chip that rides the region's edge, with a swatch of its look, clear of pieces, of names
   and of other chips, inside the room the insets leave, on the part of the edge that is in view. A region that
   holds the whole view has its chip at the side of the view nearest its edge; only a region wholly out of view has
-  none. With nowhere free a chip covers a piece rather than another chip; `handle.labels()` says where each went;
+  none. The chips are drawn above the pieces (the `regionLabels` layer, on the top canvas), so no piece covers a
+  chip's words: with nowhere free a chip covers part of a piece (or a name) rather than another chip;
+  `handle.labels()` says where each went;
 - draws regions on a canvas of their own, over the fog and the dark and under the pieces. That canvas has no
   pixels while no region is handed in;
+- leaves the ground round each piece plain: the tint and hatching of every region stop 4 CSS pixels short of a
+  piece's disc and fade back in over 6 more (the kit's own `pieceClear` and `pieceFade` in kit/board-draw.js), so a piece under three
+  hatched regions keeps a clean rim. The outlines are drawn whole, over every region's fill;
 - takes no press on a region and changes no gesture; nothing of a region moves.
 
 **A region is drawn on every cell it names, seen by this viewer or not.** That is what it is for: a game master
@@ -463,9 +468,12 @@ Cost, measured in headless Chromium at 1440 by 900 (software rendering, machine 
 board (128 a side) with three overlapping regions of 4,330, 5,944 and 3,222 cells, working out the rows (the
 three outlines, and each region's cells sorted by how many regions share them) takes 10 to 11 ms, done once for
 each array of regions handed in (it was 3.7 ms before the regions were thinned where they overlap); the first
-paint took 4.4 ms, a paint while panning 0.6 to 1.1 ms, and **the paint after each step of zoom 41 to 68 ms**
+paint took 4.4 ms, a paint while panning 0.6 to 1.1 ms, and the paint after each step of zoom 41 to 68 ms
 (48 to 51 before the thinning: it is the cost of filling outlines of thousands of corners at a new size, not of
-the thinning). Three regions of 96 to 116 cells on a 26 by 18 board (the kit's screen): 2.5 ms the first paint
+the thinning). Since the label chips moved to the top canvas the regions painter takes 0.3 to 1.3 ms after a step
+of zoom (53 to 101 ms for the commit before, in the same run): the browser no longer rasterises the regions inside
+the painter, it does so later, so **the time from a press of zoom to the third frame after it is about the
+same, 445 to 509 ms against 401 to 709**. The cost moved out of what the painter measures; it did not go. Three regions of 96 to 116 cells on a 26 by 18 board (the kit's screen): 2.5 ms the first paint
 (1.6 before), 0.2 to 0.6 ms a repaint, zoomed or panned. These are times in the painter, not the browser's
 raster.
 
@@ -502,7 +510,7 @@ The board decides nothing about the game. The page:
   `Kit.boardCamera.toScreen(handle.camera(), viewport, point)` plus the root's corner.
 - What colour a token is on this page, as a canvas holds it: `Kit.boardDraw.palette(element)['--board-danger']`.
 - The canvases can be read (`getImageData`): `.ui-board-under` (ground, walls, marks), `.ui-board-light`,
-  `.ui-board-regions` and `.ui-board-over` (fog, effects), each a `.ui-board-canvas`.
+  `.ui-board-regions` and `.ui-board-over` (the regions' label chips, rulers, cursors, pings, effects), each a `.ui-board-canvas`.
   `tools/test-board.js` does all of this and is the worked example.
 
 ## What is not proven
@@ -512,7 +520,9 @@ The board decides nothing about the game. The page:
 - The colour-blind check is a simulation of three kinds of dichromacy on the default colours, not a trial with
   people, and it does not cover a page's own region colours.
 - A name is placed by an estimate of its width, not by measuring the drawn text. Names are kept off
-  neighbouring pieces, not clear of panels; region chips, rulers, cursors and pings are kept inside the insets.
+  neighbouring pieces and inside the insets once the view is at rest; while a hand pans or a glide runs they
+  keep the places they had, so a name can pass under a panel until the view stops. A name whose piece stands
+  under a panel is not moved out. Region chips, rulers, cursors and pings are kept inside the insets.
 - A region's chip is placed against pieces, names and other chips, not against rulers, cursors or pings.
 - A foe's barb stands past its disc the larger of three tenths of the disc and 12 CSS pixels, but never more
   than half the disc: so 12 pixels for a disc from 24 to 40 pixels across, three tenths of it above, and half of
@@ -523,8 +533,9 @@ The board decides nothing about the game. The page:
   scales the piece (`down`, `dead`) scales its barbs with it. At every size a pale edge and a dark line round
   it (`--board-barb-edge`) keep them apart from a halo of their own hue and from the ground, in grey. A barb reaches over the rim of a piece on the next cell: by 4 pixels
   at 48 a cell, by about 7 between 29 and 36 a cell.
-- On the largest board with regions of thousands of cells, the paint after each step of zoom takes 41 to 68 ms
-  in headless Chromium (see Regions): a wheel zoom there is not smooth. Not looked into.
+- On the largest board with regions of thousands of cells, a step of zoom takes about half a second to reach
+  the screen in headless Chromium with software rendering (see Regions): a wheel zoom there is not smooth. Not
+  looked into, and not measured on a real GPU.
 - Ground beyond the map cannot be given a texture.
 - Words drawn on the board cannot be edited or moved afterwards, and no gesture sets a piece's `facing`.
 - The rail's reach is tested with a mouse press at each button's middle in a headless browser 390 and 320

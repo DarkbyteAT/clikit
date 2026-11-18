@@ -227,8 +227,51 @@ const REGIONS = {
   /** The switches a reviewer turned on when labels went under the panels, and how many steps of the screen's zoom in followed. */
   everySight: ['wren', 'bram', 'isolde', 'players'],
   zoomSteps: 2,
+  /**
+   * Three hatched regions over a piece (Isolde, alone at 2,6): the ring past its disc the regions leave clear,
+   * CSS pixels (Kit.boardDraw.REGION.pieceClear), the most an alpha byte there may be (3 in 100: faint, not
+   * clear, would still be a line round the rim), and a cell well away from every piece.
+   */
+  ring: { block: { from: { x: 0, y: 5 }, to: { x: 5, y: 7 } }, looks: ['green', 'blue', 'red'], pieceId: 'alone', clearPixels: 4, mostAlpha: 8, far: { x: 4, y: 6 } },
   /** A view held inside one region: `hall` holds every cell the view shows, `far` none of them. Cells, and pixels a cell. */
   inside: { hall: { from: { x: 0, y: 0 }, to: { x: 8, y: 7 } }, far: { from: { x: 10, y: 6 }, to: { x: 11, y: 7 } }, centre: { x: 3.5, y: 3.5 }, zoom: 120 },
+};
+/** Runs in the page: the sum of the alpha bytes of one of the bare board's canvases inside a box of the window, and how many are solid. */
+const areaAlpha = ([canvasName, area, solidFrom]) => {
+  const canvas = document.querySelector('#bare-board .ui-board-' + canvasName), box = canvas.getBoundingClientRect(), ratio = canvas.width / box.width;
+  const left = Math.round((area.left - box.left) * ratio), top = Math.round((area.top - box.top) * ratio);
+  const data = canvas.getContext('2d').getImageData(left, top, Math.round((area.right - area.left) * ratio), Math.round((area.bottom - area.top) * ratio)).data;
+  let sum = 0, solid = 0;
+  for (let index = 3; index < data.length; index += 4) {
+    sum += data[index];
+    if (data[index] >= solidFrom) solid += 1;
+  }
+  return { sum, solid };
+};
+/**
+ * Runs in the page: how solid the bare board's regions canvas is round a piece's disc: the most solid alpha byte
+ * in the ring from just past the rim to `clearPixels` past it, and the most solid in a band further out.
+ */
+const discRing = ([pieceId, clearPixels]) => {
+  const canvas = document.querySelector('#bare-board .ui-board-regions'), box = canvas.getBoundingClientRect(), ratio = canvas.width / box.width;
+  const disc = document.querySelector('#bare-board [data-piece="' + pieceId + '"]').getBoundingClientRect();
+  const centre = { x: (disc.left + disc.right) / 2 - box.left, y: (disc.top + disc.bottom) / 2 - box.top }, radius = disc.width / 2;
+  // The band outside is read past the fade, where the fill is whole again: a pixel of hatching there proves the reader sees fill.
+  // ANTIALIAS: half a pixel either side of a ring's edge is shared; BAND: how wide the band read outside is, CSS pixels.
+  const ANTIALIAS = 0.5, FADE = Kit.boardDraw.REGION.pieceFade, BAND = 10;
+  const reach = radius + clearPixels + FADE + BAND;
+  const left = Math.floor((centre.x - reach) * ratio), top = Math.floor((centre.y - reach) * ratio), side = Math.ceil(2 * reach * ratio);
+  const data = canvas.getContext('2d').getImageData(left, top, side, side).data;
+  let most = 0, pastRing = 0;
+  for (let row = 0; row < side; row += 1) {
+    for (let column = 0; column < side; column += 1) {
+      const distance = Math.hypot((left + column + 0.5) / ratio - centre.x, (top + row + 0.5) / ratio - centre.y);
+      const alpha = data[(row * side + column) * 4 + 3];
+      if (distance > radius + ANTIALIAS && distance <= radius + clearPixels - ANTIALIAS) most = Math.max(most, alpha);
+      if (distance > radius + clearPixels + FADE && distance <= reach) pastRing = Math.max(pastRing, alpha);
+    }
+  }
+  return { radius, most, pastRing };
 };
 /** Every cell of a block of the map. */
 const blockCells = ({ from, to }) => {
@@ -250,7 +293,7 @@ const regionsCanvas = (selector) => {
  * Runs in the page: each region the board screen's board is handed, whether any of its cells lies in the part of
  * the board the panels leave (the opening), and its label chip as the board drew it: whether the chip lies wholly
  * in the opening, whether it meets any panel of the page as the page lays it out (measured here, not taken from
- * the screen), whether it meets another chip, and how solid the regions canvas is at the chip's middle.
+ * the screen), whether it meets another chip, and how solid the canvas the chips are drawn on is at the chip's middle.
  */
 const showLabels = () => {
   const shown = Kit.boardShow.state(), handed = Kit.boardShow.handed().regions;
@@ -266,7 +309,8 @@ const showLabels = () => {
     const corner = Kit.boardCamera.toScreen(shown.camera, viewport, cell), far = Kit.boardCamera.toScreen(shown.camera, viewport, { x: cell.x + 1, y: cell.y + 1 });
     return far.x > open.x && corner.x < open.x + open.width && far.y > open.y && corner.y < open.y + open.height;
   };
-  const canvas = document.querySelector('.board-show .ui-board-regions'), ratio = canvas.width / board.width;
+  // The chips are drawn on the canvas above the pieces (Kit.boardDraw's regionLabels layer).
+  const canvas = document.querySelector('.board-show .ui-board-over'), ratio = canvas.width / board.width;
   const chips = shown.labels.map((label) => ({ id: label.id, x0: label.x, y0: label.y, x1: label.x + label.width, y1: label.y + label.height }));
   return handed.map((region) => {
     const chip = chips.find((candidate) => candidate.id === region.id);
@@ -285,6 +329,62 @@ const showLabels = () => {
 };
 /** Whether every region with a cell in view has a chip, drawn, wholly in the opening, under no panel and on no other chip; and none out of view has one. */
 const labelsReadable = (labels) => labels.every((label) => (label.isInView ? !!label.chip && label.isInOpening && label.underPanels === 0 && label.overChips === 0 && label.middleAlpha >= SOLID_ALPHA : !label.chip));
+
+/**
+ * Runs in the page: for each region label chip of the board screen's board, the canvas it is drawn on (the
+ * topmost canvas solid at the chip's middle, or the one named by `holder`, for the reject arm) and the pieces
+ * whose disc meets the chip that stack above that canvas, so cover its words. Canvases and the pieces' layer have
+ * no z-index of their own (returned, so a check can hold that), so later in the board's element is above.
+ */
+const chipStacking = ([holder, solid]) => {
+  const root = document.querySelector('.board-show .ui-board'), board = root.getBoundingClientRect();
+  const layer = root.querySelector('.ui-board-pieces'), canvases = Array.from(root.querySelectorAll('.ui-board-canvas'));
+  const follows = (later, earlier) => !!(earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const meets = (first, second) => first.x0 < second.x1 && second.x0 < first.x1 && first.y0 < second.y1 && second.y0 < first.y1;
+  const alphaAt = (canvas, point) => {
+    const ratio = canvas.width / board.width;
+    return canvas.width ? canvas.getContext('2d').getImageData(Math.round(point.x * ratio), Math.round(point.y * ratio), 1, 1).data[3] : 0;
+  };
+  const discs = Array.from(root.querySelectorAll('[data-piece]')).map((element) => {
+    const box = element.getBoundingClientRect();
+    return { id: element.dataset.piece, x0: box.left - board.left, y0: box.top - board.top, x1: box.right - board.left, y1: box.bottom - board.top };
+  });
+  const labels = Kit.boardShow.state().labels.map((label) => {
+    const chip = { x0: label.x, y0: label.y, x1: label.x + label.width, y1: label.y + label.height };
+    const middle = { x: (chip.x0 + chip.x1) / 2, y: (chip.y0 + chip.y1) / 2 };
+    const drawnOn = holder ? root.querySelector(holder) : canvases.filter((canvas) => alphaAt(canvas, middle) >= solid).pop();
+    const onPieces = discs.filter((disc) => meets(chip, disc)).map((disc) => disc.id);
+    return { label: label.label, drawnOn: drawnOn ? drawnOn.className : null, onPieces, coveredBy: drawnOn && follows(layer, drawnOn) ? onPieces : [] };
+  });
+  const zIndexes = [layer, ...canvases].map((element) => getComputedStyle(element).zIndex);
+  return { labels, zIndexes };
+};
+/** Whether every chip is drawn, on a canvas no piece meeting it stacks above, with stacking by order alone. */
+const chipsAbovePieces = (stacking) => stacking.zIndexes.every((zIndex) => zIndex === 'auto') && stacking.labels.every((label) => label.drawnOn && label.coveredBy.length === 0);
+/**
+ * Runs in the page: every shown name of a board whose piece's middle lies in the board's opening, and those of
+ * them not wholly inside it or meeting a panel (`panelSelector`, measured here). `opening` is the opening as
+ * the page hands it: the insets, which include the screen's edges by being a box of the board's.
+ */
+const namesOutOfOpening = ([rootSelector, insets, panelSelector]) => {
+  const root = document.querySelector(rootSelector + ' .ui-board'), board = root.getBoundingClientRect();
+  const relative = (box) => ({ x0: box.left - board.left, y0: box.top - board.top, x1: box.right - board.left, y1: box.bottom - board.top });
+  const open = Kit.boardCamera.opening({ width: board.width, height: board.height, insets });
+  const opening = { x0: open.x, y0: open.y, x1: open.x + open.width, y1: open.y + open.height };
+  const panels = panelSelector ? Array.from(document.querySelectorAll(panelSelector)).map((element) => relative(element.getBoundingClientRect())).filter((box) => box.x1 > box.x0 && box.y1 > box.y0) : [];
+  const meets = (first, second) => first.x0 < second.x1 && second.x0 < first.x1 && first.y0 < second.y1 && second.y0 < first.y1;
+  // Half a CSS pixel: a box laid on the opening's rim by the board's sums lands a rounding error off it.
+  const SLACK = 0.5;
+  const isInside = (box) => box.x0 >= opening.x0 - SLACK && box.y0 >= opening.y0 - SLACK && box.x1 <= opening.x1 + SLACK && box.y1 <= opening.y1 + SLACK;
+  const shown = Array.from(root.querySelectorAll('[data-piece]')).flatMap((element) => {
+    const name = element.querySelector('.ui-board-piece-name'), disc = relative(element.getBoundingClientRect());
+    const middle = { x: (disc.x0 + disc.x1) / 2, y: (disc.y0 + disc.y1) / 2 };
+    if (!name || getComputedStyle(name).display === 'none' || middle.x < opening.x0 || middle.x > opening.x1 || middle.y < opening.y0 || middle.y > opening.y1) return [];
+    return [{ id: element.dataset.piece, words: name.textContent, box: relative(name.getBoundingClientRect()) }];
+  });
+  const out = shown.filter((name) => !isInside(name.box) || panels.some((panel) => meets(name.box, panel))).map((name) => name.words);
+  return { checked: shown.length, out };
+};
 
 const args = process.argv.slice(2);
 const shotsDir = args.includes('--shots') ? path.resolve(args[args.indexOf('--shots') + 1]) : null;
@@ -993,6 +1093,8 @@ async function bareChecks({ page, settle, shot }) {
 async function regionChecks({ page, settle, shot }) {
   const bare = (expression, argument) => page.evaluate(expression, argument);
   const painted = (area, rule, alpha = SOLID_ALPHA) => page.evaluate(countOver, [area, rule, alpha, CHANNEL_ON, CHANNEL_OFF, 'regions']);
+  // The label chips are drawn on the canvas above the pieces, not with the regions.
+  const chipPainted = (area, rule, alpha = SOLID_ALPHA) => page.evaluate(countOver, [area, rule, alpha, CHANNEL_ON, CHANNEL_OFF, 'over']);
   const boxOf = (from, to = from) => page.evaluate(cellsBox, [from, to]);
   const within = (box, rim) => ({ left: box.left + rim, top: box.top + rim, right: box.right - rim, bottom: box.bottom - rim });
   const meets = (first, second) => first.left < second.right && second.left < first.right && first.top < second.bottom && second.top < first.bottom;
@@ -1039,7 +1141,9 @@ async function regionChecks({ page, settle, shot }) {
   };
   check('a region is drawn, line and hatching, on a cell the viewer has not seen', unseen.isSeen === false && unseen.line > 0 && unseen.hatching > 0, unseen);
 
-  // (e) two regions that overlap keep both patterns, whether their hatchings differ or are the same
+  // (e) two regions that overlap keep both patterns, whether their hatchings differ or are the same. No pieces
+  // stand on the board for these: the regions leave the ground round a piece clear, which (e4) checks.
+  await bare(setBare, { pieces: [] });
   const overlapOf = async (secondLook) => {
     await bare(setBare, { regions: [{ id: 'first', cells: blockCells(REGIONS.first), look: 'green' }, { id: 'second', cells: blockCells(REGIONS.second), look: secondLook }] });
     await settle();
@@ -1110,25 +1214,43 @@ async function regionChecks({ page, settle, shot }) {
   check('a look may set how far apart its hatching\'s lines lie and how strongly they are drawn', own.plain > 0 && own.wide >= own.plain * REGIONS.ownGap.least && own.wide <= own.plain * REGIONS.ownGap.most && own.faintSolid === 0 && own.faintSeen > 0, own);
   await bare(setBare, { regionLooks: REGIONS.looks });
 
+  // (e4) a piece stands on plain ground: three hatched regions over it leave a clear ring round its disc, and
+  // their fill away from the pieces is what it is with no piece on the board
+  const ringRegions = REGIONS.ring.looks.map((look, index) => block('ring-' + index, REGIONS.ring.block, look));
+  await bare(setBare, { regionLooks: { ...REGIONS.looks, red: REGIONS.thirdLook }, regions: ringRegions, pieces: [] });
+  await settle();
+  const farBox = within(await boxOf(REGIONS.ring.far), REGIONS.rim);
+  const bareFar = await bare(areaAlpha, ['regions', farBox, SOLID_ALPHA]);
+  await bare(setBare, { pieces: BARE.pieces });
+  await settle();
+  const ringOf = await bare(discRing, [REGIONS.ring.pieceId, REGIONS.ring.clearPixels]);
+  const ring = { ...ringOf, far: await bare(areaAlpha, ['regions', farBox, SOLID_ALPHA]), bareFar };
+  await shot('board-regions-ring');
+  check('three hatched regions over a piece leave the ring round its disc clear: no pixel of their fill there is more solid than ' + REGIONS.ring.mostAlpha + ' in 255, where just past the ring they are drawn', ring.most <= REGIONS.ring.mostAlpha && ring.pastRing > REGIONS.ring.mostAlpha, ring);
+  check('away from the pieces the regions\' fill is the same, pixel for pixel, as with no piece on the board', ring.far.sum > 0 && ring.far.sum === ring.bareFar.sum && ring.far.solid === ring.bareFar.solid, ring);
+  await bare(setBare, { regionLooks: REGIONS.looks, regions: [] });
+
   // (f) a label chip rides its region's edge clear of pieces, of names and of another region's chip
+  await bare(setBare, { pieces: BARE.pieces });
+  await settle();
   const layout = await page.evaluate(bareLayout);
   const everyBox = Object.values(layout).flatMap((piece) => [piece.disc, piece.name]);
   const board = await bare(() => { const box = document.querySelector('#bare-board .ui-board').getBoundingClientRect(); return { left: box.left, top: box.top, right: box.right, bottom: box.bottom }; });
-  const chipOver = async (boxes) => (await Promise.all(boxes.map((box) => painted(box, 'dark')))).reduce((total, count) => total + count, 0);
+  const chipOver = async (boxes) => (await Promise.all(boxes.map((box) => chipPainted(box, 'dark')))).reduce((total, count) => total + count, 0);
   await bare(setBare, { regions: [{ id: 'room', cells: blockCells(REGIONS.room), look: 'plain', label: 'Wren sees' }] });
   await settle();
   const firstAt = await bare((point) => window.bare.handle.toClient(point), REGIONS.room.firstAnchor);
   const firstPlace = { left: firstAt.x - REGIONS.chipHalf.x, right: firstAt.x + REGIONS.chipHalf.x, top: firstAt.y - REGIONS.chipHalf.y, bottom: firstAt.y + REGIONS.chipHalf.y };
-  const chip = { firstPlaceIsTaken: everyBox.some((box) => meets(firstPlace, box)), onPieces: await chipOver(everyBox), anywhere: await painted(board, 'dark') };
+  const chip = { firstPlaceIsTaken: everyBox.some((box) => meets(firstPlace, box)), onPieces: await chipOver(everyBox), anywhere: await chipPainted(board, 'dark') };
   await shot('board-regions-label');
   check('a region\'s label keeps off every piece and every name, moving along its edge when the first place is taken', chip.firstPlaceIsTaken && chip.onPieces === 0 && chip.anywhere > REGIONS.chipPixels, chip);
   const twin = (id, label) => ({ id, cells: REGIONS.pair.cells, look: 'plain', label });
   await bare(setBare, { regions: [twin('one', 'One')] });
   await settle();
-  const single = await painted(board, 'dark');
+  const single = await chipPainted(board, 'dark');
   await bare(setBare, { regions: [twin('one', 'One'), twin('two', 'Two')] });
   await settle();
-  const pairOfChips = await painted(board, 'dark');
+  const pairOfChips = await chipPainted(board, 'dark');
   check('two regions with one edge get a label each, side by side and not one over the other', single > REGIONS.chipPixels && pairOfChips > single * 1.7, { single, pairOfChips });
 
   // (g) a label keeps inside the room the panels leave
@@ -1143,10 +1265,10 @@ async function regionChecks({ page, settle, shot }) {
   await settle();
   await settle();
   const edgeAt = (await bare((point) => window.bare.handle.toClient(point), REGIONS.top.edgeMiddle)).y - board.top;
-  const kept = { edgeBelowPanel: edgeAt - panel, underPanel: await painted({ ...board, bottom: board.top + panel + REGIONS.strip }, 'dark'), anywhere: await painted(board, 'dark') };
+  const kept = { edgeBelowPanel: edgeAt - panel, underPanel: await chipPainted({ ...board, bottom: board.top + panel + REGIONS.strip }, 'dark'), anywhere: await chipPainted(board, 'dark') };
   check('a label on an edge at the rim of a panel is moved out from under it', kept.edgeBelowPanel >= 0 && kept.edgeBelowPanel < REGIONS.chipHalf.y && kept.underPanel === 0 && kept.anywhere > REGIONS.chipPixels, kept);
 
-  // (g2) a region that holds the whole view still has its label; one wholly out of view has none
+  // (g2) a region that holds the whole view still has its label; one wholly out of view has none (two checks: each can fail alone)
   const inside = REGIONS.inside;
   await bare(setBare, { pieces: [], insets: {}, regions: [{ id: 'hall', cells: blockCells(inside.hall), look: 'plain', label: 'Isolde sees' }, { id: 'far', cells: blockCells(inside.far), look: 'plain', label: 'Wren sees' }] });
   await settle();
@@ -1161,7 +1283,8 @@ async function regionChecks({ page, settle, shot }) {
   const hallHoldsView = held.view.from.x >= inside.hall.from.x && held.view.to.x <= inside.hall.to.x + 1 && held.view.from.y >= inside.hall.from.y && held.view.to.y <= inside.hall.to.y + 1;
   const farOutOfView = held.view.to.x <= inside.far.from.x;
   const hallLabel = held.labels.find((label) => label.id === 'hall');
-  check('a region that holds the whole view still has its label, inside the view; a region wholly out of view has none', hallHoldsView && farOutOfView && !!hallLabel && hallLabel.isInside && !held.labels.some((label) => label.id === 'far'), held);
+  check('a region that holds the whole view still has its label, inside the view', hallHoldsView && !!hallLabel && hallLabel.isInside, held);
+  check('a region wholly out of view has no label', farOutOfView && !held.labels.some((label) => label.id === 'far'), held);
   await bare(() => window.bare.dispose());
 
   // (h) on the board screen: a game master's switches are off until she turns one on, and no other seat is handed a region
@@ -1395,6 +1518,19 @@ const RAIL = {
   phonePanels: ['.board-show-title', '.board-show-sight', '.board-show-report', '.board-show-rail'],
   /** What the pure rule answers: [buttons, the most a line has room for, buttons in each full line]. */
   perLine: [[9, 7, 5], [9, 6, 5], [9, 9, 9], [9, Infinity, 9], [7, 6, 4], [10, 5, 5], [11, 5, 4], [6, 5, 3], [1, 1, 1], [0, 5, 1], [5, 0, 1]],
+};
+
+/**
+ * The checks that labels and names stay where they are read. `panels`: what covers the board screen's board;
+ * `deskPans`: hand pans of a desk's view from Fit, CSS pixels (each takes some piece's name to a panel or an edge
+ * on the old board), in `panSteps` moves; `edgePiece`: a piece on the bare board put `fromEdgeCells` from the
+ * right edge of a phone at `zoom` pixels a cell (names show from there), and the one place a page may hold it to.
+ */
+const OPENING = {
+  panels: '.board-show-panel, .board-show-rail',
+  deskPans: [{ x: -260, y: 0 }, { x: 0, y: 200 }, { x: 300, y: -100 }, { x: 200, y: 150 }],
+  panSteps: 8,
+  edgePiece: { piece: { id: 'edge', x: 6, y: 3, name: 'Acolyte', colour: '#e05252' }, zoom: 46, fromEdgeCells: 0.5, onlyPlace: { id: 'below', x: 0, y: 1 } },
 };
 
 /**
@@ -1686,6 +1822,87 @@ async function stillChecks({ page, settle, shot }) {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
 }
 
+/**
+ * What a game master and a player can read on a phone and at a desk: every region's label above the pieces, and
+ * every name whose piece is in the opening wholly inside it (not under a panel, not past the screen's edge).
+ * @param {{page: Object, settle: function(): Promise<void>, shot: function(string): Promise<*>}} tools
+ */
+async function openingChecks({ page, settle, shot }) {
+  const fitView = () => page.evaluate(() => Array.from(document.querySelectorAll('.board-show button')).find((button) => button.textContent === 'Fit').click());
+  const screenNames = () => page.evaluate(() => Kit.boardShow.state().insets).then((insets) => page.evaluate(namesOutOfOpening, ['.board-show', insets, OPENING.panels]));
+
+  // ---- a game master on a phone, on Fit, with every sight switch on: each label's words above any piece under it
+  await page.evaluate((sight) => Kit.boardShow.set({ seat: 'gm', tool: { id: 'select' }, sight }), REGIONS.everySight);
+  const stackings = {};
+  for (const size of RAIL.phones) {
+    await page.setViewportSize(size);
+    await settle();
+    await fitView();
+    await settle();
+    await settle();
+    stackings[size.width + 'x' + size.height] = await page.evaluate(chipStacking, [null, SOLID_ALPHA]);
+  }
+  const short = RAIL.phones[1];
+  await shot('board-regions-labels-short-phone');
+  // The reject arm: the same reader, told the chips lie on the regions canvas (where they once were drawn), finds them covered.
+  const underPieces = await page.evaluate(chipStacking, ['.ui-board-regions', SOLID_ALPHA]);
+  const shortStacking = stackings[short.width + 'x' + short.height];
+  check('a game master on a phone on Fit (320 by 568 and 390 by 844): every region\'s label is drawn above the pieces, so no piece covers its words, some lying on a piece at 320 by 568', Object.values(stackings).every(chipsAbovePieces) && shortStacking.labels.some((label) => label.onPieces.length > 0), stackings);
+  check('the label reader sees a covered label: a chip on the regions canvas, under the pieces, is covered by the pieces it meets', underPieces.labels.some((label) => label.coveredBy.length > 0), underPieces);
+  await page.evaluate(() => Kit.boardShow.set({ sight: [] }));
+
+  // ---- names inside the opening: a player at 320 by 568 on her own piece, a game master at 390 by 844, a desk panned
+  const names = {};
+  await page.setViewportSize(short);
+  await settle();
+  await page.evaluate(() => Kit.boardShow.set({ seat: 'ann' }));
+  await settle();
+  await settle();
+  names.playerShortPhone = await screenNames();
+  await page.setViewportSize(RAIL.phones[0]);
+  await settle();
+  await page.evaluate(() => Kit.boardShow.set({ seat: 'gm' }));
+  await settle();
+  await settle();
+  names.gameMasterPhone = await screenNames();
+  await shot('board-names-gm-phone');
+  await page.setViewportSize(WINDOW);
+  await settle();
+  await page.evaluate(() => Kit.boardShow.set({ seat: 'gm' }));
+  await settle();
+  await settle();
+  await page.evaluate(() => Kit.boardShow.set({ tool: { id: 'pan' } }));
+  const middle = { x: WINDOW.width / 2, y: WINDOW.height / 2 };
+  for (const [index, pan] of OPENING.deskPans.entries()) {
+    await page.mouse.move(middle.x, middle.y);
+    await page.mouse.down();
+    await page.mouse.move(middle.x + pan.x, middle.y + pan.y, { steps: OPENING.panSteps });
+    await page.mouse.up();
+    await settle();
+    names['deskPanned' + index] = await screenNames();
+  }
+  await page.evaluate(() => Kit.boardShow.set({ tool: { id: 'select' } }));
+  check('every name whose piece is in the opening lies wholly inside it, under no panel and not past the screen\'s edge: a player at 320 by 568, a game master at 390 by 844, a desk panned four ways', Object.values(names).every((seen) => seen.checked > 0 && seen.out.length === 0), names);
+
+  // ---- the same on the bare board, a piece one half cell from the right edge: with the four places its name turns
+  // inside; held to the one place below (a page's own list), it runs past the edge, and the reader sees that
+  const edge = OPENING.edgePiece;
+  await page.evaluate(mountBare, [BARE.phone, BARE, { pieces: [edge.piece], namePlaces: undefined }]);
+  await settle();
+  await page.evaluate(([piece, box, zoom, fromEdge]) => window.bare.handle.centreOn({ x: piece.x + 0.5 + (box.width / 2 - fromEdge * zoom) / zoom, y: piece.y + 0.5 }, zoom), [edge.piece, BARE.phone, edge.zoom, edge.fromEdgeCells]);
+  await settle();
+  await settle();
+  const turned = await page.evaluate(namesOutOfOpening, ['#bare-board', {}, null]);
+  await page.evaluate(setBare, { namePlaces: [edge.onlyPlace] });
+  await settle();
+  const held = await page.evaluate(namesOutOfOpening, ['#bare-board', {}, null]);
+  check('a name whose piece stands half a cell from the right edge turns inside rather than run off the screen', turned.checked === 1 && turned.out.length === 0, turned);
+  check('the name reader sees a name past the edge: held to the place below, the same name runs off the screen', held.checked === 1 && held.out.length === 1, held);
+  await page.evaluate(() => window.bare.dispose());
+  await page.setViewportSize(WINDOW);
+  await settle();
+}
+
 async function main() {
   const session = await openArcade({ size: WINDOW });
   const { page } = session;
@@ -1703,6 +1920,7 @@ async function main() {
     await barbGreyChecks(tools);
     await surfaceChecks(tools);
     await railChecks(tools);
+    await openingChecks(tools);
     await stillChecks(tools);
     check('no page error and no console error', session.errors.length === 0, session.errors);
   } finally {

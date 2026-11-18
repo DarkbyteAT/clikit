@@ -2345,6 +2345,18 @@ for (const file of ['board-camera', 'board-geometry', 'board-picture', 'board-ge
     same(places([at('a', 5, 5), at('d', 6, 6)], { cellPixels: 24 }).a, 'above', 'on a small board the label is larger against the cells, and reaches it');
     same(places([at('a', 2, 2), at('b', 2, 2), at('c', 2, 2)]), { a: 'above', b: 'held', c: 'held' }, 'three on a cell: the names held back stay held');
     same(places([at('a', 5, 5), at('s', 5, 6)], { places: [{ id: 'right', x: 1, y: 0 }] }).a, 'right', 'a product may hand in its own places');
+  });
+  test('board geometry: a name whose piece stands in the opening is kept inside it, and one whose piece does not is placed as before', () => {
+    const at = (id, x, y, name = 'Wren') => ({ id, x, y, name });
+    const places = (pieces, options) => Object.fromEntries(boardGeometry.namePlaces(boardGeometry.placedPieces(pieces), options));
+    const open = { x0: 0, y0: 0, x1: 20, y1: 20 };
+    same(places([at('a', 5, 5)], { opening: open }).a, 'below', 'room on every side: below, as with no opening');
+    same(places([at('a', 5, 19)], { opening: open }).a, 'above', 'a panel or the screen edge just below: above');
+    same(places([at('a', 5, 19)]).a, 'below', 'control: with no opening the same piece keeps below');
+    same(places([at('a', 19, 5, 'Bone Warden')], { opening: open }).a, 'left', 'at the right edge a long name centred under or over would run out: left');
+    same(places([at('a', 5, 19), at('n', 5, 18)], { opening: open }).a, 'right', 'below runs out and above is taken by a neighbour: the first place inside that is free');
+    same(places([at('a', 5, 19), at('n', 5, 18), at('e', 6, 19), at('w', 4, 19)], { opening: open }).a, 'above', 'every place inside covers someone: the first inside, not the first of all (below, under the panel)');
+    same(places([at('a', 5, 21)], { opening: open }).a, 'below', 'a piece whose middle is out of the opening is placed as if there were none');
     const box = boardGeometry.nameBox({ x: 5.5, y: 5.5, span: 1 }, boardGeometry.NAME_PLACES[0], 4, 48);
     near(box.y0, 5.5 + boardGeometry.NAME_BOX.reach, 'the label begins at the reach of its piece');
     near((box.x0 + box.x1) / 2, 5.5, 'and is centred under it');
@@ -2758,6 +2770,8 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', 'board-draw.js
     boardPicture.regionRows([{ id: 'a', cells }], { outlineOf: (given) => { asked += given === cells ? 1 : 0; return [[{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }]]; } });
     assert.strictEqual(asked, 1, 'a caller that remembers outlines is asked with the very array it handed in');
     assert.ok(boardPicture.LAYERS.indexOf('regions') > boardPicture.LAYERS.indexOf('light') && boardPicture.LAYERS.indexOf('regions') < boardPicture.LAYERS.indexOf('pieces'), 'the regions layer lies over the light and the dark and under the pieces');
+    assert.ok(boardPicture.LAYERS.indexOf('regionLabels') > boardPicture.LAYERS.indexOf('pieces') && boardPicture.LAYERS.indexOf('regionLabels') < boardPicture.LAYERS.indexOf('effects'), "the regions' label chips lie above the pieces, so no piece covers their words, and under the passing effects");
+    assert.strictEqual(typeof Kit.boardDraw.PAINTERS.regionLabels, 'function', 'the chips have a painter of their own');
   });
   test('region words: a cell says which labelled regions hold it', () => {
     const regions = [{ id: 'a', label: 'Wren sees', cells: [{ x: 1, y: 1 }, { x: 2, y: 1 }] }, { id: 'b', label: 'Players see', cells: [{ x: 2, y: 1 }] }, { id: 'c', cells: [{ x: 2, y: 1 }] }];

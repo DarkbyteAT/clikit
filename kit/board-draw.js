@@ -1092,12 +1092,15 @@
    *   hatchGaps           the least and the most a look may set its own gap to (`hatchGap`), CSS pixels: closer is a tint, further is not a pattern
    *   hatchShift          how far each later region's hatching is moved, in gaps: two regions with one hatching still show both
    *   chip...             the label chip: its type size, the room round its words, its swatch of the region's look, the gap after it, and how far it keeps from the opening's edge
+   *   pieceClear          the ring round each piece's disc that a region's tint and hatching leave clear, so a piece's rim stands on plain ground:
+   *                       clear for `pieceClear` past the rim, then fading back in over `pieceFade` (a hole with a hard edge would read as one more line)
    */
   const REGION = {
     lineWidth: 2.5, casing: 2, casingAlpha: 0.6, depthStep: 4.5, depths: 4, mostDepth: 0.32,
     dashes: { solid: [], dashed: [8, 6.5], dotted: [0.1, 6], 'dash-dot': [10, 6, 0.1, 6] },
     hatchGap: 9, hatchGaps: [4, 40], hatchWidth: 1.3, hatchAlpha: 0.6, hatchShift: 0.34,
     chipFont: 11, chipPadX: 7, chipPadY: 4, chipSwatch: 11, chipGap: 5, chipMargin: 6, chipAlpha: 0.94, chipSwatchAlpha: 0.3,
+    pieceClear: 4, pieceFade: 6,
   };
   /**
    * How each hatching runs across its square tile: the ends of its lines, in tile lengths. A slanted hatching
@@ -1198,9 +1201,10 @@
   };
 
   /**
-   * One region, in board space: a faint tint in its look's `fill`, its hatching and its outline in its look's
-   * `stroke`, the outline drawn just inside its own edge (deeper for each later region) over a dark line so it
-   * reads on lit stone and on the void alike. The tint and the hatching are laid part by part (see
+   * One region's fill, in board space: a faint tint in its look's `fill` and its hatching in its look's
+   * `stroke`. Its outline is paintRegionOutline's, drawn after every region's fill (and after the clear rings
+   * round the pieces), just inside its own edge (deeper for each later region) over a dark line so it reads on
+   * lit stone and on the void alike. The tint and the hatching are laid part by part (see
    * Kit.boardPicture.regionRows): where other regions lie on its cells the tint is that much fainter and the
    * hatching keeps one line in that many, so what covers the ground does not grow with the number of regions.
    * Both colours are read as every colour the board is handed: a key
@@ -1210,7 +1214,7 @@
    * @param {Object} row     a RegionRow of Kit.boardPicture.regionRows
    * @param {number} pixel   one CSS pixel, in cells
    */
-  const paintRegion = (context, frame, row, pixel) => {
+  const paintRegionFill = (context, frame, row, pixel) => {
     const fill = colourOf(frame, row.look.fill, '--board-region-1'), stroke = colourOf(frame, row.look.stroke, '--board-region-1');
     context.fillStyle = fill;
     row.tintParts.forEach((part) => {
@@ -1227,6 +1231,11 @@
       context.fillStyle = hatch;
       context.fill();
     });
+  };
+
+  /** One region's outline, in board space: just inside its own edge (deeper for each later region), over a dark line. See paintRegionFill. */
+  const paintRegionOutline = (context, frame, row, pixel) => {
+    const stroke = colourOf(frame, row.look.stroke, '--board-region-1');
     const depth = Math.min(REGION.mostDepth, ((REGION.lineWidth + REGION.casing) * HALF + (row.order % REGION.depths) * REGION.depthStep) * pixel);
     traceLoops(context, row.loops.map((loop) => Kit.boardGeometry.inset(loop, depth)));
     const dashes = Kit.boardGeometry.isRow(REGION.dashes, row.look.line) ? REGION.dashes[row.look.line] : REGION.dashes.solid;
@@ -1282,10 +1291,13 @@
   };
 
   /**
-   * The label chips of the regions, where regionChips puts them. A chip carries a swatch of its region's look
-   * beside its words, so the words are tied to the pattern as well as to the colour.
+   * The regionLabels layer: the label chips of the regions, where regionChips puts them, in screen space. A chip
+   * carries a swatch of its region's look beside its words, so the words are tied to the pattern as well as to
+   * the colour. The layer lies above the pieces: a chip is placed clear of every piece and name it can be, and
+   * where it cannot, its words are still read over the piece rather than lost under it.
    */
   const paintRegionChips = (context, frame) => {
+    toScreenSpace(context, frame);
     regionChips(context, frame).forEach((place) => {
       const row = place.row, height = place.height;
       const stroke = colourOf(frame, row.look.stroke, '--board-region-1'), fill = colourOf(frame, row.look.fill, '--board-region-1');
@@ -1320,18 +1332,44 @@
   };
 
   /**
-   * The regions layer: every region handed in, in order, then their label chips. Nothing here reads the light
-   * map: a region is drawn on every cell it names, seen by this viewer or not, over the fog and the dark. The
-   * page decides who is handed a region.
+   * The regions layer: every region handed in, in order. Nothing here reads the light map: a region is drawn on
+   * every cell it names, seen by this viewer or not, over the fog and the dark. The page decides who is handed a
+   * region. Their label chips are a layer of their own (regionLabels), above the pieces.
    */
   const paintRegions = (context, frame) => {
     const rows = frame.regions || [];
     if (!rows.length) return;
     toBoardSpace(context, frame);
     const pixel = 1 / frame.camera.zoom;
-    rows.forEach((row) => paintRegion(context, frame, row, pixel));
-    toScreenSpace(context, frame);
-    paintRegionChips(context, frame);
+    rows.forEach((row) => paintRegionFill(context, frame, row, pixel));
+    clearRoundPieces(context, frame, pixel);
+    rows.forEach((row) => paintRegionOutline(context, frame, row, pixel));
+  };
+
+  /**
+   * Take the regions' tint and hatching away round each piece's disc (REGION.pieceClear, then pieceFade), so a
+   * piece stands on plain ground however many regions lie under it: three hatchings on a cell otherwise run to
+   * the rim of every piece there and blur its edge. Only the fill: the outlines are drawn after, whole.
+   * @param {CanvasRenderingContext2D} context  in board space
+   * @param {Object} frame  frame.pieceDiscs: {x, y, radius} in cells
+   * @param {number} pixel  one CSS pixel, in cells
+   * @complexity O(pieces in view)
+   */
+  const clearRoundPieces = (context, frame, pixel) => {
+    const range = frame.range;
+    const inView = (disc) => !range || (disc.x + disc.radius >= range.x0 && disc.x - disc.radius <= range.x1 && disc.y + disc.radius >= range.y0 && disc.y - disc.radius <= range.y1);
+    context.globalCompositeOperation = 'destination-out';
+    (frame.pieceDiscs || []).filter(inView).forEach((disc) => {
+      const clearTo = disc.radius + REGION.pieceClear * pixel, fadeTo = clearTo + REGION.pieceFade * pixel;
+      const ring = context.createRadialGradient(disc.x, disc.y, clearTo, disc.x, disc.y, fadeTo);
+      ring.addColorStop(0, 'rgba(0, 0, 0, 1)');
+      ring.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      context.fillStyle = ring;
+      context.beginPath();
+      context.arc(disc.x, disc.y, fadeTo, 0, 2 * Math.PI);
+      context.fill();
+    });
+    context.globalCompositeOperation = 'source-over';
   };
 
   /** The looks of a plate of text: a name on dark with a coloured edge, a distance on vellum. */
@@ -1499,7 +1537,7 @@
    * drawn by kit/ui/board.js between the layers before it and after it.
    * @type {Object<string, function(CanvasRenderingContext2D, Object): void>}
    */
-  const PAINTERS = { ground: paintGround, art: paintArt, grid: paintGrid, walls: paintWalls, overlays: paintOverlays, fog: paintFog, marks: paintMarks, light: paintLight, regions: paintRegions, effects: paintEffects };
+  const PAINTERS = { ground: paintGround, art: paintArt, grid: paintGrid, walls: paintWalls, overlays: paintOverlays, fog: paintFog, marks: paintMarks, light: paintLight, regions: paintRegions, regionLabels: paintRegionChips, effects: paintEffects };
 
   /**
    * Paint some of a board's layers on one canvas context, in order, with the page's own layers after the

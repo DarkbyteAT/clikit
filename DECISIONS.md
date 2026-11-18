@@ -2315,3 +2315,27 @@ still land under the title; two ways of saying "covered"); the largest box by it
 clears the title by the left and fits the 26 by 18 map at 27 pixels a cell, under the 28 where every name shows
 its figures). The cost: a desk's fitted zoom falls from 38 to 33 pixels a cell, since the board now keeps below
 the title as well as beside the rail.
+
+## Region label chips above the pieces; names kept in the opening once the view rests
+
+**Decision.** The regions' label chips are a layer of their own, `regionLabels`, painted on the top canvas above
+the pieces' elements. Names whose piece stands in the opening take the first of their places that lies inside
+it (`Kit.boardGeometry.namePlaces` with `opening`), worked out again each time the view comes to rest.
+
+**Why.** On the regions canvas, under the pieces, a chip with nowhere free was covered by the piece it lay on: at
+320 by 568 on Fit "Bram sees" read "Bram". A chip placed with "under a piece" counted as covered would still have
+nowhere to go in that band. On a phone, names ran under the title, the report line or off the screen's edge
+("Gnawer", "Tams", "Acolyt"). Rejected: placing names again on every step of a pan (each step would restyle every
+piece, which a pan never does on this board; while a pan runs a name may pass under a panel); measuring the drawn
+text of each name (a layout read per piece per placing).
+
+## A clear ring round each piece in the regions' fill
+
+**Decision.** The regions canvas takes its tint and hatching away for 4 CSS pixels past each piece's disc, fading
+back in over 6 more, then draws every region's outline whole on top.
+
+**Why.** With three hatched regions on (a game master's sight switches on a phone), hatching ran to the rim of
+every piece in the middle of the room and the pieces were hard to pick out. Rejected: fading the fill under the
+pieces only (the disc covers that already; it is the rim that blurs); outlines only on a phone (a game master
+loses which cells a region holds, the thing it is for, on the screen where she needs it most). Cost: one gradient
+fill per piece in view on the regions canvas, only while a region is handed in.
