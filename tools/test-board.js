@@ -1049,8 +1049,8 @@ const RAIL = {
   /** The least side of a rail button a thumb takes, and of a control among a tool's options, CSS pixels. */
   thumb: 44,
   option: 36,
-  /** A rail of few tools, narrower than its own options. */
-  few: ['select', 'draw', 'erase'],
+  /** A rail of one tool and no clear button: narrower than that tool's options. */
+  few: { tools: ['draw'], can: { draw: true } },
   /** The room a standing rail is given for the check that it too breaks into lines, CSS pixels: less than nine buttons tall. */
   standingRoom: 200,
   /** What the pure rule answers: [buttons, the most a line has room for, buttons in each full line]. */
@@ -1086,10 +1086,11 @@ const mountRail = ([can, placed]) => {
 /**
  * Runs in the page: where a rail's parts are and whether a finger can reach each: its box, whether all of it
  * is inside the screen, and whether it is what a press at its middle lands on (nothing lies over it).
- * The rail is the one under `within` (a selector).
+ * The rail is the one under `under` (a selector). A part also says whether it lies inside the rail's own box.
  */
-const railLayout = (within) => {
-  const rail = document.querySelector(within + ' .ui-board-tools');
+const railLayout = (under) => {
+  const rail = document.querySelector(under + ' .ui-board-tools');
+  const within = rail.getBoundingClientRect();
   const part = (element) => {
     const box = element.getBoundingClientRect();
     const middle = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
@@ -1102,16 +1103,18 @@ const railLayout = (within) => {
       isPressed: element.getAttribute('aria-pressed') === 'true',
       isInside: box.left >= 0 && box.top >= 0 && box.right <= window.innerWidth && box.bottom <= window.innerHeight,
       isOnTop: hit === element || element.contains(hit),
+      isInRail: box.left >= within.left && box.top >= within.top && box.right <= within.right && box.bottom <= within.bottom,
     };
   };
-  const box = rail.getBoundingClientRect();
   return {
-    box: { left: box.left, top: box.top, right: box.right, bottom: box.bottom },
+    box: { left: within.left, top: within.top, right: within.right, bottom: within.bottom },
     lines: Array.from(rail.querySelectorAll('.ui-board-tools-line')).map((line) => line.querySelectorAll('.ui-board-tools-button').length),
     buttons: Array.from(rail.querySelectorAll('.ui-board-tools-button')).map(part),
     options: Array.from(rail.querySelectorAll('.ui-board-tools-options button, .ui-board-tools-options input')).map(part),
   };
 };
+/** The labels of the parts that lie outside the rail's own box. */
+const outsideRail = (parts) => parts.filter((part) => !part.isInRail).map((part) => part.label);
 /** The parts of a rail's layout a finger cannot reach whole, by label: outside the screen, under something, or smaller than `least`. */
 const outOfReach = (parts, least) => parts.filter((part) => !part.isInside || !part.isOnTop || part.width < least || part.height < least).map((part) => part.label);
 
@@ -1145,17 +1148,19 @@ async function railChecks({ page, settle, shot }) {
   };
   /**
    * Takes each tool that has options in hand and says which of its options cannot be reached, before and after
-   * one of them is pressed, and whether the press was heard. `least`: the least side an option and a rail
-   * button may have, CSS pixels (a finger's on a phone; any on a desk, where a mouse points).
+   * one of them is pressed, and whether the press was heard. `least`: the least side an option may have, CSS
+   * pixels (a finger's on a phone; any on a desk, where a mouse points). `inRail`: the options must lie inside
+   * the rail's own box, as they do when it lies down.
    */
-  const optionsOf = async (least) => {
+  const optionsOf = async (least, inRail) => {
     const faults = [];
     for (const id of RAIL.withOptions) {
       await page.evaluate((toolId) => document.querySelectorAll('#bare-rail .ui-board-tools-button')[toolId].click(), RAIL.tools.indexOf(id));
       await brief();
       const before = await layout();
       if (before.options.length === 0) faults.push(id + ': no options');
-      faults.push(...outOfReach(before.options, least.option).map((label) => id + ': ' + label));
+      faults.push(...outOfReach(before.options, least).map((label) => id + ': ' + label));
+      if (inRail) faults.push(...outsideRail(before.options).map((label) => id + ' outside the rail: ' + label));
       // The last choice not yet made: for the pen it is "Words", which opens the field the words are typed in.
       const choice = before.options.filter((option) => !option.isPressed).pop();
       const toolBefore = await page.evaluate(() => JSON.stringify(window.rail.tool.value));
@@ -1163,8 +1168,8 @@ async function railChecks({ page, settle, shot }) {
       await brief();
       if (toolBefore === (await page.evaluate(() => JSON.stringify(window.rail.tool.value)))) faults.push(id + ': pressing "' + choice.label + '" changed nothing');
       const after = await layout();
-      faults.push(...outOfReach(after.options, least.option).map((label) => id + ' then: ' + label));
-      faults.push(...outOfReach(after.buttons, least.button).map((label) => id + ' in hand: ' + label));
+      faults.push(...outOfReach(after.options, least).map((label) => id + ' then: ' + label));
+      faults.push(...outOfReach(after.buttons, 0).map((label) => id + ' in hand: ' + label));
     }
     return faults;
   };
@@ -1179,15 +1184,15 @@ async function railChecks({ page, settle, shot }) {
     check('a phone ' + wide + ': the buttons that do not fit one line are shared evenly with a second', String(first.lines) === String(RAIL.lines), first.lines);
     const pressed = await pressEach();
     check('a phone ' + wide + ': a press on each button picks that tool, the last clears the drawings, and the tool in hand stays in view', String(pressed.picked) === String(RAIL.tools) && pressed.cleared === 1 && pressed.inHandOutOfView.length === 0, pressed);
-    const faults = await optionsOf({ option: RAIL.option, button: RAIL.thumb });
-    check('a phone ' + wide + ': every option of every tool is inside the screen, under nothing, large enough for a finger, and a press on one is heard', faults.length === 0, faults);
+    const faults = await optionsOf(RAIL.option, true);
+    check("a phone " + wide + ": every option of every tool is inside the screen and the rail's own box, under nothing, large enough for a finger, and a press on one is heard", faults.length === 0, faults);
     await shot('rail-phone-' + phone.width);
-    // A rail of few tools is narrower than its options: they still open inside the screen.
-    await page.evaluate(mountRail, [RAIL.can, { lying: true, tools: RAIL.few }]);
-    await page.evaluate(() => document.querySelectorAll('#bare-rail .ui-board-tools-button')[1].click());
+    // A rail of one tool is narrower than that tool's options: it widens to hold them, so its box is still all it covers.
+    await page.evaluate(mountRail, [RAIL.few.can, { lying: true, tools: RAIL.few.tools }]);
+    await page.evaluate(() => document.querySelector('#bare-rail .ui-board-tools-button').click());
     await brief();
     const few = await layout();
-    check('a phone ' + wide + ': the options of a rail of three tools (and the clear button) open inside the screen', few.buttons.length === RAIL.few.length + 1 && few.options.length > 0 && outOfReach(few.options, RAIL.option).length === 0 && outOfReach(few.buttons, RAIL.thumb).length === 0, { options: few.options.length, outOfReach: outOfReach(few.options, RAIL.option) });
+    check('a phone ' + wide + ": the options of a rail of one tool are inside the rail's own box and the screen", few.buttons.length === 1 && few.options.length > 0 && outsideRail(few.options).length === 0 && outOfReach(few.options, 0).length === 0 && outOfReach(few.buttons, 0).length === 0, { options: few.options.length, outsideRail: outsideRail(few.options), outOfReach: outOfReach(few.options, 0) });
   }
 
   // ---- the board screen on a phone: the page keeps what it draws off the rail, however tall the rail stands
@@ -1197,8 +1202,10 @@ async function railChecks({ page, settle, shot }) {
   await settle();
   await page.evaluate(() => Kit.boardShow.set({ seat: 'gm', tool: { id: 'draw', shape: 'text' } }));
   await settle();
+  const laidOut = await page.evaluate(() => ({ isPhone: document.querySelector('.board-show').hasAttribute('data-phone'), isLying: document.querySelector('.board-show .ui-board-tools').hasAttribute('data-lying') }));
+  check("a window narrowed to a phone's width: the board screen lays itself out as a phone's, the rail lying along the bottom", laidOut.isPhone && laidOut.isLying, laidOut);
   const screen = await page.evaluate(railLayout, '.board-show');
-  check("the board screen on a phone: the game master's rail and the pen's options are whole inside the screen and under nothing of the page's", screen.buttons.length === RAIL.tools.length + 1 && String(screen.lines) === String(RAIL.lines) && outOfReach(screen.buttons, RAIL.thumb).length === 0 && screen.options.length > 0 && outOfReach(screen.options, RAIL.option).length === 0, { lines: screen.lines, buttons: outOfReach(screen.buttons, RAIL.thumb), options: outOfReach(screen.options, RAIL.option) });
+  check("the board screen on a phone: the game master's rail and the pen's options are whole inside the screen and under nothing of the page's", screen.buttons.length === RAIL.tools.length + 1 && String(screen.lines) === String(RAIL.lines) && outOfReach(screen.buttons, 0).length === 0 && screen.options.length > 0 && outOfReach(screen.options, 0).length === 0, { lines: screen.lines, buttons: outOfReach(screen.buttons, 0), options: outOfReach(screen.options, 0) });
   await shot('rail-screen-phone');
 
   // ---- the desk: one standing line, as it was (the checks above can pass, so their failing means something)
@@ -1211,7 +1218,7 @@ async function railChecks({ page, settle, shot }) {
   const upright = await page.evaluate(() => document.querySelector('#bare-rail .ui-board-tools').getAttribute('aria-orientation'));
   check('a desk: the standing rail is one line of every tool, each inside the screen and under nothing', upright === 'vertical' && String(desk.lines) === String([RAIL.tools.length + 1]) && outOfReach(desk.buttons, 0).length === 0, { upright, lines: desk.lines, outOfReach: outOfReach(desk.buttons, 0) });
   const deskPressed = await pressEach();
-  const deskFaults = await optionsOf({ option: 0, button: 0 });
+  const deskFaults = await optionsOf(0, false);
   check('a desk: a press on each button picks that tool, and every option beside the rail can be pressed', String(deskPressed.picked) === String(RAIL.tools) && deskPressed.cleared === 1 && deskFaults.length === 0, { ...deskPressed, deskFaults });
   // A standing rail is limited only when the page says how much room it has: then it too breaks into lines.
   await page.evaluate(mountRail, [RAIL.can, { lying: false, room: RAIL.standingRoom }]);
