@@ -5244,4 +5244,164 @@ loadKitFile('kit/fling.js');
     assert.strictEqual(throwing.release().isThrown, false, 'a second release without a new swipe throws nothing');
   });
 }
+// ---- Lantern Lanes rules (games/bowl-rules.js) ----
+loadKitFile('games/bowl-rules.js');
+{
+  const BOWL = sandbox.BOWL_RULES;
+  /** Arrays made inside the sandbox have its own prototypes, so they are copied out before a deep comparison. */
+  const plain = (value) => JSON.parse(JSON.stringify(value));
+  const { BALLS, OIL_PATTERNS, BASE_STATS, LANE } = BOWL;
+  const [house, short, long] = OIL_PATTERNS;
+  const rollOf = (thrown, ball = BALLS[0], pattern = house, standing) => BOWL.createRoll({ launch: BOWL.launchOf(thrown, ball, BASE_STATS), pattern, standing });
+  /** The ball's x as it reaches a metre short of the head pin. */
+  const arrivalX = (thrown, ball, pattern) => {
+    const roll = rollOf(thrown, ball, pattern);
+    while (roll.ball.z > -LANE.length + 1 && !BOWL.isRollOver(roll)) BOWL.stepRoll(roll);
+    return roll.ball.x;
+  };
+  test('bowl scoring: ten-pin rules for strikes, spares, the tenth frame and frames still waiting on a bonus', () => {
+    assert.strictEqual(BOWL.scoreCard(Array(12).fill(10)).total, 300, 'twelve strikes');
+    assert.strictEqual(BOWL.scoreCard(Array(20).fill(0)).total, 0);
+    assert.strictEqual(BOWL.scoreCard([].concat(...Array(10).fill([9, 0]))).total, 90, 'ten open frames of nine');
+    assert.strictEqual(BOWL.scoreCard(Array(21).fill(5)).total, 150, 'ten spares of 5 / 5 and a five');
+    const card = BOWL.scoreCard([10, 3, 4]);
+    assert.deepStrictEqual(plain(card.frames.map((frame) => frame.total)), plain([17, 24]), 'a strike counts the next two rolls');
+    assert.deepStrictEqual(plain(BOWL.scoreCard([10, 3]).frames.map((frame) => frame.total)), plain([null, null]), 'a strike waits for both');
+    assert.strictEqual(BOWL.scoreCard([6, 4]).frames[0].total, null, 'a spare waits for the next roll');
+    assert.strictEqual(BOWL.scoreCard([6, 4, 7]).frames[0].total, 17);
+    assert.deepStrictEqual(plain(BOWL.scoreCard([10, 7, 3, 0, 0]).frames.map((frame) => frame.marks.join(''))), plain(['X', '7/', '--']));
+    const tenth = BOWL.scoreCard([...Array(18).fill(0), 10, 10, 10]).frames[9];
+    assert.deepStrictEqual(plain(tenth.marks), plain(['X', 'X', 'X']));
+    assert.strictEqual(tenth.total, 30);
+    assert.deepStrictEqual(plain(BOWL.scoreCard([...Array(18).fill(0), 10, 4, 6]).frames[9].marks), plain(['X', '4', '/']), 'after a strike in the tenth a fresh rack can be spared');
+  });
+  test('bowl rack: pins left stand for the second ball, a frame or a strike brings ten, the tenth runs to three', () => {
+    const ids = BOWL.PIN_LAYOUT.map((slot) => slot.id);
+    const afterSeven = BOWL.recordRoll(BOWL.createGame(), ids.slice(0, 7));
+    assert.deepStrictEqual(plain(afterSeven.standing), plain(ids.slice(7)), 'the three not knocked stand');
+    const spared = BOWL.recordRoll(afterSeven, ids.slice(7));
+    assert.strictEqual(spared.standing.length, 10, 'a new frame is a new rack');
+    assert.strictEqual(spared.spares, 1);
+    assert.strictEqual(BOWL.recordRoll(BOWL.createGame(), ids).strikes, 1);
+    assert.strictEqual(BOWL.recordRoll(afterSeven, ['p1', 'p10']).rolls[1], 1, 'a pin already down is not counted twice');
+    const toTenth = Array(18).fill(0);
+    assert.strictEqual(BOWL.isGameOver([...toTenth, 3, 4]), true, 'an open tenth ends at two');
+    assert.strictEqual(BOWL.isGameOver([...toTenth, 3, 7]), false, 'a spare in the tenth earns a third');
+    assert.strictEqual(BOWL.needsFreshRack([...toTenth, 3, 7]), true);
+    assert.strictEqual(BOWL.needsFreshRack([...toTenth, 10, 3]), false, 'after a strike and three, the seven left stand');
+    assert.strictEqual(BOWL.isGameOver([...toTenth, 10, 3, 2]), true);
+  });
+  test('bowl launch: power is pace, the swipe angle is the line, the curve is hook scaled by ball and build', () => {
+    const plain = { power: 0.5, angle: 0, curve: 0, stance: 0 };
+    const soft = BOWL.launchOf(plain, BALLS[0], BASE_STATS);
+    const hard = BOWL.launchOf({ ...plain, power: 1 }, BALLS[0], BASE_STATS);
+    assert.ok(-hard.vz > -soft.vz + 2, 'a full swipe is faster');
+    assert.ok(soft.vz < 0 && soft.vx === 0 && soft.curl === 0, 'straight down the lane, towards -Z');
+    assert.ok(BOWL.launchOf({ ...plain, angle: 0.3 }, BALLS[0], BASE_STATS).vx > 0 && BOWL.launchOf({ ...plain, stance: -1 }, BALLS[0], BASE_STATS).x === -LANE.stanceHalfWidth);
+    const hookOf = (ball, stats = BASE_STATS) => BOWL.launchOf({ ...plain, curve: 1 }, ball, stats).curl;
+    assert.ok(hookOf(BALLS[2]) > hookOf(BALLS[0]) * 3, 'a reactive ball hooks far more than plastic');
+    assert.ok(hookOf(BALLS[1], { ...BASE_STATS, hookPower: 1.5 }) > hookOf(BALLS[1]), 'Grip adds hook');
+    assert.ok(hookOf(BALLS[1], { ...BASE_STATS, armPower: 1.2 }) < hookOf(BALLS[1]), 'a faster arm hooks less');
+    assert.ok(BOWL.launchOf({ ...plain, curve: -1 }, BALLS[1], BASE_STATS).curl < 0, 'and a left curl hooks left');
+  });
+  test('bowl roll: the oil decides when the hook bites, a wide ball drops in the gutter, rolls repeat exactly', () => {
+    const hooked = { power: 0.7, angle: 0, curve: 1, stance: -0.5 };
+    const straightX = arrivalX({ ...hooked, curve: 0 }, BALLS[1], house);
+    const onHouse = arrivalX(hooked, BALLS[1], house);
+    const onShort = arrivalX(hooked, BALLS[1], short);
+    const onLong = arrivalX(hooked, BALLS[1], long);
+    assert.ok(onHouse > straightX + 0.3, `a right hook arrives right of a straight ball, ${onHouse} against ${straightX}`);
+    assert.ok(onShort > onHouse + 0.1 && onHouse > onLong + 0.1, `short oil turns it most, long oil least: ${onShort}, ${onHouse}, ${onLong}`);
+    const gutter = rollOf({ power: 0.6, angle: -0.5, curve: 0, stance: -1 });
+    assert.deepStrictEqual(plain(BOWL.playRoll(gutter)), plain([]), 'a gutter ball knocks nothing');
+    assert.ok(gutter.isGutter);
+    const middle = { power: 0.75, angle: 0, curve: 0, stance: 0 };
+    const first = BOWL.playRoll(rollOf(middle));
+    assert.ok(first.includes('p1') && first.length >= 5, `straight at the head pin knocks it and more, ${first}`);
+    assert.deepStrictEqual(plain(BOWL.playRoll(rollOf(middle))), plain(first), 'the same throw knocks the same pins');
+    const spare = BOWL.playRoll(rollOf(middle, BALLS[0], house, ['p7']));
+    assert.deepStrictEqual(plain(spare), plain([]), 'pins not in the rack are not there to hit');
+  });
+  test('bowl headless: the stand-in player finds a strong line, plays whole games and earns coins and unlocks', () => {
+    const line = BOWL.pocketThrow(BALLS[0], house, BASE_STATS);
+    assert.ok(BOWL.playRoll(rollOf(line)).length >= 9, 'its line carries nine or ten');
+    let seed = 7;
+    const random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    const game = BOWL.simulateGame({ ball: BALLS[0], pattern: house, stats: BASE_STATS }, random);
+    assert.ok(BOWL.isGameOver(game.rolls));
+    const total = BOWL.scoreCard(game.rolls).total;
+    assert.ok(total > 60 && total < 300, `a plausible game, ${total}`);
+    const models = BOWL.PROGRESSION.createState();
+    const played = BOWL.PROGRESSION.apply(models, { id: 'game', kind: 'play' }, random);
+    assert.ok(played.seconds > 60 && models.wallet.get() === BOWL.payoutOf(models.profile.stat('bestGame'), house), 'a game pays its score at the house rate');
+    assert.deepStrictEqual(plain(BOWL.openPatterns(models).map((row) => row.id)), plain(['house']));
+    models.profile.count('strikes', 8);
+    assert.deepStrictEqual(plain(BOWL.openPatterns(models).map((row) => row.id)), plain(['house', 'short']), 'eight strikes open short oil');
+    assert.deepStrictEqual(plain(BOWL.ownedBalls(models).map((row) => row.id)), plain(['plastic']));
+    models.wallet.add(1000);
+    BOWL.PROGRESSION.apply(models, { id: 'urethane', kind: 'buy' }, random);
+    assert.deepStrictEqual(plain(BOWL.ownedBalls(models).map((row) => row.id)), plain(['plastic', 'urethane']));
+  });
+  test('bowl arrival: a straight ball records where it crossed the head pin row, a gutter ball records nothing', () => {
+    const middle = rollOf({ power: 0.75, angle: 0, curve: 0, stance: 0 });
+    BOWL.playRoll(middle);
+    assert.ok(middle.arrivalX !== null && Math.abs(middle.arrivalX) < 0.05, `a straight middle ball crosses near x = 0, got ${middle.arrivalX}`);
+    const gutter = rollOf({ power: 0.6, angle: -0.5, curve: 0, stance: -1 });
+    BOWL.playRoll(gutter);
+    assert.strictEqual(gutter.arrivalX, null, 'a gutter ball never reaches the head pin on the lane');
+  });
+  test('bowl team: three bowlers take the lane frame by frame and the roster is distinct', () => {
+    const roster = plain(BOWL.TEAM);
+    assert.strictEqual(roster.length, 3);
+    assert.strictEqual(new Set(roster.map((row) => row.id)).size, 3, 'distinct ids');
+    assert.strictEqual(new Set(roster.map((row) => row.species)).size, 3, 'distinct species');
+    assert.deepStrictEqual(plain(roster.map((row) => row.species)).sort(), plain(['lanky', 'person', 'stout']), 'the wardrobe body types');
+    assert.strictEqual(new Set(roster.map((row) => row.top)).size, 3, 'distinct dye indexes');
+    assert.strictEqual(roster.filter((row) => row.hand === 'left').length, 1, 'exactly one left-hander');
+    assert.strictEqual(roster.filter((row) => Number.isInteger(row.seed) && row.seed > 0).length, 3, 'positive seeds');
+    assert.strictEqual(BOWL.bowlerFor([]).id, BOWL.TEAM[0].id);
+    assert.strictEqual(BOWL.bowlerFor([10]).id, BOWL.TEAM[1].id);
+    assert.strictEqual(BOWL.bowlerFor([3]).id, BOWL.TEAM[0].id);
+    assert.strictEqual(BOWL.bowlerFor([3, 4]).id, BOWL.TEAM[1].id);
+    assert.strictEqual(BOWL.bowlerFor(Array(9).fill(10)).id, BOWL.TEAM[9 % 3].id);
+    assert.strictEqual(BOWL.currentFrame(Array(12).fill(10)), 9);
+  });
+  test('bowl advice: a gutter outranks a weak throw, then a good share, then the wide lines and the hook', () => {
+    const advice = (overrides) => BOWL.adviceFor({ thrown: { power: 0.75, curve: 0 }, isGutter: false, knocked: 2, standingBefore: BOWL.GAME.pins, arrivalX: 0, ...overrides });
+    assert.strictEqual(advice({ thrown: { power: 0.1, curve: 0 }, isGutter: true }), 'gutter', 'a gutter outranks the weak power');
+    assert.strictEqual(advice({ thrown: { power: 0.1, curve: 0 }, knocked: 10, arrivalX: 0.9 }), 'weak', 'a weak throw outranks a good share');
+    assert.strictEqual(advice({ knocked: 7, arrivalX: 0.9 }), null, 'a good share stays quiet even when wide');
+    assert.strictEqual(advice({ knocked: 2, arrivalX: -0.2 }), 'wideLeft');
+    assert.strictEqual(advice({ knocked: 2, arrivalX: 0.3 }), 'wideRight');
+    assert.strictEqual(advice({ knocked: 3, arrivalX: 0 }), 'tryHook', 'a straight ball on a full rack needs the hook');
+    assert.strictEqual(advice({ knocked: 3, arrivalX: 0, thrown: { power: 0.75, curve: 0.4 } }), null, 'a curved ball that is not wide needs no cue');
+    assert.strictEqual(advice({ knocked: 2, standingBefore: 6, arrivalX: 0 }), null, 'the hook hint waits for a full rack');
+  });
+  test('bowl coach: three good rolls quieten the hints, a miss resets the count, quiet stays quiet', () => {
+    const fresh = BOWL.createCoach();
+    const first = BOWL.coachAfter(fresh, true);
+    const second = BOWL.coachAfter(first, true);
+    const third = BOWL.coachAfter(second, true);
+    assert.deepStrictEqual(plain(fresh), plain({ goodInARow: 0, isQuiet: false }));
+    assert.deepStrictEqual(plain(first), plain({ goodInARow: 1, isQuiet: false }));
+    assert.deepStrictEqual(plain(second), plain({ goodInARow: 2, isQuiet: false }));
+    assert.deepStrictEqual(plain(third), plain({ goodInARow: BOWL.COACH.quietAfterGood, isQuiet: true }), 'three goods quieten the coach');
+    assert.deepStrictEqual(plain(fresh), plain({ goodInARow: 0, isQuiet: false }), 'coachAfter does not change its input');
+    const afterMiss = BOWL.coachAfter(second, false);
+    assert.deepStrictEqual(plain(afterMiss), plain({ goodInARow: 0, isQuiet: false }), 'a miss resets the count');
+    const quietThenMiss = BOWL.coachAfter(third, false);
+    assert.deepStrictEqual(plain(quietThenMiss), plain({ goodInARow: 0, isQuiet: true }), 'a miss keeps a quiet coach quiet');
+    assert.deepStrictEqual(plain(BOWL.coachAfter(quietThenMiss, true)), plain({ goodInARow: 1, isQuiet: true }), 'quiet stays on after a good roll too');
+  });
+  test('bowl cue text: every cue has short words and an unknown id names itself and the known cues', () => {
+    assert.deepStrictEqual(plain(BOWL.COACH_CUES.map((row) => row.id)), plain(['gutter', 'weak', 'wideLeft', 'wideRight', 'tryHook', 'swipeHarder']), 'the cue ids are fixed');
+    plain(BOWL.COACH_CUES).forEach((row) => {
+      const text = BOWL.cueText(row.id);
+      assert.strictEqual(typeof text, 'string');
+      assert.ok(text.length > 0, `${row.id} has words`);
+      assert.ok(text.length < 60, `${row.id} stays under 60 characters, ${text.length}`);
+    });
+    assert.throws(() => BOWL.cueText('nope'), (error) => error.message.includes('nope') && BOWL.COACH_CUES.every((row) => error.message.includes(row.id)));
+  });
+}
 runner.done();
