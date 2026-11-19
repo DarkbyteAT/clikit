@@ -2421,3 +2421,16 @@ is drawn where the hand is drawn, as Spot Kick already draws its ball. The camer
 the ride behind the ball, and changes between them by a cut: to the ride once the ball is 5 m down the lane
 (the release and follow-through seen whole from the seat), back to the seat for the next turn. Rejected: the
 glide the game had, which flew the camera through the team so that their heads filled the picture.
+
+## A seat may sit to one side: `Kit.seat.solve`'s `side`
+
+**Decision.** A seat rule that fits by distance may name `side`, metres across: the camera sits that far off the
+axis and still looks straight along it, and `fit.halfWidth` is measured about its own line. Height, distance,
+pitch, lens and the `under` search are those of the centred seat. A seat with a fixed place ignores it.
+
+**Why.** Straight behind a subject, a thing that travels away from it down the axis (a bowled ball, a putt, a
+thrown dart) is hidden by the subject's body, and a swing in the plane of the view reads edge-on. A camera over
+the shoulder fixes both. Rejected: shifting `at` and `look` in the game after `solve` (a wrapper over the seat's
+own result, and every game with a thrower would copy it); turning the camera towards the centre from the side (on a
+narrow portrait lens a few degrees of turn push the far end of the axis off the screen); a fixed place with `at`
+(gives up fitting by distance and the `under` search, which keep the far target clear of the interface).

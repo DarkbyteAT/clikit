@@ -17272,6 +17272,7 @@ _Undocumented: add a JSDoc block in the source._
   - `[least]` *number* - least distance from the fit plane, metres (fit by distance)
   - `[under]` *{y: number, z: number}* - a far point that must not rise into the band the interface covers, when the anchor is placed by `at` (a near subject at a share of the screen): a seat that fits by distance backs off until the point is at or below the band, as a camera further back closes the angle between near and far. A seat with a fixed place ignores it
   - `[at]` *number[]* - the camera's fixed place [x, y, z] (fit by opening the lens)
+  - `[side=0]` *number* - metres across (x) that a seat which fits by distance sits and looks, still along the z axis: a three-quarter view from behind a subject's shoulder, so a thing travelling away from it down the axis comes out from behind it on screen. `fit.halfWidth` is measured about this line. A seat with a fixed place ignores it (its `at` already says where it is)
   - `portrait` *SeatLens* - the lens on a screen taller than wide
   - `landscape` *SeatLens* - the lens on a screen wider than tall
 - **SolvedSeat**

@@ -51,6 +51,10 @@
    *   off until the point is at or below the band, as a camera further back closes the angle between near and far.
    *   A seat with a fixed place ignores it
    * @property {number[]} [at] the camera's fixed place [x, y, z] (fit by opening the lens)
+   * @property {number} [side=0] metres across (x) that a seat which fits by distance sits and looks, still along the
+   *   z axis: a three-quarter view from behind a subject's shoulder, so a thing travelling away from it down the
+   *   axis comes out from behind it on screen. `fit.halfWidth` is measured about this line. A seat with a fixed
+   *   place ignores it (its `at` already says where it is)
    * @property {SeatLens} portrait the lens on a screen taller than wide
    * @property {SeatLens} landscape the lens on a screen wider than tall
    */
@@ -86,7 +90,7 @@
     // A fixed lens: the camera backs off until the fit plane is in from edge to edge.
     const fov = lens.fov;
     const fitted = Math.max(seat.least || 0, seat.fit.halfWidth / (Math.tan((fov / 2) * RADIANS) * size.aspect));
-    const placed = (distance) => tilted(seat, [0, lens.height, seat.fit.z - seat.toward * distance], fov, size, band);
+    const placed = (distance) => tilted(seat, [seat.side || 0, lens.height, seat.fit.z - seat.toward * distance], fov, size, band);
     const seated = placed(fitted);
     if (!seat.under || seat.anchor.at === undefined || isUnder(seated, seat.under, size, band)) return seated;
     // Further back, near and far close up on screen, so the far point drops: double the distance until it is
@@ -117,7 +121,8 @@
     const down = seat.anchor.at === undefined ? band / size.h : seat.anchor.at;
     const pitch = anchorAngle + Math.atan((1 - 2 * down) * Math.tan(halfFov));
     const lookDepth = Math.abs(seat.fit.z - at[2]);
-    return { at, look: [0, at[1] - lookDepth * Math.tan(pitch), seat.fit.z], fov };
+    // A seat that fits by distance looks straight along the axis from its own side; a fixed place looks at x = 0.
+    return { at, look: [seat.at ? 0 : at[0], at[1] - lookDepth * Math.tan(pitch), seat.fit.z], fov };
   };
 
   /**

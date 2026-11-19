@@ -4667,6 +4667,20 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     const fixed = { toward: -1, fit: { z: -11, halfWidth: 2.9 }, anchor: { y: 0, z: -9, at: 0.8 }, at: [0.6, 1.5, 0], portrait: { fovRange: [40, 76] }, landscape: { fovRange: [40, 76] } };
     assert.deepStrictEqual(plain(Kit.seat.solve({ ...fixed, under: far }, SCREENS[0], band)), plain(Kit.seat.solve(fixed, SCREENS[0], band)));
   });
+  test('seat: a seat to one side sits and looks that far across, along the axis, and is otherwise the seat on the axis', () => {
+    const band = 200;
+    const placed = { toward: -1, fit: { z: 0.2, halfWidth: 1.6 }, anchor: { y: 0, z: 2, at: 0.66 }, under: { y: 0.43, z: -19.2 }, least: 14, portrait: { fov: 26, height: 3.5 }, landscape: { fov: 24, height: 3 } };
+    SCREENS.forEach((size) => {
+      const centred = plain(Kit.seat.solve(placed, size, band));
+      const aside = plain(Kit.seat.solve({ ...placed, side: -0.8 }, size, band));
+      assert.strictEqual(aside.at[0], -0.8, 'the camera sits 0.8 m across');
+      assert.strictEqual(aside.look[0], -0.8, 'and looks along the axis, not back at the centre');
+      assert.deepStrictEqual([aside.at.slice(1), aside.look.slice(1), aside.fov], [centred.at.slice(1), centred.look.slice(1), centred.fov], 'height, distance, pitch and lens are those of the centred seat');
+    });
+    // A fixed place ignores `side`: its `at` is where it is.
+    const fixed = { toward: -1, fit: { z: -11, halfWidth: 2.9 }, anchor: { y: 2.7, z: -11 }, at: [0.6, 1.5, 0], portrait: { fovRange: [40, 76] }, landscape: { fovRange: [40, 76] } };
+    assert.deepStrictEqual(plain(Kit.seat.solve({ ...fixed, side: 2 }, SCREENS[0])), plain(Kit.seat.solve(fixed, SCREENS[0])));
+  });
   test('seat: a fixed place opens its lens within the range, and span grows as a subject nears', () => {
     const fixed = { toward: -1, fit: { z: -11, halfWidth: 2.9 }, anchor: { y: 2.7, z: -11 }, at: [0.6, 1.5, 0], portrait: { fovRange: [40, 76] }, landscape: { fovRange: [40, 76] } };
     const [tall, wide] = [Kit.seat.solve(fixed, SCREENS[0]), Kit.seat.solve(fixed, SCREENS[2])];
