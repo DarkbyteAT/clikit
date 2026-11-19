@@ -251,14 +251,14 @@
     },
     layout: { stats: 'top-center', actions: 'bottom' },
     css: `
-      & .bowl-card { position: absolute; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 64px); transform: translateX(-50%); display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); width: min(96vw, 520px); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); font: 700 13px var(--body); color: var(--ink); pointer-events: none; }
-      & .bowl-frame { display: grid; grid-template-rows: auto auto; border-left: 1px solid var(--line); min-height: 36px; }
+      & .bowl-card { position: absolute; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 64px); transform: translateX(-50%); display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)) minmax(0, 1.6fr); width: min(96vw, 520px); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); font: 700 13px var(--body); color: var(--ink); pointer-events: none; }
+      & .bowl-frame { display: grid; grid-template-rows: auto auto; border-left: 1px solid var(--line); min-height: 44px; }
       & .bowl-frame:first-child { border-left: 0; }
       & .bowl-frame.is-now { background: rgba(255, 176, 74, 0.22); box-shadow: inset 0 -3px 0 var(--accent); }
-      & .bowl-marks { display: flex; justify-content: flex-end; gap: 2px; padding: 1px 3px; min-height: 15px; color: var(--dim); }
-      & .bowl-marks b { font-weight: 800; color: var(--ink); text-decoration: underline; }
-      & .bowl-total { text-align: center; font: 800 14px var(--display); }
-      & .bowl-where { position: absolute; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 108px); transform: translateX(-50%); padding: 4px 10px; border-radius: 999px; background: var(--panel); font: 800 14px var(--body); color: var(--ink); pointer-events: none; white-space: nowrap; }
+      & .bowl-marks { display: flex; justify-content: flex-end; gap: 3px; padding: 1px 3px; min-height: 22px; font: 800 17px/1.25 var(--body); color: var(--ink); }
+      & .bowl-marks b { font-weight: 900; text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 2px; }
+      & .bowl-total { text-align: center; font: 800 16px var(--display); }
+      & .bowl-where { position: absolute; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 118px); transform: translateX(-50%); padding: 4px 10px; border-radius: 999px; background: var(--panel); font: 800 14px var(--body); color: var(--ink); pointer-events: none; white-space: nowrap; }
       & .bowl-keys { position: absolute; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 84px); transform: translateX(-50%); padding: 6px 12px; border-radius: 8px; background: var(--panel); font: 700 14px var(--body); color: var(--ink); pointer-events: none; white-space: nowrap; }
       & .bowl-keys[hidden] { display: none; }
       & .hint { bottom: calc(env(safe-area-inset-bottom, 0px) + 140px); max-width: 82vw; padding: 8px 14px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); font: 800 16px/1.25 var(--body); text-align: center; }
@@ -312,8 +312,11 @@
   /** The heading a fallen pin lies along, as the instanced mesh's turn about y (it tips towards its own -z). */
   const turnForHeading = (heading) => -heading;
 
-  /** Marks for the card: X and / are bold and underlined, so a strike reads without its colour. */
-  const markNode = (h, mark) => (mark === 'X' || mark === '/' ? h('b', null, mark) : h('span', null, mark));
+  /** Marks for the card: X and / are bold and underlined, a miss is a long dash, so none reads by colour alone. */
+  const markNode = (h, mark) => {
+    if (mark === 'X' || mark === '/') return h('b', null, mark);
+    return h('span', null, mark === '-' ? '\u{2013}' : mark);
+  };
 
   /** Does the player ask for less motion (no shake, no breathing ghost, no sparks, cuts instead of glides)? */
   const prefersReducedMotion = () => Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
