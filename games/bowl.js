@@ -38,9 +38,9 @@
   const COLORS = {
     skyTop: 0x0d1030,
     skyBottom: 0x2a1840,
-    lane: 0x8a5a32,
-    approach: 0x6e4526,
-    oil: 0x9fd3ff,
+    lane: 0x6a4222,
+    approach: 0x4a2f1a,
+    oil: 0xffe8c8,
     gutter: 0x1a1426,
     wall: 0x2c2140,
     lantern: 0xffb04a,
@@ -65,8 +65,14 @@
     arrowCount: 7,
     aimLength: 6, // metres of aim line drawn ahead of the ball while aiming
     lanternSegments: 12,
-    lanternStrandCount: 26, // lanterns on the strings over the lane
-    lanternStrandHeight: 2.6,
+    postsPerSide: 8, // lantern posts along each side of the lane
+    postHeight: 0.8, // metres: low posts, so the lanterns stay in the lane's band of the picture, never up by the HUD
+    postRadius: 0.025,
+    postClearance: 0.3, // metres from the side wall's outer face to the post
+    postColor: 0x3a2a1c,
+    boardSeams: 9, // dark lines between the boards, so the lane reads as wood
+    seamWidth: 0.004, // metres
+    seamColor: 0x4a2c14,
     sparkCount: 26,
     // Metres from the camera: where the night haze starts and where it hides everything. The aiming seat sits about
     // 15 m behind the foul line, so the haze starts past the pins (about 34 m away) and never dims them.
@@ -80,11 +86,11 @@
     wallSink: 0.08, // metres the side wall sits below the lane surface
     arrowSize: { radius: 0.035, length: 0.12 },
     arrowStagger: 0.15, // metres each arrow out from the centre sits further down the lane, as on a real lane
-    strandOffset: 1.1, // metres from the centre to each string of lanterns
-    strandSag: 0.15, // metres the strings dip between their posts
-    strandWaves: 4, // sags along the length of the lane
-    strandBeyondPins: 2, // metres the strings run past the pins
-    strandLantern: { radius: 0.09, widthSegments: 8, heightSegments: 6 },
+    postFirstZ: -1.5, // metres: the nearest post, past the foul line so the team and the bowler stay clear
+    postLantern: { radius: 0.1, widthSegments: 10, heightSegments: 8 },
+    // Night lighting: the kit's daylight defaults wash a wooden lane pale pink. Dim, warm and low, so the wood stays brown
+    // and the glowing lanterns are the brightest things in the picture.
+    light: { ambient: 0.55, skyLight: 0xb0a090, groundLight: 0x3a2a24, sunColor: 0xffd0a0, sunIntensity: 0.7 },
     triangleSides: 3,
     aimWidth: 0.02,
   };
@@ -397,13 +403,13 @@
     const isStill = prefersReducedMotion();
 
     // ---- scene ----
-    make.stage({ sky: [COLORS.skyTop, COLORS.skyBottom], fog: SCENE.fog });
+    make.stage({ sky: [COLORS.skyTop, COLORS.skyBottom], fog: SCENE.fog, ...SCENE.light });
     const laneLength = LANE.length + SCENE.deckExtra;
     make.box(LANE.halfWidth * 2, SCENE.laneThickness, laneLength, COLORS.lane, { at: [0, -SCENE.laneThickness / 2, -laneLength / 2] });
     make.box(SCENE.approachWidth, SCENE.laneThickness, SCENE.approachLength, COLORS.approach, { at: [0, -SCENE.laneThickness / 2, SCENE.approachLength / 2] });
     make.box(SCENE.water.width, SCENE.film, SCENE.water.length, COLORS.water, { at: [0, -SCENE.water.depth, SCENE.water.centreZ], shadow: false });
     // A unit-long sheet, stretched to the pattern's oil length by drawOil.
-    const oilSheen = make.box(LANE.halfWidth * 2 - SCENE.edgeInset * 2, SCENE.film, 1, make.unlit(COLORS.oil, { transparent: true, opacity: 0.16 }), { at: [0, SCENE.film / 2, 0], shadow: false });
+    const oilSheen = make.box(LANE.halfWidth * 2 - SCENE.edgeInset * 2, SCENE.film, 1, make.unlit(COLORS.oil, { transparent: true, opacity: 0.07 }), { at: [0, SCENE.film / 2, 0], shadow: false });
     [-1, 1].forEach((side) => {
       const gutterX = side * (LANE.halfWidth + LANE.gutterWidth / 2);
       make.box(LANE.gutterWidth, SCENE.gutterFloor, laneLength, COLORS.gutter, { at: [gutterX, -SCENE.gutterDrop, -laneLength / 2], shadow: false });
@@ -417,19 +423,31 @@
       arrows.placeTilted(index, offset * SCENE.arrowSpacing, SCENE.film, -SCENE.arrowDistance - Math.abs(offset) * SCENE.arrowStagger, 1, Math.PI, -Math.PI / 2);
     });
     arrows.commit();
-    // Strings of lanterns over the lane, one draw call.
-    const strand = make.instanced(new THREE.SphereGeometry(SCENE.strandLantern.radius, SCENE.strandLantern.widthSegments, SCENE.strandLantern.heightSegments), make.unlit(COLORS.lantern), SCENE.lanternStrandCount);
-    Array.from({ length: SCENE.lanternStrandCount }, (_, index) => index).forEach((index) => {
-      const side = index % 2 === 0 ? -1 : 1;
-      const along = Math.floor(index / 2) / (SCENE.lanternStrandCount / 2);
-      const sag = Math.abs(Math.sin(along * Math.PI * SCENE.strandWaves)) * SCENE.strandSag;
-      strand.place(index, side * SCENE.strandOffset, SCENE.lanternStrandHeight - sag, -along * (LANE.length + SCENE.strandBeyondPins));
+    // Board seams: thin dark lines down the lane, so it reads as wood and gives the eye lines to follow to the pins.
+    const seams = make.instanced(new THREE.BoxGeometry(SCENE.seamWidth, SCENE.film, laneLength), make.unlit(SCENE.seamColor), SCENE.boardSeams);
+    Array.from({ length: SCENE.boardSeams }, (_, index) => index - (SCENE.boardSeams - 1) / 2).forEach((offset, index) => {
+      seams.place(index, (offset * (LANE.halfWidth * 2)) / (SCENE.boardSeams + 1), SCENE.film * 1.5, -laneLength / 2);
     });
+    seams.commit();
+    // Lanterns on posts beside the lane, outside the side walls: low, in the lane's band of the picture, never in the sky
+    // where the HUD is. One instanced mesh for the posts and one for the lanterns.
+    const postCount = SCENE.postsPerSide * 2;
+    const posts = make.instanced(new THREE.CylinderGeometry(SCENE.postRadius, SCENE.postRadius, SCENE.postHeight, SCENE.triangleSides + 3), make.unlit(SCENE.postColor), postCount);
+    const strand = make.instanced(new THREE.SphereGeometry(SCENE.postLantern.radius, SCENE.postLantern.widthSegments, SCENE.postLantern.heightSegments), make.unlit(COLORS.lantern), postCount);
+    const postX = LANE.halfWidth + LANE.gutterWidth + SCENE.wallThickness + SCENE.postClearance;
+    const postSpacing = (LANE.length + SCENE.deckExtra + SCENE.postFirstZ) / SCENE.postsPerSide;
+    Array.from({ length: postCount }, (_, index) => index).forEach((index) => {
+      const side = index % 2 === 0 ? -1 : 1;
+      const z = SCENE.postFirstZ - Math.floor(index / 2) * postSpacing;
+      posts.place(index, side * postX, SCENE.postHeight / 2, z);
+      strand.place(index, side * postX, SCENE.postHeight + SCENE.postLantern.radius, z);
+    });
+    posts.commit();
     strand.commit();
 
     // The pins: lathe-turned paper lanterns, one instanced mesh; a knocked lantern dims and lies down.
     const pinGeometry = new THREE.LatheGeometry(PIN_PROFILE.map(([radius, height]) => new THREE.Vector2(radius, height)), SCENE.lanternSegments);
-    const pins = make.instanced(pinGeometry, make.mat(0xffffff, { emissive: COLORS.lantern, emissiveIntensity: 0.55 }), PIN_COUNT, { shadow: true });
+    const pins = make.instanced(pinGeometry, make.mat(0xffffff, { emissive: COLORS.lantern, emissiveIntensity: 0.8 }), PIN_COUNT, { shadow: true });
     const litColor = make.color(COLORS.lantern);
     const fallenColor = make.color(COLORS.lanternFallen);
     const ball = make.sphere(BALL.radius, make.mat(COLORS.ball, { roughness: 0.25, metalness: 0.2 }), { at: [0, BALL.radius, LANE.releaseZ] });
