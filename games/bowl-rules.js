@@ -81,8 +81,8 @@
    */
   const BALLS = Object.freeze([
     { id: 'plastic', name: 'Plastic spare ball', hook: 0.35, speed: 1, cost: 0, desc: 'Goes where you point it' },
-    { id: 'urethane', name: 'Urethane', hook: 1.0, speed: 0.98, cost: 60, desc: 'A steady arc, easy on short oil' },
-    { id: 'reactive', name: 'Reactive', hook: 1.5, speed: 0.96, cost: 180, desc: 'Big back-end turn; wants long oil' },
+    { id: 'urethane', name: 'Urethane', hook: 1.0, speed: 0.98, cost: 45, desc: 'A steady arc, easy on short oil' },
+    { id: 'reactive', name: 'Reactive', hook: 1.5, speed: 0.96, cost: 90, desc: 'Big back-end turn; wants long oil' },
   ]);
 
   /**
@@ -107,9 +107,9 @@
    * throws faster (less hook, harder hits); Touch narrows the aim so small swipes are finer (less reach for spares).
    */
   const UPGRADES = [
-    { id: 'grip', name: 'Grip', max: 5, cost: { base: 25, growth: 1.7 }, mods: { hookPower: { add: 0.12 } }, desc: 'Every ball hooks more' },
-    { id: 'arm', name: 'Arm', max: 5, cost: { base: 30, growth: 1.7 }, mods: { armPower: { add: 0.04 } }, desc: 'Faster balls hit harder and hook less' },
-    { id: 'touch', name: 'Touch', max: 4, cost: { base: 20, growth: 1.8 }, mods: { aimFinesse: { mul: 0.9 } }, desc: 'Finer aim, shorter reach' },
+    { id: 'grip', name: 'Grip', max: 11, cost: { base: 25, growth: 1.13 }, mods: { hookPower: { add: 0.12 } }, desc: 'Every ball hooks more' },
+    { id: 'arm', name: 'Arm', max: 11, cost: { base: 30, growth: 1.13 }, mods: { armPower: { add: 0.04 } }, desc: 'Faster balls hit harder and hook less' },
+    { id: 'touch', name: 'Touch', max: 9, cost: { base: 20, growth: 1.13 }, mods: { aimFinesse: { mul: 0.9 } }, desc: 'Finer aim, shorter reach' },
     ...BALLS.filter((ball) => ball.cost > 0).map((ball) => ({ id: ball.id, name: ball.name, max: 1, cost: ball.cost, desc: ball.desc })),
   ];
 
