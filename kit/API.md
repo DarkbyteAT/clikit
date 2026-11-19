@@ -17155,8 +17155,9 @@ if (Kit.netting.push(net, ball.x, ball.y, ball.z, 0.11) > 0) slowTheBall();
 ## seat.js
 
 > Kit seat: fixed camera seats as rules, and the promises a seat makes about its picture. A seat does not say
-> where the camera is; it says what must fit from edge to edge and what must sit just under the interface, and
-> `solve` finds the place and the lens for whatever screen it is given. A promise is a named check over screen
+> where the camera is; it says what must fit from edge to edge and what must sit just under the interface (or
+> where a near subject stands on screen, and which far thing must still clear the interface), and `solve` finds
+> the place and the lens for whatever screen it is given. A promise is a named check over screen
 > rectangles ("the goal is whole", "the hero never covers the ball"); a watch counts the frames that break one
 > and remembers the first, so a playtest can assert that none did on every screen shape.
 >
@@ -17181,7 +17182,7 @@ Solves a seat for a screen.
 
 - `seat` *SeatRule*
 - `size` *{w: number, h: number, aspect: number, portrait: boolean}* - the screen, CSS pixels (a game's `ctx.size`)
-- `[band=0]` *number* - CSS pixels at the top of the screen that the interface covers
+- `[band=0]` *number* - CSS pixels at the top of the screen that the interface covers (the anchor sits just under it, or, for an anchor placed by `at`, the `under` point keeps out of it)
 
 **Returns** *SolvedSeat*
 
@@ -17269,6 +17270,7 @@ _Undocumented: add a JSDoc block in the source._
   - `fit` *{z: number, halfWidth: number}* - the plane across the view that must be seen this wide
   - `anchor` *{y: number, z: number, at?: number}* - the point the tilt is set by: it sits just below the band the interface covers (the highest thing that matters), or, with `at`, that share of the screen's height down from the top
   - `[least]` *number* - least distance from the fit plane, metres (fit by distance)
+  - `[under]` *{y: number, z: number}* - a far point that must not rise into the band the interface covers, when the anchor is placed by `at` (a near subject at a share of the screen): a seat that fits by distance backs off until the point is at or below the band, as a camera further back closes the angle between near and far. A seat with a fixed place ignores it
   - `[at]` *number[]* - the camera's fixed place [x, y, z] (fit by opening the lens)
   - `portrait` *SeatLens* - the lens on a screen taller than wide
   - `landscape` *SeatLens* - the lens on a screen wider than tall

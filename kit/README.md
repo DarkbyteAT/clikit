@@ -51,7 +51,7 @@ files by subject; a file's layer is the one its opening comment declares (see *D
 | `slingshot.js` | `Kit.slingshot`: the pull-back-and-release aim gesture as numbers (pull, angle, curve) |
 | `fling.js` | `Kit.fling`: the forward swipe-to-throw gesture as numbers (power from release speed, angle, curve from a late bend); `read`, `gesture` |
 | `discs.js` | `Kit.discs`: round bodies sliding on a plane on a fixed step (friction and curl by surface, impulse knocks between discs, hits reported); `step`, `settle`, `isResting` |
-| `seat.js` | `Kit.seat`: fixed camera seats as rules (`solve`), and promises about the picture counted per frame (`watch`) |
+| `seat.js` | `Kit.seat`: fixed camera seats as rules (`solve`; a near subject at a share of the screen may name a far point kept out of the interface band, `under`), and promises about the picture counted per frame (`watch`) |
 | `pixel-grid.js` | `Kit.pixelGrid`: how fine a pixel-look picture should be (grain and subject size -> whole device pixels per texel) |
 | `net.js` | `Kit.net.session` (shared key -> value state over any transport, events, presence, rate-limited outbox), `Kit.net.loopback` |
 | `net-trust.js` | `Kit.net.guarded` (drop malformed and impossible-version messages), `Kit.net.withSender` (stamp senders locally), `Kit.net.checked` (hold your own writes to the table's rule), `Kit.net.remember` (keep a loopback table in storage), `Kit.net.isSaneEntry` |

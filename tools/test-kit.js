@@ -4637,6 +4637,36 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
       assert.ok(Math.abs(size.h / 2 - anchorAbove - band) < 0.5, `${size.w}x${size.h}: the anchor sits ${size.h / 2 - anchorAbove} px down, the band is ${band}`);
     });
   });
+  test('seat: an anchor placed by share keeps an `under` point out of the band, backing off only as far as it must', () => {
+    const band = 200;
+    // A bowler's feet two thirds of the way down, the top of a back row of pins 19 m beyond the fit plane.
+    const placed = { toward: -1, fit: { z: 0.2, halfWidth: 1.6 }, anchor: { y: 0, z: 2, at: 0.66 }, least: 14, portrait: { fov: 26, height: 3.5 }, landscape: { fov: 24, height: 3 } };
+    const far = { y: 0.43, z: -19.2 };
+    /** CSS pixels from the top of the screen to a point of the centre line, from a solved seat. */
+    const fromTop = (seat, point, size) => {
+      const centreHeight = seat.at[1] + ((seat.look[1] - seat.at[1]) * (seat.at[2] - point.z)) / (seat.at[2] - seat.look[2]);
+      return size.h / 2 - Kit.seat.span(seat, { z: point.z, from: centreHeight, to: point.y }, size.h);
+    };
+    const outcomes = SCREENS.map((size) => {
+      const free = Kit.seat.solve(placed, size, band);
+      const kept = Kit.seat.solve({ ...placed, under: far }, size, band);
+      const label = `${size.w}x${size.h}`;
+      assert.ok(fromTop(kept, far, size) >= band - 0.01, `${label}: the far point is ${fromTop(kept, far, size)} px down, the band is ${band}`);
+      assert.ok(Math.abs(fromTop(kept, { y: 0, z: 2 }, size) - 0.66 * size.h) < 0.5, `${label}: the anchor keeps its share`);
+      if (fromTop(free, far, size) >= band) {
+        assert.deepStrictEqual(plain(kept), plain(free), `${label}: a seat that already keeps the point out is unchanged`);
+        return 'unchanged';
+      }
+      assert.ok(kept.at[2] > free.at[2], `${label}: the camera backs off`);
+      assert.ok(fromTop(kept, far, size) - band < 1, `${label}: no further than it must (${fromTop(kept, far, size) - band} px to spare)`);
+      return 'backed off';
+    });
+    // Control: the screens include one each way, so neither branch above passes unexercised.
+    assert.deepStrictEqual(plain([...new Set(outcomes)].sort()), ['backed off', 'unchanged']);
+    // A fixed place ignores `under`: it has no distance to change.
+    const fixed = { toward: -1, fit: { z: -11, halfWidth: 2.9 }, anchor: { y: 0, z: -9, at: 0.8 }, at: [0.6, 1.5, 0], portrait: { fovRange: [40, 76] }, landscape: { fovRange: [40, 76] } };
+    assert.deepStrictEqual(plain(Kit.seat.solve({ ...fixed, under: far }, SCREENS[0], band)), plain(Kit.seat.solve(fixed, SCREENS[0], band)));
+  });
   test('seat: a fixed place opens its lens within the range, and span grows as a subject nears', () => {
     const fixed = { toward: -1, fit: { z: -11, halfWidth: 2.9 }, anchor: { y: 2.7, z: -11 }, at: [0.6, 1.5, 0], portrait: { fovRange: [40, 76] }, landscape: { fovRange: [40, 76] } };
     const [tall, wide] = [Kit.seat.solve(fixed, SCREENS[0]), Kit.seat.solve(fixed, SCREENS[2])];

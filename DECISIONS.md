@@ -2394,3 +2394,22 @@ same mark times the hand opening, the arm's swing and the roll. Rejected: a time
 the row's seconds (breaks when the row is retimed); a `release` event callback (a second way to say what the
 mark already says, and a callback per prop); parenting the ball's mesh to the hand (the figure lives in its own
 look view, the ball in the lane's scene).
+
+## A seat keeps a far point out of the band: `Kit.seat.solve`'s `under`
+
+**Decision.** A seat rule may name `under: { y, z }`, a far point that must not rise into the band the interface
+covers. It counts only when the anchor is placed by `at` (a near subject at a share of the screen) and the seat
+fits by distance: if the point is in the band, the camera backs off (doubling the distance, then halving the step
+ten times) to the nearest distance that keeps it out. A seat that already keeps it out, or one with a fixed
+place, is solved as before. Lantern Lanes' aiming seat places the bowler's feet just above the bottom HUD band
+and names the top of the back row of pins as `under`, so a short phone seats the camera further back instead of
+hiding the pins under the scorecard.
+
+**Why.** A seat had one anchor: either the top subject under the band or a near subject at a share. A game with
+a near subject and a far one that both matter (a bowler and the pins, a golfer and the flag, a thrower and a
+target) needs both, and only distance can satisfy both with one lens: further back, near and far close up on
+screen. Rejected: a search in the game that calls `solve` again with a growing `least` and projects the pins
+itself (the seat's own maths, copied); a second anchor that sets the pitch (one pitch cannot place two points;
+the distance is the free value); opening the lens instead (a wider lens shrinks the pins, which is what the
+seat is protecting).
+

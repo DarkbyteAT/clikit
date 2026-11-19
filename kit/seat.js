@@ -1,7 +1,8 @@
 /**
  * Kit seat: fixed camera seats as rules, and the promises a seat makes about its picture. A seat does not say
- * where the camera is; it says what must fit from edge to edge and what must sit just under the interface, and
- * `solve` finds the place and the lens for whatever screen it is given. A promise is a named check over screen
+ * where the camera is; it says what must fit from edge to edge and what must sit just under the interface (or
+ * where a near subject stands on screen, and which far thing must still clear the interface), and `solve` finds
+ * the place and the lens for whatever screen it is given. A promise is a named check over screen
  * rectangles ("the goal is whole", "the hero never covers the ball"); a watch counts the frames that break one
  * and remembers the first, so a playtest can assert that none did on every screen shape.
  *
@@ -23,6 +24,12 @@
 (() => {
   const RADIANS = Math.PI / 180;
   const { clamp } = Kit.math;
+  /**
+   * The search for the distance that keeps a seat's `under` point out of the band: at most this many doublings of
+   * the fitted distance (64 times as far), then this many halvings of the last step (a step of 1/1024 of it), and
+   * the band may be missed by this many CSS pixels (well under one).
+   */
+  const UNDER_SEARCH = Object.freeze({ doublings: 6, halvings: 10, slackPixels: 0.01 });
 
   /**
    * @typedef {Object} SeatLens
@@ -39,6 +46,10 @@
    *   band the interface covers (the highest thing that matters), or, with `at`, that share of the screen's
    *   height down from the top
    * @property {number} [least] least distance from the fit plane, metres (fit by distance)
+   * @property {{y: number, z: number}} [under] a far point that must not rise into the band the interface covers,
+   *   when the anchor is placed by `at` (a near subject at a share of the screen): a seat that fits by distance backs
+   *   off until the point is at or below the band, as a camera further back closes the angle between near and far.
+   *   A seat with a fixed place ignores it
    * @property {number[]} [at] the camera's fixed place [x, y, z] (fit by opening the lens)
    * @property {SeatLens} portrait the lens on a screen taller than wide
    * @property {SeatLens} landscape the lens on a screen wider than tall
@@ -55,7 +66,8 @@
    * Solves a seat for a screen.
    * @param {SeatRule} seat
    * @param {{w: number, h: number, aspect: number, portrait: boolean}} size the screen, CSS pixels (a game's `ctx.size`)
-   * @param {number} [band=0] CSS pixels at the top of the screen that the interface covers
+   * @param {number} [band=0] CSS pixels at the top of the screen that the interface covers (the anchor sits just
+   *   under it, or, for an anchor placed by `at`, the `under` point keeps out of it)
    * @returns {SolvedSeat}
    * @complexity O(1)
    * @example
@@ -65,26 +77,62 @@
    */
   const solve = (seat, size, band = 0) => {
     const lens = seat[size.portrait ? 'portrait' : 'landscape'];
-    let at, fov;
     if (seat.at) {
       // A fixed place: the lens opens until the fit plane is in from edge to edge.
-      at = seat.at;
-      const depth = Math.abs(seat.fit.z - at[2]);
-      const halfAngle = Math.atan(seat.fit.halfWidth / depth) + Math.atan(Math.abs(at[0]) / depth);
-      fov = clamp((2 * Math.atan(Math.tan(halfAngle) / size.aspect)) / RADIANS, lens.fovRange[0], lens.fovRange[1]);
-    } else {
-      // A fixed lens: the camera backs off until the fit plane is in from edge to edge.
-      fov = lens.fov;
-      const distance = Math.max(seat.least || 0, seat.fit.halfWidth / (Math.tan((fov / 2) * RADIANS) * size.aspect));
-      at = [0, lens.height, seat.fit.z - seat.toward * distance];
+      const depth = Math.abs(seat.fit.z - seat.at[2]);
+      const halfAngle = Math.atan(seat.fit.halfWidth / depth) + Math.atan(Math.abs(seat.at[0]) / depth);
+      return tilted(seat, seat.at, clamp((2 * Math.atan(Math.tan(halfAngle) / size.aspect)) / RADIANS, lens.fovRange[0], lens.fovRange[1]), size, band);
     }
-    // Tilt: the anchor sits just under the interface's band, or at its own share of the way down the screen.
+    // A fixed lens: the camera backs off until the fit plane is in from edge to edge.
+    const fov = lens.fov;
+    const fitted = Math.max(seat.least || 0, seat.fit.halfWidth / (Math.tan((fov / 2) * RADIANS) * size.aspect));
+    const placed = (distance) => tilted(seat, [0, lens.height, seat.fit.z - seat.toward * distance], fov, size, band);
+    const seated = placed(fitted);
+    if (!seat.under || seat.anchor.at === undefined || isUnder(seated, seat.under, size, band)) return seated;
+    // Further back, near and far close up on screen, so the far point drops: double the distance until it is
+    // under the band, then halve the step to the nearest distance that keeps it there.
+    let [near, far] = [fitted, fitted * 2];
+    for (let doubling = 0; doubling < UNDER_SEARCH.doublings && !isUnder(placed(far), seat.under, size, band); doubling++) [near, far] = [far, far * 2];
+    for (let step = 0; step < UNDER_SEARCH.halvings; step++) {
+      const middle = (near + far) / 2;
+      if (isUnder(placed(middle), seat.under, size, band)) far = middle;
+      else near = middle;
+    }
+    return placed(far);
+  };
+
+  /**
+   * A seat at a place and a lens, tilted so that the anchor sits just under the interface's band, or at its own
+   * share of the way down the screen.
+   * @param {SeatRule} seat
+   * @param {number[]} at the camera's place [x, y, z], metres
+   * @param {number} fov vertical field of view, degrees
+   * @param {{h: number}} size the screen, CSS pixels
+   * @param {number} band CSS pixels at the top of the screen that the interface covers
+   * @returns {SolvedSeat}
+   */
+  const tilted = (seat, at, fov, size, band) => {
     const halfFov = (fov / 2) * RADIANS;
     const anchorAngle = Math.atan((at[1] - seat.anchor.y) / Math.abs(seat.anchor.z - at[2]));
     const down = seat.anchor.at === undefined ? band / size.h : seat.anchor.at;
     const pitch = anchorAngle + Math.atan((1 - 2 * down) * Math.tan(halfFov));
     const lookDepth = Math.abs(seat.fit.z - at[2]);
     return { at, look: [0, at[1] - lookDepth * Math.tan(pitch), seat.fit.z], fov };
+  };
+
+  /**
+   * Is a point of the centre line at or below the band from a solved seat?
+   * @param {SolvedSeat} solved
+   * @param {{y: number, z: number}} point metres
+   * @param {{h: number}} size the screen, CSS pixels
+   * @param {number} band CSS pixels at the top of the screen
+   * @returns {boolean}
+   */
+  const isUnder = (solved, point, size, band) => {
+    // The height at the point's depth that is seen at the screen's centre: on the line from the camera to the look point.
+    const alongAxis = (solved.at[2] - point.z) / (solved.at[2] - solved.look[2]);
+    const centreHeight = solved.at[1] + (solved.look[1] - solved.at[1]) * alongAxis;
+    return size.h / 2 - span(solved, { z: point.z, from: centreHeight, to: point.y }, size.h) >= band - UNDER_SEARCH.slackPixels;
   };
 
   /**
