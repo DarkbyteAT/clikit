@@ -2413,3 +2413,11 @@ itself (the seat's own maths, copied); a second anchor that sets the pitch (one 
 the distance is the free value); opening the lens instead (a wider lens shrinks the pins, which is what the
 seat is protecting).
 
+**Also decided in the game (Lantern Lanes).** The ball in a bowler's hand is a dressed mesh in the team's look
+view, beside the figures, so it is drawn in front of or behind the body by depth; the lane's lit ball takes over
+at the release mark. This revisits the reason given under `holds` above for not drawing the ball at the hand in
+the figures' scene: the ball is not parented to the hand (it is placed at `Kit.figure.boneAt` each frame), but it
+is drawn where the hand is drawn, as Spot Kick already draws its ball. The camera has two shots, the aiming seat and
+the ride behind the ball, and changes between them by a cut: to the ride once the ball is 5 m down the lane
+(the release and follow-through seen whole from the seat), back to the seat for the next turn. Rejected: the
+glide the game had, which flew the camera through the team so that their heads filled the picture.
