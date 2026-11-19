@@ -14,7 +14,7 @@
  *   Hours (the long arc): lifetime strikes and spares open short and long oil, which ask for a different line and a
  *                       different ball; balls are bought once and change how the lane plays.
  *
- * Owns:  the scene (lane, oil sheen, gutters, lanterns, ball, aim line, the ghost line that teaches), the team on
+ * Owns:  the scene (lane, oil sheen, gutters, lamp posts, the pins, ball, aim line, the ghost line that teaches), the team on
  *        the approach (wardrobe characters through Kit.figure, bowling with the kit's `bowl` performance and
  *        cheering with `cheer`), the camera's path down the lane, the HUD and its scorecard, the how-to-play
  *        sheet, feedback (sound, shake, floaters, coaching cues), keyboard play, the theme and the phase flow
@@ -44,7 +44,10 @@
     gutter: 0x1a1426,
     wall: 0x2c2140,
     lantern: 0xffb04a,
-    lanternFallen: 0x6a3a22,
+    // A knocked lantern goes out: unlit paper, pale grey-brown, apart from the glowing ones and from the lane's wood.
+    lanternFallen: 0xa89880,
+    // The lamps on the posts: a paler, cooler light than the pins, so the eye goes to the amber pins.
+    lamp: 0xfff1d6,
     ball: 0x3b7dd8,
     arrow: 0xffe2a8,
     aim: 0xfff1c9,
@@ -65,8 +68,8 @@
     arrowCount: 7,
     aimLength: 6, // metres of aim line drawn ahead of the ball while aiming
     lanternSegments: 12,
-    postsPerSide: 8, // lantern posts along each side of the lane
-    postHeight: 0.8, // metres: low posts, so the lanterns stay in the lane's band of the picture, never up by the HUD
+    postsPerSide: 8, // lamp posts along each side of the lane
+    postHeight: 0.8, // metres: low posts, so the lamps stay in the lane's band of the picture, never up by the HUD
     postRadius: 0.025,
     postClearance: 0.3, // metres from the side wall's outer face to the post
     postColor: 0x3a2a1c,
@@ -75,8 +78,9 @@
     seamColor: 0x4a2c14,
     sparkCount: 26,
     // Metres from the camera: where the night haze starts and where it hides everything. The aiming seat sits about
-    // 15 m behind the foul line, so the haze starts past the pins (about 34 m away) and never dims them.
-    fog: [36, 90],
+    // 24 m behind the foul line (more on a short screen), so the haze starts past the pins (about 42 m away) and never
+    // dims them.
+    fog: [54, 120],
     water: { width: 40, length: 80, depth: 0.4, centreZ: -10 }, // metres: the river the lane is built over
     film: 0.004, // metres: thickness of flat overlays (the oil sheen, the aim line), just clear of the lane
     edgeInset: 0.02, // metres: the oil stops this short of each edge of the boards
@@ -87,9 +91,9 @@
     arrowSize: { radius: 0.035, length: 0.12 },
     arrowStagger: 0.15, // metres each arrow out from the centre sits further down the lane, as on a real lane
     postFirstZ: -1.5, // metres: the nearest post, past the foul line so the team and the bowler stay clear
-    postLantern: { radius: 0.1, widthSegments: 10, heightSegments: 8 },
+    postLamp: { radius: 0.08, widthSegments: 10, heightSegments: 8 },
     // Night lighting: the kit's daylight defaults wash a wooden lane pale pink. Dim, warm and low, so the wood stays brown
-    // and the glowing lanterns are the brightest things in the picture.
+    // and the glowing pins and lamps are the brightest things in the picture.
     light: { ambient: 0.55, skyLight: 0xb0a090, groundLight: 0x3a2a24, sunColor: 0xffd0a0, sunIntensity: 0.7 },
     triangleSides: 3,
     aimWidth: 0.02,
@@ -117,7 +121,9 @@
    * the line. `handOffset` is how far the bowling hand is from the body's centre at the release,
    * so the bowler stands that far inside the line the player chose. Teammates wait beside the lane near the foul
    * line, outside the side walls (the lane, gutter and wall end 0.85 m from the centre) and outside the widest
-   * stance, so from the aiming seat they stand at the edges of the picture, never over the lane or the bowler.
+   * stance. They wait on the bowler's hand side, the side the aiming seat sits on, so from the seat they stand at
+   * that edge of the picture, never over the lane or the bowler; `bench` is for a right-handed bowler and is
+   * mirrored for a left-handed one.
    */
   const TEAM_LOOK = {
     scale: 1.25,
@@ -126,10 +132,11 @@
     approachStart: 2,
     lineShort: 0.15, // metres short of the foul line the slide ends
     handOffset: 0.16, // metres
-    // x, z metres; heading radians, about a quarter turn in, so each watches the bowler and the lane side-on.
+    // x, z metres; heading radians, turned in, so each watches the bowler and the lane. The nearer one stands
+    // further out, so the two never cover each other from the seat.
     bench: [
-      { x: -1.3, z: 0.4, heading: 0.6 * Math.PI },
-      { x: 1.3, z: 0.7, heading: -0.62 * Math.PI },
+      { x: 1.3, z: 0.3, heading: -0.62 * Math.PI },
+      { x: 1.75, z: 1.3, heading: -0.7 * Math.PI },
     ],
     sculptSliceMs: 4, // milliseconds per frame given to sculpting a character still being made
     facingPins: Math.PI, // heading that faces down the lane (0 faces +Z, the camera)
@@ -156,35 +163,45 @@
    * the bowler's feet at the address, which sit just above the bottom HUD band on every screen; `under`: the top
    * of the back row of pins, which must clear the top band, so a short screen seats the camera further back;
    * `least`: the camera is never nearer the fit plane than this, metres, so on a wide screen the pins do not
-   * shrink to dots and the bowler's follow-through stays under them. The lens is narrow (degrees) so the pins,
-   * 34 m away, read.
+   * shrink to dots and the bowler's follow-through stays under them; `fit.halfWidth` is measured about the seat's
+   * own line. `shoulder`: the seat sits this far across from the ball's line, on the bowling hand's side and
+   * looking straight down the lane (`Kit.seat`'s `side`), so the ball rolls out from behind the bowler's body
+   * within a few metres of the release instead of being hidden by it until the cut to the ride, and the push-away,
+   * swing and follow-through are seen from three quarters behind rather than edge-on. The lens is narrow (degrees)
+   * and the seat far, so the pins, about 42 m away, read while the bowler, near the fit plane, keeps their size.
    */
   const AIM_SEAT = Object.freeze({
     toward: -1,
-    fit: { z: 0.2, halfWidth: 1.6 },
+    fit: { z: 0.2, halfWidth: 1.75 },
+    shoulder: 0.6, // metres
     anchor: { y: 0, z: TEAM_LOOK.approachStart },
     // Metres; 5 cm over the pin tops, so the seat's search, which stops within a hair of the band, leaves them clear.
     under: { y: PIN.height + 0.05, z: Math.min(...PIN_LAYOUT.map((slot) => RULES.pinSpot(slot).z)) },
     least: 14,
-    portrait: { fov: 26, height: 3.5 },
+    portrait: { fov: 18, height: 4.8 },
     landscape: { fov: 24, height: 3 },
   });
 
   /**
-   * The camera's two shots: the aiming seat while the bowler steps up, releases and follows through, then riding
-   * behind the ball down the lane and holding on the pins. A change of shot is a cut; within a shot the camera
-   * eases. A glide between the two would fly through the team, whose heads would fill the picture on the way.
-   * Distances in metres, the lens in degrees.
+   * The camera's two shots: the aiming seat while the bowler steps up and releases, then riding behind the ball
+   * down the lane and holding on the pins. A change of shot is a cut; within a shot the camera eases. Seen from
+   * behind, the bowler's body hides the ball for metres after the release (their big heads and the high seat put
+   * the lane beyond them at their own height on screen), so the cut to the ride comes as the ball leaves the
+   * hand's swing, `ballClearOfHand` metres past the release, and the seat promises the bowler never covers the
+   * rolling ball after that (a later cut breaks the promise). The ride starts `back` metres behind the ball on
+   * the seat's line, beside the bowler rather than through them, and drifts to the lane's centre over its first
+   * `sideFade` metres of the ball's travel. The team is drawn only in the seat: on a phone held upright the ride's
+   * narrow picture already leaves them out, and on a wide one they would stand in front of it. Distances in
+   * metres, the lens in degrees.
    */
   const CAMERA = {
-    follow: { back: 3, up: 1.15, lookAhead: 4, fov: 40 },
-    // The ball must be this far down the lane before the cut to the ride, so the release and the follow-through
-    // are seen whole from the seat, and so the riding camera (`follow.back` behind the ball) is already past the
-    // foul line, with the team behind it.
-    rideFromZ: -5,
+    follow: { back: 3, up: 1.15, lookAhead: 4, fov: 40, sideFade: 6 },
+    ballClearOfHand: 0.6,
     nearestToPins: 3.6, // metres in front of the head pin the camera stops riding with the ball
     smoothing: 5, // per second: how quickly the camera eases to where it wants to be
   };
+  /** Where the ball is (z, metres) when the camera cuts from the seat to the ride: just clear of the bowling hand. */
+  const RIDE_FROM_Z = LANE.releaseZ - CAMERA.ballClearOfHand;
 
   /**
    * A character on screen, for `framing`: every bone is a disc of `limb` metres radius, and the head (big, on
@@ -194,8 +211,11 @@
 
   /** Facets of the ball drawn in a hand: segments around and from pole to pole (it is drawn near and large). */
   const HELD_BALL_SEGMENTS = Object.freeze({ around: 16, down: 12 });
-  /** Fall of a knocked lantern: seconds to lie down, and how far it lies over (radians). */
-  const FALL = { seconds: 0.3, lean: 1.45 };
+  /**
+   * Fall of a knocked lantern: seconds to lie down, how far it lies over (radians), and how high its foot rises
+   * as it lies, as a share of its radius (a pin on its side rests on its belly, not on its foot).
+   */
+  const FALL = { seconds: 0.3, lean: 1.45, restLift: 0.6 };
   /** Where an unused instance is parked, out of sight under the river, metres. */
   const PARKED_Y = -50;
   /** Pause on the result before the next turn, seconds. */
@@ -229,7 +249,7 @@
     ['Swipe speed', 'pace: faster hits harder'],
     ['Where the swipe starts', 'where your bowler stands'],
     ['Curl the end of the swipe', 'hook: it turns once off the oil'],
-    ['Aim for', 'the gap just right of the front lantern'],
+    ['Aim for', 'the gap just right of the front pin'],
     ['Keys', '← → stand, ↑ ↓ hook, Space twice to roll'],
   ];
 
@@ -264,7 +284,7 @@
       & .hint { bottom: calc(env(safe-area-inset-bottom, 0px) + 140px); max-width: 82vw; padding: 8px 14px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); font: 800 16px/1.25 var(--body); text-align: center; }
       & .action { min-height: 48px; min-width: 120px; }
       & .action b { font: 800 16px var(--body); }
-      & .toast { font-family: var(--display); font-weight: 800; letter-spacing: 0.04em; }
+      & .toast { top: calc(env(safe-area-inset-top, 0px) + 168px); font-family: var(--display); font-weight: 800; letter-spacing: 0.04em; }
       & .modal-card .rows span { color: var(--dim); }
       & .modal-card .rows b { text-align: right; }
       & .primary, & .choice { min-height: 48px; }
@@ -288,25 +308,40 @@
   /**
    * The aiming seat solved for a screen: the bowler's feet at the address just above the bottom HUD band.
    * @param {{w: number, h: number, aspect: number, portrait: boolean}} size the screen, CSS pixels (`ctx.size`)
+   * @param {number} side metres across the lane the seat sits (`seatSideFor`)
    * @returns {{at: number[], look: number[], fov: number}} metres and degrees (kit/seat.js `SolvedSeat`)
    */
-  const aimSeat = (size) => {
+  const aimSeat = (size, side) => {
     const bands = hudBands(size);
-    return Kit.seat.solve({ ...AIM_SEAT, anchor: { ...AIM_SEAT.anchor, at: 1 - (bands.bottom + FEET_CLEARANCE) / size.h } }, size, bands.top);
+    return Kit.seat.solve({ ...AIM_SEAT, side, anchor: { ...AIM_SEAT.anchor, at: 1 - (bands.bottom + FEET_CLEARANCE) / size.h } }, size, bands.top);
   };
+
+  /** +1 for a right-handed bowler, -1 for a left-handed one: the side of the body the ball is carried on. */
+  const handSideOf = (row) => (row.hand === 'left' ? -1 : 1);
+
+  /**
+   * Where across the lane the aiming seat sits for a bowler and a stance: `AIM_SEAT.shoulder` out from the ball's
+   * line on the bowling hand's side.
+   * @param {Object} row a RULES.TEAM row
+   * @param {number} stance -1..1
+   * @returns {number} metres
+   */
+  const seatSideFor = (row, stance) => stance * LANE.stanceHalfWidth + handSideOf(row) * AIM_SEAT.shoulder;
 
   /**
    * The camera's wish for a moment: where it sits, where it looks and how wide.
    * @param {?number} ballZ metres; null while nothing rolls
    * @param {{w: number, h: number, aspect: number, portrait: boolean}} size the screen, CSS pixels
+   * @param {number} side metres across the lane the aiming seat sits
    * @returns {{at: number[], look: number[], fov: number, isRiding: boolean}} metres and degrees; `isRiding`:
    *   the camera is riding with the ball, not in the aiming seat
    */
-  const cameraWish = (ballZ, size) => {
-    if (ballZ === null || ballZ > CAMERA.rideFromZ) return { ...aimSeat(size), isRiding: false };
+  const cameraWish = (ballZ, size, side) => {
+    if (ballZ === null || ballZ > RIDE_FROM_Z) return { ...aimSeat(size, side), isRiding: false };
     const view = CAMERA.follow;
     const ridingZ = Math.max(ballZ, -LANE.length + CAMERA.nearestToPins);
-    return { at: [0, view.up, ridingZ + view.back], look: [0, 0, ridingZ - view.lookAhead], fov: view.fov, isRiding: true };
+    const across = side * clamp(1 - (RIDE_FROM_Z - ballZ) / view.sideFade);
+    return { at: [across, view.up, ridingZ + view.back], look: [across, 0, ridingZ - view.lookAhead], fov: view.fov, isRiding: true };
   };
 
   /** The heading a fallen pin lies along, as the instanced mesh's turn about y (it tips towards its own -z). */
@@ -359,6 +394,15 @@
     const place = { x: 0, z: 0, heading: 0 };
     const offset = [0, 0];
     const inFigure = (metres) => metres / TEAM_LOOK.scale;
+    /** Advances the body by `dt` seconds and poses it where it stands. */
+    const draw = (dt) => {
+      Kit.motion.advance(motion, dt, inFigure(place.x), 0, inFigure(place.z), place.heading);
+      Kit.rig.copy(motion.pose, figure.local);
+      figure.root.position.set(place.x, 0, place.z);
+      figure.root.rotation.set(0, place.heading, 0);
+      figure.face(Kit.act.face(motion));
+      figure.pose();
+    };
     return {
       row,
       figure,
@@ -372,6 +416,8 @@
         Kit.act.takeRootMotion(motion, offset);
         Kit.act.lookAhead(motion);
         Kit.motion.place(motion, inFigure(x), 0, inFigure(z), heading);
+        // Posed at once, not at the next update: a cut to the seat in this same frame must find them as they now stand.
+        draw(0);
       },
       /** The delivery: the approach to the line at `lineZ` with the bowling hand the row says. */
       bowl(lineZ) {
@@ -379,15 +425,7 @@
       },
       cheer: () => Kit.act.play(motion, 'cheer', { fade: 0.15 }),
       slump: () => Kit.act.play(motion, 'slump', { fade: 0.15 }),
-      /** Advances the body and draws it. */
-      update(dt) {
-        Kit.motion.advance(motion, dt, inFigure(place.x), 0, inFigure(place.z), place.heading);
-        Kit.rig.copy(motion.pose, figure.local);
-        figure.root.position.set(place.x, 0, place.z);
-        figure.root.rotation.set(0, place.heading, 0);
-        figure.face(Kit.act.face(motion));
-        figure.pose();
-      },
+      update: draw,
     };
   };
 
@@ -432,27 +470,28 @@
       seams.place(index, (offset * (LANE.halfWidth * 2)) / (SCENE.boardSeams + 1), SCENE.film * 1.5, -laneLength / 2);
     });
     seams.commit();
-    // Lanterns on posts beside the lane, outside the side walls: low, in the lane's band of the picture, never in the sky
-    // where the HUD is. One instanced mesh for the posts and one for the lanterns.
+    // Lamps on posts beside the lane, outside the side walls: low, in the lane's band of the picture, never in the sky
+    // where the HUD is. One instanced mesh for the posts and one for the lamps.
     const postCount = SCENE.postsPerSide * 2;
     const posts = make.instanced(new THREE.CylinderGeometry(SCENE.postRadius, SCENE.postRadius, SCENE.postHeight, SCENE.triangleSides + 3), make.unlit(SCENE.postColor), postCount);
-    const strand = make.instanced(new THREE.SphereGeometry(SCENE.postLantern.radius, SCENE.postLantern.widthSegments, SCENE.postLantern.heightSegments), make.unlit(COLORS.lantern), postCount);
+    const lamps = make.instanced(new THREE.SphereGeometry(SCENE.postLamp.radius, SCENE.postLamp.widthSegments, SCENE.postLamp.heightSegments), make.unlit(COLORS.lamp), postCount);
     const postX = LANE.halfWidth + LANE.gutterWidth + SCENE.wallThickness + SCENE.postClearance;
     const postSpacing = (LANE.length + SCENE.deckExtra + SCENE.postFirstZ) / SCENE.postsPerSide;
     Array.from({ length: postCount }, (_, index) => index).forEach((index) => {
       const side = index % 2 === 0 ? -1 : 1;
       const z = SCENE.postFirstZ - Math.floor(index / 2) * postSpacing;
       posts.place(index, side * postX, SCENE.postHeight / 2, z);
-      strand.place(index, side * postX, SCENE.postHeight + SCENE.postLantern.radius, z);
+      lamps.place(index, side * postX, SCENE.postHeight + SCENE.postLamp.radius, z);
     });
     posts.commit();
-    strand.commit();
+    lamps.commit();
 
-    // The pins: lathe-turned paper lanterns, one instanced mesh; a knocked lantern dims and lies down.
+    // The pins: lathe-turned paper lanterns. A lit one glows (its own light, `emissive`); a knocked one goes out and
+    // lies down. The glow belongs to the material, not to an instance's colour, so the two states are two instanced
+    // meshes over one geometry, and each slot is drawn by one of them and parked in the other.
     const pinGeometry = new THREE.LatheGeometry(PIN_PROFILE.map(([radius, height]) => new THREE.Vector2(radius, height)), SCENE.lanternSegments);
-    const pins = make.instanced(pinGeometry, make.mat(0xffffff, { emissive: COLORS.lantern, emissiveIntensity: 0.8 }), PIN_COUNT, { shadow: true });
-    const litColor = make.color(COLORS.lantern);
-    const fallenColor = make.color(COLORS.lanternFallen);
+    const pins = make.instanced(pinGeometry, make.mat(COLORS.lantern, { emissive: COLORS.lantern, emissiveIntensity: 0.8 }), PIN_COUNT, { shadow: true });
+    const fallenPins = make.instanced(pinGeometry, make.mat(COLORS.lanternFallen), PIN_COUNT, { shadow: true });
     const ball = make.sphere(BALL.radius, make.mat(COLORS.ball, { roughness: 0.25, metalness: 0.2 }), { at: [0, BALL.radius, LANE.releaseZ] });
     const aimLine = make.box(SCENE.aimWidth, SCENE.film, SCENE.aimLength, make.unlit(COLORS.aim, { transparent: true, opacity: 0.55 }), { shadow: false });
     aimLine.visible = false;
@@ -495,6 +534,10 @@
     let pendingThrow = null;
     let lastKnocked = [];
     let shownCue = null;
+    /** The team's reaction to the last roll, played once the camera is back on them: `{ move, members }` or null. */
+    let pendingReaction = null;
+    /** The bowler who was up for the last turn, so a change of bowler is announced. */
+    let lastBowlerId = null;
     /** Seconds since each fallen pin began to fall, for its fall animation. */
     let fallAges = {};
     let unsimulatedSeconds = 0;
@@ -516,13 +559,21 @@
     const lineUp = () => {
       const up = bowler();
       up.stand(bowlerXFor(up, keyAim.stance), TEAM_LOOK.approachStart, TEAM_LOOK.facingPins);
-      team.filter((member) => member !== up).forEach((member, index) => member.stand(TEAM_LOOK.bench[index].x, TEAM_LOOK.bench[index].z, TEAM_LOOK.bench[index].heading));
+      // The bench is on the bowler's hand side, where the seat is: mirrored across the lane for a left hand.
+      const mirror = handSideOf(up.row);
+      team.filter((member) => member !== up).forEach((member, index) => member.stand(mirror * TEAM_LOOK.bench[index].x, TEAM_LOOK.bench[index].z, mirror * TEAM_LOOK.bench[index].heading));
     };
 
     /** Paints the oil sheen to the pattern's length and names where we are and who is up. */
     const drawOil = () => {
       oilSheen.scale.z = pattern.oilLength;
       oilSheen.position.z = -pattern.oilLength / 2;
+    };
+    /** Names a new bowler as they step up (the frame changed hands), not the first one, whom the how-to introduces. */
+    const announceBowler = () => {
+      const up = bowler().row;
+      if (lastBowlerId !== null && lastBowlerId !== up.id) ui.toast(up.name + ' is up');
+      lastBowlerId = up.id;
     };
     const drawWhere = () => {
       const up = bowler().row;
@@ -551,20 +602,21 @@
       const discsById = roll ? Object.fromEntries(roll.discs.map((disc) => [disc.id, disc])) : {};
       PIN_LAYOUT.forEach((slot, index) => {
         const isStanding = game.standing.includes(slot.id) || (roll && roll.standing.includes(slot.id));
+        const fallen = isStanding && roll && roll.fallen[slot.id];
+        // Each slot is drawn lit or out, never both: the other mesh parks it.
+        (fallen ? pins : fallenPins).place(index, 0, PARKED_Y, 0, 0);
         if (!isStanding) return pins.place(index, 0, PARKED_Y, 0, 0);
-        const disc = discsById[slot.id];
-        const spot = disc || (roll && roll.fallen[slot.id]) || RULES.pinSpot(slot);
-        const fallen = roll && roll.fallen[slot.id];
         if (!fallen) {
-          pins.setColorAt(index, litColor);
+          const spot = discsById[slot.id] || RULES.pinSpot(slot);
           return pins.place(index, spot.x, 0, spot.z);
         }
+        // A fallen pin still slides as a disc until it stops or leaves play; then it lies where it fell.
+        const lying = discsById[slot.id] || fallen;
         const fall = clamp((fallAges[slot.id] || 0) / FALL.seconds);
-        pins.setColorAt(index, fallenColor);
-        pins.placeTilted(index, spot.x, fall * PIN.radius * 0.6, spot.z, 1, turnForHeading(fallen.heading), -fall * FALL.lean);
+        fallenPins.placeTilted(index, lying.x, fall * PIN.radius * FALL.restLift, lying.z, 1, turnForHeading(fallen.heading), -fall * FALL.lean);
       });
       pins.commit();
-      if (pins.instanceColor) pins.instanceColor.needsUpdate = true;
+      fallenPins.commit();
     };
 
     /** Draws the scorecard: marks per roll and running totals. */
@@ -607,7 +659,11 @@
       fx.shake(FEEL.strikeShake);
     };
 
-    /** Shows what the roll did: STRIKE, SPARE or the count; the bench cheers a clear, the bowler slumps at nothing. */
+    /**
+     * Shows what the roll did: STRIKE, SPARE or the count over the pins. The team's reaction (the bench cheers a
+     * clear, the bowler slumps at nothing) is kept for the cut back to the seat: while the result shows, the
+     * camera is down at the pins and the team is out of the picture.
+     */
     const announce = (count, standingBefore) => {
       const isClear = count === standingBefore;
       if (isClear) {
@@ -616,11 +672,18 @@
           fx.floater(WORDS.spare, pinsHeart, { size: WORD_SIZE.spare });
           sfx.play('perfect');
         }
-        team.filter((member) => member !== bowler()).forEach((member) => member.cheer());
+        pendingReaction = { move: 'cheer', members: team.filter((member) => member !== bowler()) };
         return;
       }
       fx.floater(count === 0 ? WORDS.miss : String(count), pinsHeart, { size: WORD_SIZE.count });
-      if (count === 0) bowler().slump();
+      if (count === 0) pendingReaction = { move: 'slump', members: [bowler()] };
+    };
+    /** Plays the reaction kept from the last roll, now that the team is in the picture again. */
+    const playReaction = () => {
+      if (!pendingReaction) return;
+      const { move, members } = pendingReaction;
+      pendingReaction = null;
+      members.forEach((member) => member[move]());
     };
 
     /** Shows a coaching cue for the roll just made, unless the player has shown they no longer need them. */
@@ -654,6 +717,8 @@
             aimLine.visible = false;
             showBallIn('hand');
             lineUp();
+            playReaction();
+            announceBowler();
             // A cut back to the seat: gliding back from the pins would fly the camera through the team.
             cutToSeat();
             drawPins();
@@ -735,14 +800,16 @@
       isCameraRiding = wish.isRiding;
       placeCamera(wish);
     };
-    const cutToSeat = () => cutTo(cameraWish(null, ctx.size));
+    /** Where across the lane the aiming seat sits now: beside the bowler who is up, at their stance. */
+    const seatSide = () => seatSideFor(bowler().row, keyAim.stance);
+    const cutToSeat = () => cutTo(cameraWish(null, ctx.size, seatSide()));
     /**
      * Moves the camera for this moment: a cut when the wish is for the other shot, else an ease towards it.
      * @param {number} dt seconds
      */
     const moveCamera = (dt) => {
       const isRolling = flow.state === 'rolling' || flow.state === 'showing';
-      const wish = cameraWish(isRolling && roll ? roll.ball.z : null, ctx.size);
+      const wish = cameraWish(isRolling && roll ? roll.ball.z : null, ctx.size, seatSide());
       if (wish.isRiding !== isCameraRiding) return cutTo(wish);
       const ease = isStill ? 1 : 1 - Math.exp(-CAMERA.smoothing * dt);
       camera.position.lerp(cameraPosition.set(...wish.at), ease);
@@ -760,19 +827,24 @@
     const discRect = (x, y, z, radius) => Kit.seat.disc(projected.set(x, y, z).applyMatrix4(camera.matrixWorldInverse), radius, camera, ctx.size);
     /** How far in front of the camera a character's root is, metres along the view. */
     const depthOf = (figure) => -figure.root.getWorldPosition(projected).applyMatrix4(camera.matrixWorldInverse).z;
-    /** The screen rectangle of a character: the union of a disc per bone, the head's bigger and higher. */
-    const figureRect = (figure) => {
+    /**
+     * The screen rectangles of a character's parts: a disc per bone, the head's bigger and higher. A loop over the
+     * bones, as it runs every frame while a playtest watches.
+     */
+    const figureParts = (figure) => {
       figure.root.updateMatrixWorld();
       const { translation } = figure.world;
       const headBone = figure.bake.plan.boneIndex('head');
-      let rect = null;
+      const parts = [];
       for (let bone = 0; bone < translation.length / BONE_STRIDE; bone++) {
         bonePoint.set(translation[bone * BONE_STRIDE], translation[bone * BONE_STRIDE + 1], translation[bone * BONE_STRIDE + 2]).applyMatrix4(figure.root.matrixWorld);
         const isHead = bone === headBone;
-        rect = Kit.seat.rect.union(rect, discRect(bonePoint.x, bonePoint.y + (isHead ? FIGURE_BOUNDS.headLift : 0), bonePoint.z, isHead ? FIGURE_BOUNDS.head : FIGURE_BOUNDS.limb));
+        parts.push(discRect(bonePoint.x, bonePoint.y + (isHead ? FIGURE_BOUNDS.headLift : 0), bonePoint.z, isHead ? FIGURE_BOUNDS.head : FIGURE_BOUNDS.limb));
       }
-      return rect;
+      return parts;
     };
+    /** The screen rectangle of a character: the rectangle that holds all its parts. */
+    const figureRect = (figure) => figureParts(figure).reduce(Kit.seat.rect.union, null);
     /** The pin deck's outer corners, metres: the whole rack, standing, from the head pin's front to the back row's tops. */
     const deck = {
       halfWidth: Math.max(...PIN_LAYOUT.map((slot) => Math.abs(RULES.pinSpot(slot).x))) + PIN.radius,
@@ -784,8 +856,12 @@
       const bands = hudBands(ctx.size);
       const corners = (points) => points.map(([x, y, z]) => discRect(x, y, z, 0)).reduce(Kit.seat.rect.union);
       const up = bowler();
+      const bowlerParts = figureParts(up.figure);
       return {
-        bowler: figureRect(up.figure),
+        bowler: bowlerParts.reduce(Kit.seat.rect.union, null),
+        bowlerParts,
+        // The lane's ball once it rolls (null while it is in a hand).
+        ball: ball.visible ? discRect(ball.position.x, ball.position.y, ball.position.z, BALL.radius) : null,
         teammates: team.filter((member) => member !== up).map((member) => figureRect(member.figure)),
         pins: corners([[-deck.halfWidth, 0, deck.front], [deck.halfWidth, 0, deck.front], [-deck.halfWidth, PIN.height, deck.back], [deck.halfWidth, PIN.height, deck.back]]),
         lane: corners([[-LANE.halfWidth, 0, 0], [LANE.halfWidth, 0, 0], [-LANE.halfWidth, 0, -LANE.length], [LANE.halfWidth, 0, -LANE.length]]),
@@ -797,11 +873,15 @@
       };
     };
     /** Is the picture the aiming seat's (the bowler stepping up, or the ball not yet far enough to ride with)? */
-    const isSeated = () => flow.state === 'aiming' || flow.state === 'delivering' || (flow.state === 'rolling' && roll && roll.ball.z > CAMERA.rideFromZ);
+    const isSeated = () => flow.state === 'aiming' || flow.state === 'delivering' || (flow.state === 'rolling' && roll && roll.ball.z > RIDE_FROM_Z);
+    /** Is the ball rolling and past the bowling hand's swing? */
+    const isBallClearOfHand = () => flow.state === 'rolling' && Boolean(roll) && roll.ball.z < LANE.releaseZ - CAMERA.ballClearOfHand;
     /** What the aiming seat promises: a check that returns false on a frame counts as broken on it. */
     const framing = Kit.seat.watch({
       'the bowler is seen whole between the HUD bands': ({ bowler: seen, topBand, bottomBand }) => !isSeated() || (Kit.seat.rect.isWhole(seen, ctx.size) && !overlaps(seen, topBand) && !overlaps(seen, bottomBand)),
       'the bowler never covers the pins': ({ bowler: seen, pins }) => !isSeated() || !overlaps(seen, pins),
+      // Part by part, not the bowler's whole rectangle: the ball may pass beside an arm, inside the rectangle.
+      'the bowler never covers the rolling ball': ({ bowlerParts, ball: seenBall }) => !isSeated() || !isBallClearOfHand() || bowlerParts.every((part) => !overlaps(part, seenBall)),
       'the pins are seen whole below the top HUD band': ({ pins, topBand }) => !isSeated() || (Kit.seat.rect.isWhole(pins, ctx.size) && !overlaps(pins, topBand)),
       'a teammate never covers the lane': ({ teammates, lane }) => !isSeated() || teammates.every((seen) => !overlaps(seen, lane)),
       // A teammate further away than the bowler is behind them, and the bowler is drawn over them.
@@ -1005,10 +1085,10 @@
           framing.check(seenNow(), momentNow);
         }
       },
-      /** The lane through the kit's post chain, then the team in their own look over it (kit/look-view.js). */
+      /** The lane through the kit's post chain, then, from the seat, the team in their own look over it (kit/look-view.js). */
       render() {
         ctx.post.render(ctx.scene, camera);
-        view.render(camera);
+        if (!isCameraRiding) view.render(camera);
       },
       dispose() {
         team.forEach((member) => member.figure.dispose());

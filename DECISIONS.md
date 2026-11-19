@@ -2434,3 +2434,21 @@ the shoulder fixes both. Rejected: shifting `at` and `look` in the game after `s
 own result, and every game with a thrower would copy it); turning the camera towards the centre from the side (on a
 narrow portrait lens a few degrees of turn push the far end of the axis off the screen); a fixed place with `at`
 (gives up fitting by distance and the `under` search, which keep the far target clear of the interface).
+
+## Lantern Lanes stages the delivery over the bowling shoulder and rides from the release
+
+**Decision.** The aiming seat sits 0.6 m out from the ball's line on the bowling hand's side (`Kit.seat`'s `side`,
+following the stance and the bowler's hand), with a narrower lens (18 degrees) from further back, so the pins read
+about a fifth larger at the address (measured 24 to 29 CSS px tall on a 390 x 844 phone) with the bowler about the same size. The teammates wait on that same side, mirrored
+for a left-handed bowler. The cut to the ride comes as the ball leaves the hand's swing (0.6 m past the release)
+instead of 5 m down the lane; the ride starts on the seat's line and drifts to the lane's centre, and the team is
+drawn only in the seat. The seat promises the bowler never covers the rolling ball, checked part by part (a disc
+per bone) once the ball is clear of the hand. This replaces the 5 m cut recorded under *A seat keeps a far point
+out of the band*.
+
+**Why.** From behind and above, these big-headed bowlers hide the lane beyond them at their own height on screen:
+the ball was out of sight from the release until the cut, and the over-the-shoulder seat alone leaves it hidden
+for 3 to 4 m (the new promise broke on 17 frames with a cut at 3.5 m). Rejected: a higher, steeper seat (the
+interface covers more than half of a phone's height, so the pins would rise into the band and the seat would back
+off until both were small); drawing the ball through the body (a ball that shows through a person reads as a
+glitch); keeping the 5 m cut with the shoulder seat (the ball still hidden for most of it).
