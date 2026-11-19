@@ -5061,4 +5061,187 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     assert.doesNotThrow(() => Kit.uiLogic.selectRules([{ id: 'none', label: 'None' }], 'none'), 'control: the suggested id is accepted');
   });
 }
+// ---- discs (kit/discs.js) ----
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', 'discs.js'), 'utf8'), sandbox, { filename: 'discs.js' });
+const discSurfaceWithoutSliding = () => ({ friction: 0, grip: 1 });
+test('discs: equal discs swap velocities and report the closing speed', () => {
+  const first = Kit.discs.body({ id: 'first', x: -0.5, z: 0, vx: 2, vz: 0, radius: 0.25 });
+  const second = Kit.discs.body({ id: 'second', x: 0.5, z: 0, radius: 0.25 });
+  const discs = [first, second];
+  const hits = [];
+  for (let index = 0; index < 60 && hits.length === 0; index++) {
+    hits.push(...Kit.discs.step(discs, 1 / 60, { surfaceAt: discSurfaceWithoutSliding, restitution: 1 }));
+  }
+  assert.strictEqual(hits.length, 1, 'a head-on pair reports one hit');
+  assert.strictEqual(hits[0].a, 'first');
+  assert.strictEqual(hits[0].b, 'second');
+  assert.ok(Math.abs(hits[0].speed - 2) < 1e-6, `the closing speed is 2 m/s, got ${hits[0].speed}`);
+  assert.ok(Math.abs(first.vx) < 1e-6, `the first disc stops, got ${first.vx}`);
+  assert.ok(Math.abs(second.vx - 2) < 1e-6, `the second disc takes the speed, got ${second.vx}`);
+});
+test('discs: a glancing hit conserves momentum and sends the struck disc along the line of centres', () => {
+  const first = Kit.discs.body({ id: 'first', x: -0.4, z: 0, vx: 3, vz: 0, radius: 0.5, mass: 2 });
+  const second = Kit.discs.body({ id: 'second', x: 0.4, z: 0.15, radius: 0.5, mass: 0.5 });
+  const momentum = {
+    x: first.mass * first.vx + second.mass * second.vx,
+    z: first.mass * first.vz + second.mass * second.vz,
+  };
+  const hits = Kit.discs.step([first, second], 1 / 120, { surfaceAt: discSurfaceWithoutSliding, restitution: 0.9 });
+  assert.strictEqual(hits.length, 1, 'the overlapping pair hits once');
+  const after = {
+    x: first.mass * first.vx + second.mass * second.vx,
+    z: first.mass * first.vz + second.mass * second.vz,
+  };
+  assert.ok(Math.abs(after.x - momentum.x) < 1e-9, `momentum is conserved in x: ${momentum.x} -> ${after.x}`);
+  assert.ok(Math.abs(after.z - momentum.z) < 1e-9, `momentum is conserved in z: ${momentum.z} -> ${after.z}`);
+  const lineX = second.x - first.x;
+  const lineZ = second.z - first.z;
+  const lineLength = Math.hypot(lineX, lineZ);
+  const along = (second.vx * lineX + second.vz * lineZ) / lineLength;
+  const across = (second.vx * -lineZ + second.vz * lineX) / lineLength;
+  assert.ok(along > 0, 'the struck disc moves away from the striker');
+  assert.ok(Math.abs(across) < 1e-9, `the struck disc moves along the line of centres, across speed ${across}`);
+});
+test('discs: restitution 0 leaves two equal discs moving together', () => {
+  const first = Kit.discs.body({ id: 'first', x: -0.45, z: 0, vx: 2, vz: 0, radius: 0.5 });
+  const second = Kit.discs.body({ id: 'second', x: 0.45, z: 0, radius: 0.5 });
+  const hits = Kit.discs.step([first, second], 1 / 120, { surfaceAt: discSurfaceWithoutSliding, restitution: 0 });
+  assert.strictEqual(hits.length, 1);
+  assert.ok(Math.abs(first.vx - second.vx) < 1e-6, `both discs keep the same speed, got ${first.vx} and ${second.vx}`);
+  assert.ok(Math.abs(first.vx - 1) < 1e-6, `an equal-mass dead hit halves the speed, got ${first.vx}`);
+});
+test('discs: a fast disc cannot tunnel through a small one', () => {
+  const fast = Kit.discs.body({ id: 'fast', x: 0, z: 1, vz: -9, radius: 0.11 });
+  const small = Kit.discs.body({ id: 'small', x: 0, z: 0, radius: 0.06 });
+  const hits = [];
+  for (let index = 0; index < 12; index++) {
+    hits.push(...Kit.discs.step([fast, small], 1 / 30, { surfaceAt: discSurfaceWithoutSliding }));
+  }
+  assert.ok(hits.length >= 1, 'the 9 m/s disc hits the 0.06 m disc');
+  assert.strictEqual(hits[0].a, 'fast');
+  assert.strictEqual(hits[0].b, 'small');
+  assert.ok(Math.abs(hits[0].speed - 9) < 1e-6, `the hit has the closing speed, got ${hits[0].speed}`);
+  assert.ok(small.vz < 0, `the small disc ends up moving in -Z, got ${small.vz}`);
+});
+test('discs: curl bends right of travel, mirrors on the other side, and needs surface grip', () => {
+  const travel = (curl, grip) => {
+    const disc = Kit.discs.body({ id: 'curled', z: 0, vz: -2, radius: 0.1, curl });
+    for (let index = 0; index < 240; index++) {
+      Kit.discs.step([disc], 1 / 120, { surfaceAt: () => ({ friction: 0, grip }) });
+    }
+    return disc;
+  };
+  const right = travel(1, 1);
+  const left = travel(-1, 1);
+  const slick = travel(1, 0);
+  const straight = travel(0, 1);
+  assert.ok(right.x > 0.5, `positive curl drifts towards +X, got ${right.x}`);
+  assert.ok(left.x < -0.5, `negative curl mirrors it towards -X, got ${left.x}`);
+  assert.strictEqual(slick.x, 0, 'a surface with no grip leaves the disc in its lane');
+  assert.strictEqual(straight.x, 0, 'no curl stays in its lane');
+});
+test('discs: sliding friction stops a disc after the distance the speed and deceleration give', () => {
+  const stone = Kit.discs.body({ id: 'stone', x: 0, z: 0, vx: 2, vz: 0, radius: 0.1 });
+  const settled = Kit.discs.settle([stone], { surfaceAt: () => ({ friction: 0.5, grip: 0 }) });
+  const distance = Math.hypot(stone.x, stone.z);
+  assert.ok(Math.abs(distance - 4) <= 4 * 0.03, `2 m/s at 0.5 m/s^2 should travel 4 m, got ${distance}`);
+  assert.ok(Kit.discs.isResting([stone]), 'settle leaves the disc resting');
+  assert.ok(Math.abs(settled.seconds - 4) < 0.1, `settle reports about 4 s, got ${settled.seconds}`);
+  assert.strictEqual(settled.hits.length, 0, 'a lone disc hits nothing');
+});
+test('discs: copy is independent of the discs it was copied from', () => {
+  const original = Kit.discs.body({ id: 'original', x: 1, z: 2, vx: 3, vz: 4, radius: 0.2 });
+  const [preview] = Kit.discs.copy([original]);
+  assert.notStrictEqual(preview, original, 'a copy is a new object');
+  Kit.discs.step([preview], 0.5, { surfaceAt: discSurfaceWithoutSliding });
+  assert.deepStrictEqual(
+    { x: original.x, z: original.z, vx: original.vx, vz: original.vz },
+    { x: 1, z: 2, vx: 3, vz: 4 },
+    'stepping the copy leaves the original alone'
+  );
+  assert.ok(Math.abs(preview.x - 2.5) < 1e-9 && Math.abs(preview.z - 4) < 1e-9, 'the copy itself moved');
+});
+test('discs: two settle runs of the same rack produce identical positions', () => {
+  const rack = () => {
+    const discs = [];
+    for (let row = 0; row < 4; row++) {
+      for (let column = 0; column <= row; column++) {
+        discs.push(Kit.discs.body({ id: `rack-${row}-${column}`, x: 1 + row * 0.23, z: (column - row / 2) * 0.23, radius: 0.11 }));
+      }
+    }
+    discs.push(Kit.discs.body({ id: 'cue', x: -2, z: 0, vx: 8, vz: 0, radius: 0.11 }));
+    return discs;
+  };
+  const run = () => {
+    const discs = rack();
+    const settled = Kit.discs.settle(discs, { maxSeconds: 8, surfaceAt: () => ({ friction: 0.4, grip: 1 }), restitution: 0.9 });
+    return { positions: discs.map((disc) => ({ x: disc.x, z: disc.z })), hits: settled.hits.length };
+  };
+  const first = run();
+  const second = run();
+  assert.ok(first.hits > 0, 'the fast disc reaches the rack');
+  assert.deepStrictEqual(first, second, 'the same rack with the same hit settles to the same place');
+});
+test('discs: body refuses a bad radius and mass with the field and the fix', () => {
+  const messageOf = (call) => {
+    try {
+      call();
+      return '';
+    } catch (error) {
+      return error.message;
+    }
+  };
+  const badRadius = messageOf(() => Kit.discs.body({ id: 'bad-radius', radius: 0 }));
+  const badMass = messageOf(() => Kit.discs.body({ id: 'bad-mass', radius: 0.1, mass: -1 }));
+  assert.match(badRadius, /^Kit\.discs\.body: .*radius/);
+  assert.match(badMass, /^Kit\.discs\.body: .*mass/);
+  assert.doesNotThrow(() => Kit.discs.body({ id: 'valid', radius: 0.06 }), 'a valid control body is accepted');
+});
+// ---- fling (kit/fling.js): the forward throw gesture ----
+loadKitFile('kit/fling.js');
+{
+  /** A swipe up the screen from (0, 400), as samples every 15 ms, bending by `bendPx` sideways over its last half. */
+  const swipe = ({ upPx = 300, ms = 150, sidewaysPx = 0, bendPx = 0, steps = 10 } = {}) =>
+    Array.from({ length: steps + 1 }, (_, index) => {
+      const share = index / steps;
+      const lateShare = Math.max(0, share - 0.5) * 2;
+      return { x: sidewaysPx * share + bendPx * lateShare * lateShare, y: 400 - upPx * share, ms: ms * share };
+    });
+  test('fling: a faster swipe up is more power, a swipe down or a short one is no throw', () => {
+    const fast = Kit.fling.read(swipe({ ms: 120 }));
+    const slow = Kit.fling.read(swipe({ ms: 600 }));
+    assert.ok(fast.isThrown && slow.isThrown, 'both swipes count');
+    assert.ok(fast.power > slow.power + 0.3, `fast ${fast.power} against slow ${slow.power}`);
+    assert.strictEqual(fast.power, 1, '2.5 px/ms is past full speed');
+    assert.ok(Math.abs(fast.angle) < 1e-9 && fast.curve === 0, 'straight up: no angle, no curve');
+    assert.strictEqual(Kit.fling.read(swipe({ upPx: -300 })).isThrown, false, 'a swipe down is not a throw');
+    assert.strictEqual(Kit.fling.read(swipe({ upPx: 20, ms: 10 })).isThrown, false, 'a twitch shorter than minTravel is not a throw');
+    assert.strictEqual(Kit.fling.read(swipe({ ms: 3000 })).isThrown, false, 'a finger dragged slowly and lifted is placed, not thrown');
+    assert.strictEqual(Kit.fling.read([]).isThrown, false);
+    // Events of a busy frame arrive together with one time: the speed is still measured, back to the frame before.
+    const batched = [{ x: 0, y: 400, ms: 0 }, { x: 0, y: 330, ms: 100 }, { x: 0, y: 260, ms: 200 }, { x: 0, y: 200, ms: 200 }, { x: 0, y: 140, ms: 200 }];
+    assert.ok(Kit.fling.read(batched, { speedWindowMs: 50 }).isThrown, 'a swipe whose last events share a time still throws');
+    assert.ok(Math.abs(Kit.fling.read(batched, { speedWindowMs: 50 }).speed - 1.9) < 1e-9, 'measured from the frame before: 190 px in 100 ms');
+  });
+  test('fling: the swipe points the aim, capped at maxAngle, and a late bend is a curve with its sign', () => {
+    assert.ok(Kit.fling.read(swipe({ sidewaysPx: 60 })).angle > 0.15, 'up and to the right aims right');
+    assert.ok(Kit.fling.read(swipe({ sidewaysPx: -60 })).angle < -0.15, 'up and to the left aims left');
+    assert.strictEqual(Kit.fling.read(swipe({ sidewaysPx: 900 })).angle, Kit.fling.DEFAULTS.maxAngle, 'capped');
+    assert.ok(Kit.fling.read(swipe({ bendPx: 120 })).curve > 0.5, 'bending right at the end curls right');
+    assert.ok(Kit.fling.read(swipe({ bendPx: -120 })).curve < -0.5, 'and left');
+    assert.strictEqual(Kit.fling.read(swipe({ bendPx: 8 })).curve, 0, 'a wobble inside the dead zone is straight');
+    assert.strictEqual(Kit.fling.read(swipe({ sidewaysPx: 120 })).curve, 0, 'a straight diagonal swipe is aim, not curve');
+  });
+  test('fling: a gesture reads what read reads, previews while down and forgets after release', () => {
+    const samples = swipe({ sidewaysPx: 40, bendPx: 90 });
+    const throwing = Kit.fling.gesture();
+    assert.strictEqual(throwing.isActive(), false);
+    throwing.begin(samples[0].x, samples[0].y, samples[0].ms);
+    samples.slice(1).forEach((sample) => throwing.move(sample.x, sample.y, sample.ms));
+    assert.ok(throwing.isActive() && throwing.aim().isThrown, 'the preview counts before the finger lifts');
+    assert.deepStrictEqual({ ...throwing.release() }, { ...Kit.fling.read(samples) });
+    assert.strictEqual(throwing.isActive(), false);
+    assert.strictEqual(throwing.release().isThrown, false, 'a second release without a new swipe throws nothing');
+  });
+}
 runner.done();

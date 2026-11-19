@@ -2339,3 +2339,58 @@ every piece in the middle of the room and the pieces were hard to pick out. Reje
 pieces only (the disc covers that already; it is the rim that blurs); outlines only on a phone (a game master
 loses which cells a region holds, the thing it is for, on the screen where she needs it most). Cost: one gradient
 fill per piece in view on the regions canvas, only while a region is handed in.
+
+## A bowling lane's ball and pins: `Kit.discs`, round bodies on a plane
+
+**Decision.** `kit/discs.js` moves round bodies that slide on a flat sheet: each disc has a radius, a mass and
+a velocity; the surface under it (handed in as `surfaceAt(x, z)`) gives a friction and a grip, and a disc with
+`curl` turns across its own path by that grip (a hook that bites once off the oil). Knocks between discs are
+impulse collisions with a restitution, in sub-steps so nothing travels more than half the smallest radius in one,
+and every knock is reported (`{a, b, speed, x, z}`) for sound and feel. Lantern Lanes uses it for the ball and
+the pins; a curling stone, a puck or a shuffleboard weight is the same model.
+
+**Why.** A bowling lane is flat and its pins slide and knock more than they fly, so the ball's path is a 2D
+question. Rejected: `Kit.flight` (a spinning ball through the air with gravity and bounces: a third axis, a
+drag and a Magnus term a lane does not need, and no body-to-body knocks); `Kit.cannon`-style rigid bodies (a
+dependency, and 3D contact the game cannot see from its camera); writing the knocks in the game (a rule of
+motion that any sliding game wants belongs to the kit). Pins that fall are the game's own rule on top
+(a knock above a speed topples one).
+
+## The forward swipe as numbers: `Kit.fling`, not `Kit.slingshot`
+
+**Decision.** `kit/fling.js` reads one swipe towards the target: the speed of the finger at release is the
+power (0 at `minSpeed`, 1 at `fullSpeed`), the heading of the whole swipe is the angle, and the turn between
+the swipe's early and late halves (split by time) is the curve, with a dead zone so a wobbly thumb is straight.
+A swipe too short or too slow is no throw, so the game can say "swipe faster" instead of rolling a dribble.
+Release speed is measured over the last 80 ms, or back to the last sample from an earlier moment when a busy
+page hands over a frame's events with one time.
+
+**Why.** `Kit.slingshot` is pull back and let go: its power is how far the finger is from where it started,
+the opposite gesture. Bowling, skee-ball, a thrown dart or a skimmed stone are swipes forward where the speed is
+the power. Rejected: reading the speed over the whole swipe (a slow start and a flick at the end is a hard
+throw); reading the curve from the end point's offset (that is the angle, not a bend).
+
+## `make.instanced(...).placeTilted`: one instance laid over
+
+**Decision.** `placeTilted(index, x, y, z, scale, heading, lean)` places an instance turned by `heading` about
+y and then leaned by `lean` about its own x (Euler order YXZ). `place` and `placeBox` are unchanged.
+
+**Why.** Fallen pins lie over in the direction they were knocked, and arrows lie flat on the lane: both are one
+instanced mesh. Rejected: a matrix argument (every caller would build one); a separate mesh per fallen pin
+(ten draw calls for ten pins).
+
+## A performance holds a prop as data: `holds` and `Kit.act.holding`
+
+**Decision.** A performance row may declare `holds: [{ prop, limb, from?, until? }]`, where `from` and `until`
+are a share of the performance or the name of one of its marks; `limb` is `handLeft` or `handRight` and is
+mirrored with the performance's side. `Kit.act.holding(motion)` names what is held right now. The `bowl` row
+in `kit/act-sport.js` (address, push-away, backswing, slide to the line, release at the `release` mark,
+follow-through) holds `ball` in the right hand until `release`; a left-handed bowler plays it with
+`side: 'left'` and holds it in the left. `Kit.figure.boneAt(figure, bone)` gives where a bone is in the scene,
+so the game draws the ball at the hand while it is held and rolls it once it is not.
+
+**Why.** When the ball leaves the hand is part of the motion, not of the game: with the release in the row, the
+same mark times the hand opening, the arm's swing and the roll. Rejected: a timer in the game matched by hand to
+the row's seconds (breaks when the row is retimed); a `release` event callback (a second way to say what the
+mark already says, and a callback per prop); parenting the ball's mesh to the hand (the figure lives in its own
+look view, the ball in the lane's scene).

@@ -49,6 +49,8 @@ files by subject; a file's layer is the one its opening comment declares (see *D
 | `flight.js` | `Kit.flight`: the flight of a spinning ball on a fixed step (gravity, drag, spin, wind, bounces off the ground and round bars); `trace`, `crossing` |
 | `netting.js` | `Kit.netting`: a sheet of knots joined by cords (a goal net, a banner) as points and distance links; `push` moves it out of a ball |
 | `slingshot.js` | `Kit.slingshot`: the pull-back-and-release aim gesture as numbers (pull, angle, curve) |
+| `fling.js` | `Kit.fling`: the forward swipe-to-throw gesture as numbers (power from release speed, angle, curve from a late bend); `read`, `gesture` |
+| `discs.js` | `Kit.discs`: round bodies sliding on a plane on a fixed step (friction and curl by surface, impulse knocks between discs, hits reported); `step`, `settle`, `isResting` |
 | `seat.js` | `Kit.seat`: fixed camera seats as rules (`solve`), and promises about the picture counted per frame (`watch`) |
 | `pixel-grid.js` | `Kit.pixelGrid`: how fine a pixel-look picture should be (grain and subject size -> whole device pixels per texel) |
 | `net.js` | `Kit.net.session` (shared key -> value state over any transport, events, presence, rate-limited outbox), `Kit.net.loopback` |
@@ -531,7 +533,7 @@ figure-show  motion  gait  swim  act  act-moves  act-sport  act-life  gait-galle
 body-proof  creator-rows  creator-session  creator-slots  creator-camera  creator-icons  creator-perform
 creator-controls  creator-stage  creator-panels  creator-theme  creator  flight  slingshot  netting  seat
 pixel-grid  paint  paint-mesh  stadium  ui/disclosure  board-camera  board-geometry  board-gestures
-board-picture  board-draw  board-sample  ui/board  ui/board-tools  board-show
+board-picture  board-draw  board-sample  ui/board  ui/board-tools  board-show  discs  fling
 games/*.js
 ui/gallery
 games/*.js

@@ -7,7 +7,8 @@
  *        (a goalkeeper's stance, a loop), `dive` (a dive to the side the point is on, hands to it, the landing
  *        and getting up there), `diveStep` (the same dive after a step, for a ball further off), `catch` (both
  *        hands to the point, the ball gathered in), `catchHigh` (a jump for a ball overhead), `smother` (down
- *        onto a ball at the feet), `parry` (one hand punched to it), `celebrate` and `slump`, defined into
+ *        onto a ball at the feet), `parry` (one hand punched to it), `bowl` (a ten-pin delivery: approach, backswing, slide, the ball held
+ *        in the hand until its `release` mark, follow-through), `celebrate` and `slump`, defined into
  *        `Kit.act.REPERTOIRE`; and the family `save` (whichever of the five gets the hands to the ball).
  * Does not own: how a performance is run (kit/act.js), the ball, or when a game plays a move.
  *
@@ -339,6 +340,57 @@
         { limb: 'handLeft', target: 'target', in: [0.16, 0.36], out: [0.4, 0.56] },
         { limb: 'head', target: 'target', in: [0, 0.16], out: [0.4, 0.6] },
       ],
+    },
+    {
+      // Ten-pin delivery, authored right-handed (a left-hander plays it with `side: 'left'`): the ball cradled at
+      // the chest, pushed away on the first step, swung back on the next two, then the slide on the far foot with
+      // the knee deep and the ball let go low past the sliding ankle, and the arm carried up in the follow-through.
+      id: 'bowl',
+      label: 'Bowl',
+      seconds: 2.1,
+      needs: ARMS_NEEDED,
+      side: 'right',
+      marks: { release: 0.62 },
+      holds: [{ prop: 'ball', limb: 'handRight', until: 'release' }],
+      defaults: { line: [0, 0, 1.6] },
+      keys: [
+        // Address: upright, ball held in both hands at the waist, eyes on the lane.
+        { at: 0.06, ease: 'out', shift: [0, -0.04, 0], spine: [0.1, 0, 0], head: [0.05, 0, 0], armRight: [0.75, 1.45, 0.55, 0.35], armLeft: [0.75, 1.75, 0.55, 0.35] },
+        // Push-away: the ball goes out ahead as the first step lands; the free hand starts to leave it.
+        { at: 0.24, ease: 'smooth', shift: [0, -0.06, 0], spine: [0.16, 0, 0], armRight: [1.2, 1.55, 0.92, 0.1], armLeft: [1.0, 1.4, 0.8, 0.3] },
+        // Top of the backswing: the ball arm straight up behind, the shoulders square, the free arm out for balance.
+        { at: 0.44, ease: 'out', shift: [0, -0.1, 0], turn: [0.12, 0, 0], spine: [0.32, -0.08, 0], head: [-0.2, 0, 0], armRight: [1.35, -1.45, 1, 0.05], armLeft: [1.25, 0.25, 0.92, 0.35] },
+        // Release: the slide, the knee deep, the trailing leg swept behind, the hand low past the ankle.
+        {
+          at: 0.62,
+          ease: 'in',
+          shift: [0, -0.3, 0],
+          turn: [0.32, 0, 0],
+          spine: [0.38, 0, 0],
+          head: [-0.42, 0, 0],
+          armRight: [0.35, 1.5, 1, 0.05],
+          armLeft: [1.4, 0.15, 0.95, 0.4],
+          footLeft: [0.05, 0, 0.38, 0.1],
+          footRight: [-0.18, 0.14, -0.55, 0.6],
+        },
+        // Follow-through: the arm carries on up to the line, the body held low on the slide to watch the ball.
+        {
+          at: 0.8,
+          ease: 'out',
+          shift: [0, -0.24, 0],
+          turn: [0.22, 0, 0],
+          spine: [0.2, 0, 0],
+          head: [-0.32, 0, 0],
+          armRight: [2.5, 1.6, 0.95, 0.15],
+          armLeft: [1.3, 0.15, 0.9, 0.4],
+          footLeft: [0.05, 0, 0.38, 0.1],
+          footRight: [-0.18, 0.1, -0.5, 0.6],
+          carry: 1,
+        },
+        { at: 1, ease: 'settle', carry: 1 },
+      ],
+      // The approach: four steps down to the line, arriving as the slide ends.
+      travel: { target: 'line', start: 0.08, arrive: 0.66, keep: 0, most: 2, stride: 0.9, axes: [0, 0, 1] },
     },
     {
       id: 'celebrate',

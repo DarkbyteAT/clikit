@@ -266,7 +266,9 @@
      * @param {MaterialOptions & {shadow?: boolean, parent?: THREE.Object3D}} [options] shadows are OFF unless `shadow: true`
      * @returns {THREE.InstancedMesh} with `place(index, x, y, z, scale = 1, rotationY = 0)`,
      *   `placeBox(index, x, y, z, scaleX, scaleY, scaleZ, rotationY = 0)` (stretched per axis, so one unit box can be
-     *   every tower, plank or speed streak) and `commit()`, which must follow a batch of place calls
+     *   every tower, plank or speed streak), `placeTilted(index, x, y, z, scale, heading, lean)` (turned by `heading`
+     *   about y, then tipped by `lean` radians about its own turned x axis, top towards its +z: a toppling pin, a
+     *   leaning post, a fallen log) and `commit()`, which must follow a batch of place calls
      * @example
      * const coins = make.instanced(coinGeometry, 0xffc145, 200);
      * COIN_SPOTS.forEach((spot, index) => coins.place(index, spot.x, 0.5, spot.z));
@@ -278,16 +280,19 @@
       // Instances are spread across the world, so the mesh's own bounding sphere says nothing useful.
       instances.frustumCulled = false;
       if (options.shadow) instances.castShadow = instances.receiveShadow = true;
-      /** Writes one instance's matrix from a position, a per-axis scale and a turn about y. */
-      const writeInstance = (index, x, y, z, scaleX, scaleY, scaleZ, rotationY) => {
+      /** Writes one instance's matrix from a position, a per-axis scale, a turn about y and a lean about the turned x. */
+      const writeInstance = (index, x, y, z, scaleX, scaleY, scaleZ, rotationY, lean = 0) => {
         placement.position.set(x, y, z);
-        placement.rotation.set(0, rotationY, 0);
+        // 'YXZ': the lean tips the shape first, then the turn carries the tipped shape round, so a lean always
+        // falls along the heading whatever the heading is.
+        placement.rotation.set(lean, rotationY, 0, 'YXZ');
         placement.scale.set(scaleX, scaleY, scaleZ);
         placement.updateMatrix();
         instances.setMatrixAt(index, placement.matrix);
       };
       instances.place = (index, x, y, z, scale = 1, rotationY = 0) => writeInstance(index, x, y, z, scale, scale, scale, rotationY);
       instances.placeBox = (index, x, y, z, scaleX, scaleY, scaleZ, rotationY = 0) => writeInstance(index, x, y, z, scaleX, scaleY, scaleZ, rotationY);
+      instances.placeTilted = (index, x, y, z, scale, heading, lean) => writeInstance(index, x, y, z, scale, scale, scale, heading, lean);
       instances.commit = () => (instances.instanceMatrix.needsUpdate = true);
       Array.from({ length: count }, (_, index) => instances.place(index, 0, PARKED_INSTANCE_Y, 0, 0));
       addToParent(instances, options.parent);

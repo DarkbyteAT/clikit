@@ -96,12 +96,12 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [drape.js](#drapejs) (13) - Kit drape: cloth that hangs on a body, as plain geometry.
 - [sculpt-relief.js](#sculpt-reliefjs) (3) - Kit sculpt relief: one solid modelled out of another.
 - [figure-sculpt.js](#figure-sculptjs) (11) - Kit figure sculpt: a body bake as a few smooth, skinned surfaces instead of one rigid solid per bone.
-- [figure.js](#figurejs) (5) - Kit figure: a body bake plus a pose, drawn in 3D through Kit.look.
+- [figure.js](#figurejs) (6) - Kit figure: a body bake plus a pose, drawn in 3D through Kit.look.
 - [figure-show.js](#figure-showjs) (0) - Kit figure show: the `figures` screen (`Kit.play('figures')`): the sample bodies of kit/body-samples.js (a human, a winged variant, a hound,
 - [motion.js](#motionjs) (29) - Kit motion: movement as small stages that compose.
 - [gait.js](#gaitjs) (23) - Kit gait: walking, trotting and running for a body with any number of legs, as `Kit.motion` stages.
 - [swim.js](#swimjs) (7) - Kit swim: movement for bodies that are a chain - a fish's spine and tail, a snake - as `Kit.motion` stages.
-- [act.js](#actjs) (32) - Kit act: performances.
+- [act.js](#actjs) (34) - Kit act: performances.
 - [act-moves.js](#act-movesjs) (1) - Kit act moves: the everyday repertoire, as data.
 - [act-sport.js](#act-sportjs) (1) - Kit act sport: the moves a ball game needs, as data.
 - [act-life.js](#act-lifejs) (13) - Kit act life: what a body does when it is doing nothing, as small `Kit.motion` stages to sequence with anything - a walk, a swim, a performa
@@ -138,6 +138,8 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [ui/board.js](#uiboardjs) (1) - Kit ui board: a 2D tabletop board a page mounts.
 - [ui/board-tools.js](#uiboard-toolsjs) (3) - Kit ui board tools: a small rail for choosing what the hand does on a board.
 - [board-show.js](#board-showjs) (7) - Kit board show: the screen that shows the 2D board working, as a game master, as a player and on a phone.
+- [discs.js](#discsjs) (7) - Kit discs: round bodies sliding on one flat plane and knocking each other.
+- [fling.js](#flingjs) (3) - Kit fling: the forward throw gesture as numbers.
 - [ui/gallery.js](#uigalleryjs) (0) - Kit ui gallery: every component of kit/ui/ in every state, on one screen, under any skin.
 - [shell.js](#shelljs) (3) - Kit shell: the renderer, the frame loop, the game lifecycle and the menu.
 - [ui/menu.js](#uimenujs) (0) - Kit ui menu: the main menu's list of games, built from the component library (its first real consumer).
@@ -5155,7 +5157,7 @@ scenery, speed lines. (For things that come and go every frame, see make.batch.)
 - `count` *number* - slots; all start hidden
 - `[options]` *MaterialOptions & {shadow?: boolean, parent?: THREE.Object3D}* - shadows are OFF unless `shadow: true`
 
-**Returns** *THREE.InstancedMesh* with `place(index, x, y, z, scale = 1, rotationY = 0)`, `placeBox(index, x, y, z, scaleX, scaleY, scaleZ, rotationY = 0)` (stretched per axis, so one unit box can be every tower, plank or speed streak) and `commit()`, which must follow a batch of place calls
+**Returns** *THREE.InstancedMesh* with `place(index, x, y, z, scale = 1, rotationY = 0)`, `placeBox(index, x, y, z, scaleX, scaleY, scaleZ, rotationY = 0)` (stretched per axis, so one unit box can be every tower, plank or speed streak), `placeTilted(index, x, y, z, scale, heading, lean)` (turned by `heading` about y, then tipped by `lean` radians about its own turned x axis, top towards its +z: a toppling pin, a leaning post, a fallen log) and `commit()`, which must follow a batch of place calls
 
 ```js
 const coins = make.instanced(coinGeometry, 0xffc145, 200);
@@ -13769,6 +13771,23 @@ _Undocumented: add a JSDoc block in the source._
 
 _Undocumented: add a JSDoc block in the source._
 
+### `Kit.figure.boneAt(figure, boneName, out = new THREE.Vector3())`
+
+Where one bone of a built figure is in the scene now: its place in the last `pose()`, carried through the
+figure's root (its position, turn and scale). A held prop is drawn here (see `Kit.act.holding`).
+
+- `figure` *Figure*
+- `boneName` *string* - a bone of the figure's plan ('handRight', 'head')
+- `[out]` *THREE.Vector3* - receives the point; a new vector when omitted
+
+**Returns** *THREE.Vector3* `out`, world units of the scene
+
+**Complexity** O(depth of the root in the scene graph) to refresh the root's matrix, no allocation with `out`
+
+```js
+const hand = Kit.figure.boneAt(bowler, 'handRight', ball.position);
+```
+
 ### Types
 
 - **GeometryCache**
@@ -15262,6 +15281,25 @@ How far through its performance (or its base loop) an instance is.
 if (Kit.act.playing(player) === 'kick' && Kit.act.progress(player) >= 0.5) launchBall();
 ```
 
+### `Kit.act.holding(motion)`
+
+The props held now by the performance playing, and in which hand (the other hand when it plays mirrored).
+
+- `motion` *Object* - a `MotionState`
+
+**Returns** *Array\<{prop: string, limb: string}\>* empty when nothing is held
+
+**Complexity** O(holds) of the performance playing, a new array per call
+
+```js
+const held = Kit.act.holding(bowler.motion).find((hold) => hold.prop === 'ball');
+if (held) ball.position.copy(Kit.figure.boneAt(bowler.figure, held.limb, point));
+```
+
+### `Kit.act.HOLD_LIMBS`
+
+The hands a prop can be held in, left first: a hold's `side` is its index here.
+
 ### `Kit.act.rootMotion(motion, out)`
 
 Where the body is right now relative to the instance's position: what finished performances left
@@ -15381,6 +15419,12 @@ const blinkGap = Kit.seeded.unit(Kit.act.seedOf(motion), BLINK_FIELD, count);
   - `keys` *PerformanceKey[]*
   - `[reaches]` *PerformanceReach[]*
   - `[travel]` *PerformanceTravel*
+  - `[holds]` *PerformanceHold[]* - props carried in a hand for part of it (a ball until it is bowled)
+- **PerformanceHold** - A prop held in a hand for part of a performance: the game asks `Kit.act.holding` which props are in which hand now and draws each at that hand, so "carry the ball until the release" is a row, not game code.
+  - `prop` *string* - the game's name for the thing held ('ball', 'bat', 'cup')
+  - `limb` *string* - 'handLeft' or 'handRight' as authored; the other hand when the performance plays mirrored
+  - `[from=0]` *(number\|string)* - when it is taken: 0..1 through the performance, or the name of one of its marks
+  - `[until=1]` *(number\|string)* - when it is let go: 0..1, or a mark's name (`'release'`)
 - **FamilyForm** - One way of doing a family's job, and where its point must be for it to be the way chosen.
   - `play` *string* - the id of a performance of the repertoire that is given the family's point
   - `[aside=[0, Infinity]` *number[]* - ] [from, to): how far to the side of the body the point is, in arm spans (`ActRig.span`: the body's middle to the end of an arm held out sideways)
@@ -15457,7 +15501,8 @@ The fidgets: what `Kit.act.character` lets a standing body do on its own now and
 >        (a goalkeeper's stance, a loop), `dive` (a dive to the side the point is on, hands to it, the landing
 >        and getting up there), `diveStep` (the same dive after a step, for a ball further off), `catch` (both
 >        hands to the point, the ball gathered in), `catchHigh` (a jump for a ball overhead), `smother` (down
->        onto a ball at the feet), `parry` (one hand punched to it), `celebrate` and `slump`, defined into
+>        onto a ball at the feet), `parry` (one hand punched to it), `bowl` (a ten-pin delivery: approach, backswing, slide, the ball held
+>        in the hand until its `release` mark, follow-through), `celebrate` and `slump`, defined into
 >        `Kit.act.REPERTOIRE`; and the family `save` (whichever of the five gets the hands to the ball).
 > Does not own: how a performance is run (kit/act.js), the ball, or when a game plays a move.
 >
@@ -19593,6 +19638,232 @@ Everything the showing seat's board is handed that says something of the table, 
 nothing leaks.
 
 **Returns** *Object\|null* { board, light, pieces, marks, glows, overlays, selected, regions, can, viewer, ... }; null before the screen opens
+
+## discs.js
+
+> Kit discs: round bodies sliding on one flat plane and knocking each other. A pin, a puck, a curling stone and
+> a billiard ball are the same thing here: a centre (x, z), a velocity, a radius and a mass, seen from above.
+>
+> Owns:  `Kit.discs.body` (a disc's state), `Kit.discs.step` (advance a set, reporting the hits between them),
+>        `Kit.discs.settle` (run until every disc stops), `Kit.discs.isResting`, `Kit.discs.copy` (a preview or
+>        a headless "what if") and the default surface (`SURFACE`).
+> Does not own: what a hit means in a game, toppling, drawing, flight through the air (`Kit.flight`) or
+>        stacked rigid bodies (`Kit.physics`).
+>
+> Conventions: metres, seconds; +Y up, so the plane is seen from above. Curl is a sideways acceleration while a
+> disc moves: positive bends to the RIGHT of travel, so a disc moving along -Z drifts towards +X.
+>
+> Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core
+
+### `Kit.discs.SURFACE`
+
+The felt used when no surface is given: a curling stone slows at 0.3 m/s^2 and the ice takes its full curl.
+
+### `Kit.discs.REST_SPEED`
+
+A disc slower than this (m/s) has stopped; smaller drift than a game should show.
+
+### `Kit.discs.body({ id, x = 0, z = 0, vx = 0, vz = 0, radius, mass = 1, friction = 1, curl = 0 })`
+
+Makes a disc.
+
+- `given` *{id: string, x?: number, z?: number, vx?: number, vz?: number, radius: number, mass?: number, friction?: number, curl?: number}*
+
+**Returns** *Disc*
+
+**Complexity** O(1) time and space
+
+```js
+const stone = Kit.discs.body({ id: 'stone', radius: 0.145, mass: 19 });
+```
+
+### `Kit.discs.step(discs, dt, { surfaceAt = () => SURFACE, restitution = DEFAULT_RESTITUTION } = {})`
+
+Advances every disc by `dt` seconds, in as many equal sub-steps as keep the fastest disc from skipping over
+the smallest one. The discs are changed in place.
+
+- `discs` *Disc[]* - changed in place
+- `dt` *number* - seconds, greater than 0
+- `[options]` *{surfaceAt?: function(number, number): DiscSurface, restitution?: number}* - `surfaceAt(x, z)` may return some of a `DiscSurface`; missing fields come from `SURFACE`. `restitution` is the share of the closing speed kept by a hit, 0..1 (default 0.9).
+
+**Returns** *DiscHit[]* every hit during the step, in the order it happened
+
+**Complexity** O(substeps x n^2) time, O(1) space beyond the hits; substeps keep travel under half the smallest radius, and the pair loop is fine for the <= 32 discs a game has on one sheet.
+
+```js
+const hits = Kit.discs.step(discs, 1 / 60, { surfaceAt: (x, z) => lane.at(x, z), restitution: 0.8 });
+if (hits.length) playClack(hits[0]);
+```
+
+### `Kit.discs.isResting(discs)`
+
+Tells whether every disc has stopped.
+
+- `discs` *Disc[]*
+
+**Returns** *boolean* true when every disc has exactly zero velocity
+
+**Complexity** O(n) time and O(1) space
+
+```js
+if (Kit.discs.isResting(discs)) awardPoints();
+```
+
+### `Kit.discs.copy(discs)`
+
+Copies a set of discs, so a preview or a "what if" can be stepped without changing the original.
+
+- `discs` *Disc[]*
+
+**Returns** *Disc[]* new objects, one for each disc
+
+**Complexity** O(n) time and space
+
+```js
+const preview = Kit.discs.copy(discs); Kit.discs.settle(preview, { surfaceAt });
+```
+
+### `Kit.discs.settle(discs, { step: stepSeconds = SETTLE_STEP, maxSeconds = SETTLE_MAX_SECONDS, surfaceAt, restitution, onStep } = {})`
+
+Runs `step` until every disc is resting or `maxSeconds` pass. The discs are changed in place.
+
+- `discs` *Disc[]* - changed in place
+- `[options]` *{step?: number, maxSeconds?: number, surfaceAt?: function(number, number): DiscSurface, restitution?: number, onStep?: function(Disc[], DiscHit[], number): void}* - `step` is the slice in seconds (default 1/120); `maxSeconds` the limit (default 12); `onStep(discs, hitsThisStep, seconds)` runs after every slice and is useful for a replay.
+
+**Returns** *{hits: DiscHit[], seconds: number}* every hit in order, and the seconds simulated
+
+**Complexity** O(steps x the cost of `step`) time, O(hits) space
+
+```js
+const { hits, seconds } = Kit.discs.settle(discs, { surfaceAt, onStep: recordFrame });
+```
+
+### Types
+
+- **Disc**
+  - `id` *string*
+  - `x` *number* - centre, metres
+  - `z` *number* - centre, metres
+  - `vx` *number* - velocity, metres per second
+  - `vz` *number* - velocity, metres per second
+  - `radius` *number* - metres, greater than 0
+  - `mass` *number* - kg, greater than 0
+  - `friction` *number* - multiplier on the surface's sliding deceleration (default 1)
+  - `curl` *number* - sideways acceleration in m/s^2 while moving, at right angles to its velocity: positive bends to the RIGHT of travel, so a disc moving along -Z with positive curl drifts towards +X. The perpendicular unit vector is (-dirZ, dirX) (default 0)
+- **DiscSurface**
+  - `friction` *number* - sliding deceleration in m/s^2 at body.friction 1
+  - `grip` *number* - 0..1 share of a body's curl that acts here (an oiled lane is low, a dry one high)
+- **DiscHit** - `speed`: closing speed along the normal, m/s
+
+## fling.js
+
+> Kit fling: the forward throw gesture as numbers. A finger goes down, swipes towards the target (up the screen)
+> and lets go: how fast it was moving when it let go is the power, the way the whole swipe points is the aim, and
+> a swipe that bends on its way (its late part heads off at an angle to its early part) is a curve.
+>
+> Owns:  `Kit.fling.read` (the samples of one swipe -> power, angle, curve), `Kit.fling.gesture` (one swipe over
+>        time: begin, move, release) and `DEFAULTS`.
+> Does not own: pointer events (`ctx.input.onDrag` feeds it), what power, angle and curve mean in a game (a roll
+>        speed, a line, a hook), the pull-back-and-release gesture (`Kit.slingshot`) or drawing the aim.
+>
+> Conventions: screen pixels, x to the right, y DOWN (as pointer events give them); times in milliseconds.
+> Angle 0 aims straight up the screen and grows to the right; curve is positive when the swipe bends right.
+>
+> Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core
+
+### `Kit.fling.DEFAULTS`
+
+Sized for a thumb on a phone: a relaxed swipe moves about 0.6 px/ms and a hard flick 2 to 3 px/ms; 80 ms holds
+the last five or so pointer events at 60 Hz, enough to average out one late event; a bend of 0.6 rad (about
+35 degrees) between the halves of a swipe is a clearly deliberate curl.
+
+### `Kit.fling.read(samples, options)`
+
+Reads one finished swipe as a throw. Only travel up the screen counts: a swipe down or sideways is no throw.
+
+- `samples` *FlingSample[]* - the swipe, oldest first
+- `[options]` *Partial\<FlingOptions\>*
+
+**Returns** *FlingThrow*
+
+**Complexity** O(samples) time, O(1) space
+
+```js
+Kit.fling.read([{ x: 0, y: 300, ms: 0 }, { x: 0, y: 200, ms: 60 }, { x: 10, y: 60, ms: 120 }])
+// { power: about 0.97, angle: about 0.04, curve: 0, speed: about 2.3, isThrown: true }
+```
+
+### `Kit.fling.gesture(options)`
+
+Follows one throw gesture at a time.
+
+- `[options]` *Partial\<FlingOptions\>*
+
+**Returns** *FlingGesture*
+
+**Complexity** move: O(1) amortised; aim and release: O(samples kept), at most 64
+
+```js
+const throwing = Kit.fling.gesture();
+input.onDrag(({ phase, x, y, time }) => {
+  if (phase === 'start') throwing.begin(x, y, time);
+  if (phase === 'move') throwing.move(x, y, time);
+  if (phase === 'end') roll(throwing.release());   // { power, angle, curve, isThrown }
+});
+```
+
+#### `Kit.fling.gesture().begin(x, y, ms)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.fling.gesture().move(x, y, ms)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.fling.gesture().aim()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.fling.gesture().release()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.fling.gesture().isActive()`
+
+_Undocumented: add a JSDoc block in the source._
+
+### Types
+
+- **FlingOptions**
+  - `fullSpeed` *number* - release speed that is full power, pixels per millisecond
+  - `minSpeed` *number* - a release slower than this is a placed finger, not a throw, pixels per millisecond
+  - `minTravel` *number* - a swipe shorter than this (up the screen) is not a throw, pixels
+  - `maxAngle` *number* - the widest aim either side, radians
+  - `speedWindowMs` *number* - the release speed is measured over the last this-many milliseconds
+  - `curveFull` *number* - bend between the early and late halves of the swipe that is full curve, radians
+  - `curveDeadzone` *number* - a bend below this share of `curveFull` is a straight swipe, so a wobbly thumb is not a curve
+- **FlingSample**
+  - `x` *number* - pixels
+  - `y` *number* - pixels, down the screen
+  - `ms` *number* - when the finger was there, milliseconds
+- **FlingThrow**
+  - `power` *number* - 0 (at `minSpeed`) .. 1 (at `fullSpeed` or faster)
+  - `angle` *number* - radians; 0 straight up the screen, positive to the right, at most `maxAngle` either side
+  - `curve` *number* - -1 (bends fully left) .. 1 (fully right); 0 for a straight swipe
+  - `speed` *number* - the release speed, pixels per millisecond
+  - `isThrown` *boolean* - far enough up the screen and fast enough to count
+- **FlingGesture**
+  - `begin` *function(number, number, number): void* - (x, y, ms): the finger went down
+  - `move` *function(number, number, number): void* - (x, y, ms): it moved
+  - `aim` *function(): FlingThrow* - the throw if the finger let go now, for a live preview
+  - `release` *function(): FlingThrow* - it let go: the throw, and the gesture is over
+  - `isActive` *function(): boolean* - between `begin` and `release`
 
 ## ui/gallery.js
 

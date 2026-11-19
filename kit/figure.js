@@ -784,5 +784,26 @@
     };
   };
 
-  Kit.figure = Object.assign(Kit.figure || {}, { RAMP_SLOTS, geometryCache, regionTextures, loadRows, build, crowd });
+  /** Numbers per bone in a pose's `translation` (x, y, z). */
+  const BONE_STRIDE = 3;
+
+  /**
+   * Where one bone of a built figure is in the scene now: its place in the last `pose()`, carried through the
+   * figure's root (its position, turn and scale). A held prop is drawn here (see `Kit.act.holding`).
+   * @param {Figure} figure
+   * @param {string} boneName a bone of the figure's plan ('handRight', 'head')
+   * @param {THREE.Vector3} [out] receives the point; a new vector when omitted
+   * @returns {THREE.Vector3} `out`, world units of the scene
+   * @throws {Error} from the plan when the bone does not exist, naming the bones it has
+   * @complexity O(depth of the root in the scene graph) to refresh the root's matrix, no allocation with `out`
+   * @example const hand = Kit.figure.boneAt(bowler, 'handRight', ball.position);
+   */
+  const boneAt = (figure, boneName, out = new THREE.Vector3()) => {
+    const at = figure.bake.plan.boneIndex(boneName) * BONE_STRIDE;
+    const { translation } = figure.world;
+    figure.root.updateWorldMatrix(true, false);
+    return out.set(translation[at], translation[at + 1], translation[at + 2]).applyMatrix4(figure.root.matrixWorld);
+  };
+
+  Kit.figure = Object.assign(Kit.figure || {}, { RAMP_SLOTS, geometryCache, regionTextures, loadRows, build, crowd, boneAt });
 })();

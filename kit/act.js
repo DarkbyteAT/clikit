@@ -246,6 +246,17 @@
    * @property {PerformanceKey[]} keys
    * @property {PerformanceReach[]} [reaches]
    * @property {PerformanceTravel} [travel]
+   * @property {PerformanceHold[]} [holds] props carried in a hand for part of it (a ball until it is bowled)
+   */
+
+  /**
+   * @typedef {Object} PerformanceHold
+   * A prop held in a hand for part of a performance: the game asks `Kit.act.holding` which props are in which
+   * hand now and draws each at that hand, so "carry the ball until the release" is a row, not game code.
+   * @property {string} prop the game's name for the thing held ('ball', 'bat', 'cup')
+   * @property {string} limb 'handLeft' or 'handRight' as authored; the other hand when the performance plays mirrored
+   * @property {(number|string)} [from=0] when it is taken: 0..1 through the performance, or the name of one of its marks
+   * @property {(number|string)} [until=1] when it is let go: 0..1, or a mark's name (`'release'`)
    */
 
   const requireNumbers = (where, what, value, size) => {
@@ -283,6 +294,9 @@
       return held;
     });
   };
+
+  /** The hands a prop can be held in, left first: a hold's `side` is its index here. */
+  const HOLD_LIMBS = Object.freeze(['handLeft', 'handRight']);
 
   /**
    * Checks a performance spec and compiles it to flat buffers, once. Everything a typo can break is refused
@@ -374,6 +388,24 @@
       if (!(at >= 0 && at <= 1)) fail(where, `the mark "${name}" must be a moment 0..1 through the performance, got ${JSON.stringify(at)}.`);
       marks[name] = at * spec.seconds;
     });
+    // A hold's moments may name a mark, so a ball is let go exactly when the performance says it is released.
+    const momentOf = (what, value, fallback) => {
+      if (value === undefined) return fallback;
+      if (typeof value === 'string') {
+        if (!(value in marks)) fail(where, `a hold's \`${what}\` names the mark "${value}", which it does not have. Marks: ${Object.keys(marks).join(', ') || 'none'}.`);
+        return marks[value] / spec.seconds;
+      }
+      if (!(value >= 0 && value <= 1)) fail(where, `a hold's \`${what}\` must be 0..1 or a mark's name, got ${JSON.stringify(value)}.`);
+      return value;
+    };
+    const holds = (spec.holds || []).map((hold) => {
+      if (!hold || typeof hold.prop !== 'string' || !hold.prop) fail(where, 'a hold needs the name of its `prop`.');
+      if (!HOLD_LIMBS.includes(hold.limb)) fail(where, `the hold of "${hold.prop}" names the limb ${JSON.stringify(hold.limb)}. Limbs: ${HOLD_LIMBS.join(', ')}.`);
+      const from = momentOf('from', hold.from, 0);
+      const until = momentOf('until', hold.until, 1);
+      if (!(until > from)) fail(where, `the hold of "${hold.prop}" lets go (${until}) before it takes hold (${from}).`);
+      return Object.freeze({ prop: hold.prop, side: HOLD_LIMBS.indexOf(hold.limb), from, until });
+    });
     const uses = new Uint8Array(GROUP_NAMES.length);
     used.forEach((name) => (uses[GROUP[CHANNELS[name].group]] = 1));
     const movesBody = uses[GROUP.body] === 1;
@@ -404,6 +436,7 @@
       targets: Object.freeze(targets),
       defaults,
       marks: Object.freeze(marks),
+      holds: Object.freeze(holds),
     });
   };
 
@@ -1771,6 +1804,25 @@
   };
 
   /**
+   * The props held now by the performance playing, and in which hand (the other hand when it plays mirrored).
+   * @param {Object} motion a `MotionState`
+   * @returns {Array<{prop: string, limb: string}>} empty when nothing is held
+   * @complexity O(holds) of the performance playing, a new array per call
+   * @example
+   * const held = Kit.act.holding(bowler.motion).find((hold) => hold.prop === 'ball');
+   * if (held) ball.position.copy(Kit.figure.boneAt(bowler.figure, held.limb, point));
+   */
+  const holding = (motion) => {
+    const acting = actingOf(motion);
+    const compiled = acting.now;
+    if (!compiled || !compiled.holds.length) return [];
+    const share = progress(motion);
+    return compiled.holds
+      .filter((hold) => share >= hold.from && share < hold.until)
+      .map((hold) => ({ prop: hold.prop, limb: HOLD_LIMBS[acting.isMirrored ? 1 - hold.side : hold.side] }));
+  };
+
+  /**
    * How far through its performance (or its base loop) an instance is.
    * @param {Object} motion a `MotionState`
    * @returns {number} 0..1; 0 when nothing plays
@@ -1890,6 +1942,8 @@
     marks,
     meet,
     progress,
+    holding,
+    HOLD_LIMBS,
     rootMotion,
     keepInPlace,
     takeRootMotion,

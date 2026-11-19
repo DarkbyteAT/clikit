@@ -596,4 +596,26 @@ module.exports = ({ Kit, sandbox, test, assert }) => {
     assert.ok(Math.abs(kept.translation[carrier + 2] - person.rest.translation[carrier + 2]) < 0.05, 'after a kick the stage is still on the character');
     assert.strictEqual(stagePlayer().advance(FRAME, hound, 'wave'), 'idle', 'a body that cannot is left idling');
   });
+  test("act: a held prop is data: the bowl row holds the ball in the bowling hand until its release mark, mirrored for a left-hander (control: after the mark, nothing is held)", () => {
+    const releaseAt = act.marks('bowl').release;
+    assert.ok(releaseAt > 0 && releaseAt < act.REPERTOIRE.bowl.seconds, 'the bowl row declares a release mark inside its time');
+    [['right', 'handRight'], ['left', 'handLeft']].forEach(([side, hand]) => {
+      const state = cast(person);
+      assert.strictEqual(act.holding(state).length, 0, 'control: standing, nothing is held');
+      assert.ok(act.play(state, 'bowl', { side, fade: 0 }));
+      run(state, releaseAt * 0.5);
+      const held = JSON.parse(JSON.stringify(act.holding(state)));
+      assert.deepStrictEqual(held, [{ prop: 'ball', limb: hand }], side + '-handed: the ball is in the ' + hand + ' before the release');
+      run(state, releaseAt * 0.5 + 0.1);
+      assert.strictEqual(act.holding(state).length, 0, side + '-handed: after the release mark the hand is empty');
+    });
+  });
+
+  test('act: holds are checked when compiled: an unknown limb, an unknown mark and an empty span are refused by name (control: a good hold compiles)', () => {
+    const spec = (holds) => ({ id: 'carry-test', seconds: 1, marks: { drop: 0.5 }, holds, keys: [{ at: 0.5, head: [0, 0, 0] }] });
+    assert.doesNotThrow(() => act.performance(spec([{ prop: 'cup', limb: 'handLeft', until: 'drop' }])));
+    assert.throws(() => act.performance(spec([{ prop: 'cup', limb: 'tail' }])), /limb/);
+    assert.throws(() => act.performance(spec([{ prop: 'cup', limb: 'handLeft', until: 'nowhere' }])), /nowhere/);
+    assert.throws(() => act.performance(spec([{ prop: 'cup', limb: 'handLeft', from: 0.6, until: 0.4 }])), /lets go/);
+  });
 };
