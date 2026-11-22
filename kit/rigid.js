@@ -11,16 +11,18 @@
  * One step, in order, and why each stage is there:
  *   1. wake       what the caller moved, and whatever rested on it: frozen bodies may not hang in the air.
  *   2. detect     contacts, with every gap that could close this step: a body is stopped on the surface and never
- *                 has to be pushed out of it, which is what keeps energy from rising. A real hit wakes a sleeper here,
- *                 so that the impact is shared between both masses.
+ *                 has to be pushed out of it, which is what keeps energy from rising. An open gap between two bodies
+ *                 counts only if they would touch at some moment of the step, so dice that pass are left alone. A real
+ *                 hit wakes a sleeper here, so that the impact is shared between both masses.
  *   3. accelerate gravity, and the turning of the spin axis of a solid whose inertia differs by axis.
  *   4. press      impulses along and across each contact, so that no gap closes past zero and friction opposes
  *                 sliding. They start from the last step's, so that piles settle in few passes.
  *   5. bounce     what closed fast gets its share of that speed back, in velocities that are used from the next step:
  *                 the body first lands on the surface, then leaves it.
  *   6. move       poses advance by the pressed velocities, so this step ends touching.
- *   7. separate   a corner can swing in on the spin an impact has just given: what a contact pushed is moved out of
- *                 such overlap. What nothing pushed went as forecast, and is never patched.
+ *   7. separate   a corner can swing in on the spin an impact has just given, or a push can turn a body into a
+ *                 neighbour it was going to miss: what a contact pushed is moved out of such overlap. What nothing
+ *                 pushed went as forecast, and is never patched.
  *   8. limit      no group of touching bodies ends with more energy than it began the step with, rounding apart.
  *   9. rest       a group that has been slow for long enough, each body held up under its centre of mass, is frozen.
  *                 A slow body that is not held up is loosened, so that gravity topples what friction had jammed.
@@ -74,6 +76,12 @@
   const SOLVED_SHARE = 5e-4;
   /** Impulses of the last step start the next one for a contact found again within this share of R of where it was. */
   const SAME_CONTACT_SHARE = 0.05;
+  /**
+   * Most looks forward through a step to find whether an open gap really closes. Each look covers at least the gap
+   * then left, so 128 of them see any pass that stays 0.02 R clear, up to a travel of 2.56 R in the step. If they run
+   * out, the contact is kept: that can give a false hit, and cannot lose a real one.
+   */
+  const MEET_SEARCH_PASSES = 128;
   /** A face is kept as the axis of contact unless another axis is better by this share of R, so contacts do not flicker. */
   const PREFER_FACE_SHARE = 0.002;
   /** Edges with a squared sine of their angle below this are parallel: their cross product is rounding, not an axis. */
@@ -129,6 +137,8 @@
   const FIRST_PLANE = -1;
   /** A component of a unit vector under this is far from that axis, which is then safe to cross with: 1 over root 3. */
   const FAR_FROM_AXIS = 1 / Math.sqrt(VECTOR_LENGTH);
+  /** The time until two bodies touch, when they would not in this step. */
+  const NEVER = Infinity;
   /** What a step with no hits returns: one list, so that a quiet step makes none. */
   const NO_HITS = /** @type {any} */ (Object.freeze([]));
 
@@ -300,6 +310,8 @@
    *   pose it rests in and the manifolds outlive a step, and Kit.rigid.copy carries those
    * @property {Float64Array} velocity  as being solved; travel and turning are what the pose advances by
    * @property {Float64Array} shift     moved this step by the separation
+   * @property {BodyRecord} ahead       scratch record of where it would be later in the step, of which only the pose is
+   *   read. It is a whole record because the search for an axis slows by a sixth when given two kinds of object
    * @property {Array} walls            manifold for each plane, made when first near it
    * @property {Array} others           manifold for each later body, made when first near it
    * @property {number[]} supports      bodies it rested against
@@ -315,6 +327,7 @@
       quaternion: new Float64Array(QUATERNION_LENGTH),
       velocity: makeVector(),
       spin: makeVector(),
+      ahead: body ? makeRecord(null, shape, index) : null,
       travel: makeVector(),
       turning: makeVector(),
       shift: makeVector(),
@@ -923,8 +936,7 @@
   const clampToEdge = (share) => Math.min(1, Math.max(0, share));
 
   /** The contact of two edges: half way between their closest points. */
-  function addEdgeContact(manifold) {
-    const { first, second } = manifold;
+  function addEdgeContact(manifold, first, second) {
     edgeInto(firstEdge, first, parting.firstEdge);
     edgeInto(secondEdge, second, parting.secondEdge);
     cornerInto(sideFrom, first, first.shape.edges[parting.firstEdge + EDGE.FROM]);
@@ -950,44 +962,188 @@
     return first.others[slot];
   }
 
+  const centreOffset = makeVector();
+  const relativeVelocity = makeVector();
+
+  /** How far apart two bodies can be now and still meet before this step ends, in world units. */
+  function lookAheadDistance(solver, first, second) {
+    setDifference(relativeVelocity, second.velocity, first.velocity);
+    const relativeSpeed = Math.sqrt(dot(relativeVelocity, relativeVelocity));
+    const firstRimSpeed = Math.sqrt(dot(first.spin, first.spin)) * first.radius;
+    const secondRimSpeed = Math.sqrt(dot(second.spin, second.spin)) * second.radius;
+    const bothRimSpeeds = firstRimSpeed + secondRimSpeed;
+    // A body that is held still does not fall with the other one, so the other gains speed towards it.
+    const oneIsHeldStill = !(first.moves && second.moves);
+    const speedGainedFalling = oneIsHeldStill ? solver.gravityStrength * solver.seconds : 0;
+    const fastestApproach = relativeSpeed + bothRimSpeeds + speedGainedFalling;
+    const travelThisStep = fastestApproach * solver.seconds;
+    const smallFixedMargin = CONTACT_MARGIN_SHARE * Math.max(first.radius, second.radius);
+    return smallFixedMargin + travelThisStep;
+  }
+
+  /** A cheap first test: are the centres farther apart than both radii and the look-ahead? */
+  function centresAreTooFarApart(first, second, lookAhead) {
+    setDifference(centreOffset, second.position, first.position);
+    const distanceSquared = dot(centreOffset, centreOffset);
+    const reach = first.radius + second.radius + lookAhead;
+    return distanceSquared > reach * reach;
+  }
+
+  function forgetManifold(manifold) {
+    forgetTouch(manifold);
+    return null;
+  }
+
+  /** Forgets what two bodies had, without making a manifold for a pair that has never been near. */
+  function forgetPair(first, second) {
+    const known = first.others[second.index - first.index - 1];
+    return known ? forgetManifold(known) : null;
+  }
+
   /**
-   * Contacts between two bodies that are touching or could meet in this step.
-   * @returns {Object|null} their manifold, or null when they are apart
-   * @complexity O(1) when far, O(corners) when last step's axis still parts them, else O(faces x corners + edges^2)
+   * The contacts of a pair along the axis just found, from the bodies or from their poses ahead. Reads parting.
+   * @complexity O(corners of one face x corners of the other) time
    */
-  function touchBodies(solver, first, second) {
-    setDifference(localVector, second.position, first.position);
-    const distanceSquared = dot(localVector, localVector);
-    setDifference(localVector, second.velocity, first.velocity);
-    const turningSpeed = Math.sqrt(dot(first.spin, first.spin)) * first.radius + Math.sqrt(dot(second.spin, second.spin)) * second.radius;
-    const fallingApart = first.moves && second.moves ? 0 : solver.gravityStrength * solver.seconds;
-    const larger = Math.max(first.radius, second.radius);
-    const margin = CONTACT_MARGIN_SHARE * larger + (Math.sqrt(dot(localVector, localVector)) + turningSpeed + fallingApart) * solver.seconds;
-    const reach = first.radius + second.radius + margin;
-    if (distanceSquared > reach * reach) {
-      const known = first.others[second.index - first.index - 1];
-      if (known) forgetTouch(known);
-      return null;
-    }
-    const manifold = pairManifold(first, second);
-    const lastAxis = manifold.partingAxis;
-    // An axis that has not been found yet is all zero, and along it nothing is apart.
-    if (gapAlong(first, second, lastAxis) > margin) {
-      forgetTouch(manifold);
-      return null;
-    }
-    findParting(first, second, margin, PREFER_FACE_SHARE * larger);
-    setVector(manifold.partingAxis, parting.axis);
-    if (parting.gap > margin) {
-      forgetTouch(manifold);
-      return null;
-    }
+  function fillContacts(manifold, first, second, largerRadius, margin) {
     setScaled(manifold.normal, parting.axis, -1);
-    manifold.scale = larger;
+    manifold.scale = largerRadius;
     manifold.count = 0;
-    if (parting.kind === AXIS.EDGES) addEdgeContact(manifold);
+    if (parting.kind === AXIS.EDGES) addEdgeContact(manifold, first, second);
     else if (parting.kind === AXIS.FIRST_FACE) addFaceContacts(manifold, first, second, parting.face, margin);
     else addFaceContacts(manifold, second, first, parting.face, margin);
+  }
+
+  const closingVelocity = makeVector();
+  const rimDirection = makeVector();
+  const searchAxis = makeVector();
+
+  /**
+   * Poses a body where it would be some seconds into this step with nothing to touch. It turns at the spin the step
+   * began with: turnSpinAxis changes that only slightly in one step.
+   * @complexity O(corners + faces) time
+   */
+  function placeAhead(solver, record, seconds) {
+    const pose = record.ahead;
+    pose.size = record.size;
+    setVector(pose.position, record.position);
+    addScaled(pose.position, record.velocity, seconds);
+    if (record.moves) addScaled(pose.position, solver.fall, seconds);
+    setQuaternion(pose.quaternion, record.quaternion);
+    turnOn(pose.quaternion, record.spin, seconds);
+    placeRecord(pose);
+  }
+
+  /** The most that a spin can move any point of a body along an axis, in world units a second, however far it has turned. */
+  function fastestRimAlong(record, axis) {
+    crossInto(rimDirection, record.spin, axis);
+    return Math.sqrt(dot(rimDirection, rimDirection)) * record.radius;
+  }
+
+  /** The fastest that the gap along an axis can shrink at any moment of this step, in world units a second. */
+  function fastestClosing(solver, first, second, axis) {
+    setDifference(closingVelocity, first.velocity, second.velocity);
+    if (first.moves) addScaled(closingVelocity, solver.fall, 1);
+    if (second.moves) addScaled(closingVelocity, solver.fall, -1);
+    const centresClosing = dot(closingVelocity, axis);
+    return centresClosing + fastestRimAlong(first, axis) + fastestRimAlong(second, axis);
+  }
+
+  /**
+   * How far into this step two bodies that are apart now would touch, if nothing pushed them. It goes forward through
+   * the step, each time only as far as the gap cannot have closed yet, so it cannot jump over a short touch. There it
+   * measures the gap again and goes on. Leaves parting and the poses ahead at that moment.
+   * @param {Object} manifold    its partingAxis holds the axis of gapNow
+   * @param {number} gapNow      world units, above touchingGap
+   * @param {number} touchingGap a gap this small counts as touching, world units
+   * @returns {number} seconds into the step, or NEVER. When MEET_SEARCH_PASSES cannot tell, the last moment looked at
+   * @complexity O(passes x (faces x corners + edges^2)) time, O(1) when the gap cannot close, makes no object
+   */
+  function secondsUntilTouch(solver, manifold, gapNow, touchingGap) {
+    const { first, second } = manifold;
+    setVector(searchAxis, manifold.partingAxis);
+    let gap = gapNow;
+    let secondsIn = 0;
+    for (let pass = 0; pass < MEET_SEARCH_PASSES; pass++) {
+      const closing = fastestClosing(solver, first, second, searchAxis);
+      const secondsLeft = solver.seconds - secondsIn;
+      if (gap > closing * secondsLeft) return NEVER;
+      secondsIn += gap / closing;
+      placeAhead(solver, first, secondsIn);
+      placeAhead(solver, second, secondsIn);
+      findParting(first.ahead, second.ahead, Infinity, 0);
+      if (parting.gap <= touchingGap) return secondsIn;
+      gap = parting.gap;
+      setVector(searchAxis, parting.axis);
+    }
+    return secondsIn;
+  }
+
+  /**
+   * Does a contact found at the start of the step close by the moment the bodies touch? When they come straight at
+   * each other it does. When a spin brings them together it may not: the parts that are nearest now can be moving
+   * apart, or closing too slowly, while another corner swings in.
+   * @complexity O(contacts of the pair) time
+   */
+  function anyContactClosesByThen(solver, manifold, secondsIn, touchingGap) {
+    const fall = fallAlongNormal(solver, manifold);
+    for (let index = 0; index < manifold.count; index++) {
+      const contact = manifold.contacts[index];
+      const closing = -speedAt(manifold, contact) - fall;
+      const closesByThen = closing * secondsIn;
+      if (contact.gap <= closesByThen + touchingGap) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Puts the contacts where the bodies will touch, with the arms they will have then. Each gap is what closes at
+   * that speed by that moment, so the pair is stopped there. Reads parting and the poses ahead as secondsUntilTouch left them.
+   * @complexity O(corners of one face x corners of the other) time
+   */
+  function moveContactsToTouch(solver, manifold, secondsIn, touchingGap) {
+    const { first, second } = manifold;
+    fillContacts(manifold, first.ahead, second.ahead, manifold.scale, touchingGap);
+    const fall = fallAlongNormal(solver, manifold);
+    for (let index = 0; index < manifold.count; index++) {
+      const contact = manifold.contacts[index];
+      setDifference(contact.armFirst, contact.at, first.ahead.position);
+      setDifference(contact.armSecond, contact.at, second.ahead.position);
+      const closing = -speedAt(manifold, contact) - fall;
+      contact.gap = Math.max(0, closing) * secondsIn;
+    }
+  }
+
+  /**
+   * Contacts between two bodies that touch now or could meet during this step.
+   * @returns {Object|null} their manifold, or null when they cannot meet in this step
+   * @complexity O(1) when far, O(corners) when last step's axis still parts them, else O(faces x corners + edges^2),
+   *   and as secondsUntilTouch when a gap is open
+   */
+  function touchBodies(solver, first, second) {
+    const lookAhead = lookAheadDistance(solver, first, second);
+    if (centresAreTooFarApart(first, second, lookAhead)) return forgetPair(first, second);
+
+    const manifold = pairManifold(first, second);
+    // An axis that has not been found yet is all zero, and along it nothing is apart.
+    const gapAlongLastAxis = gapAlong(first, second, manifold.partingAxis);
+    if (gapAlongLastAxis > lookAhead) return forgetManifold(manifold);
+
+    const largerRadius = Math.max(first.radius, second.radius);
+    findParting(first, second, lookAhead, PREFER_FACE_SHARE * largerRadius);
+    setVector(manifold.partingAxis, parting.axis);
+    if (parting.gap > lookAhead) return forgetManifold(manifold);
+
+    const gapNow = parting.gap;
+    const touchingGap = (manifold.isTouching ? HOLD_SHARE : TOUCH_SHARE) * largerRadius;
+    // The contacts are filled first, as the look ahead searches again and so overwrites what parting holds.
+    fillContacts(manifold, first, second, largerRadius, lookAhead);
+    const gapIsOpen = gapNow > touchingGap;
+    if (gapIsOpen) {
+      // A gap that is still open only counts if the two bodies really meet.
+      const secondsIn = secondsUntilTouch(solver, manifold, gapNow, touchingGap);
+      if (secondsIn === NEVER) return forgetManifold(manifold);
+      if (!anyContactClosesByThen(solver, manifold, secondsIn, touchingGap)) moveContactsToTouch(solver, manifold, secondsIn, touchingGap);
+    }
     activate(solver, manifold);
     return manifold;
   }
@@ -1000,14 +1156,20 @@
     return dot(normal, first.velocity) + dot(normal, localVector) - dot(normal, second.velocity) - dot(normal, otherVector);
   }
 
+  /** What falling for this step adds to the speed at which a pair parts: nothing when both fall. */
+  function fallAlongNormal(solver, manifold) {
+    const { first, second, normal } = manifold;
+    if (first.moves && second.moves) return 0;
+    return (first.moves ? 1 : -1) * dot(normal, solver.fall);
+  }
+
   /**
    * Does a body come at a resting one fast enough, and near enough, to be a hit in this step?
    * @complexity O(contacts of the pair) time
    */
   function hitsSleeper(solver, manifold) {
-    const firstMoves = manifold.first.moves;
-    const mover = firstMoves ? manifold.first : manifold.second;
-    const fall = (firstMoves ? 1 : -1) * dot(manifold.normal, solver.fall);
+    const mover = manifold.first.moves ? manifold.first : manifold.second;
+    const fall = fallAlongNormal(solver, manifold);
     for (let index = 0; index < manifold.count; index++) {
       const contact = manifold.contacts[index];
       const closing = -speedAt(manifold, contact) - fall;
@@ -1429,15 +1591,20 @@
   // ---- moving ------------------------------------------------------------------------------------------------------
 
   /**
-   * Advances a pose. The turn is the exact rotation about the spin axis whose half-angle tangent is spin x time / 2:
-   * it needs no trigonometry and, as it is about that axis, leaves the spin's kinetic energy exactly as it was.
+   * Advances a pose. The turn (turnOn) is the exact rotation about the spin axis whose half-angle tangent is
+   * spin x time / 2: it needs no trigonometry and, as it is about that axis, leaves the spin's kinetic energy exactly as it was.
    * @complexity O(corners + faces) time
    */
   function moveBody(record, seconds) {
     addScaled(record.position, record.travel, seconds);
-    setScaled(localVector, record.turning, seconds / 2);
     record.shift.fill(0);
-    const quaternion = record.quaternion;
+    turnOn(record.quaternion, record.turning, seconds);
+    placeRecord(record);
+  }
+
+  /** Turns a quaternion on at a spin for some seconds, in place. */
+  function turnOn(quaternion, spin, seconds) {
+    setScaled(localVector, spin, seconds / 2);
     const half = localVector;
     const x = quaternion[0] + half[0] * quaternion[SCALAR] + half[1] * quaternion[2] - half[2] * quaternion[1];
     const y = quaternion[1] + half[1] * quaternion[SCALAR] + half[2] * quaternion[0] - half[0] * quaternion[2];
@@ -1448,7 +1615,6 @@
     quaternion[1] = y * perLength;
     quaternion[2] = z * perLength;
     quaternion[SCALAR] = scalar * perLength;
-    placeRecord(record);
   }
 
   /** @complexity O(bodies x (corners + faces)) time */
@@ -1962,8 +2128,9 @@
    * Advances a world exactly one fixed step, in place. The measured hot path: no object or list is made in the steady state.
    * @param {World} inWorld
    * @returns {Hit[]} contacts that began in this step; a frozen empty list when none did
-   * @complexity O(bodies^2 + close pairs x (faces x corners + edges^2) + iterations x contacts) time; resting bodies
-   *   cost a comparison each, and their pairs a sphere check against what moves
+   * @complexity O(bodies^2 + close pairs x looks x (faces x corners + edges^2) + iterations x contacts) time, looks
+   *   being 1 or, for a pair with an open gap, up to MEET_SEARCH_PASSES more; resting bodies cost a comparison each, and
+   *   their pairs a sphere check against what moves
    * @example for (const hit of Kit.rigid.step(world)) playKnock(hit.at, hit.strength);
    */
   function step(inWorld) {
