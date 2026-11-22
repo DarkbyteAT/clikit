@@ -2774,6 +2774,8 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', 'board-draw.js
     assert.strictEqual(typeof Kit.boardDraw.PAINTERS.regionLabels, 'function', 'the chips have a painter of their own');
   });
   test('the grid is drawn at the strength the page gives, and at the kit\'s faint default when it gives none', () => {
+    /** The kit's own strength (board-draw.js GRID_FADE.alpha), and a stronger one a page might give. */
+    const FAINT = 0.13, STRONGER = 0.4;
     /** The alpha the grid's lines are stroked at. @param {number} [gridStrength] @returns {number} */
     const strokedAt = (gridStrength) => {
       let alpha = NaN;
@@ -2782,8 +2784,8 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', 'board-draw.js
       Kit.boardDraw.PAINTERS.grid(context, frame);
       return alpha;
     };
-    same([strokedAt(), strokedAt(0.4)], [0.13, 0.4], 'the default, and a strength given');
-    same([strokedAt(3), strokedAt(NaN)], [1, 0.13], 'one past full is full, and no number is the default');
+    same([strokedAt(), strokedAt(STRONGER)], [FAINT, STRONGER], 'the default, and a strength given');
+    same([strokedAt(3), strokedAt(NaN)], [1, FAINT], 'one past full is full, and no number is the default');
   });
   test('region words: a cell says which labelled regions hold it', () => {
     const regions = [{ id: 'a', label: 'Wren sees', cells: [{ x: 1, y: 1 }, { x: 2, y: 1 }] }, { id: 'b', label: 'Players see', cells: [{ x: 2, y: 1 }] }, { id: 'c', cells: [{ x: 2, y: 1 }] }];
