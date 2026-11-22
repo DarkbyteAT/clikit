@@ -12,8 +12,8 @@
  *   1. wake       what the caller moved, and whatever rested on it: frozen bodies may not hang in the air.
  *   2. detect     contacts, with every gap that could close this step: a body is stopped on the surface and never
  *                 has to be pushed out of it, which is what keeps energy from rising. An open gap between two bodies
- *                 counts only if they would touch at some moment of the step, so dice that pass are left alone. A real
- *                 hit wakes a sleeper here, so that the impact is shared between both masses.
+ *                 counts only if they would touch at some moment of the step, so dice that pass are left alone. A body
+ *                 that touches a resting one wakes it here, so that weight, pushes and drag act on both.
  *   3. accelerate gravity, and the turning of the spin axis of a solid whose inertia differs by axis.
  *   4. press      impulses along and across each contact, so that no gap closes past zero and friction opposes
  *                 sliding. They start from the last step's, so that piles settle in few passes.
@@ -69,7 +69,7 @@
   const TOUCH_SHARE = 0.002;
   /** A contact that has begun lasts until its gap is over this share of R, so that jitter is not reported as hits. */
   const HOLD_SHARE = 0.01;
-  /** Closing faster than this share of the speed scale is a hit: it bounces, and it wakes what it lands on. */
+  /** Closing faster than this share of the speed scale is a hit, which bounces. */
   const HIT_SPEED_SHARE = 0.1;
   /** Closing that gravity alone gives in this many steps is never a hit: otherwise lying still would be bouncing. */
   const HIT_LEAST_STEPS = 2;
@@ -1172,23 +1172,25 @@
   }
 
   /**
-   * Does a body come at a resting one fast enough, and near enough, to be a hit in this step?
+   * Does a moving body touch a resting one by the end of this step? However slowly it does, it changes the weight, the
+   * push or the drag on that body. A resting body cannot give way, so it has to be woken and solved with the other.
    * @complexity O(contacts of the pair) time
    */
-  function hitsSleeper(solver, manifold) {
-    const mover = manifold.first.moves ? manifold.first : manifold.second;
+  function touchesSleeper(solver, manifold) {
+    const touchingGap = TOUCH_SHARE * manifold.scale;
     const fall = fallAlongNormal(solver, manifold);
     for (let index = 0; index < manifold.count; index++) {
       const contact = manifold.contacts[index];
       const closing = -speedAt(manifold, contact) - fall;
-      if (closing > mover.hitSpeed && contact.gap <= closing * solver.seconds) return true;
+      const closesByThen = Math.max(0, closing) * solver.seconds;
+      if (contact.gap <= touchingGap + closesByThen) return true;
     }
     return false;
   }
 
   /**
    * Contacts of one pair, unless it was found already. @returns {boolean} whether that woke a resting body
-   * @complexity as touchBodies, and as wake for a hit
+   * @complexity as touchBodies, and as wake for a touch
    */
   function lookAtPair(world, solver, first, second) {
     if (!first.moves && !second.moves) return false;
@@ -1197,7 +1199,7 @@
     const manifold = touchBodies(solver, first, second);
     if (!manifold) return false;
     manifold.lastLooked = world.steps;
-    if ((first.moves && second.moves) || !hitsSleeper(solver, manifold)) return false;
+    if ((first.moves && second.moves) || !touchesSleeper(solver, manifold)) return false;
     wake(solver, first.moves ? second : first);
     return true;
   }
@@ -1218,7 +1220,7 @@
   }
 
   /**
-   * Every contact of the step. A body woken by a hit is then looked at against the other sleepers too.
+   * Every contact of the step. A body woken by a touch is then looked at against the other sleepers too.
    * @complexity O(bodies^2 + bodies x planes x corners) time: every pair gets a sphere check, close pairs a search
    */
   function findContacts(world, solver) {
