@@ -2155,15 +2155,18 @@
   }
 
   /**
-   * Whether every body is resting.
+   * Whether every body is resting and the caller has changed none since. It makes the check that the next step makes,
+   * so it is false at once after an edit, while the resting flags still wait for that step.
    * @param {World} inWorld
    * @returns {boolean}
    * @complexity O(bodies) time
    */
   function isResting(inWorld) {
-    solverOf(inWorld, 'isResting');
-    for (let index = 0; index < inWorld.bodies.length; index++) {
-      if (!inWorld.bodies[index].resting) return false;
+    const solver = solverOf(inWorld, 'isResting');
+    if (!hasRecordsOf(inWorld, solver)) return false;
+    for (let index = 0; index < solver.records.length; index++) {
+      const record = solver.records[index];
+      if (!record.isAsleep || isDisturbed(record)) return false;
     }
     return true;
   }
