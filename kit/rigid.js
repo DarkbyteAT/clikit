@@ -24,7 +24,8 @@
  *                 neighbour it was going to miss: what a contact pushed is moved out of such overlap. What nothing
  *                 pushed went as forecast, and is never patched.
  *   8. limit      no group of touching bodies ends with more energy than it began the step with, rounding apart.
- *   9. rest       a group that has been slow for long enough, each body held up under its centre of mass, is frozen.
+ *   9. rest       a group that has been slow for long enough, and is now still, each body held up under its centre of
+ *                 mass, is frozen. One that still slides or speeds up is left to move.
  *                 A slow body that is not held up is loosened, so that gravity topples what friction had jammed.
  *
  * Pure (no DOM, THREE or CANNON). Only + - * /, comparisons and Math.sqrt, abs, min and max run here, and lists
@@ -109,8 +110,8 @@
   /** A support must push up at least this much (the upward part of its normal) somewhere under a body. */
   const LEAST_LIFT = 0.3;
   /**
-   * A body is still, and not merely slow, under this share of the speed scale. A body that has started to topple from
-   * balance passes it within a few steps, long before it stops being slow.
+   * A body is still, and not merely slow, under this share of the speed scale, and only a still body may be frozen. A
+   * body that has started to topple from balance passes it within a few steps, long before it stops being slow.
    */
   const STILL_SPEED_SHARE = 1e-3;
   /** How far inside its contact patch a centre of mass must be, as a share of R, or the body is balanced. */
@@ -1922,7 +1923,9 @@
   }
 
   /**
-   * A group rests all at once, or a body would freeze on a neighbour that then moves away.
+   * A group rests all at once, or a body would freeze on a neighbour that then moves away. Each body in it must be
+   * still at that moment as well as slow for long enough. When friction holds a body the solver leaves it still. One
+   * that coasts keeps its speed, and one that gains over about a thousandth of gravity has passed still by then.
    * @complexity O(bodies) time, plus the check of support for bodies that have been slow long enough
    */
   function restWhatSettled(solver) {
@@ -1938,7 +1941,8 @@
       if (record.slowSeconds < record.restSeconds) group.canRest = false;
       else {
         record.isLoose = !isStable(solver, record);
-        if (record.isLoose) group.canRest = false;
+        // Slow is not enough to freeze: what still slides, or gains speed on a slope, is slow at first too.
+        if (record.isLoose || !record.isStill) group.canRest = false;
       }
     }
     for (let index = 0; index < records.length; index++) {
