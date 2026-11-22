@@ -19430,6 +19430,7 @@ Every prop, type and event is listed with its shape in the typed declarations a 
 - `[props.pieces]` *Array\<Object\>* - { id, x, y, size, name, picture | glyph | figure, colour, states, badges, bar, barLabel, note, aura, facing, elevation }
 - `[props.selected]` *string\|null* - id of the chosen piece
 - `[props.overlays]` *Object* - { reach, path, targets, templates }
+- `[props.gridStrength]` *number* - 0..1, default 0.13: how strong the lines between cells are drawn
 - `[props.ambient]` *number* - 0..1, default 1: how bright ground is that no pool of props.glows reaches (a scene lit by its own torches)
 - `[props.marks]` *Array\<Object\>* - drawings; also props.rulers (other people's), props.pings, props.cursors, props.glows, props.art
 - `[props.effects]` *Array\<Object\>* - passing effects on pieces: { id, pieceId, kind?, text?, colour?, at? }; kind is a row of props.effectLooks (default Kit.boardPicture.PIECE_EFFECTS: hit, miss, heal, note); at absent: the moment the board first saw the id

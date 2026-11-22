@@ -701,16 +701,17 @@
     });
   };
 
-  /** How the grid fades as cells shrink: gone at `from` pixels a cell, at full strength from `to`. */
+  /** How the grid fades as cells shrink: gone at `from` pixels a cell, at full strength from `to`, which is `alpha` unless the page gives a strength. */
   const GRID_FADE = { from: 8, to: 26, alpha: 0.13 };
-  /** The grid: one line along each boundary in view, fainter as the cells get small. */
+  /** The grid: one line along each boundary in view, as strong as the page asks (`frame.gridStrength`, 0..1), fainter as the cells get small. */
   const paintGrid = (context, frame) => {
     const strength = Kit.math.clamp((frame.camera.zoom - GRID_FADE.from) / (GRID_FADE.to - GRID_FADE.from));
     if (!frame.showGrid || strength <= 0) return;
     toBoardSpace(context, frame);
     const { x0, y0, x1, y1 } = frame.range;
     context.strokeStyle = frame.palette['--board-grid'];
-    context.globalAlpha = GRID_FADE.alpha * strength;
+    const fullStrength = Number.isFinite(frame.gridStrength) ? Kit.math.clamp(frame.gridStrength) : GRID_FADE.alpha;
+    context.globalAlpha = fullStrength * strength;
     context.lineWidth = 1 / frame.camera.zoom;
     context.beginPath();
     for (let x = x0; x <= x1; x++) {

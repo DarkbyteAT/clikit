@@ -182,6 +182,7 @@ type BoardProps = {
   scale?: Scale;
   art?: ArtLayer[];
   showGrid?: boolean;                 // default true
+  gridStrength?: number;              // 0..1, default 0.13: how strong the grid's lines are
   pieces?: Piece[];
   selected?: string | null;           // id of the chosen piece (drawn chosen; arrow keys move it when it may be moved)
   overlays?: Overlays;

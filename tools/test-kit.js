@@ -2773,6 +2773,18 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', 'board-draw.js
     assert.ok(boardPicture.LAYERS.indexOf('regionLabels') > boardPicture.LAYERS.indexOf('pieces') && boardPicture.LAYERS.indexOf('regionLabels') < boardPicture.LAYERS.indexOf('effects'), "the regions' label chips lie above the pieces, so no piece covers their words, and under the passing effects");
     assert.strictEqual(typeof Kit.boardDraw.PAINTERS.regionLabels, 'function', 'the chips have a painter of their own');
   });
+  test('the grid is drawn at the strength the page gives, and at the kit\'s faint default when it gives none', () => {
+    /** The alpha the grid's lines are stroked at. @param {number} [gridStrength] @returns {number} */
+    const strokedAt = (gridStrength) => {
+      let alpha = NaN;
+      const context = { globalAlpha: 1, setTransform() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() { alpha = this.globalAlpha; } };
+      const frame = { showGrid: true, gridStrength, camera: { x: 0, y: 0, zoom: 40 }, viewport: { width: 400, height: 400 }, pixelRatio: 1, range: { x0: 0, y0: 0, x1: 2, y1: 2 }, palette: {} };
+      Kit.boardDraw.PAINTERS.grid(context, frame);
+      return alpha;
+    };
+    same([strokedAt(), strokedAt(0.4)], [0.13, 0.4], 'the default, and a strength given');
+    same([strokedAt(3), strokedAt(NaN)], [1, 0.13], 'one past full is full, and no number is the default');
+  });
   test('region words: a cell says which labelled regions hold it', () => {
     const regions = [{ id: 'a', label: 'Wren sees', cells: [{ x: 1, y: 1 }, { x: 2, y: 1 }] }, { id: 'b', label: 'Players see', cells: [{ x: 2, y: 1 }] }, { id: 'c', cells: [{ x: 2, y: 1 }] }];
     same([boardPicture.regionWords(regions, { x: 2, y: 1 }), boardPicture.regionWords(regions, { x: 1, y: 1 }), boardPicture.regionWords(regions, { x: 0, y: 0 }), boardPicture.regionWords(undefined, { x: 0, y: 0 })], [' In: Wren sees, Players see.', ' In: Wren sees.', '', '']);
