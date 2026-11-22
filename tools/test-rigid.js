@@ -5,7 +5,7 @@
  *
  * Run: node tools/test-rigid.js [--only solid,rigid,take,cast,picture] [--throws N]
  *   --throws N  seeded casts in the cast section (default 600); the rigid section simulates a quarter as many worlds,
- *               and never fewer than six.
+ *               and never fewer than six. The throws in a tray go on past that until 300 hits between dice were seen.
  *   Exit code 0 when every selected test passed, 1 when one failed, 2 for a bad flag.
  *
  * Owns:  the properties those four files promise, and the witnesses they are held against:
@@ -14,6 +14,8 @@
  *   exactMoments         volume and inertia by signed tetrahedra; checked against values worked by hand
  *   numberingOf          whether a numbering is the piece as made, from the order of labels round each vertex
  *   leastOverlap         overlap of two posed solids by separating axes
+ *   straightPathsMeet    whether two solids that move straight and do not turn ever come within a margin: exact
+ *   comesWithin          whether two solids in free flight, turning, come within a margin: at moments in the time given
  *   energyWitness        kinetic and potential energy of a world from those moments
  *   inexactUses          source lines that could give different bits in another JavaScript engine
  * Does not own: what the pieces look like, how contact is solved, the rules of any game, or whether dice are fair.
@@ -103,6 +105,15 @@ const LEAST_ALONE_SHARE = 0.25;
 const LAST_MOVE = { PER_RADIUS: 0.25, DEGREES: 15 };
 /** Times a face is expected before its absence is a fault: a fair face is missed then with a chance of e^-20. */
 const SAMPLES_PER_FACE = 20;
+/** A hit between two dice with a wider gap than this all through its step, as a share of the larger R, is a false hit. */
+const FALSE_HIT_GAP_PER_RADIUS = 0.02;
+/**
+ * Moments at which free flight is looked at in one step. A corner moving one R in a step, which is faster than these
+ * tests throw a die in a tray, then moves 0.016 R between two moments: less than the gap that makes a hit false.
+ */
+const MOMENTS_PER_STEP = 64;
+/** Room for rounding in a time, as a share of the time looked at. */
+const TIME_TOLERANCE = 1e-12;
 /** Room for rounding in a take's length, in milliseconds: frames x stepMs need not be exact in binary. */
 const LENGTH_TOLERANCE_MS = 1e-6;
 
@@ -623,6 +634,83 @@ function faceMostAlong(shape, quaternion, direction) {
   return reaches.indexOf(Math.max(...reaches));
 }
 
+// ---- witness: do two solids meet as they fly -----------------------------------------------------------------------
+
+/**
+ * Do two posed solids that move straight and do not turn ever come within a margin? Exact: along each axis that
+ * could part them the gap changes evenly, so the times at which they are that near are one interval on each axis.
+ * @param {Object} first    posed where it starts
+ * @param {Object} second   posed where it starts
+ * @param {number[]} velocity  of the second as seen from the first, world units a second
+ * @param {number} seconds
+ * @param {number} [margin=0]  world units; below 0 it asks for that much overlap
+ * @returns {boolean}
+ * @complexity O((faces + edges^2) x vertices) time
+ */
+function straightPathsMeet(first, second, velocity, seconds, margin = 0) {
+  let enters = 0;
+  let leaves = seconds;
+  for (const axis of partingAxes(first, second, null)) {
+    const lowest = lowestAlong(first, axis) - highestAlong(second, axis) - margin;
+    const highest = highestAlong(first, axis) - lowestAlong(second, axis) + margin;
+    const speed = dot(axis, velocity);
+    if (speed === 0) {
+      if (lowest > 0 || highest < 0) return false;
+      continue;
+    }
+    enters = Math.max(enters, Math.min(lowest / speed, highest / speed));
+    leaves = Math.min(leaves, Math.max(lowest / speed, highest / speed));
+    if (enters > leaves + TIME_TOLERANCE * seconds) return false;
+  }
+  return true;
+}
+
+/** One turn after another: the turn that has the same effect as the earlier and then the later. */
+function composed(later, earlier) {
+  const laterAxis = later.slice(0, 3);
+  const earlierAxis = earlier.slice(0, 3);
+  const weighted = plus(times(earlierAxis, later[3]), times(laterAxis, earlier[3]));
+  return [...plus(weighted, cross(laterAxis, earlierAxis)), later[3] * earlier[3] - dot(laterAxis, earlierAxis)];
+}
+
+/** A body's shape and motion as they are now, copied, for flying on by itself. */
+const flightOf = ({ solid, size = 1, position, quaternion = IDENTITY, velocity = [0, 0, 0], spin = [0, 0, 0] }) => ({
+  posed: posedSolid(solid, size),
+  position: [...position],
+  quaternion: [...quaternion],
+  velocity: [...velocity],
+  spin: [...spin],
+});
+
+/** Poses a flight where it is after some seconds with nothing to touch: the parabola, and an even turn. */
+function placeInFlight({ posed, position, quaternion, velocity, spin }, gravity, seconds) {
+  const moved = plus(plus(position, times(velocity, seconds)), times(gravity, (seconds * seconds) / 2));
+  const rate = lengthOf(spin);
+  const nowTurned = rate > 0 ? composed(aboutAxis(times(spin, 1 / rate), rate * seconds), quaternion) : quaternion;
+  placeAt(posed, moved, nowTurned);
+}
+
+/**
+ * Do two free flights come within a margin at one of the moments looked at, both ends of the time included?
+ * @param {Object} first    a flight
+ * @param {Object} second   a flight
+ * @param {number} margin   world units; below 0 it asks for that much overlap
+ * @param {{seconds: number, gravity?: number[], moments?: number}} options
+ * @returns {boolean}
+ * @complexity O(moments x (faces + edges^2) x vertices) time at worst
+ */
+function comesWithin(first, second, margin, { seconds, gravity = [0, 0, 0], moments = MOMENTS_PER_STEP }) {
+  const hint = { axis: null };
+  for (let moment = 0; moment <= moments; moment++) {
+    placeInFlight(first, gravity, (seconds * moment) / moments);
+    placeInFlight(second, gravity, (seconds * moment) / moments);
+    if (areFarApart(first.posed, second.posed, margin)) continue;
+    const enough = -margin - GEOMETRY_TOLERANCE;
+    if (leastOverlap(first.posed, second.posed, enough, hint) > enough) return true;
+  }
+  return false;
+}
+
 // ---- witness: energy and momentum ----------------------------------------------------------------------------------
 
 const momentsBySolid = new WeakMap();
@@ -841,6 +929,13 @@ const HAND_ENERGY = {
 /** Two cubes of side 2 by hand: one 1.8 along x from the other overlaps it by 0.2; one centred 0.9 up is 0.1 in the floor. */
 const HAND_OVERLAP = { BESIDE: [1.8, 0.3, 0.4], BETWEEN: 0.2, CLEAR: [2.3, 0.3, 0.4], GAP: 0.3, TURNED_AT: 2.2, SUNK_HEIGHT: 0.9, SUNK: 0.1 };
 
+/** A cube of side 1 typed by hand, for tests that may use no shape of the kit. Its inertia per unit mass is side squared over six. */
+const HAND_CUBE = { ...literalSolid(CUBE_CORNERS.map((point) => times(point, 1 / 2)), CUBE_FACES), inertia: [1 / 6, 1 / 6, 1 / 6, 0, 0, 0] };
+/** One such cube passes a still one along x, its path overlapping by OVERLAP or clear by GAP, and is well past after SECONDS. */
+const HAND_PASS = { START: -2, VELOCITY: [4, 0, 0], OVERLAP: 0.1, GAP: 0.06, SECONDS: 1 };
+/** Centres this far apart as one cube makes a quarter turn: 1.15 is under 1/2 + 1/root 2 = 1.207, and 1.25 is over it. */
+const HAND_SWEEP = { REACHED: 1.15, CLEAR: 1.25 };
+
 const GOLDEN = (1 + ROOT_FIVE) / 2;
 const DODECAHEDRON_EDGE = 4 / (ROOT_THREE * (1 + ROOT_FIVE));
 const ICOSAHEDRON_EDGE = 4 / Math.sqrt(10 + 2 * ROOT_FIVE);
@@ -953,6 +1048,42 @@ test(WITNESS_SECTION, 'overlap: depths and gaps worked by hand, square and turne
   assert.strictEqual(deepPair([first, second], pairsOf(2)), null, 'two edges that only just cross were reported as deep');
   placeAt(first, [0, 0, 0], IDENTITY);
   near(clearanceFrom(first, { normal: UP, offset: -HAND_OVERLAP.SUNK_HEIGHT }), -HAND_OVERLAP.SUNK, GEOMETRY_TOLERANCE, 'depth in a plane');
+});
+
+test(WITNESS_SECTION, 'straight paths: touch for a pair known to overlap on the way, apart for one known to be clear', () => {
+  const [still, mover] = [posedSolid(HAND_CUBE, 1), posedSolid(HAND_CUBE, 1)];
+  const { START, VELOCITY, OVERLAP, GAP, SECONDS } = HAND_PASS;
+  const verdict = (height, margin) => {
+    placeAt(still, [0, 0, 0], IDENTITY);
+    placeAt(mover, [START, height, 0], IDENTITY);
+    return straightPathsMeet(still, mover, VELOCITY, SECONDS, margin) ? 'touch' : 'apart';
+  };
+  assert.strictEqual(verdict(1 - OVERLAP, 0), 'touch', 'paths that overlap by 0.1');
+  assert.strictEqual(verdict(1 + GAP, 0), 'apart', 'paths with a gap of 0.06');
+  assert.strictEqual(verdict(1 + GAP, 2 * GAP), 'touch', 'a gap of 0.06 is within a margin of 0.12');
+  assert.strictEqual(verdict(1 - OVERLAP, -2 * OVERLAP), 'apart', 'an overlap of 0.1 is no overlap of 0.2');
+  placeAt(mover, [START, 0, 0], IDENTITY);
+  placeAt(still, [0, 0, 0], IDENTITY);
+  assert.strictEqual(straightPathsMeet(still, mover, VELOCITY, SECONDS / 10), false, 'too little time to get there');
+});
+
+test(WITNESS_SECTION, 'free flight: touch for a pair that overlaps only between the ends, apart for one known to be clear', () => {
+  const { START, VELOCITY, OVERLAP, GAP, SECONDS } = HAND_PASS;
+  const still = flightOf({ solid: HAND_CUBE, position: [0, 0, 0] });
+  const verdict = (row, options) => (comesWithin(still, flightOf({ solid: HAND_CUBE, ...row }), 0, options) ? 'touch' : 'apart');
+  const passing = (height) => ({ position: [START, height, 0], velocity: VELOCITY });
+  assert.strictEqual(verdict(passing(1 - OVERLAP), { seconds: SECONDS }), 'touch', 'straight, overlapping on the way');
+  assert.strictEqual(verdict(passing(1 + GAP), { seconds: SECONDS }), 'apart', 'straight, with a gap of 0.06');
+  assert.strictEqual(verdict(passing(1 - OVERLAP), { seconds: SECONDS, moments: 1 }), 'apart', 'both ends alone are clear');
+  // Turned a quarter about z, the side 1 cube reaches half of root two at 45 degrees and one half at either end.
+  const { REACHED, CLEAR } = HAND_SWEEP;
+  const sweeping = (distance) => ({ position: [distance, 0, 0], spin: [0, 0, Math.PI / 2] });
+  assert.strictEqual(verdict(sweeping(REACHED), { seconds: 1 }), 'touch', 'a corner swept into the neighbour');
+  assert.strictEqual(verdict(sweeping(CLEAR), { seconds: 1 }), 'apart', 'a corner swept just short of the neighbour');
+  assert.strictEqual(verdict(sweeping(REACHED), { seconds: 1, moments: 1 }), 'apart', 'the two ends of the quarter turn are clear');
+  const falling = { seconds: 1, gravity: [0, -GRAVITY, 0] };
+  assert.strictEqual(verdict({ position: [0, 1 + GAP, 0] }, falling), 'apart', 'two cubes falling together keep their gap');
+  assert.strictEqual(verdict({ position: [0, 1 + GAP, 0], velocity: [0, -1, 0] }, falling), 'touch', 'one falling faster catches the other');
 });
 
 test(WITNESS_SECTION, 'contact: a cube on the floor touches it, one held above does not', () => {
@@ -1998,6 +2129,313 @@ test('rigid', 'stepping calls no inexact Math, no chance and no clock, by any ro
   const standard = [...SHAPE_IDS.map((id) => Kit.solid.SHAPES[id]), Kit.solid.box(UNIT_BOX_SIDES)];
   const rows = thrownRows(Kit, standard, MOST_THROWN - 1);
   withInexactTrapped(() => stepped(Kit, worldWith(Kit, { planes: THROW_PLANES }, rows), REPEAT_STEPS));
+});
+
+// ---- rigid: no hit between bodies that never touch -----------------------------------------------------------------
+
+/**
+ * A cube passes a still one along x in empty space, from evenly spaced places within one step's travel: whether a
+ * false hit happens depends on where a step begins. GAP is the clear gap between the paths, OVERLAP that of the control.
+ */
+const PASS = { RATES: [120, 240], SPEED: 60, GAP: 0.06, OVERLAP: 0.1, PLACES: 32, RUN_UP: 2, RUN_OUT: 4 };
+/**
+ * Seeded straight paths of cubes at random turns, in world units and seconds. AIM is how far the paths' centres pass,
+ * as a share of two radii: the witness keeps those that miss by 0.02 to 0.6, or overlap by MEET_DEPTH or more.
+ */
+const PATHS = {
+  MISSES: 300,
+  MEETINGS: 150,
+  MISS: [0.02, 0.6],
+  MEET_DEPTH: 0.05,
+  SPEED: [10, 80],
+  START: 3,
+  RUN: 6,
+  MISS_AIM: [0.55, 1.3],
+  MEET_AIM: [0, 0.45],
+  MEET_SEED: 100000,
+  MOST_TRIES: 20000,
+};
+/**
+ * Pairs that touch only inside one step. DEPTH is the least overlap as a share of R and CLEAR the gap of the control,
+ * in world units. The speeds carry a cube 0.4 to 1.2 of its side in a step, and the spins turn it 14 to 57 degrees.
+ */
+const BETWEEN = {
+  PAIRS: 100,
+  DEPTH: 0.1,
+  CLEAR: 0.06,
+  SPEED: [100, 300],
+  CORNER_DEPTH: [0.1, 0.5],
+  SPIN: [60, 240],
+  DISTANCE: [1.2, 1.8],
+  APART_STRIDE: 0.02,
+  MOST_TRIES: 100000,
+};
+/**
+ * Six dice thrown from one side of a tray, in metres and seconds, as by a hand: a die 22 mm across, let go 5 to 9 cm
+ * up at 1.2 to 2.8 m/s, turning up to eleven times a second, in a tray 28 cm wide.
+ */
+const HAND_THROW = {
+  RADIUS: 0.011,
+  HALF_WIDTH: 0.14,
+  START: { ACROSS: [-0.11, -0.08], ALONG: [-0.03, 0, 0.03] },
+  HEIGHT: [0.05, 0.09],
+  FORWARD: [1.2, 2.8],
+  SIDEWAYS: [-0.5, 0.5],
+  RISE: [-1, 0.5],
+  SPIN: [-40, 40],
+  SECONDS: 2,
+  LEAST_HITS: 300,
+  MOST_WORLDS: 20000,
+};
+const TRAY_PLANES = [FLOOR, ...THROW_PLANES.slice(1).map(({ normal }) => ({ normal, offset: -HAND_THROW.HALF_WIDTH }))];
+
+const isPairHit = (row) => row.other >= 0;
+
+/** Do two lists differ by more than rounding? */
+const hasChanged = (now, before) => lengthOf(minus(now, before)) > GEOMETRY_TOLERANCE;
+
+/** Two posed cubes where two rows start, for the witness of straight paths. */
+function posedRows(rows) {
+  return rows.map(({ position, quaternion = IDENTITY }) => {
+    const posed = posedSolid(HAND_CUBE, 1);
+    placeAt(posed, position, quaternion);
+    return posed;
+  });
+}
+
+/**
+ * Two hand-typed cubes stepped in empty space.
+ * @param {Object} Kit
+ * @param {Object[]} rows   two rows for Kit.rigid.body
+ * @param {{steps: number, stepSeconds?: number}} options
+ * @returns {{hit: boolean, knocked: boolean, deep: ?Object, momentumError: number}} knocked is any change of velocity or spin
+ */
+function flownPair(Kit, rows, { steps, stepSeconds = STEP_SECONDS }) {
+  const world = worldWith(Kit, { gravity: [0, 0, 0], stepSeconds }, rows.map((row) => ({ solid: HAND_CUBE, ...row })));
+  const started = world.bodies.map(({ velocity, spin }) => ({ velocity: [...velocity], spin: [...spin] }));
+  const momentum = momentumWitness(world);
+  const posed = posedBodies(world);
+  const pairs = pairsOf(world.bodies.length);
+  let deep = null;
+  const hits = stepped(Kit, world, steps, (moving) => {
+    followBodies(moving, posed);
+    deep = deep || deepPair(posed, pairs);
+  });
+  const knocked = world.bodies.some(({ velocity, spin }, index) => hasChanged(velocity, started[index].velocity) || hasChanged(spin, started[index].spin));
+  return { hit: hits.some(isPairHit), knocked, deep, momentumError: lengthOf(minus(momentumWitness(world), momentum)) };
+}
+
+/**
+ * The passes at one step rate from every starting place, judged first by the witness and then flown.
+ * @param {Object} Kit
+ * @param {number} rate       steps a second
+ * @param {number} clearance  between the paths, below 0 for paths that overlap
+ * @returns {{touch: number, hit: number, knocked: number}} each a count of the starting places
+ */
+function cubePasses(Kit, rate, clearance) {
+  const { SPEED, PLACES, RUN_UP, RUN_OUT } = PASS;
+  const velocity = [SPEED, 0, 0];
+  const steps = Math.ceil(((RUN_UP + RUN_OUT) * rate) / SPEED) + 2;
+  const runs = indicesUpTo(PLACES).map((place) => {
+    const startX = -(1 + RUN_UP + ((place / PLACES) * SPEED) / rate);
+    const rows = [{ position: [0, 0, 0] }, { position: [startX, 1 + clearance, 0], velocity }];
+    return { touch: straightPathsMeet(...posedRows(rows), velocity, steps / rate), ...flownPair(Kit, rows, { steps, stepSeconds: 1 / rate }) };
+  });
+  return { touch: runs.filter((run) => run.touch).length, hit: runs.filter((run) => run.hit).length, knocked: runs.filter((run) => run.knocked).length };
+}
+
+test('rigid', `a cube passing another ${PASS.GAP} clear is never hit or turned aside, wherever its steps fall`, (Kit) => {
+  const results = PASS.RATES.map((rate) => ({ rate, ...cubePasses(Kit, rate, PASS.GAP) }));
+  results.forEach(({ touch }) => assert.strictEqual(touch, 0, 'the witness says these paths touch, so the test is wrong'));
+  const told = results.map(({ rate, hit, knocked }) => `at ${rate} steps a second ${hit} of ${PASS.PLACES} report a hit and ${knocked} change velocity`);
+  assert.ok(results.every(({ hit, knocked }) => hit === 0 && knocked === 0), told.join('; '));
+});
+
+test('rigid', `the same pass with paths that overlap by ${PASS.OVERLAP} is a hit from every start`, (Kit) => {
+  PASS.RATES.forEach((rate) => {
+    const { touch, hit } = cubePasses(Kit, rate, -PASS.OVERLAP);
+    assert.strictEqual(touch, PASS.PLACES, 'the witness says these paths are clear, so the test is wrong');
+    assert.strictEqual(hit, PASS.PLACES, `at ${rate} steps a second ${hit} of ${PASS.PLACES} report a hit`);
+  });
+});
+
+/**
+ * One cube flies straight past or into a still one.
+ * @param {Object} rng
+ * @param {number[]} aim   how far its centre's path passes, as a share of two radii
+ * @returns {{rows: Object[], posed: Object[], velocity: number[], seconds: number}}
+ */
+function straightScene(rng, aim) {
+  const speed = rng.range(...PATHS.SPEED);
+  const heading = turned(randomTurn(rng), [1, 0, 0]);
+  const aside = turned(aboutAxis(heading, rng.range(0, 2 * Math.PI)), unit(cross(heading, Math.abs(heading[1]) < 1 / ROOT_THREE ? UP : [1, 0, 0])));
+  const start = plus(times(heading, -(PATHS.START + rng.range(0, speed * STEP_SECONDS))), times(aside, rng.range(...aim) * 2 * HAND_CUBE.radius));
+  const velocity = times(heading, speed);
+  const rows = [{ position: [0, 0, 0], quaternion: randomTurn(rng) }, { position: start, quaternion: randomTurn(rng), velocity }];
+  return { rows, posed: posedRows(rows), velocity, seconds: PATHS.RUN / speed };
+}
+
+/**
+ * So many seeded scenes that the witness says are of the kind wanted.
+ * @param {number} count
+ * @param {number} mostTries
+ * @param {function(number): ?Object} sceneAt   a scene for a try, or null when that try is not of the kind
+ * @returns {Object[]}
+ */
+function searched(count, mostTries, sceneAt) {
+  const found = [];
+  for (let attempt = 0; attempt < mostTries && found.length < count; attempt++) {
+    const scene = sceneAt(attempt);
+    if (scene) found.push(scene);
+  }
+  assert.strictEqual(found.length, count, `the seeded search found ${found.length} of the ${count} pairs wanted`);
+  return found;
+}
+
+function nearMissAt(Kit, attempt) {
+  const scene = straightScene(Kit.rng(SEEDS.RIGID + attempt), PATHS.MISS_AIM);
+  const { posed, velocity, seconds } = scene;
+  const [least, most] = PATHS.MISS;
+  const misses = !straightPathsMeet(...posed, velocity, seconds, least) && straightPathsMeet(...posed, velocity, seconds, most);
+  return misses ? scene : null;
+}
+
+function meetingAt(Kit, attempt) {
+  const scene = straightScene(Kit.rng(SEEDS.RIGID + PATHS.MEET_SEED + attempt), PATHS.MEET_AIM);
+  const { posed, velocity, seconds } = scene;
+  return straightPathsMeet(...posed, velocity, seconds, -PATHS.MEET_DEPTH) ? scene : null;
+}
+
+test('rigid', `${PATHS.MISSES} near misses of ${PATHS.MISS.join(' to ')} give no hit and change no velocity`, (Kit) => {
+  const scenes = searched(PATHS.MISSES, PATHS.MOST_TRIES, (attempt) => nearMissAt(Kit, attempt));
+  const runs = scenes.map(({ rows, seconds }) => flownPair(Kit, rows, { steps: Math.ceil(seconds / STEP_SECONDS) }));
+  const hit = runs.filter((run) => run.hit).length;
+  const knocked = runs.filter((run) => run.knocked).length;
+  assert.ok(hit === 0 && knocked === 0, `${hit} of ${runs.length} report a hit and ${knocked} change velocity`);
+});
+
+test('rigid', `${PATHS.MEETINGS} paths that cross all give a hit, within the overlap bound, keeping momentum`, (Kit) => {
+  const scenes = searched(PATHS.MEETINGS, PATHS.MOST_TRIES, (attempt) => meetingAt(Kit, attempt));
+  const runs = scenes.map(({ rows, seconds }) => flownPair(Kit, rows, { steps: Math.ceil(seconds / STEP_SECONDS) }));
+  const unreported = runs.filter((run) => !run.hit).length;
+  assert.strictEqual(unreported, 0, `${unreported} of ${runs.length} report no hit`);
+  runs.forEach(({ deep, momentumError }, index) => {
+    assert.ok(deep === null, `pair ${index}: overlap ${deep && deep.overlap}, bound ${deep && deep.bound}`);
+    assert.ok(momentumError <= MOMENTUM_TOLERANCE * lengthOf(scenes[index].velocity), `pair ${index}: momentum changed by ${momentumError}`);
+  });
+});
+
+/** Is a pair apart at both ends of a step and overlapped by the least depth between? Both rows are flown freely. */
+function touchesOnlyBetween(rows) {
+  const flights = rows.map((row) => flightOf({ solid: HAND_CUBE, ...row }));
+  if (comesWithin(...flights, 0, { seconds: STEP_SECONDS, moments: 1 })) return false;
+  return comesWithin(...flights, -BETWEEN.DEPTH * HAND_CUBE.radius, { seconds: STEP_SECONDS });
+}
+
+/** The corner of a turned hand cube that is farthest along a direction, from the cube's centre. */
+function cornerAlong(quaternion, direction) {
+  const corners = HAND_CUBE.vertices.map((vertex) => turned(quaternion, vertex));
+  const reaches = corners.map((corner) => dot(corner, direction));
+  return corners[reaches.indexOf(Math.max(...reaches))];
+}
+
+/**
+ * A corner that goes through a corner within a step, and the same motion with a clear gap. The direction the two
+ * corners point along is square to the motion, so in the control the gap along it stays what it is.
+ */
+function cornerClipAt(Kit, attempt) {
+  const rng = Kit.rng(SEEDS.RIGID + attempt);
+  const [stillTurn, moverTurn] = [randomTurn(rng), randomTurn(rng)];
+  const frame = randomTurn(rng);
+  const heading = turned(frame, [1, 0, 0]);
+  const pointing = turned(frame, UP);
+  const velocity = times(heading, rng.range(...BETWEEN.SPEED));
+  const cornersMeet = minus(cornerAlong(stillTurn, pointing), cornerAlong(moverTurn, times(pointing, -1)));
+  const halfwayThere = minus(cornersMeet, times(velocity, STEP_SECONDS / 2));
+  const placed = (along) => [{ position: [0, 0, 0], quaternion: stillTurn }, { position: plus(halfwayThere, times(pointing, along)), quaternion: moverTurn, velocity }];
+  const rows = placed(-rng.range(...BETWEEN.CORNER_DEPTH));
+  return touchesOnlyBetween(rows) ? { touching: rows, clear: placed(BETWEEN.CLEAR) } : null;
+}
+
+/** A corner swept by spin into a still neighbour, and the same spin moved out along the centres until it is clear. */
+function cornerSweepAt(Kit, attempt) {
+  const rng = Kit.rng(SEEDS.RIGID + attempt);
+  const [stillTurn, spinnerTurn] = [randomTurn(rng), randomTurn(rng)];
+  const frame = randomTurn(rng);
+  const outward = turned(frame, [1, 0, 0]);
+  const spin = times(turned(frame, UP), rng.range(...BETWEEN.SPIN));
+  const placed = (distance) => [{ position: [0, 0, 0], quaternion: stillTurn }, { position: times(outward, distance), quaternion: spinnerTurn, spin }];
+  let distance = rng.range(...BETWEEN.DISTANCE) * HAND_CUBE.radius;
+  const rows = placed(distance);
+  if (!touchesOnlyBetween(rows)) return null;
+  const isClear = (pair) => !comesWithin(...pair.map((row) => flightOf({ solid: HAND_CUBE, ...row })), BETWEEN.CLEAR, { seconds: STEP_SECONDS });
+  while (!isClear(placed(distance))) distance += BETWEEN.APART_STRIDE;
+  return { touching: rows, clear: placed(distance) };
+}
+
+Object.entries({ 'fast straight motion, a corner through a corner': cornerClipAt, 'fast spin, a corner swept into a still neighbour': cornerSweepAt }).forEach(([motion, sceneAt]) =>
+  test('rigid', `a touch between two moments by ${motion}: a hit, and none with a clear gap`, (Kit) => {
+    const scenes = searched(BETWEEN.PAIRS, BETWEEN.MOST_TRIES, (attempt) => sceneAt(Kit, attempt));
+    scenes.forEach(({ clear }) => {
+      const flights = clear.map((row) => flightOf({ solid: HAND_CUBE, ...row }));
+      const margin = FALSE_HIT_GAP_PER_RADIUS * HAND_CUBE.radius;
+      assert.ok(!comesWithin(...flights, margin, { seconds: STEP_SECONDS }), 'the witness says a clear pair is not clear, so the test is wrong');
+    });
+    const missed = scenes.filter(({ touching }) => !flownPair(Kit, touching, { steps: 1 }).hit).length;
+    const falseHits = scenes.map(({ clear }) => flownPair(Kit, clear, { steps: 1 })).filter(({ hit, knocked }) => hit || knocked).length;
+    const told = `${missed} of ${scenes.length} touches report no hit, ${falseHits} of ${scenes.length} clear ones are hit or knocked`;
+    assert.ok(missed === 0 && falseHits === 0, told);
+  })
+);
+
+/** The six dice solids, let go as by a hand at one side of the tray. */
+function handThrownRows(Kit, index) {
+  const rng = Kit.rng(SEEDS.RIGID + index);
+  const { RADIUS, START, HEIGHT, FORWARD, SIDEWAYS, RISE, SPIN } = HAND_THROW;
+  const places = START.ACROSS.flatMap((across) => START.ALONG.map((along) => [across, along]));
+  return rng.shuffle(SHAPE_IDS).map((id, place) => ({
+    solid: Kit.solid.SHAPES[id],
+    size: RADIUS,
+    position: [places[place][0], rng.range(...HEIGHT), places[place][1]],
+    quaternion: randomTurn(rng),
+    velocity: [rng.range(...FORWARD), rng.range(...RISE), rng.range(...SIDEWAYS)],
+    spin: [rng.range(...SPIN), rng.range(...SPIN), rng.range(...SPIN)],
+  }));
+}
+
+/**
+ * Throws the dice once and judges each hit between two of them by flying both on from the start of its step.
+ * @param {Object} Kit
+ * @param {number} index   which throw
+ * @param {Object} report  hits, falseHits and the first false hit, added to
+ * @complexity O(steps x a step + hits x moments x a search of axes) time
+ */
+function watchHandThrow(Kit, index, report) {
+  const world = worldWith(Kit, { planes: TRAY_PLANES }, handThrownRows(Kit, index));
+  const steps = stepsIn(HAND_THROW.SECONDS);
+  while (world.steps < steps && !Kit.rigid.isResting(world)) {
+    // Only plain copies are made for each step: a posed solid is built for the few steps that have a hit.
+    const before = world.bodies.map(({ solid, size, position, quaternion, velocity, spin }) => ({ solid, size, position: [...position], quaternion: [...quaternion], velocity: [...velocity], spin: [...spin] }));
+    const stepsBefore = world.steps;
+    const hits = Kit.rigid.step(world).filter(isPairHit);
+    assert.strictEqual(world.steps, stepsBefore + 1, 'the world does not count its steps');
+    hits.forEach(({ body, other }) => {
+      const [first, second] = [flightOf(before[body]), flightOf(before[other])];
+      const margin = FALSE_HIT_GAP_PER_RADIUS * Math.max(first.posed.radius, second.posed.radius);
+      report.hits++;
+      if (comesWithin(first, second, margin, { seconds: world.stepSeconds, gravity: world.gravity })) return;
+      report.falseHits++;
+      report.first = report.first || `throw ${index}, step ${stepsBefore}, bodies ${body} and ${other}`;
+    });
+  }
+}
+
+test('rigid', `dice thrown in a tray: no hit between two that stay over ${FALSE_HIT_GAP_PER_RADIUS} R apart for the whole step`, (Kit, { throws }) => {
+  const worlds = Math.ceil(throws / THROWS_PER_WORLD);
+  const report = { hits: 0, falseHits: 0, first: '' };
+  for (let index = 0; index < HAND_THROW.MOST_WORLDS && (index < worlds || report.hits < HAND_THROW.LEAST_HITS); index++) watchHandThrow(Kit, index, report);
+  assert.ok(report.hits >= HAND_THROW.LEAST_HITS, `only ${report.hits} hits between dice were seen, so it proves too little`);
+  assert.strictEqual(report.falseHits, 0, `${report.falseHits} of ${report.hits} hits between dice had a gap over the whole step; the first: ${report.first}`);
 });
 
 // ---- cast ----------------------------------------------------------------------------------------------------------
