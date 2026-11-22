@@ -24,8 +24,8 @@
  *                 neighbour it was going to miss: what a contact pushed is moved out of such overlap. What nothing
  *                 pushed went as forecast, and is never patched.
  *   8. limit      no group of touching bodies ends with more energy than it began the step with, rounding apart.
- *   9. rest       a group that has been slow for long enough, and is now still, each body held up under its centre of
- *                 mass, is frozen. One that still slides or speeds up is left to move.
+ *   9. rest       a group that has been slow for long enough, each body held up under its centre of mass, is frozen
+ *                 once each is still or friction could stop it at once. What coasts or speeds up is left to move.
  *                 A slow body that is not held up is loosened, so that gravity topples what friction had jammed.
  *
  * Pure (no DOM, THREE or CANNON). Only + - * /, comparisons and Math.sqrt, abs, min and max run here, and lists
@@ -105,13 +105,20 @@
   const SLOW_SPEED_SHARE = 0.04;
   /** How long a body is slow before it may rest, as a share of sqrt(R / gravity): the time it needs to start toppling. */
   const REST_TIME_SHARE = 1;
+  /**
+   * A body that is slow but not still may rest if friction could stop it in this share of that time. At the default
+   * friction on the flat that is any slow body, with the creep the solver leaves in a pile. On ice it is none, so a
+   * slide goes on.
+   */
+  const STOP_TIME_SHARE = 0.1;
   /** A point this near, as a share of R, holds a body up. */
   const SUPPORT_SHARE = 0.005;
   /** A support must push up at least this much (the upward part of its normal) somewhere under a body. */
   const LEAST_LIFT = 0.3;
   /**
-   * A body is still, and not merely slow, under this share of the speed scale, and only a still body may be frozen. A
-   * body that has started to topple from balance passes it within a few steps, long before it stops being slow.
+   * A body is still, and not merely slow, under this share of the speed scale: freezing it cannot be seen, whatever
+   * the friction. A body that has started to topple from balance passes it within a few steps, long before it stops
+   * being slow.
    */
   const STILL_SPEED_SHARE = 1e-3;
   /** How far inside its contact patch a centre of mass must be, as a share of R, or the body is balanced. */
@@ -1804,7 +1811,7 @@
 
   // Where a body's supports lie, as seen looking along gravity from its centre of mass. Reused.
   const patch = [];
-  const footing = { count: 0, planes: 0, plane: null, bodies: 0, lift: 0 };
+  const footing = { count: 0, planes: 0, plane: null, bodies: 0, lift: 0, grip: 0 };
 
   /**
    * Is the centre of mass above the convex patch of the support points, at least this far inside it (or, below 0, at
@@ -1851,7 +1858,11 @@
       patch[footing.count++] = dot(arm, solver.sideways);
     }
     if (!touches) return;
-    footing.lift = Math.max(footing.lift, (isFirst ? 1 : -1) * dot(normal, solver.up));
+    const lift = (isFirst ? 1 : -1) * dot(normal, solver.up);
+    footing.lift = Math.max(footing.lift, lift);
+    // The most that friction here can slow the body, less what the slope speeds it up by, as a share of gravity.
+    const slope = Math.sqrt(Math.max(0, 1 - lift * lift));
+    footing.grip = Math.max(footing.grip, manifold.friction * lift - slope);
     if (second === solver.immovable) {
       footing.planes++;
       footing.plane = normal;
@@ -1867,6 +1878,7 @@
     footing.planes = 0;
     footing.bodies = 0;
     footing.lift = 0;
+    footing.grip = 0;
     const near = SUPPORT_SHARE * record.radius;
     for (let index = 0; index < solver.activeCount; index++) {
       const manifold = solver.active[index];
@@ -1897,6 +1909,17 @@
     return dot(otherVector, otherVector) <= FLAT_SINE * FLAT_SINE;
   }
 
+  /**
+   * May a body be frozen at this speed without a jump that can be seen? It may when it is still, or when friction with
+   * what holds it up would stop it at once. Not when it coasts, or gains speed on a slope too slippery to hold it. Reads
+   * footing as isStable left it.
+   */
+  function canStop(solver, record, speed) {
+    if (record.isStill) return true;
+    const stoppingTime = STOP_TIME_SHARE * record.restSeconds;
+    return speed <= footing.grip * solver.gravityStrength * stoppingTime;
+  }
+
   function freeze(record) {
     record.isAsleep = true;
     record.body.resting = true;
@@ -1923,9 +1946,8 @@
   }
 
   /**
-   * A group rests all at once, or a body would freeze on a neighbour that then moves away. Each body in it must be
-   * still at that moment as well as slow for long enough. When friction holds a body the solver leaves it still. One
-   * that coasts keeps its speed, and one that gains over about a thousandth of gravity has passed still by then.
+   * A group rests all at once, or a body would freeze on a neighbour that then moves away. Each body in it must have
+   * been slow for long enough, and be held up, and be able to stop without a visible jump (canStop).
    * @complexity O(bodies) time, plus the check of support for bodies that have been slow long enough
    */
   function restWhatSettled(solver) {
@@ -1942,7 +1964,7 @@
       else {
         record.isLoose = !isStable(solver, record);
         // Slow is not enough to freeze: what still slides, or gains speed on a slope, is slow at first too.
-        if (record.isLoose || !record.isStill) group.canRest = false;
+        if (record.isLoose || !canStop(solver, record, speed)) group.canRest = false;
       }
     }
     for (let index = 0; index < records.length; index++) {
