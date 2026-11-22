@@ -2438,6 +2438,334 @@ test('rigid', `dice thrown in a tray: no hit between two that stay over ${FALSE_
   assert.strictEqual(report.falseHits, 0, `${report.falseHits} of ${report.hits} hits between dice had a gap over the whole step; the first: ${report.first}`);
 });
 
+// ---- rigid: a resting body still obeys pushes, weight and slopes ----------------------------------------------------
+
+/** A hand-typed cube of side 1 lies on the floor with its centre this high. */
+const CUBE_HALF = 1 / 2;
+/** Steps in which any of these scenes must come to rest when it can: fifteen seconds. */
+const REST_STEPS = stepsIn(15);
+/** Furthest that something which must stay may move, in world units: the sag a tower of sixteen is allowed, five times. */
+const STAY_DISTANCE = 0.01;
+/** A caller's edit of a resting cube. MOVED_TO is clear of where it lay. */
+const EDIT = { SPEED: 4, MOVED_TO: 3, NUDGE: 0.001, TURN: 0.001, LEAST_TRAVEL: 0.25 };
+/**
+ * A heavy cube slides at a light resting one over ice, so no outside force acts along x and momentum is exact. The
+ * gap of 0.3 takes 1.2 seconds. LEAST_SHARE is how much of the distance of two cubes moving on together is enough.
+ */
+const SLOW_PUSH = { MASS: 1000, SPEED: 0.25, GAP: 0.3, SECONDS: 8, MOMENTUM: 0.02, LEAST_SHARE: 0.9 };
+/**
+ * A long plank on a post one wide, and a weight set on it. The post is as heavy as the weight, so only the plank can
+ * give. OVERHANG is past the post's side, at 0.5. The weight has fallen once it is under FALLEN, the top of the post.
+ */
+const OVERHANG = { PLANK_SIDES: [4, 0.2, 1], WEIGHT_SIZE: 0.5, MASS: 1000, OVERHANG: 1.5, GAPS: [0, 0.001], FALLEN: 1, SECONDS: 4 };
+/** Blocks set down one at a time. With this shift the centre of the top two is past the side of the third. */
+const STAIRS = { BLOCKS: 8, SHIFT: 0.4, LEAST_DROP: 0.5 };
+/**
+ * A heavy slider on a board on a floor with little friction. The board's and slider's friction is 0.8 and the floor's
+ * 0.05, so the board meets the floor with the root of their product, 0.2. The board is too long to slide off.
+ */
+const DRAG = { BOARD_SIDES: [8, 0.2, 1], SLIDER_SIDES: [0.8, 0.2, 0.8], START: -1, MASS: 20, SPEED: 3, FRICTION: 0.8, FLOOR_FRICTION: 0.05, SECONDS: 4, WITHIN: 0.15 };
+/**
+ * Gravity tilted by these angles in degrees, which is the same as a slope. SOME_FRICTION is too little to hold the
+ * cube at SOME_FRICTION_TILT. STAY is the most the cube may move when friction holds it, in world units.
+ */
+const SLOPE = { TILTS: [1, 2, 2.2], SECONDS: 4, WITHIN: 0.02, FRICTION: 0.4, SOME_FRICTION: 0.02, SOME_FRICTION_TILT: 2, STAY: 0.001 };
+/** Cubes sent slowly over ice: the size and the speed of each. Both speeds are slow for a cube of that size. */
+const COAST = { RUNS: [{ size: 1, speed: 0.1 }, { size: 4, speed: 0.12 }], SECONDS: 4, WITHIN: 0.02, FRICTION: 0.4 };
+/** A fast hit on a resting cube, and a cube that passes it CLEAR away, which must not wake it. */
+const WAKING = { SPEED: 5, GAP: 0.3, SECONDS: 1, LEAST_TRAVEL: 0.05, TOWER: 4, CLEAR: 0.1, FAR: 10 };
+
+const handCube = (position, options = {}) => ({ solid: HAND_CUBE, position, ...options });
+const distanceMoved = (body, from) => lengthOf(minus(body.position, from));
+
+/**
+ * A world on a floor that was stepped until it rested.
+ * @param {Object} Kit
+ * @param {Object[]} rows     rows for Kit.rigid.body
+ * @param {Object} [options]  for Kit.rigid.world, with floor for the floor's own friction
+ * @returns {Object} the world
+ */
+function restedWorld(Kit, rows, { floor = {}, ...options } = {}) {
+  const world = worldWith(Kit, { planes: [{ ...FLOOR, ...floor }], ...options }, rows);
+  assert.ok(Kit.rigid.settle(world, { mostSteps: REST_STEPS }).rested, 'the scene did not rest before the test began');
+  return world;
+}
+
+/** Cubes one on top of the other, from the floor up. */
+const towerRows = (count) => indicesUpTo(count).map((level) => handCube([0, CUBE_HALF + level, 0]));
+
+const EDITS = {
+  'a velocity of 4': {
+    rows: () => towerRows(1),
+    change: ({ bodies }) => bodies[0].velocity.splice(0, 1, EDIT.SPEED),
+    check: ({ bodies }) => assert.ok(bodies[0].position[0] >= EDIT.LEAST_TRAVEL, `it moved only ${bodies[0].position[0]}`),
+  },
+  'its support moved away': {
+    rows: () => towerRows(2),
+    change: ({ bodies }) => bodies[0].position.splice(0, 1, EDIT.MOVED_TO),
+    check: () => undefined,
+  },
+  'its support taken out of world.bodies': {
+    rows: () => towerRows(2),
+    change: ({ bodies }) => bodies.splice(0, 1),
+    check: () => undefined,
+  },
+};
+
+Object.entries(EDITS).forEach(([edit, { rows, change, check }]) =>
+  test('rigid', `settle after an edit (${edit}) steps, and the body ends on the floor`, (Kit) => {
+    const world = restedWorld(Kit, rows());
+    const previewed = Kit.rigid.copy(world);
+    [world, previewed].forEach((edited, which) => {
+      const name = which ? 'a copy' : 'the world';
+      change(edited);
+      const { steps, rested } = Kit.rigid.settle(edited, { mostSteps: REST_STEPS });
+      assert.ok(steps > 0, `${name}: settle took 0 steps and said rested ${rested}`);
+      assert.ok(rested, `${name}: it never rested`);
+      const top = edited.bodies[edited.bodies.length - 1];
+      near(top.position[1], CUBE_HALF, STAY_DISTANCE, `${name}: the height it ended at`);
+      check(edited);
+    });
+  })
+);
+
+test('rigid', 'settle of an untouched resting world, or of its copy, takes 0 steps', (Kit) => {
+  const world = restedWorld(Kit, towerRows(2));
+  [world, Kit.rigid.copy(world)].forEach((untouched) => {
+    const before = worldBytes(untouched);
+    assert.deepStrictEqual(Kit.rigid.settle(untouched, { mostSteps: REST_STEPS }), { steps: 0, rested: true, hits: [] }, 'settle');
+    assert.ok(Kit.rigid.isResting(untouched) && worldBytes(untouched).equals(before), 'it changed');
+  });
+});
+
+test('rigid', 'a slow heavy push moves a resting light cube and keeps the momentum', (Kit) => {
+  const { MASS, SPEED, GAP, SECONDS, MOMENTUM, LEAST_SHARE } = SLOW_PUSH;
+  const world = restedWorld(Kit, [handCube([0, CUBE_HALF, 0])], { friction: 0 });
+  const [light] = world.bodies;
+  const heavy = Kit.rigid.body(world, handCube([-1 - GAP, CUBE_HALF, 0], { mass: MASS, velocity: [SPEED, 0, 0] }));
+  stepped(Kit, world, stepsIn(SECONDS));
+  const before = MASS * SPEED;
+  near(heavy.mass * heavy.velocity[0] + light.velocity[0], before, MOMENTUM * before, 'momentum along x');
+  const together = (before / (MASS + 1)) * (SECONDS - GAP / SPEED);
+  assert.ok(light.position[0] >= LEAST_SHARE * together, `the light cube moved ${light.position[0]}, expected about ${together}`);
+});
+
+test('rigid', 'a heavy cube set down still beside a resting light one moves nothing, and both rest', (Kit) => {
+  const world = restedWorld(Kit, [handCube([0, CUBE_HALF, 0])]);
+  const heavy = Kit.rigid.body(world, handCube([-1, CUBE_HALF, 0], { mass: SLOW_PUSH.MASS }));
+  assert.ok(Kit.rigid.settle(world, { mostSteps: REST_STEPS }).rested, 'they never rested');
+  assert.ok(distanceMoved(world.bodies[0], [0, CUBE_HALF, 0]) <= STAY_DISTANCE, 'the light cube moved');
+  assert.ok(distanceMoved(heavy, [-1, CUBE_HALF, 0]) <= STAY_DISTANCE, 'the heavy cube moved');
+});
+
+/** A weight set on a plank that rests on a post. @returns {{world: Object, weight: Object, start: number[]}} */
+function weightOnPlank(Kit, across, gap) {
+  const { PLANK_SIDES, WEIGHT_SIZE, MASS } = OVERHANG;
+  const plankHeight = 1 + PLANK_SIDES[1] / 2;
+  const plank = { solid: Kit.solid.box(PLANK_SIDES), position: [0, plankHeight, 0] };
+  const world = restedWorld(Kit, [handCube([0, CUBE_HALF, 0], { mass: MASS }), plank]);
+  const start = [across, 1 + PLANK_SIDES[1] + WEIGHT_SIZE / 2 + gap, 0];
+  const weight = Kit.rigid.body(world, handCube(start, { size: WEIGHT_SIZE, mass: MASS }));
+  return { world, weight, start };
+}
+
+OVERHANG.GAPS.forEach((gap) => {
+  test('rigid', `a weight set ${gap} above a resting plank's overhang tips it`, (Kit) => {
+    const { world, weight } = weightOnPlank(Kit, OVERHANG.OVERHANG, gap);
+    stepped(Kit, world, stepsIn(OVERHANG.SECONDS));
+    assert.ok(weight.position[1] < OVERHANG.FALLEN, `the weight stays up at ${weight.position[1]}, resting ${weight.resting}`);
+  });
+  test('rigid', `a weight set ${gap} above a resting plank, over its post, stays up and rests`, (Kit) => {
+    const { world, weight, start } = weightOnPlank(Kit, 0, gap);
+    assert.ok(Kit.rigid.settle(world, { mostSteps: REST_STEPS }).rested, 'it never rested');
+    const moved = distanceMoved(weight, start);
+    assert.ok(moved <= STAY_DISTANCE + gap, `the weight moved ${moved}`);
+  });
+});
+
+/** Blocks set down one at a time, each after the last has had time to rest. @returns {Object} the world */
+function stackedSingly(Kit, shift) {
+  const world = worldWith(Kit, { planes: [FLOOR] }, []);
+  indicesUpTo(STAIRS.BLOCKS).forEach((level) => {
+    Kit.rigid.body(world, handCube([shift * level, CUBE_HALF + level, 0]));
+    Kit.rigid.settle(world, { mostSteps: REST_STEPS });
+  });
+  return world;
+}
+
+test('rigid', 'a staircase of eight blocks, each 0.4 further out, falls', (Kit) => {
+  const { bodies } = stackedSingly(Kit, STAIRS.SHIFT);
+  const drops = bodies.map(({ position }, level) => CUBE_HALF + level - position[1]);
+  const fallen = drops.filter((drop) => drop >= STAIRS.LEAST_DROP).length;
+  assert.ok(fallen > 0 && drops[drops.length - 1] >= STAIRS.LEAST_DROP, `${fallen} of ${drops.length} fell, the top dropped ${drops[drops.length - 1]}`);
+});
+
+test('rigid', 'a straight tower of eight, set down one at a time, stands and rests', (Kit) => {
+  const world = stackedSingly(Kit, 0);
+  assert.ok(Kit.rigid.isResting(world), 'it never rested');
+  world.bodies.forEach((body, level) => {
+    const moved = distanceMoved(body, [0, CUBE_HALF + level, 0]);
+    assert.ok(moved <= STAY_DISTANCE, `block ${level} moved ${moved}`);
+  });
+});
+
+/**
+ * How far the board is dragged, by Newton's laws: friction speeds it up until the two move as one, then the floor's
+ * friction stops them.
+ */
+function dragDistance() {
+  const { MASS, SPEED, FRICTION, FLOOR_FRICTION } = DRAG;
+  const underBoard = Math.sqrt(FRICTION * FLOOR_FRICTION);
+  const sliderSlowing = FRICTION * GRAVITY;
+  const boardGaining = (FRICTION * MASS - underBoard * (MASS + 1)) * GRAVITY;
+  const untilTogether = SPEED / (sliderSlowing + boardGaining);
+  const speedTogether = boardGaining * untilTogether;
+  const whileSlipping = (boardGaining * untilTogether * untilTogether) / 2;
+  const whileTogether = (speedTogether * speedTogether) / (2 * underBoard * GRAVITY);
+  return whileSlipping + whileTogether;
+}
+
+/** A board, and the slider put on it once it rests or at the same moment. @returns {number} how far the board went */
+function draggedBoard(Kit, speed, { restsFirst }) {
+  const { BOARD_SIDES, SLIDER_SIDES, START, MASS, FRICTION, FLOOR_FRICTION, SECONDS } = DRAG;
+  const options = { friction: FRICTION, floor: { friction: FLOOR_FRICTION } };
+  const board = { solid: Kit.solid.box(BOARD_SIDES), position: [0, BOARD_SIDES[1] / 2, 0] };
+  const world = restsFirst ? restedWorld(Kit, [board], options) : worldWith(Kit, { friction: FRICTION, planes: [{ ...FLOOR, ...options.floor }] }, [board]);
+  const height = BOARD_SIDES[1] + SLIDER_SIDES[1] / 2;
+  Kit.rigid.body(world, { solid: Kit.solid.box(SLIDER_SIDES), mass: MASS, position: [START, height, 0], velocity: [speed, 0, 0] });
+  stepped(Kit, world, stepsIn(SECONDS));
+  return world.bodies[0].position[0];
+}
+
+test('rigid', 'a mass sliding over a resting board drags it as far as over one that never rested', (Kit) => {
+  const { SPEED, WITHIN } = DRAG;
+  // This run needs no change to the kit to be free of the rest rule: a group rests all at once, so a board that starts
+  // unrested under a moving slider cannot rest until both have stopped. It is also held to the worked-out distance.
+  const neverRested = draggedBoard(Kit, SPEED, { restsFirst: false });
+  const expected = dragDistance();
+  near(neverRested, expected, WITHIN * expected, 'the board that never rested');
+  near(draggedBoard(Kit, SPEED, { restsFirst: true }), neverRested, WITHIN * neverRested, 'the board that rested first');
+});
+
+test('rigid', 'the same mass set still on a resting board drags nothing', (Kit) => {
+  const moved = Math.abs(draggedBoard(Kit, 0, { restsFirst: true }));
+  assert.ok(moved <= STAY_DISTANCE, `the board moved ${moved}`);
+});
+
+/** A cube on a floor under tilted gravity. @returns {Object} the cube after the slope's seconds */
+function cubeOnSlope(Kit, degrees, friction) {
+  const radians = degrees * RADIANS_PER_DEGREE;
+  const gravity = [GRAVITY * Math.sin(radians), -GRAVITY * Math.cos(radians), 0];
+  const world = worldWith(Kit, { gravity, friction, planes: [FLOOR] }, [handCube([0, CUBE_HALF, 0])]);
+  stepped(Kit, world, stepsIn(SLOPE.SECONDS));
+  return world.bodies[0];
+}
+
+/** How far a body let go on a slope goes in the slope's seconds, by Newton's laws. */
+function slopeDistance(degrees, friction) {
+  const radians = degrees * RADIANS_PER_DEGREE;
+  const gaining = GRAVITY * (Math.sin(radians) - friction * Math.cos(radians));
+  return (gaining * SLOPE.SECONDS * SLOPE.SECONDS) / 2;
+}
+
+const SLIDING_SLOPES = [...SLOPE.TILTS.map((degrees) => ({ degrees, friction: 0 })), { degrees: SLOPE.SOME_FRICTION_TILT, friction: SLOPE.SOME_FRICTION }];
+
+SLIDING_SLOPES.forEach(({ degrees, friction }) =>
+  test('rigid', `a cube on a slope of ${degrees} degrees with friction ${friction} keeps speeding up`, (Kit) => {
+    const expected = slopeDistance(degrees, friction);
+    near(cubeOnSlope(Kit, degrees, friction).position[0], expected, SLOPE.WITHIN * expected, 'distance in 4 seconds');
+  })
+);
+
+test('rigid', 'the same slopes with friction 0.4 hold the cube, and it rests', (Kit) => {
+  SLOPE.TILTS.forEach((degrees) => {
+    const cube = cubeOnSlope(Kit, degrees, SLOPE.FRICTION);
+    assert.ok(cube.resting, `${degrees} degrees: it never rested`);
+    assert.ok(Math.abs(cube.position[0]) <= SLOPE.STAY, `${degrees} degrees: it moved ${cube.position[0]}`);
+  });
+});
+
+/** A cube sent along the floor. @returns {Object} the cube after the coast's seconds */
+function sentAlong(Kit, { size, speed }, friction) {
+  const world = worldWith(Kit, { friction, planes: [FLOOR] }, [handCube([0, size * CUBE_HALF, 0], { size, velocity: [speed, 0, 0] })]);
+  stepped(Kit, world, stepsIn(COAST.SECONDS));
+  return world.bodies[0];
+}
+
+COAST.RUNS.forEach((run) =>
+  test('rigid', `on flat ice a cube of size ${run.size} at ${run.speed} a second coasts on`, (Kit) => {
+    const expected = run.speed * COAST.SECONDS;
+    near(sentAlong(Kit, run, 0).position[0], expected, COAST.WITHIN * expected, 'distance in 4 seconds');
+  })
+);
+
+test('rigid', 'the same slow cubes with friction stop and rest, and a still cube on ice rests', (Kit) => {
+  COAST.RUNS.forEach((run) => {
+    const rough = sentAlong(Kit, run, COAST.FRICTION);
+    assert.ok(rough.resting && rough.position[0] <= STAY_DISTANCE, `size ${run.size}: it went ${rough.position[0]}, resting ${rough.resting}`);
+    assert.ok(sentAlong(Kit, { ...run, speed: 0 }, 0).resting, `size ${run.size}: still on ice it never rested`);
+  });
+});
+
+test('rigid', 'waking: a fast hit wakes a resting body', (Kit) => {
+  const { SPEED, GAP, SECONDS, LEAST_TRAVEL } = WAKING;
+  const world = restedWorld(Kit, [handCube([0, CUBE_HALF, 0])]);
+  const [struck] = world.bodies;
+  Kit.rigid.body(world, handCube([-1 - GAP, CUBE_HALF, 0], { velocity: [SPEED, 0, 0] }));
+  let hasWoken = false;
+  stepped(Kit, world, stepsIn(SECONDS), () => {
+    hasWoken = hasWoken || !struck.resting;
+  });
+  assert.ok(hasWoken && struck.position[0] >= LEAST_TRAVEL, `woken ${hasWoken}, moved ${struck.position[0]}`);
+});
+
+test('rigid', 'waking: a body passed by, clear of it, sleeps on and does not move', (Kit) => {
+  const { SPEED, CLEAR, SECONDS } = WAKING;
+  const world = restedWorld(Kit, [handCube([0, CUBE_HALF, 0])]);
+  const before = [...world.bodies[0].position];
+  Kit.rigid.body(world, handCube([-2, CUBE_HALF, 1 + CLEAR], { velocity: [SPEED, 0, 0] }));
+  stepped(Kit, world, stepsIn(SECONDS), ({ bodies }) => assert.ok(bodies[0].resting, 'it woke'));
+  assert.deepStrictEqual([...world.bodies[0].position], before, 'it moved');
+});
+
+test('rigid', 'waking: taking the bottom block from a tower wakes every block above it', (Kit) => {
+  const { TOWER, FAR } = WAKING;
+  // Moving the block keeps the list of bodies, so here the waking has to climb the tower by itself.
+  const takenAway = [({ bodies }) => bodies[0].position.splice(0, 1, FAR), ({ bodies }) => bodies.splice(0, 1)];
+  takenAway.forEach((take, which) => {
+    const world = restedWorld(Kit, towerRows(TOWER));
+    const above = world.bodies.slice(1);
+    take(world);
+    Kit.rigid.step(world);
+    above.forEach((body, level) => assert.ok(!body.resting, `way ${which}: block ${level + 1} slept on`));
+    stepped(Kit, world, stepsIn(WAKING.SECONDS * 2));
+    above.forEach((body, level) => near(body.position[1], CUBE_HALF + level, STAY_DISTANCE, `way ${which}: block ${level + 1} after its fall`));
+  });
+});
+
+test('rigid', 'waking: an edit of pose or velocity wakes the body on the next step, and no body far from it', (Kit) => {
+  const edits = {
+    position: (body) => body.position.splice(0, 1, EDIT.NUDGE),
+    quaternion: (body) => body.quaternion.splice(0, IDENTITY.length, ...aboutAxis(UP, EDIT.TURN)),
+    velocity: (body) => body.velocity.splice(0, 1, EDIT.NUDGE),
+    spin: (body) => body.spin.splice(1, 1, EDIT.NUDGE),
+  };
+  Object.entries(edits).forEach(([edited, change]) => {
+    const world = restedWorld(Kit, [handCube([0, CUBE_HALF, 0]), handCube([WAKING.FAR, CUBE_HALF, 0])]);
+    change(world.bodies[0]);
+    Kit.rigid.step(world);
+    assert.deepStrictEqual(world.bodies.map((body) => body.resting), [false, true], edited);
+  });
+});
+
+test('rigid', 'waking under a load gives the same bytes run to run and from a copy', (Kit) => {
+  const [first, second] = [0, 1].map(() => weightOnPlank(Kit, OVERHANG.OVERHANG, 0).world);
+  const copied = Kit.rigid.copy(first);
+  const steps = stepsIn(WAKING.SECONDS);
+  [first, second, copied].forEach((world) => stepped(Kit, world, steps));
+  assert.ok(worldBytes(second).equals(worldBytes(first)) && worldBytes(copied).equals(worldBytes(first)), 'the three runs differ');
+});
+
 // ---- cast ----------------------------------------------------------------------------------------------------------
 
 /**
