@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Property tests for kit/solid.js, kit/rigid.js, kit/take.js and kit/cast.js: rigid pieces from the shape of a solid
+ * Property tests for kit/solid.js, kit/rigid.js, kit/take.js, kit/cast.js and kit/solid-picture.js: rigid pieces from the shape of a solid
  * up to a throw that lands on the numbers asked for.
  *
- * Run: node tools/test-rigid.js [--only solid,rigid,take,cast] [--throws N]
+ * Run: node tools/test-rigid.js [--only solid,rigid,take,cast,picture] [--throws N]
  *   --throws N  seeded casts in the cast section (default 600); the rigid section simulates a quarter as many worlds,
  *               and never fewer than six.
  *   Exit code 0 when every selected test passed, 1 when one failed, 2 for a bad flag.
@@ -751,7 +751,10 @@ const SECTIONS = {
   rigid: { selection: ['rigid', 'solid', 'rng'], files: ['solid', 'rigid'] },
   take: { selection: ['take'], files: ['take'] },
   cast: { selection: ['cast', 'rigid', 'solid', 'take'], files: ['solid', 'rigid', 'take', 'cast'] },
+  picture: { selection: ['solid-picture', 'solid'], files: ['solid', 'solid-picture'] },
 };
+/** The name a kit file adds to Kit when it is not the file's own name (a file name is dashed, a Kit name is not). */
+const KIT_NAME_OF = { 'solid-picture': 'solidPicture' };
 /** The section of the witnesses' own tests, which need no kit and run in every selection. */
 const WITNESS_SECTION = 'witness';
 
@@ -2502,6 +2505,217 @@ test(WITNESS_SECTION, 'the landing checks pass a cube that settled and catch a t
   Object.entries(faults).forEach(([property, report]) => assert.throws(() => report.expectClean(property), /checks failed/, `${property} did not go red`));
 });
 
+// ---- picture: kit/solid-picture.js ---------------------------------------------------------------------------------
+
+/** Room for double rounding in a picture of numbers worked by hand, in picture units (a few hundred at most). */
+const PICTURE_TOLERANCE = 1e-9;
+/** Picture units per unit of sideways offset at distance 1: a round number, so every expected point is whole. */
+const PICTURE_FOCAL = 900;
+/** Where the target lands in the picture, in picture units: a round pair, away from the origin so a swapped axis shows. */
+const PICTURE_CENTRE = Object.freeze([400, 300]);
+/** Distance of the eye from the middle of the cube in the top views: 10, so a face at height 1 is 9 away and 900 / 9 = 100. */
+const PICTURE_EYE_HEIGHT = 10;
+/** Half a quarter turn about y as a unit quaternion: sin 45 degrees = cos 45 degrees = sqrt(1/2). */
+const QUARTER_TURN_ABOUT_Y = Object.freeze([0, Math.sqrt(0.5), 0, Math.sqrt(0.5)]);
+/** A half turn about y as a unit quaternion. */
+const HALF_TURN_ABOUT_Y = Object.freeze([0, 1, 0, 0]);
+
+/** A camera straight above the origin looking down, with picture up pointing along world -z (so +x is right and +z is down). */
+const topCamera = (Kit, overrides = {}) =>
+  Kit.solidPicture.camera({ eye: [0, PICTURE_EYE_HEIGHT, 0], target: [0, 0, 0], up: [0, 0, -1], focal: PICTURE_FOCAL, centre: PICTURE_CENTRE, ...overrides });
+/** A camera looking along -z from z = 20 at the origin, with the default up. */
+const frontCamera = (Kit, overrides = {}) =>
+  Kit.solidPicture.camera({ eye: [0, 0, 20], target: [0, 0, 0], focal: PICTURE_FOCAL, centre: PICTURE_CENTRE, ...overrides });
+/** A cube of side 2 (corners at plus and minus 1), so every corner is a whole number. */
+const sideTwoBox = (Kit) => Kit.solid.box([2, 2, 2]);
+const posedAt = (solid, position, extra = {}) => ({ solid, size: 1, position, quaternion: [...IDENTITY], ...extra });
+/** Twice the signed area of a picture polygon (shoelace); negative for a polygon that runs anticlockwise on a screen whose y grows downward. */
+const shoelace = (points) => sumOf(points.map(([x, y], at) => x * points[(at + 1) % points.length][1] - points[(at + 1) % points.length][0] * y));
+const topFaceOf = (solid) => solid.normals.findIndex((normal) => normal[1] === 1);
+const CORNER_EYE = Object.freeze([PICTURE_EYE_HEIGHT, PICTURE_EYE_HEIGHT, PICTURE_EYE_HEIGHT]);
+
+test('picture', 'a cube seen from straight above shows exactly its top face, as a square centred where it is worked out to be', (Kit) => {
+  const solid = sideTwoBox(Kit);
+  const drawn = Kit.solidPicture.faces(topCamera(Kit), [posedAt(solid, [0, 0, 0])], { light: UP });
+  assert.strictEqual(drawn.length, 1, `faces drawn: ${drawn.map((face) => face.face)}`);
+  const [top] = drawn;
+  assert.strictEqual(top.face, topFaceOf(solid), 'the face drawn is the top one');
+  assert.strictEqual(top.piece, 0);
+  // The face is at height 1, 9 below the eye: a corner one unit off the axis is 900 / 9 = 100 off the centre.
+  const worked = [[300, 200], [300, 400], [500, 400], [500, 200]];
+  top.points.forEach((point, at) => nearList(point, worked[at], PICTURE_TOLERANCE, `point ${at}`));
+  nearList(top.labelAt, PICTURE_CENTRE, PICTURE_TOLERANCE, 'labelAt');
+  near(top.labelSize, 100, PICTURE_TOLERANCE, 'labelSize: centre to the nearest side');
+  near(top.depth, 9, PICTURE_TOLERANCE, 'depth');
+});
+
+test('picture', 'labelSize is the shortest way to an edge, not the longest: a face twice as long as it is wide', (Kit) => {
+  const drawn = Kit.solidPicture.faces(topCamera(Kit), [posedAt(Kit.solid.box([4, 2, 2]), [0, 0, 0])], { light: UP });
+  assert.strictEqual(drawn.length, 1);
+  // Half the long side is 2 x 100 = 200 and half the short side is 100.
+  near(drawn[0].labelSize, 100, PICTURE_TOLERANCE, 'labelSize');
+});
+
+test('picture', 'from a corner a cube shows its three faces turned to the eye and no other, each at the distance worked out', (Kit) => {
+  const solid = sideTwoBox(Kit);
+  const camera = Kit.solidPicture.camera({ eye: [...CORNER_EYE], target: [0, 0, 0], focal: PICTURE_FOCAL, centre: PICTURE_CENTRE });
+  const drawn = Kit.solidPicture.faces(camera, [posedAt(solid, [0, 0, 0])], { light: UP });
+  const wanted = [0, 1, 2].map((axis) => solid.normals.findIndex((normal) => normal[axis] === 1));
+  assert.deepStrictEqual(ascending(drawn.map((face) => face.face)), ascending(wanted), 'which faces');
+  // A face centre is one unit out along one axis: its distance from the eye is sqrt(9 x 9 + 10 x 10 + 10 x 10) = sqrt(281).
+  drawn.forEach((face) => near(face.depth, Math.sqrt(281), PICTURE_TOLERANCE, `depth of face ${face.face}`));
+});
+
+test('picture', 'every face keeps its vertex order and every drawn face runs the same way round', (Kit) => {
+  const solid = sideTwoBox(Kit);
+  const camera = Kit.solidPicture.camera({ eye: [...CORNER_EYE], target: [0, 0, 0], focal: PICTURE_FOCAL, centre: PICTURE_CENTRE });
+  const drawn = Kit.solidPicture.faces(camera, [posedAt(solid, [0, 0, 0])], { light: UP });
+  drawn.forEach((face) => {
+    const corners = solid.faces[face.face].map((vertex) => Kit.solidPicture.point(camera, solid.vertices[vertex]));
+    face.points.forEach((point, at) => nearList(point, corners[at].slice(0, 2), PICTURE_TOLERANCE, `face ${face.face} point ${at}`));
+    // Counter-clockwise from outside is clockwise-negative once y grows downward, whichever way the cube is seen.
+    assert.ok(shoelace(face.points) < 0, `face ${face.face} runs the wrong way round: ${shoelace(face.points)}`);
+  });
+  const top = Kit.solidPicture.faces(topCamera(Kit), [posedAt(solid, [0, 0, 0])], { light: UP })[0];
+  near(shoelace(top.points), -2 * 200 * 200, PICTURE_TOLERANCE, 'twice the area of the 200 x 200 square, negative');
+});
+
+test('picture', 'pieces come out far to near whatever order they were given in, and a tie keeps the given order', (Kit) => {
+  const solid = sideTwoBox(Kit);
+  const pieceOrder = (positions) => {
+    const drawn = Kit.solidPicture.faces(frontCamera(Kit), positions.map((position) => posedAt(solid, position)), { light: UP });
+    return drawn.map((face) => face.piece).filter((piece, at, all) => at === 0 || piece !== all[at - 1]);
+  };
+  // Distances from the eye at z = 20: 20, 12, 28 and sqrt(25 + 144) = 13. Given near to far in the first, far to near in the last.
+  assert.deepStrictEqual(pieceOrder([[0, 0, 8], [5, 0, 8], [0, 0, 0], [0, 0, -8]]), [3, 2, 1, 0], 'given near to far');
+  assert.deepStrictEqual(pieceOrder([[0, 0, 0], [0, 0, 8], [0, 0, -8], [5, 0, 8]]), [2, 0, 3, 1], 'given in a mixed order');
+  assert.deepStrictEqual(pieceOrder([[3, 0, 0], [-3, 0, 0]]), [0, 1], 'a tie');
+});
+
+test('picture', 'a face with any point behind the eye is left out, and the same face drawn once it is in front', (Kit) => {
+  const solid = sideTwoBox(Kit);
+  const camera = Kit.solidPicture.camera({ eye: [0, 3, 0], target: [0, 3, -10], focal: PICTURE_FOCAL, centre: PICTURE_CENTRE });
+  // The top face is turned to the eye in both; in the first it spans z from -1.5 to 0.5, so two corners are level with or behind the eye.
+  const across = Kit.solidPicture.faces(camera, [posedAt(solid, [0, 0, -0.5])], { light: UP });
+  assert.strictEqual(across.length, 0, `drawn: ${across.map((face) => face.face)}`);
+  const ahead = Kit.solidPicture.faces(camera, [posedAt(solid, [0, 0, -5])], { light: UP });
+  assert.ok(ahead.some((face) => face.face === topFaceOf(solid)), 'the top face is drawn when wholly ahead');
+  const behind = Kit.solidPicture.faces(camera, [posedAt(solid, [0, 0, 30])], { light: UP });
+  assert.strictEqual(behind.length, 0, 'a piece wholly behind the eye draws nothing and does not throw');
+  assert.strictEqual(Kit.solidPicture.point(camera, [0, 3, 5]), null, 'point behind the eye');
+});
+
+test('picture', 'shade is 1 facing the light, 0 facing away, and the cosine between', (Kit) => {
+  const solid = sideTwoBox(Kit);
+  const camera = Kit.solidPicture.camera({ eye: [...CORNER_EYE], target: [0, 0, 0], focal: PICTURE_FOCAL, centre: PICTURE_CENTRE });
+  const shadeOf = (light) => Object.fromEntries(Kit.solidPicture.faces(camera, [posedAt(solid, [0, 0, 0])], { light }).map((face) => [face.face, face.shade]));
+  const [facingX, facingY, facingZ] = [0, 1, 2].map((axis) => solid.normals.findIndex((normal) => normal[axis] === 1));
+  const slanted = shadeOf([0.6, 0.8, 0]);
+  near(slanted[facingX], 0.6, PICTURE_TOLERANCE, 'x face');
+  near(slanted[facingY], 0.8, PICTURE_TOLERANCE, 'y face');
+  assert.strictEqual(slanted[facingZ], 0, 'a face edge-on to the light');
+  assert.strictEqual(shadeOf(UP)[facingY], 1, 'facing the light');
+  assert.strictEqual(shadeOf(DOWN)[facingY], 0, 'facing away from the light');
+});
+
+test('picture', 'labels pass through by face index, untouched, and a missing or null label is null', (Kit) => {
+  const solid = sideTwoBox(Kit);
+  const camera = Kit.solidPicture.camera({ eye: [...CORNER_EYE], target: [0, 0, 0], focal: PICTURE_FOCAL, centre: PICTURE_CENTRE });
+  const marked = { text: 'six' };
+  const labels = ['a', 'b', 'c', marked, 'e', null];
+  const drawn = Kit.solidPicture.faces(camera, [posedAt(solid, [0, 0, 0], { labels })], { light: UP });
+  assert.strictEqual(drawn.length, 3);
+  drawn.forEach((face) => assert.strictEqual(face.label, labels[face.face] === undefined ? null : labels[face.face], `face ${face.face}`));
+  assert.ok(drawn.some((face) => face.label === marked), 'the object itself is passed, not a copy');
+  Kit.solidPicture.faces(camera, [posedAt(solid, [0, 0, 0])], { light: UP }).forEach((face) => assert.strictEqual(face.label, null, 'no labels given'));
+  Kit.solidPicture.faces(camera, [posedAt(solid, [0, 0, 0], { labels: [] })], { light: UP }).forEach((face) => assert.strictEqual(face.label, null, 'labels too short'));
+});
+
+test('picture', 'labelAlong is a unit direction that follows the first edge as the face turns in the picture', (Kit) => {
+  const solid = sideTwoBox(Kit);
+  const alongAfter = (quaternion) => {
+    const [top] = Kit.solidPicture.faces(topCamera(Kit), [posedAt(solid, [0, 0, 0], { quaternion: [...quaternion] })], { light: UP });
+    const [first, second] = top.points;
+    const edge = [second[0] - first[0], second[1] - first[1]];
+    const edgeLength = Math.sqrt(edge[0] * edge[0] + edge[1] * edge[1]);
+    nearList(top.labelAlong, edge.map((part) => part / edgeLength), PICTURE_TOLERANCE, 'labelAlong against the first edge');
+    near(Math.sqrt(top.labelAlong[0] ** 2 + top.labelAlong[1] ** 2), 1, PICTURE_TOLERANCE, 'unit length');
+    return top.labelAlong;
+  };
+  nearList(alongAfter(IDENTITY), [0, 1], PICTURE_TOLERANCE, 'as made: the first edge runs down the picture');
+  nearList(alongAfter(HALF_TURN_ABOUT_Y), [0, -1], PICTURE_TOLERANCE, 'a half turn reverses it');
+  const quarter = alongAfter(QUARTER_TURN_ABOUT_Y);
+  near(Math.abs(quarter[0]), 1, PICTURE_TOLERANCE, 'a quarter turn lays it along the picture x axis');
+  near(quarter[1], 0, PICTURE_TOLERANCE, 'and not at all along y');
+});
+
+test('picture', 'the shadow of a cube resting on the floor is its base square, and one turned on its edge is a wider rectangle', (Kit) => {
+  const solid = sideTwoBox(Kit);
+  const camera = topCamera(Kit);
+  const sortedOutline = (outline) => [...outline].sort((first, second) => first[0] - second[0] || first[1] - second[1]);
+  const assertOutline = (outline, worked, what) => {
+    assert.strictEqual(outline.length, worked.length, `${what}: ${outline.length} points, worked out ${worked.length}`);
+    sortedOutline(outline).forEach((point, at) => nearList(point, worked[at], PICTURE_TOLERANCE, `${what} point ${at}`));
+  };
+  // The base is the square at the floor, 10 below the eye: a corner is 900 / 10 = 90 off the centre.
+  const base = [[310, 210], [310, 390], [490, 210], [490, 390]];
+  assertOutline(Kit.solidPicture.shadow(camera, posedAt(solid, [0, 1, 0]), { floorY: 0 }), base, 'resting');
+  assertOutline(Kit.solidPicture.shadow(camera, posedAt(solid, [0, 6, 0]), { floorY: 0 }), base, 'held higher: the shadow falls straight down and is the same');
+  // Turned 45 degrees about z, the corners fall at x = 0 or plus and minus sqrt(2) and z = plus and minus 1: a 2 sqrt(2) by 2 rectangle.
+  const eighthTurnAboutZ = [0, 0, Math.sqrt((1 - Math.sqrt(0.5)) / 2), Math.sqrt((1 + Math.sqrt(0.5)) / 2)];
+  const reach = 90 * Math.sqrt(2);
+  const turned = Kit.solidPicture.shadow(camera, posedAt(solid, [0, 1, 0], { quaternion: eighthTurnAboutZ }), { floorY: 0 });
+  assertOutline(turned, [[400 - reach, 210], [400 - reach, 390], [400 + reach, 210], [400 + reach, 390]], 'on its edge');
+});
+
+test('picture', 'point of the target is the picture centre at the distance of the target, and an offset moves it by focal over depth', (Kit) => {
+  const camera = Kit.solidPicture.camera({ eye: [3, 4, 5], target: [0, 0, 0], focal: PICTURE_FOCAL, centre: PICTURE_CENTRE });
+  nearList(Kit.solidPicture.point(camera, [0, 0, 0]), [...PICTURE_CENTRE, Math.sqrt(50)], PICTURE_TOLERANCE, 'the target');
+  const level = frontCamera(Kit, { eye: [0, 0, 10] });
+  nearList(Kit.solidPicture.point(level, [1, 0, 0]), [PICTURE_CENTRE[0] + PICTURE_FOCAL / 10, PICTURE_CENTRE[1], 10], PICTURE_TOLERANCE, 'one to the right');
+  nearList(Kit.solidPicture.point(level, [0, 1, 0]), [PICTURE_CENTRE[0], PICTURE_CENTRE[1] - PICTURE_FOCAL / 10, 10], PICTURE_TOLERANCE, 'one up is a smaller picture y');
+});
+
+test('picture', 'the same input gives the same output, and neither the pieces nor the camera are written to', (Kit) => {
+  const solid = sideTwoBox(Kit);
+  const camera = Kit.solidPicture.camera({ eye: [...CORNER_EYE], target: [0, 0, 0], focal: PICTURE_FOCAL, centre: PICTURE_CENTRE });
+  const pieces = [posedAt(solid, [0, 0, 0], { labels: [1, 2, 3, 4, 5, 6] }), posedAt(solid, [3, 0, -2], { quaternion: [...QUARTER_TURN_ABOUT_Y] })];
+  const before = structuredClone({ pieces, camera });
+  const first = Kit.solidPicture.faces(camera, pieces, { light: [0.6, 0.8, 0] });
+  const second = Kit.solidPicture.faces(camera, pieces, { light: [0.6, 0.8, 0] });
+  assert.deepStrictEqual(JSON.stringify(second), JSON.stringify(first), 'the same input');
+  assert.deepStrictEqual(structuredClone({ pieces, camera }), before, 'the input was written to');
+  assert.ok(isDeepFrozen(camera), 'the camera is frozen all the way down');
+});
+
+test('picture', 'bad cameras, pieces and options are refused by function, cause and fix, beside good ones that are accepted', (Kit) => {
+  const good = { eye: [0, 0, 5], target: [0, 0, 0], focal: PICTURE_FOCAL, centre: [...PICTURE_CENTRE] };
+  assert.ok(Kit.solidPicture.camera(good), 'a good camera was refused');
+  const refusals = [
+    ['eye at the target', { eye: [0, 0, 0] }, /eye.*target/],
+    ['up along the view', { up: [0, 0, 1] }, /up/],
+    ['a zero up', { up: [0, 0, 0] }, /up/],
+    ['no focal length', { focal: undefined }, /focal/],
+    ['a zero focal length', { focal: 0 }, /focal/],
+    ['a negative focal length', { focal: -1 }, /focal/],
+    ['a focal length that is not a number', { focal: NaN }, /focal/],
+    ['an eye of two numbers', { eye: [0, 5] }, /eye/],
+    ['a target with a string in it', { target: [0, 'x', 0] }, /target/],
+    ['no centre', { centre: undefined }, /centre/],
+    ['an option nobody knows', { zoom: 2 }, /zoom/],
+  ];
+  refusals.forEach(([what, change, cause]) => assertRefused(() => Kit.solidPicture.camera({ ...good, ...change }), [/Kit\.solidPicture\.camera/, cause], what));
+  assertRefused(() => Kit.solidPicture.camera(null), [/Kit\.solidPicture\.camera/], 'no options at all');
+  const camera = Kit.solidPicture.camera(good);
+  const solid = sideTwoBox(Kit);
+  assertRefused(() => Kit.solidPicture.faces(camera, [{ size: 1, position: [0, 0, 0], quaternion: [0, 0, 0, 1] }], { light: UP }), [/Kit\.solidPicture\.faces/, /solid/], 'a piece with no solid');
+  assertRefused(() => Kit.solidPicture.faces({ ...good }, [posedAt(solid, [0, 0, 0])], { light: UP }), [/Kit\.solidPicture\.faces/, /camera/], 'a camera not made by camera()');
+  assertRefused(() => Kit.solidPicture.faces(camera, [posedAt(solid, [0, 0, 0])], { light: [0, 2, 0] }), [/Kit\.solidPicture\.faces/, /light/], 'a light that is not a unit direction');
+  assertRefused(() => Kit.solidPicture.faces(camera, [posedAt(solid, [0, 0, 0])], { lights: UP }), [/Kit\.solidPicture\.faces/, /lights/], 'an option nobody knows');
+  assertRefused(() => Kit.solidPicture.shadow(camera, posedAt(solid, [0, 0, 0]), { floorY: 'low' }), [/Kit\.solidPicture\.shadow/, /floorY/], 'a floor that is not a number');
+  assert.ok(Kit.solidPicture.faces(camera, [posedAt(solid, [0, 0, 0])], { light: UP }), 'a good call was refused');
+});
+
 // ---- runner --------------------------------------------------------------------------------------------------------
 
 /** Exit code for a bad flag, distinct from a failing test. */
@@ -2541,10 +2755,10 @@ function readFlags(words) {
  */
 function loadSection({ selection, files }) {
   const absent = files.filter((name) => !fs.existsSync(path.join(DEFAULT_KIT_DIRECTORY, `${name}.js`)));
-  if (absent.length) return { Kit: null, reason: `missing ${absent.map((name) => `Kit.${name}`).join(', ')}: no ${absent.map((name) => `kit/${name}.js`).join(', ')}` };
+  if (absent.length) return { Kit: null, reason: `missing ${absent.map((name) => `Kit.${KIT_NAME_OF[name] || name}`).join(', ')}: no ${absent.map((name) => `kit/${name}.js`).join(', ')}` };
   try {
     const Kit = load(selection);
-    const undefinedNames = files.filter((name) => selection.includes(name) && !Kit[name]);
+    const undefinedNames = files.filter((name) => selection.includes(name) && !Kit[KIT_NAME_OF[name] || name]).map((name) => KIT_NAME_OF[name] || name);
     if (undefinedNames.length) return { Kit: null, reason: `missing ${undefinedNames.map((name) => `Kit.${name}`).join(', ')}: the file is there and does not define it` };
     return { Kit, reason: null };
   } catch (error) {
