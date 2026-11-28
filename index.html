@@ -70,7 +70,7 @@
     display: flex; flex-direction: column; line-height: 1.1; backdrop-filter: blur(var(--blur));
    box-shadow: var(--shadow);
   }
-  .stat span { font-size: 10px; letter-spacing: var(--label-spacing); text-transform: var(--label-case); color: var(--dim); }
+  .stat span { font-size: 12px; letter-spacing: var(--label-spacing); text-transform: var(--label-case); color: var(--dim); }
   .stat b { font: 700 var(--stat-size) var(--display); font-variant-numeric: tabular-nums; }
   .stat.pulse { animation: pulse .28s ease-out; }
   @keyframes pulse { 40% { transform: scale(1.14); border-color: var(--accent); } }
@@ -182,7 +182,7 @@
     #menu footer { grid-column: 1; grid-row: 2; }
   }
   #crash { position: fixed; left: 16px; right: 16px; top: calc(env(safe-area-inset-top, 0px) + 12px); padding: 10px 14px; border-radius: 12px; background: #4a1220; border: 1px solid var(--hot); z-index: 5; }
-  @media (prefers-reduced-motion: reduce) { .hint, .toast, .modal-card { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .hint, .toast, .modal-card, .floater, .stat.pulse { animation: none; } }
   /* HUD text takes the theme's ink; layout regions follow the theme's layout choices (kit/theme.js). */
   #hud, #modal, #floaters { color: var(--ink); font-family: var(--body); }
   body[data-stats="top-center"] #stats { margin-inline: auto; justify-content: center; }
