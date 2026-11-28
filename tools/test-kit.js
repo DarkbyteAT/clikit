@@ -5386,7 +5386,7 @@ loadKitFile('kit/fling.js');
     finger('pointerdown', 2, 100, 600);
     finger('pointermove', 2, 100, 200);
     finger('pointerup', 2, 100, 200);
-    assert.deepStrictEqual(taps.map((info) => info.fromKey), [true, false], 'Space taps from a key, a finger taps from the screen');
+    assert.deepStrictEqual(taps.map((info) => info.isFromKey), [true, false], 'Space taps from a key, a finger taps from the screen');
     assert.deepStrictEqual(dragEnds.map((info) => info.isTap), [true, false], 'a press and lift in place is a tap; a long drag is not');
   });
 }

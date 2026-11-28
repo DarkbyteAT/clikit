@@ -4834,7 +4834,7 @@ _Undocumented: add a JSDoc block in the source._
   - `ty` *number* - total offset from the gesture's start, pixels
   - `time` *number* - when the browser saw the finger there, milliseconds on the `performance.now()` clock: the event's own time, not the handler's, so speed and flicks are measured rightly on a frame that ran late
   - `[isTap]` *boolean* - on a drag's `end`: the gesture is also read as a tap (a tap event follows), so a game that reads drags as throws can let it be a tap instead of a throw that was too short
-  - `[fromKey]` *boolean* - on a tap: Space or Enter made it, not a finger or the mouse, so a game can name the controls the player is using
+  - `[isFromKey]` *boolean* - on a tap: Space or Enter made it, not a finger or the mouse, so a game can name the controls the player is using
 
 ## fx.js
 
@@ -5608,7 +5608,8 @@ A brief centred callout ("Wave 3").
 
 #### `Kit.ui().hint(text)`
 
-A persistent instruction near the bottom; hide it after the player's first input.
+A persistent instruction near the bottom; hide it after the player's first input. A hidden hint is hidden
+from a screen reader as well as faded out.
 
 - `text` *string*
 

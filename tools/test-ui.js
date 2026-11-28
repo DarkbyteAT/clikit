@@ -481,6 +481,24 @@ async function main() {
       }, 300);
     }, 300));
   })()`);
+  const saidAfterDispose = await read(`(() => {
+    const extra = Kit.ui(Kit.current);
+    const region = [...document.querySelectorAll('#hud-layer .ui-said')].pop();
+    extra.say('Late line');
+    extra.dispose();
+    return new Promise((resolve) => setTimeout(() => resolve({ isRemoved: !region.isConnected, text: region.textContent }), 300));
+  })()`);
+  const hintReading = await read(`(() => {
+    const hint = Kit.current.ui.hint('Test hint');
+    hint.hide();
+    const whenHidden = hint.el.getAttribute('aria-hidden');
+    hint.show();
+    const whenShown = hint.el.getAttribute('aria-hidden');
+    hint.el.remove();
+    return { whenHidden, whenShown };
+  })()`);
+  check('ui.hint: a hidden hint is hidden from a screen reader too, and read again once shown', hintReading.whenHidden === 'true' && hintReading.whenShown === null, hintReading);
+  check('ui.say: a line still waiting when the HUD is disposed is never written', saidAfterDispose.isRemoved && saidAfterDispose.text === '', saidAfterDispose);
   check('ui.say: one polite status region, made with the HUD, visually hidden, emptied and then filled so a repeat is a change, the later of two lines said', said.count === 1 && said.role === 'status' && said.live === 'polite' && said.atOnce === '' && said.emptiedForRepeat === '' && said.repeated === 'First line' && said.text === 'Second line' && !said.wasOvertakenShown && said.width <= 1, said);
   const bands = await read(`(() => {
     const ui = Kit.current.ui;

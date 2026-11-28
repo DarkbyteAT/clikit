@@ -110,7 +110,7 @@
    *   event's own time, not the handler's, so speed and flicks are measured rightly on a frame that ran late
    * @property {boolean} [isTap] on a drag's `end`: the gesture is also read as a tap (a tap event follows), so a game
    *   that reads drags as throws can let it be a tap instead of a throw that was too short
-   * @property {boolean} [fromKey] on a tap: Space or Enter made it, not a finger or the mouse, so a game can name
+   * @property {boolean} [isFromKey] on a tap: Space or Enter made it, not a finger or the mouse, so a game can name
    *   the controls the player is using
    */
 
@@ -239,7 +239,7 @@
       pointer.down = false;
       setStick({ x: 0, y: 0 }, false);
       drawStick();
-      if (wasTap) bus.emit('tap', { ...describePointer('tap'), fromKey: false });
+      if (wasTap) bus.emit('tap', { ...describePointer('tap'), isFromKey: false });
     };
 
     // ---- keyboard ----
@@ -252,7 +252,7 @@
     };
 
     /** A keyboard tap lands in the middle of the screen. */
-    const centreTap = () => ({ phase: 'tap', x: ctx.size.w / 2, y: ctx.size.h / 2, nx: 0, ny: 0, dx: 0, dy: 0, tx: 0, ty: 0, fromKey: true });
+    const centreTap = () => ({ phase: 'tap', x: ctx.size.w / 2, y: ctx.size.h / 2, nx: 0, ny: 0, dx: 0, dy: 0, tx: 0, ty: 0, isFromKey: true });
 
     const onKeyDown = (event) => {
       if (event.repeat || ctx.paused || isTypingAt(event.target)) return;

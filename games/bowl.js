@@ -1188,7 +1188,7 @@
       keysReadout.hidden = false;
       SWIPE_ACTIONS[direction]();
     });
-    input.onTap(({ fromKey }) => {
+    input.onTap(({ isFromKey }) => {
       if (flow.state !== 'aiming') return;
       keysReadout.hidden = false;
       if (keyAim.gaugeSeconds === null) {
@@ -1197,7 +1197,7 @@
       }
       const power = gaugePower();
       keyAim.gaugeSeconds = null;
-      deliver({ power, angle: 0, curve: keyAim.curve, stance: keyAim.stance }, { madeWith: fromKey ? 'keys' : 'taps' });
+      deliver({ power, angle: 0, curve: keyAim.curve, stance: keyAim.stance }, { madeWith: isFromKey ? 'keys' : 'taps' });
     });
 
     drawOil();

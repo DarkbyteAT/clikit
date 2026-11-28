@@ -279,7 +279,8 @@
     }
 
     /**
-     * A persistent instruction near the bottom; hide it after the player's first input.
+     * A persistent instruction near the bottom; hide it after the player's first input. A hidden hint is hidden
+     * from a screen reader as well as faded out.
      * @param {string} text
      * @returns {{el: HTMLElement, hide: function(): void, show: function(): void, set: function(string): void}}
      */
@@ -288,8 +289,15 @@
       hudLayer.appendChild(element);
       return {
         el: element,
-        hide: () => element.classList.add('gone'),
-        show: () => element.classList.remove('gone'),
+        // Hidden from a screen reader too: faded words are no longer the instruction, so they leave the reading order.
+        hide: () => {
+          element.classList.add('gone');
+          element.setAttribute('aria-hidden', 'true');
+        },
+        show: () => {
+          element.classList.remove('gone');
+          element.removeAttribute('aria-hidden');
+        },
         set: (nextText) => (element.textContent = nextText),
       };
     }

@@ -2517,9 +2517,17 @@ one task, is often not read at all. Rejected: each game blurring its own opener 
 copy it); moving focus onto the canvas (a canvas that takes focus shows a ring over the game and joins the tab
 order); Escape on every banner (a result card must be answered).
 
+## A hidden hint leaves the reading order: `Kit.ui`
+
+**Decision.** `ui.hint(...).hide()` sets `aria-hidden` on the hint as well as fading it, and `show()` takes it off.
+
+**Why.** The fade was a class and an opacity, so a screen reader still read the faded instruction as if it stood,
+after the player had moved on. Rejected: the `hidden` attribute after the fade (it ends the fade-out animation
+early, and the timing would live in two places).
+
 ## A tap says whether a key made it, and a drag says when it ends as a tap: `Kit.input`
 
-**Decision.** A tap event carries `fromKey` (true for Space or Enter, false for a finger or the mouse), and a
+**Decision.** A tap event carries `isFromKey` (true for Space or Enter, false for a finger or the mouse), and a
 drag's `end` carries `isTap` when the same press is about to be read as a tap.
 
 **Why.** A game that reads both a swipe (drags) and a two-tap gauge (taps) saw a tap first as a swipe too short to
