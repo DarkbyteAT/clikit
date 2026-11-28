@@ -2521,8 +2521,9 @@ order); Escape on every banner (a result card must be answered).
 
 **Decision.** Ball and pin hits bounce at a restitution of 0.95 (was 0.72), with the upgrade rows deepened and their
 growth eased (to 8% a level) so `make sim GAME=bowl` still has no dead stretch. The rules name each roll (strike,
-spare, gutter, open) from the rack it was thrown at (`rollKindOf`), which the card, the tallies, the announcement
-and the coach all read; a gutter is blamed on the control that most caused it (line, stance or curl). The HUD:
+spare, miss, open) from the rack it was thrown at (`rollKindOf`), which the card, the tallies, the announcement
+and the coach all read; a gutter is blamed on the control that most caused it (line, stance or curl), a cleared rack is never coached, and a
+cue about pace or hook after a roll made with the gauge (keys or taps) names the gauge and the arrows, not a swipe. The HUD:
 the scorecard and who-is-up line sit just under the top bar (on a phone on its side, in the top bar's row), the
 How to play button sits in the bottom-right corner, the keys readout beside it, and the coaching hint just above
 the bottom bar on one line.

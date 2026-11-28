@@ -179,7 +179,7 @@
    */
   const isGoodRoll = (knocked, standingBefore) => standingBefore > 0 && knocked / standingBefore >= COACH.goodShare;
 
-  /** @typedef {{id: string, text: string}} CoachCue one short line the coach can say */
+  /** @typedef {{id: string, text: string, gaugeText?: string}} CoachCue one short line the coach can say (and its words after a gauge roll) */
 
   /**
    * How far a control must move to earn one unit of blame for a gutter: angle in screen radians, stance and
@@ -202,20 +202,22 @@
   const GUTTER_CAUSES = Object.freeze([
     { id: 'gutterAngle', control: 'angle', limit: GUTTER_LIMITS.angle, text: 'Swipe straighter up the lane' },
     { id: 'gutterStance', control: 'stance', limit: GUTTER_LIMITS.stance, text: 'Start nearer the middle of the lane' },
-    { id: 'gutterCurve', control: 'curve', limit: GUTTER_LIMITS.curve, text: 'Curl less at the end of your swipe' },
+    { id: 'gutterCurve', control: 'curve', limit: GUTTER_LIMITS.curve, text: 'Curl less at the end of your swipe', gaugeText: 'Less hook: press the down arrow' },
   ]);
 
   /**
    * What the coach says after a poor roll: one short imperative line per cause. The lines avoid colour words, so
-   * a player who cannot tell the colours apart still reads them, and stay under 60 characters for a phone.
+   * a player who cannot tell the colours apart still reads them, and stay under 60 characters for a phone. A cue
+   * about a control a gauge roll sets differently (keys or taps: pace from the gauge, hook from the arrows) has
+   * `gaugeText` for that roll.
    * @type {ReadonlyArray<CoachCue>}
    */
   const COACH_CUES = Object.freeze([
-    ...GUTTER_CAUSES.map(({ id, text }) => ({ id, text })),
-    { id: 'weak', text: 'Swipe faster for more pace' },
+    ...GUTTER_CAUSES.map(({ control: _control, limit: _limit, ...cue }) => cue),
+    { id: 'weak', text: 'Swipe faster for more pace', gaugeText: 'Roll when the pace gauge is higher' },
     { id: 'wideLeft', text: 'Crossed left of the head pin: start further right' },
     { id: 'wideRight', text: 'Crossed right of the head pin: start further left' },
-    { id: 'tryHook', text: 'Curl the end of your swipe to hook into the pocket' },
+    { id: 'tryHook', text: 'Curl the end of your swipe to hook into the pocket', gaugeText: 'Press the up arrow to hook into the pocket' },
     // Not about a roll: a swipe too short or slow to let go of the ball, so a first try is never met with silence.
     { id: 'swipeHarder', text: 'Swipe up a little faster to let go' },
   ]);
@@ -443,13 +445,17 @@
     return isFreshRackAfterTenth(last);
   };
 
-  /** @typedef {'strike'|'spare'|'open'|'gutter'} RollKind what a roll did to the rack */
+  /**
+   * What a roll did to the rack. A 'miss' knocked nothing, whether it left the boards or rolled through a gap;
+   * whether the ball left the boards is the roll's own `isGutter`, a separate fact the coach reads.
+   * @typedef {'strike'|'spare'|'open'|'miss'} RollKind
+   */
 
   /**
    * What a roll is, given every roll in the game before it: a strike only when it is the first ball on a fresh
-   * rack, a spare when it clears the rack an earlier ball left, a gutter when it knocks nothing, else open. The
+   * rack, a spare when it clears the rack an earlier ball left, a miss when it knocks nothing, else open. The
    * fresh-rack question comes from `needsFreshRack`, so a gutter first ball then ten is a spare, and the tenth
-   * frame's X, 0, 10 is a strike, a gutter and a spare, never two strikes.
+   * frame's X, 0, 10 is a strike, a miss and a spare, never two strikes.
    * @param {number[]} rolls pins per roll, in order, including this roll
    * @param {number} index this roll's index in `rolls`
    * @returns {RollKind}
@@ -458,7 +464,7 @@
    */
   const rollKindOf = (rolls, index) => {
     const count = rolls[index];
-    if (count === 0) return 'gutter';
+    if (count === 0) return 'miss';
     if (needsFreshRack(rolls.slice(0, index))) return count === GAME.pins ? 'strike' : 'open';
     // The fresh-rack branch above covers index 0, so the previous roll is the other ball of this frame.
     const previousCount = rolls[index - 1];
@@ -475,7 +481,7 @@
     const kind = rollKindOf(rolls, index);
     if (kind === 'strike') return 'X';
     if (kind === 'spare') return '/';
-    return kind === 'gutter' ? '-' : String(rolls[index]);
+    return kind === 'miss' ? '-' : String(rolls[index]);
   };
 
   /**
@@ -512,23 +518,31 @@
   };
 
   /**
+   * What the last roll did, as the page announces and coaches it.
+   * @typedef {Object} RecordedRoll
+   * @property {number} knocked pins this roll felled from those standing
+   * @property {RollKind} kind from `rollKindOf`
+   * @property {boolean} wasGood against COACH.goodShare (`isGoodRoll`)
+   */
+
+  /**
    * @typedef {Object} BowlGame
    * @property {number[]} rolls pins per roll
    * @property {string[]} standing ids of the pins standing for the next roll
    * @property {number} strikes
    * @property {number} spares
+   * @property {?RecordedRoll} lastRoll the roll just recorded, null before the first
    */
 
   /** @returns {BowlGame} a new game with a full rack */
-  const createGame = () => ({ rolls: [], standing: PIN_LAYOUT.map((slot) => slot.id), strikes: 0, spares: 0 });
+  const createGame = () => ({ rolls: [], standing: PIN_LAYOUT.map((slot) => slot.id), strikes: 0, spares: 0, lastRoll: null });
 
   /**
-   * Records a roll: its count on the card, a strike or spare tallied, and the rack for the next roll. The same
-   * result also carries what the page needs to announce and coach the roll, so the rules own those facts:
-   * `knocked` (pins), `kind` (from `rollKindOf`) and `wasGood` (against COACH.goodShare).
+   * Records a roll: its count on the card, a strike or spare tallied, and the rack for the next roll. The new
+   * game's `lastRoll` carries what the page needs to announce and coach the roll, so the rules own those facts.
    * @param {BowlGame} game
    * @param {string[]} knocked ids of the pins this roll knocked over
-   * @returns {BowlGame & {knocked: number, kind: RollKind, wasGood: boolean}} a new game; the input is not changed
+   * @returns {BowlGame} a new game; the input is not changed
    */
   const recordRoll = (game, knocked) => {
     const standingBefore = game.standing;
@@ -541,9 +555,7 @@
       standing,
       strikes: game.strikes + (kind === 'strike' ? 1 : 0),
       spares: game.spares + (kind === 'spare' ? 1 : 0),
-      knocked: count,
-      kind,
-      wasGood: isGoodRoll(count, standingBefore.length),
+      lastRoll: { knocked: count, kind, wasGood: isGoodRoll(count, standingBefore.length) },
     };
   };
 
@@ -625,6 +637,8 @@
    */
   const adviceFor = ({ thrown, isGutter, knocked, standingBefore, arrivalX }) => {
     if (isGutter) return gutterCueOf(thrown);
+    // A cleared rack (a strike or a spare) is never told to do better: praise and advice would say opposite things.
+    if (knocked === standingBefore) return null;
     if (thrown.power < COACH.weakPower) return 'weak';
     if (isGoodRoll(knocked, standingBefore)) return null;
     if (arrivalX !== null && arrivalX < COACH.wideLeftX) return 'wideLeft';
@@ -634,17 +648,18 @@
   };
 
   /**
-   * The words for a cue id.
+   * The words for a cue id, for the way the roll was made.
    * @param {string} id a COACH_CUES id
+   * @param {{byGauge?: boolean}} [made] `byGauge`: the roll was made with the pace gauge (keys or taps), not a swipe
    * @returns {string} the cue's text
    * @throws {Error} when the id is unknown, naming the id and listing the known ids
    * @complexity O(COACH_CUES)
    * @example cueText('weak') // 'Swipe faster for more pace'
    */
-  const cueText = (id) => {
+  const cueText = (id, { byGauge = false } = {}) => {
     const cue = COACH_CUES.find((row) => row.id === id);
     if (!cue) throw new Error(`Unknown coaching cue "${id}". Known cues: ${COACH_CUES.map((row) => row.id).join(', ')}.`);
-    return cue.text;
+    return byGauge && cue.gaugeText ? cue.gaugeText : cue.text;
   };
 
   // =====================================================================================================================
