@@ -4753,12 +4753,13 @@ Kit.tabletop.boardEntries for this table.
 >
 > Owns:  turning raw pointer and key events on the stage canvas into three game-level events
 >        (tap, swipe - once per gesture, drag - start / move / end), the live pointer state, the
->        virtual joystick (`stick`) and its on-screen ring, and pointer-to-world picking.
+>        virtual joystick (`stick`) and its on-screen ring, and pointer-to-world picking. Keys that a focused
+>        control uses (Space and Enter on a button or link) or a field being typed in are left to it.
 > Does not own: HUD buttons (ui.js handles its own clicks), game rules, or the listeners' lifetime
 >        beyond `dispose()` (the shell calls that on exit / restart).
 >
-> Needs the DOM and THREE, so it is exercised by tools/smoke.js rather than unit tests; the
-> gesture maths is kept in the small pure functions at the top.
+> Needs the DOM and THREE, so it is exercised by tools/smoke.js; the gesture maths is kept in the small pure
+> functions at the top, and the key rules are unit-tested in tools/test-kit.js against a stand-in page.
 >
 > @layer presentation
 > @needs core
@@ -5501,7 +5502,8 @@ Kit.ui.css(Kit.theme.baseTextCss(['.shop-root'])); // ':where(.shop-root) { colo
 
 > Kit ui: the HUD, built from a few primitives.
 >
-> Owns:  HUD widgets (stat, pips, progress, actions, toast, hint, el), modals that pause the game
+> Owns:  HUD widgets (stat, pips, progress, actions, toast, hint, el), a spoken line for screen readers (say),
+>        what the HUD covers of the screen as measured (covered), modals that pause the game
 >        (choose, banner, panel) and the adapters that draw a Kit model (shop and offer for
 >        Kit.upgrades, checklist for Kit.goals). Everything it adds is removed by `dispose()`,
 >        which the shell calls when the game exits or restarts.
@@ -5525,7 +5527,7 @@ Creates the HUD for a game. The shell does this and exposes it as `ctx.ui`.
 
 - `ctx` *Object* - the shell context (uses paused, tween, theme)
 
-**Returns** *Object* `{ stat, pips, progress, actions, choose, banner, panel, toast, hint, el, shop, offer, checklist, h, dispose }`
+**Returns** *Object* `{ stat, pips, progress, actions, choose, banner, panel, toast, hint, say, covered, el, shop, offer, checklist, h, dispose }`
 
 ```js
 const score = ui.stat('Score', 0); score.set(1250); score.pulse();
@@ -5609,6 +5611,32 @@ A persistent instruction near the bottom; hide it after the player's first input
 - `text` *string*
 
 **Returns** *{el: HTMLElement, hide: function(): void, show: function(): void, set: function(string): void}*
+
+#### `Kit.ui().say(text)`
+
+Says a line to a screen reader without showing it: what a sighted player reads from the scene (a strike, who
+is up) said in words. Polite, so it waits for the reader to finish what it is saying. Saying the same line
+twice says it twice.
+
+- `text` *string*
+
+**Returns** *void*
+
+```js
+ui.say('Strike! Otto is up.');
+```
+
+#### `Kit.ui().covered()`
+
+How far down from the top and up from the bottom the HUD covers the screen, measured from the page now: the
+top bar, every action button and everything in the HUD layer that has a box. A widget hidden outright has no
+box; a hint faded out keeps its place, as it will be back. Each box counts towards the top band or the
+bottom band by which half of the screen its centre is in. A game whose picture must keep clear of the HUD
+checks against this, so the check fails when the HUD grows, not only when the picture moves.
+
+**Returns** *{top: number, bottom: number}* CSS pixels covered at the top and at the bottom
+
+**Complexity** O(HUD elements), each a layout read: call it while checking, not every frame of play
 
 #### `Kit.ui().el(tag = 'div', className, text)`
 
@@ -17264,6 +17292,7 @@ _Undocumented: add a JSDoc block in the source._
 - **SeatLens**
   - `[fov]` *number* - vertical field of view, degrees (a seat that fits by distance)
   - `[height]` *number* - the camera's height, metres (a seat that fits by distance)
+  - `[heightRange]` *number[]* - [least, most] the camera's height, metres, in place of `height`, for a seat with an `under` point: it rises within the range as far as keeps that point out of the band. From higher up the far end of the view rises on screen, so a tall screen with room above the far point fills it, and a short one stays low and backs off instead. Without an `under` point the seat sits at the least height
   - `[fovRange]` *number[]* - [least, most] vertical field of view, degrees (a seat with a fixed place)
 - **SeatRule**
   - `toward` *number* - -1 when the camera looks towards -z, 1 towards +z
@@ -17279,6 +17308,7 @@ _Undocumented: add a JSDoc block in the source._
   - `at` *number[]* - the camera's place [x, y, z]
   - `look` *number[]* - the point it looks at [x, y, z]
   - `fov` *number* - vertical field of view, degrees
+  - `[underMiss]` *number* - present only when the seat could not keep its `under` point out of the band (an anchor placed at a share of the screen that is itself inside the band, say): CSS pixels the point still sits inside the band from the farthest seat tried. The seat is still usable; the caller decides what to give up
 - **SeatWatch**
   - `start` *function(boolean=): void* - begin (or, with false, stop) checking, from a clean count
   - `isWatching` *function(): boolean*
@@ -19764,8 +19794,9 @@ const { hits, seconds } = Kit.discs.settle(discs, { surfaceAt, onStep: recordFra
 ## fling.js
 
 > Kit fling: the forward throw gesture as numbers. A finger goes down, swipes towards the target (up the screen)
-> and lets go: how fast it was moving when it let go is the power, the way the whole swipe points is the aim, and
-> a swipe that bends on its way (its late part heads off at an angle to its early part) is a curve.
+> and lets go: how fast it was moving when it let go is the power, the way the swipe points is the aim, and a
+> swipe that bends on its way (its late part heads off at an angle to its early part) is a curve. A curved swipe
+> aims where it set off, so curling the end of a swipe adds hook without also turning the line.
 >
 > Owns:  `Kit.fling.read` (the samples of one swipe -> power, angle, curve), `Kit.fling.gesture` (one swipe over
 >        time: begin, move, release) and `DEFAULTS`.

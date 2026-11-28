@@ -2452,3 +2452,53 @@ for 3 to 4 m (the new promise broke on 17 frames with a cut at 3.5 m). Rejected:
 interface covers more than half of a phone's height, so the pins would rise into the band and the seat would back
 off until both were small); drawing the ball through the body (a ball that shows through a person reads as a
 glitch); keeping the 5 m cut with the shoulder seat (the ball still hidden for most of it).
+
+
+## Space and Enter on a focused control are the control's, not the game's: `Kit.input`
+
+**Decision.** `Kit.input` reads Space and Enter as a tap only when focus is not on a control that uses them (a
+button, a link, a tab, a menu item), and reads no key at all while a field is being typed in. Arrow keys still
+steer the game while a button has focus, since a button has no use for them.
+
+**Why.** A player who pressed the HUD's How to play button with the keyboard, then pressed Space to close it,
+also started the pace gauge: one key did two things. Rejected: each game checking `document.activeElement` in its
+tap handler (every keyboard-playable game would copy it); calling `preventDefault` in the buttons (the browser's own
+press would be lost, and the kit would still see the key).
+
+## A curled swipe aims where it set off: `Kit.fling.read`
+
+**Decision.** When a swipe bends past the dead zone, its aim is the heading of its early half (start to middle
+moment); a straight swipe keeps the start-to-end heading. Curve is unchanged.
+
+**Why.** Read start to end, curling the end of a swipe to the right also turned the line to the right, so the hook
+and the line could not be set apart, and the how-to's "curl the end of the swipe" moved the ball's start line too.
+Rejected: subtracting half the bend from the whole-swipe heading (right only for a bend that is a clean arc);
+measuring the aim over a fixed first share of the samples (a swipe that starts slowly would aim by its first few
+pixels, where a thumb wobbles most).
+
+## A seat may rise within a height range, and says when it cannot keep its `under` point out: `Kit.seat.solve`
+
+**Decision.** A lens that fits by distance may give `heightRange: [least, most]` in place of `height`. With an
+`under` point, the seat takes the greatest height in the range that keeps the point out of the band at the fitted
+distance, and the least when even that does not (the distance search then backs off from there). A seat whose
+search cannot keep the point out at any distance tried returns `underMiss`, the CSS pixels it is still inside the
+band, instead of quietly returning a seat that breaks the rule.
+
+**Why.** On a tall phone the far target (Lantern Lanes' pins) stopped well below the interface, leaving a band of
+empty sky, while on a short phone the same height already pushed it into the band; one height could not serve
+both. From higher up the far end of the view rises on screen, so the room above it is filled by rising, not by
+changing the lens. Rejected: one height per game tuned on one phone (wrong on the other); opening the lens (shrinks
+the near subject the anchor is about); throwing when the point cannot be kept (a phone held sideways at a small
+size would crash a game whose picture is still usable).
+
+## The HUD says how much of the screen it covers, and speaks to screen readers: `ui.covered`, `ui.say`
+
+**Decision.** `ctx.ui.covered()` measures the top bar, the action buttons and every element of the HUD layer that
+has a box, and returns the CSS pixels covered at the top and the bottom. `ctx.ui.say(text)` sets a visually
+hidden polite live region, so a game can say in words what a sighted player reads from the scene.
+
+**Why.** Lantern Lanes' framing check read the HUD bands from numbers typed into the game, so a HUD that grew could
+never break it; measuring the page lets it fail. A game's result (a strike, who is up) was shown only as a 3D
+floater and a toast, which a screen reader does not see. Rejected: each game measuring its own elements (it cannot
+see the kit's top bar or action bar without reading the kit's insides); `Kit.ui.announce`'s visible banner queue
+for every roll (a banner per roll covers the lane).

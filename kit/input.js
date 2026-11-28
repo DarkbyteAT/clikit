@@ -3,12 +3,13 @@
  *
  * Owns:  turning raw pointer and key events on the stage canvas into three game-level events
  *        (tap, swipe - once per gesture, drag - start / move / end), the live pointer state, the
- *        virtual joystick (`stick`) and its on-screen ring, and pointer-to-world picking.
+ *        virtual joystick (`stick`) and its on-screen ring, and pointer-to-world picking. Keys that a focused
+ *        control uses (Space and Enter on a button or link) or a field being typed in are left to it.
  * Does not own: HUD buttons (ui.js handles its own clicks), game rules, or the listeners' lifetime
  *        beyond `dispose()` (the shell calls that on exit / restart).
  *
- * Needs the DOM and THREE, so it is exercised by tools/smoke.js rather than unit tests; the
- * gesture maths is kept in the small pure functions at the top.
+ * Needs the DOM and THREE, so it is exercised by tools/smoke.js; the gesture maths is kept in the small pure
+ * functions at the top, and the key rules are unit-tested in tools/test-kit.js against a stand-in page.
  *
  * @layer presentation
  * @needs core
@@ -29,6 +30,12 @@
   const DIRECTION_BY_KEY = { ArrowLeft: 'left', a: 'left', ArrowRight: 'right', d: 'right', ArrowUp: 'up', w: 'up', ArrowDown: 'down', s: 'down' };
   /** Keyboard keys that act as a tap in the middle of the screen. */
   const TAP_KEYS = [' ', 'Enter'];
+  /**
+   * Elements that use keys themselves. Space and Enter press a focused button or link, so the game must not also
+   * read them as a tap; a field being typed in keeps every key, arrows included.
+   */
+  const KEY_USING_CONTROLS = 'button, a[href], summary, select, [role="button"], [role="link"], [role="menuitem"], [role="tab"]';
+  const TYPING_CONTROLS = 'input, textarea, [contenteditable=""], [contenteditable="true"]';
 
   // ---- pure gesture maths --------------------------------------------------------------------------------------------
 
@@ -171,6 +178,11 @@
       stickElement.firstElementChild.style.transform = `translate(${stick.x * STICK_RADIUS_PX}px, ${stick.y * STICK_RADIUS_PX}px)`;
     };
 
+    /** Does a key at this element belong to a control the page draws (a button, a link, a tab)? */
+    const isControlAt = (target) => Boolean(target && typeof target.closest === 'function' && target.closest(KEY_USING_CONTROLS));
+    /** Is this element a field being typed in, which keeps every key? */
+    const isTypingAt = (target) => Boolean(target && typeof target.closest === 'function' && target.closest(TYPING_CONTROLS));
+
     const isTap = () => pointer.moved < TAP_MAX_TRAVEL_PX && performance.now() - pointer.t0 < TAP_MAX_DURATION_MS;
 
     // ---- pointer events ----
@@ -238,7 +250,7 @@
     const centreTap = () => ({ phase: 'tap', x: ctx.size.w / 2, y: ctx.size.h / 2, nx: 0, ny: 0, dx: 0, dy: 0, tx: 0, ty: 0 });
 
     const onKeyDown = (event) => {
-      if (event.repeat || ctx.paused) return;
+      if (event.repeat || ctx.paused || isTypingAt(event.target)) return;
       const direction = DIRECTION_BY_KEY[event.key];
       if (direction) {
         heldKeys.add(event.key);
@@ -247,7 +259,8 @@
         bus.emit('swipe', direction);
         return;
       }
-      if (TAP_KEYS.includes(event.key)) bus.emit('tap', centreTap());
+      // A focused HUD button is pressed by Space or Enter on its own; the same key is not also a tap in the game.
+      if (TAP_KEYS.includes(event.key) && !isControlAt(event.target)) bus.emit('tap', centreTap());
     };
 
     const onKeyUp = (event) => {

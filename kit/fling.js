@@ -1,7 +1,8 @@
 /**
  * Kit fling: the forward throw gesture as numbers. A finger goes down, swipes towards the target (up the screen)
- * and lets go: how fast it was moving when it let go is the power, the way the whole swipe points is the aim, and
- * a swipe that bends on its way (its late part heads off at an angle to its early part) is a curve.
+ * and lets go: how fast it was moving when it let go is the power, the way the swipe points is the aim, and a
+ * swipe that bends on its way (its late part heads off at an angle to its early part) is a curve. A curved swipe
+ * aims where it set off, so curling the end of a swipe adds hook without also turning the line.
  *
  * Owns:  `Kit.fling.read` (the samples of one swipe -> power, angle, curve), `Kit.fling.gesture` (one swipe over
  *        time: begin, move, release) and `DEFAULTS`.
@@ -84,16 +85,27 @@
   };
 
   /**
-   * The bend of a swipe: the heading of its late half minus the heading of its early half, split at the middle
-   * moment of the swipe (by time, so a swipe that slows at its end is still split fairly).
+   * The sample at the middle moment of a swipe (by time, so a swipe that slows at its end is still split fairly).
+   * @param {FlingSample[]} samples oldest first, at least one
+   * @returns {FlingSample}
+   */
+  const middleOf = (samples) => {
+    const first = samples[0];
+    const last = samples[samples.length - 1];
+    const middleMs = (first.ms + last.ms) / 2;
+    return samples.find((sample) => sample.ms >= middleMs) || last;
+  };
+
+  /**
+   * The bend of a swipe: the heading of its late half minus the heading of its early half, split at its middle
+   * moment (`middleOf`).
    * @param {FlingSample[]} samples oldest first
    * @returns {number} radians, positive when it bends right
    */
   const bendOf = (samples) => {
     const first = samples[0];
     const last = samples[samples.length - 1];
-    const middleMs = (first.ms + last.ms) / 2;
-    const middle = samples.find((sample) => sample.ms >= middleMs) || last;
+    const middle = middleOf(samples);
     if (middle === first || middle === last) return 0;
     return wrapAngle(headingBetween(middle, last) - headingBetween(first, middle));
   };
@@ -118,9 +130,12 @@
     const isThrown = travelUp >= settings.minTravel && speed >= settings.minSpeed;
     if (!isThrown) return { ...NO_THROW, speed };
     const power = clamp((speed - settings.minSpeed) / (settings.fullSpeed - settings.minSpeed), 0, 1);
-    const angle = clamp(headingBetween(first, last), -settings.maxAngle, settings.maxAngle);
     const bend = bendOf(samples) / settings.curveFull;
     const curve = Math.abs(bend) < settings.curveDeadzone ? 0 : clamp(bend, -1, 1);
+    // A curved swipe aims along its early half: its late half is the curl, and read whole it would also turn the
+    // line towards the curl. A straight swipe aims along all of itself, which averages out a wobble.
+    const aimedAt = curve === 0 ? last : middleOf(samples);
+    const angle = clamp(headingBetween(first, aimedAt), -settings.maxAngle, settings.maxAngle);
     return { power, angle, curve, speed, isThrown };
   };
 

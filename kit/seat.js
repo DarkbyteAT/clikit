@@ -35,6 +35,10 @@
    * @typedef {Object} SeatLens
    * @property {number} [fov] vertical field of view, degrees (a seat that fits by distance)
    * @property {number} [height] the camera's height, metres (a seat that fits by distance)
+   * @property {number[]} [heightRange] [least, most] the camera's height, metres, in place of `height`, for a seat
+   *   with an `under` point: it rises within the range as far as keeps that point out of the band. From higher up
+   *   the far end of the view rises on screen, so a tall screen with room above the far point fills it, and a short
+   *   one stays low and backs off instead. Without an `under` point the seat sits at the least height
    * @property {number[]} [fovRange] [least, most] vertical field of view, degrees (a seat with a fixed place)
    */
 
@@ -64,6 +68,9 @@
    * @property {number[]} at the camera's place [x, y, z]
    * @property {number[]} look the point it looks at [x, y, z]
    * @property {number} fov vertical field of view, degrees
+   * @property {number} [underMiss] present only when the seat could not keep its `under` point out of the band (an
+   *   anchor placed at a share of the screen that is itself inside the band, say): CSS pixels the point still sits
+   *   inside the band from the farthest seat tried. The seat is still usable; the caller decides what to give up
    */
 
   /**
@@ -90,19 +97,50 @@
     // A fixed lens: the camera backs off until the fit plane is in from edge to edge.
     const fov = lens.fov;
     const fitted = Math.max(seat.least || 0, seat.fit.halfWidth / (Math.tan((fov / 2) * RADIANS) * size.aspect));
-    const placed = (distance) => tilted(seat, [seat.side || 0, lens.height, seat.fit.z - seat.toward * distance], fov, size, band);
+    const placedAt = (height) => (distance) => tilted(seat, [seat.side || 0, height, seat.fit.z - seat.toward * distance], fov, size, band);
+    const placed = placedAt(heightFor(seat, lens, (height) => placedAt(height)(fitted), size, band));
     const seated = placed(fitted);
     if (!seat.under || seat.anchor.at === undefined || isUnder(seated, seat.under, size, band)) return seated;
     // Further back, near and far close up on screen, so the far point drops: double the distance until it is
     // under the band, then halve the step to the nearest distance that keeps it there.
     let [near, far] = [fitted, fitted * 2];
     for (let doubling = 0; doubling < UNDER_SEARCH.doublings && !isUnder(placed(far), seat.under, size, band); doubling++) [near, far] = [far, far * 2];
+    // No distance tried keeps it out: say so, by how much, rather than return a seat that quietly breaks the rule.
+    if (!isUnder(placed(far), seat.under, size, band)) return { ...placed(far), underMiss: -clearanceUnder(placed(far), seat.under, size, band) };
     for (let step = 0; step < UNDER_SEARCH.halvings; step++) {
       const middle = (near + far) / 2;
       if (isUnder(placed(middle), seat.under, size, band)) far = middle;
       else near = middle;
     }
     return placed(far);
+  };
+
+  /**
+   * The camera's height for a seat that fits by distance: the lens's `height`, or, with a `heightRange` and an
+   * `under` point, the highest height in the range that keeps the point out of the band at the fitted distance
+   * (the least when even that does not, so the distance search backs off from there).
+   * @param {SeatRule} seat
+   * @param {SeatLens} lens
+   * @param {function(number): SolvedSeat} seatAtHeight the seat at the fitted distance from a height, metres
+   * @param {{h: number}} size the screen, CSS pixels
+   * @param {number} band CSS pixels at the top of the screen that the interface covers
+   * @returns {number} metres
+   * @complexity O(UNDER_SEARCH.halvings)
+   */
+  const heightFor = (seat, lens, seatAtHeight, size, band) => {
+    if (!lens.heightRange) return lens.height;
+    const [least, most] = lens.heightRange;
+    const keepsUnder = (height) => isUnder(seatAtHeight(height), seat.under, size, band);
+    if (!seat.under || seat.anchor.at === undefined || !keepsUnder(least)) return least;
+    if (keepsUnder(most)) return most;
+    // The point is out of the band at `low` and in it at `high`: halve the gap, keeping that so.
+    let [low, high] = [least, most];
+    for (let step = 0; step < UNDER_SEARCH.halvings; step++) {
+      const middle = (low + high) / 2;
+      if (keepsUnder(middle)) low = middle;
+      else high = middle;
+    }
+    return low;
   };
 
   /**
@@ -133,11 +171,21 @@
    * @param {number} band CSS pixels at the top of the screen
    * @returns {boolean}
    */
-  const isUnder = (solved, point, size, band) => {
+  const isUnder = (solved, point, size, band) => clearanceUnder(solved, point, size, band) >= -UNDER_SEARCH.slackPixels;
+
+  /**
+   * How far a point of the centre line sits below the band's lower edge from a solved seat.
+   * @param {SolvedSeat} solved
+   * @param {{y: number, z: number}} point metres
+   * @param {{h: number}} size the screen, CSS pixels
+   * @param {number} band CSS pixels at the top of the screen
+   * @returns {number} CSS pixels; negative when the point is inside the band
+   */
+  const clearanceUnder = (solved, point, size, band) => {
     // The height at the point's depth that is seen at the screen's centre: on the line from the camera to the look point.
     const alongAxis = (solved.at[2] - point.z) / (solved.at[2] - solved.look[2]);
     const centreHeight = solved.at[1] + (solved.look[1] - solved.at[1]) * alongAxis;
-    return size.h / 2 - span(solved, { z: point.z, from: centreHeight, to: point.y }, size.h) >= band - UNDER_SEARCH.slackPixels;
+    return size.h / 2 - span(solved, { z: point.z, from: centreHeight, to: point.y }, size.h) - band;
   };
 
   /**

@@ -4667,6 +4667,42 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     const fixed = { toward: -1, fit: { z: -11, halfWidth: 2.9 }, anchor: { y: 0, z: -9, at: 0.8 }, at: [0.6, 1.5, 0], portrait: { fovRange: [40, 76] }, landscape: { fovRange: [40, 76] } };
     assert.deepStrictEqual(plain(Kit.seat.solve({ ...fixed, under: far }, SCREENS[0], band)), plain(Kit.seat.solve(fixed, SCREENS[0], band)));
   });
+  test('seat: when no distance keeps the `under` point out of the band, the seat says by how much instead of failing quietly', () => {
+    const band = 200;
+    const size = SCREENS[0];
+    const kept = Kit.seat.solve({ toward: -1, fit: { z: 0.2, halfWidth: 1.6 }, anchor: { y: 0, z: 2, at: 0.66 }, under: { y: 0.43, z: -19.2 }, least: 14, portrait: { fov: 26, height: 3.5 }, landscape: { fov: 24, height: 3 } }, size, band);
+    assert.strictEqual('underMiss' in kept, false, 'a seat that keeps the point out carries no miss');
+    // The anchor itself asked to sit 15% down, inside the 200 px band: far points converge on it, so none clears the band.
+    const impossible = Kit.seat.solve({ toward: -1, fit: { z: 0.2, halfWidth: 1.6 }, anchor: { y: 0, z: 2, at: 0.15 }, under: { y: 0.43, z: -19.2 }, least: 14, portrait: { fov: 26, height: 3.5 }, landscape: { fov: 24, height: 3 } }, size, band);
+    assert.ok(impossible.underMiss > 0, `the miss is reported, got ${impossible.underMiss}`);
+    assert.ok(impossible.underMiss < band, 'and is a distance inside the band, not a stray number');
+  });
+  test('seat: a height range rises until the `under` point meets the band, stays low on a short screen, and is the least without one', () => {
+    const band = 150;
+    const placed = { toward: -1, fit: { z: 0.2, halfWidth: 1.75 }, anchor: { y: 0, z: 2, at: 0.8 }, under: { y: 0.43, z: -19.2 }, least: 14, portrait: { heightRange: [4.8, 9], fov: 20 }, landscape: { heightRange: [3, 6], fov: 24 } };
+    /** CSS pixels from the top of the screen to a point of the centre line, from a solved seat. */
+    const fromTop = (seat, point, size) => {
+      const centreHeight = seat.at[1] + ((seat.look[1] - seat.at[1]) * (seat.at[2] - point.z)) / (seat.at[2] - seat.look[2]);
+      return size.h / 2 - Kit.seat.span(seat, { z: point.z, from: centreHeight, to: point.y }, size.h);
+    };
+    const tall = screenOf(390, 844);
+    const risen = Kit.seat.solve(placed, tall, band);
+    assert.ok(risen.at[1] > 4.8 && risen.at[1] < 9, `a tall screen rises inside the range, to ${risen.at[1]} m`);
+    const gap = fromTop(risen, placed.under, tall) - band;
+    assert.ok(gap >= -0.01 && gap < 1, `the far point ends at the band, ${gap} px below it`);
+    const lowest = Kit.seat.solve({ ...placed, portrait: { height: 4.8, fov: 20 } }, tall, band);
+    assert.ok(fromTop(lowest, placed.under, tall) - band > 50, 'from the least height there was room to rise into');
+    // A short screen under a deeper band has no room: it stays at the least height and the distance search backs off,
+    // as a fixed height does (from 4.8 m the far point is 190 px down, inside a 200 px band).
+    const short = screenOf(360, 640);
+    const deepBand = 200;
+    const shortSeat = Kit.seat.solve(placed, short, deepBand);
+    assert.deepStrictEqual(plain(shortSeat), plain(Kit.seat.solve({ ...placed, portrait: { height: 4.8, fov: 20 } }, short, deepBand)));
+    assert.ok(shortSeat.at[2] > Kit.seat.solve({ ...placed, under: undefined }, short, deepBand).at[2], 'and backs off');
+    // Without an `under` point there is nothing to rise towards: the least height.
+    const { under: _unused, ...free } = placed;
+    assert.strictEqual(Kit.seat.solve(free, tall, band).at[1], 4.8);
+  });
   test('seat: a seat to one side sits and looks that far across, along the axis, and is otherwise the seat on the axis', () => {
     const band = 200;
     const placed = { toward: -1, fit: { z: 0.2, halfWidth: 1.6 }, anchor: { y: 0, z: 2, at: 0.66 }, under: { y: 0.43, z: -19.2 }, least: 14, portrait: { fov: 26, height: 3.5 }, landscape: { fov: 24, height: 3 } };
@@ -5276,6 +5312,15 @@ loadKitFile('kit/fling.js');
     assert.strictEqual(Kit.fling.read(swipe({ bendPx: 8 })).curve, 0, 'a wobble inside the dead zone is straight');
     assert.strictEqual(Kit.fling.read(swipe({ sidewaysPx: 120 })).curve, 0, 'a straight diagonal swipe is aim, not curve');
   });
+  test('fling: curling the end of a swipe adds curve without turning the aim', () => {
+    const curled = Kit.fling.read(swipe({ bendPx: 120 }));
+    assert.ok(curled.curve > 0.5, 'the late bend is a curve');
+    assert.ok(Math.abs(curled.angle) < 1e-9, `a swipe that set off straight up still aims straight up, got ${curled.angle}`);
+    // Set off up and to the right (60 px over 300), then curl left: the aim is the early half's, about 0.2 rad.
+    const rightThenLeft = Kit.fling.read(swipe({ sidewaysPx: 60, bendPx: -120 }));
+    assert.ok(rightThenLeft.curve < -0.5, 'curled left');
+    assert.ok(Math.abs(rightThenLeft.angle - Math.atan2(60, 300)) < 0.01, `aims where it set off, got ${rightThenLeft.angle}`);
+  });
   test('fling: a gesture reads what read reads, previews while down and forgets after release', () => {
     const samples = swipe({ sidewaysPx: 40, bendPx: 90 });
     const throwing = Kit.fling.gesture();
@@ -5286,6 +5331,45 @@ loadKitFile('kit/fling.js');
     assert.deepStrictEqual({ ...throwing.release() }, { ...Kit.fling.read(samples) });
     assert.strictEqual(throwing.isActive(), false);
     assert.strictEqual(throwing.release().isThrown, false, 'a second release without a new swipe throws nothing');
+  });
+}
+// ---- input (kit/input.js): keys a focused control uses are not also game input ----
+{
+  /** A fresh page for one input layer: the listeners it adds are kept by event type, so a test can fire them. */
+  const inputPage = () => {
+    const listeners = {};
+    const target = { addEventListener: (type, handler) => (listeners[type] = handler), removeEventListener: () => {} };
+    // Picking needs THREE; these keys never pick, so the stand-ins only have to construct.
+    const THREE = { Raycaster: function Raycaster() {}, Plane: function Plane() {}, Vector3: function Vector3() {}, Vector2: function Vector2() {} };
+    const page = { ...target, console, performance, THREE, document: { getElementById: () => null } };
+    page.window = page;
+    vm.createContext(page);
+    ['core', 'input'].forEach((name) => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', `${name}.js`), 'utf8'), page, { filename: `${name}.js` }));
+    const input = page.Kit.input({ renderer: { domElement: target }, size: { w: 390, h: 844 }, paused: false });
+    const heard = [];
+    input.onTap(() => heard.push('tap'));
+    input.onSwipe((direction) => heard.push(direction));
+    return { listeners, heard };
+  };
+  /** An element of a tag: `closest` matches a selector list by tag name alone, enough for these selectors. */
+  const elementOf = (tag) => ({ closest: (selectors) => (selectors.split(',').some((selector) => selector.trim() === tag) ? {} : null) });
+  const press = (listeners, key, target) => listeners.keydown({ key, repeat: false, target });
+  test('input: Space and Enter tap the game, except on a focused button, which they press instead', () => {
+    const { listeners, heard } = inputPage();
+    press(listeners, ' ', elementOf('body'));
+    press(listeners, 'Enter', elementOf('canvas'));
+    assert.deepStrictEqual([...heard], ['tap', 'tap'], 'on the page or the canvas, both keys tap');
+    press(listeners, ' ', elementOf('button'));
+    press(listeners, 'Enter', elementOf('button'));
+    press(listeners, 'Enter', elementOf('a[href]'));
+    assert.deepStrictEqual([...heard], ['tap', 'tap'], 'on a focused button or link, neither key also taps the game');
+    press(listeners, 'ArrowLeft', elementOf('button'));
+    assert.deepStrictEqual([...heard], ['tap', 'tap', 'left'], 'a button has no use for arrows, so they still steer the game');
+    press(listeners, 'ArrowLeft', elementOf('input'));
+    press(listeners, ' ', elementOf('textarea'));
+    assert.deepStrictEqual([...heard], ['tap', 'tap', 'left'], 'a field being typed in keeps every key');
+    press(listeners, ' ', null);
+    assert.deepStrictEqual([...heard], ['tap', 'tap', 'left', 'tap'], 'a key with no target (a synthetic event) still taps');
   });
 }
 // ---- Lantern Lanes rules (games/bowl-rules.js) ----

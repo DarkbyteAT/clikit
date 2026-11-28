@@ -1,7 +1,8 @@
 /**
  * Kit ui: the HUD, built from a few primitives.
  *
- * Owns:  HUD widgets (stat, pips, progress, actions, toast, hint, el), modals that pause the game
+ * Owns:  HUD widgets (stat, pips, progress, actions, toast, hint, el), a spoken line for screen readers (say),
+ *        what the HUD covers of the screen as measured (covered), modals that pause the game
  *        (choose, banner, panel) and the adapters that draw a Kit model (shop and offer for
  *        Kit.upgrades, checklist for Kit.goals). Everything it adds is removed by `dispose()`,
  *        which the shell calls when the game exits or restarts.
@@ -51,6 +52,12 @@
     element.classList.add(className);
   };
 
+  /**
+   * Keeps an element in the accessibility tree but off the screen: the usual "visually hidden" rules, inline so
+   * the HUD needs nothing from the page's stylesheet.
+   */
+  const VISUALLY_HIDDEN = 'position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;';
+
   /** Label slug for a data attribute: "Fire Rate" -> "fire-rate". */
   const slugOf = (label) => label.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 
@@ -81,7 +88,7 @@
   /**
    * Creates the HUD for a game. The shell does this and exposes it as `ctx.ui`.
    * @param {Object} ctx the shell context (uses paused, tween, theme)
-   * @returns {Object} `{ stat, pips, progress, actions, choose, banner, panel, toast, hint, el, shop, offer, checklist, h, dispose }`
+   * @returns {Object} `{ stat, pips, progress, actions, choose, banner, panel, toast, hint, say, covered, el, shop, offer, checklist, h, dispose }`
    * @example
    * const score = ui.stat('Score', 0); score.set(1250); score.pulse();
    * const hint = ui.hint('Drag to move'); input.onDrag(() => hint.hide());
@@ -279,6 +286,49 @@
         show: () => element.classList.remove('gone'),
         set: (nextText) => (element.textContent = nextText),
       };
+    }
+
+    /** The live region `say` speaks through, made on first use. */
+    let spoken = null;
+    /**
+     * Says a line to a screen reader without showing it: what a sighted player reads from the scene (a strike, who
+     * is up) said in words. Polite, so it waits for the reader to finish what it is saying. Saying the same line
+     * twice says it twice.
+     * @param {string} text
+     * @returns {void}
+     * @example ui.say('Strike! Otto is up.');
+     */
+    function say(text) {
+      if (!spoken) {
+        spoken = track(h('div', 'ui-said'));
+        spoken.setAttribute('role', 'status');
+        spoken.setAttribute('aria-live', 'polite');
+        spoken.style.cssText = VISUALLY_HIDDEN;
+        hudLayer.appendChild(spoken);
+      }
+      // Emptied first, so a repeated line is still a change the reader hears.
+      spoken.textContent = '';
+      spoken.textContent = text;
+    }
+
+    /**
+     * How far down from the top and up from the bottom the HUD covers the screen, measured from the page now: the
+     * top bar, every action button and everything in the HUD layer that has a box. A widget hidden outright has no
+     * box; a hint faded out keeps its place, as it will be back. Each box counts towards the top band or the
+     * bottom band by which half of the screen its centre is in. A game whose picture must keep clear of the HUD
+     * checks against this, so the check fails when the HUD grows, not only when the picture moves.
+     * @returns {{top: number, bottom: number}} CSS pixels covered at the top and at the bottom
+     * @complexity O(HUD elements), each a layout read: call it while checking, not every frame of play
+     */
+    function covered() {
+      const screenHeight = ctx.size ? ctx.size.h : window.innerHeight;
+      // The spoken line is in the layer but takes no room on screen.
+      const elements = [document.getElementById('hud-top'), ...actionBar.children, ...hudLayer.children].filter((element) => element && element !== spoken);
+      const boxes = elements.map((element) => element.getBoundingClientRect()).filter((box) => box.width > 0 && box.height > 0);
+      return boxes.reduce(
+        (bands, box) => ((box.top + box.bottom) / 2 < screenHeight / 2 ? { ...bands, top: Math.max(bands.top, box.bottom) } : { ...bands, bottom: Math.max(bands.bottom, screenHeight - box.top) }),
+        { top: 0, bottom: 0 }
+      );
     }
 
     /**
@@ -567,7 +617,7 @@
       hideModal();
     };
 
-    return { stat, progress, actions, choose, banner, toast, hint, el, pips, panel, shop, offer, checklist, h, mount, dialog, html: Kit.ui.html, dispose };
+    return { stat, progress, actions, choose, banner, toast, hint, say, covered, el, pips, panel, shop, offer, checklist, h, mount, dialog, html: Kit.ui.html, dispose };
   };
 
   /** The element builder is also available without a HUD instance (the shell builds the menu with it). */

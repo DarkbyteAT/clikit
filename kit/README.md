@@ -49,9 +49,9 @@ files by subject; a file's layer is the one its opening comment declares (see *D
 | `flight.js` | `Kit.flight`: the flight of a spinning ball on a fixed step (gravity, drag, spin, wind, bounces off the ground and round bars); `trace`, `crossing` |
 | `netting.js` | `Kit.netting`: a sheet of knots joined by cords (a goal net, a banner) as points and distance links; `push` moves it out of a ball |
 | `slingshot.js` | `Kit.slingshot`: the pull-back-and-release aim gesture as numbers (pull, angle, curve) |
-| `fling.js` | `Kit.fling`: the forward swipe-to-throw gesture as numbers (power from release speed, angle, curve from a late bend); `read`, `gesture` |
+| `fling.js` | `Kit.fling`: the forward swipe-to-throw gesture as numbers (power from release speed, angle, curve from a late bend; a curved swipe aims where it set off); `read`, `gesture` |
 | `discs.js` | `Kit.discs`: round bodies sliding on a plane on a fixed step (friction and curl by surface, impulse knocks between discs, hits reported); `step`, `settle`, `isResting` |
-| `seat.js` | `Kit.seat`: fixed camera seats as rules (`solve`; a near subject at a share of the screen may name a far point kept out of the interface band, `under`), and promises about the picture counted per frame (`watch`) |
+| `seat.js` | `Kit.seat`: fixed camera seats as rules (`solve`; a near subject at a share of the screen may name a far point kept out of the interface band, `under`, which a height range rises to meet and a seat that cannot keep reports as `underMiss`), and promises about the picture counted per frame (`watch`) |
 | `pixel-grid.js` | `Kit.pixelGrid`: how fine a pixel-look picture should be (grain and subject size -> whole device pixels per texel) |
 | `net.js` | `Kit.net.session` (shared key -> value state over any transport, events, presence, rate-limited outbox), `Kit.net.loopback` |
 | `net-trust.js` | `Kit.net.guarded` (drop malformed and impossible-version messages), `Kit.net.withSender` (stamp senders locally), `Kit.net.checked` (hold your own writes to the table's rule), `Kit.net.remember` (keep a loopback table in storage), `Kit.net.isSaneEntry` |
@@ -145,13 +145,13 @@ Kit.pack.toText(catalog.encode(recipe));                              // an 8-ch
 
 | File | Owns |
 |---|---|
-| `input.js` | `Kit.input(ctx)`: tap / swipe / drag, the virtual stick, pointer-to-world picking |
+| `input.js` | `Kit.input(ctx)`: tap / swipe / drag, the virtual stick, pointer-to-world picking; keys a focused control or field uses are not also game input |
 | `place-pointer.js` | `Kit.placement.pointerOnPlane`: where the pointer ray meets any plane (upright boards, tilted tables), for `Kit.placement` on a board that is not the floor |
 | `fx.js` | `Kit.fx(ctx)`: particles, rings, frames, pops, shake, flash, floaters, hitstop, slow motion |
 | `sfx.js` | `Kit.sfx`: WebAudio synth, preset table, mute, haptic buzz |
 | `make.js` | `Kit.make(ctx)`: linear-colour materials, shapes, instancing, batches, canvas textures, stage (sky, fog, lights), glow, frame, dots |
 | `theme.js` | `Kit.theme`: design tokens and the default of each (`TOKEN_DEFAULTS`, put on the page by `installDefaults`), the reset of a native button (`buttonResetCss`), the colour and face of inherited text (`baseTextCss`), skins, fonts and scoped CSS so each game's HUD is its own |
-| `ui.js` | `Kit.ui(ctx)`: stat, pips, progress, actions, toast, hint, modals (choose, banner, panel); adapters `shop`, `offer`, `checklist` |
+| `ui.js` | `Kit.ui(ctx)`: stat, pips, progress, actions, toast, hint, a line said to a screen reader (`say`), what the HUD covers as measured (`covered`), modals (choose, banner, panel); adapters `shop`, `offer`, `checklist` |
 | `post.js` | `Kit.post(renderer)`: HDR bloom, vignette, exposure, ACES tone mapping, with a plain fallback |
 | `physics.js` | `Kit.physics(options)`: cannon.js world, fixed timestep, mesh syncing, hits, blasts |
 | `bodies.js` | compound bodies, per-step rules, collision layers, sensors and surfaces for `Kit.physics` |
