@@ -148,12 +148,12 @@
    * How much of the screen the interface may cover, CSS pixels, which the aiming seat is solved against. Measured
    * with `ui.covered`: upright (390 x 844 and 360 x 640) the top bar, scorecard and who-is-up line end 139 px down
    * and the corner button with a one-line hint reach 111 px up; on a phone on its side (844 x 390, 640 x 360) the top
-   * row ends 91 px down and the bottom reaches 105 px up. Each band keeps about 10 px over that, so the camera does
-   * not jump as a hint comes and goes. `framing` checks the picture against the bands the page actually covers, so a
+   * row ends 91 px down and the bottom reaches 105 px up. Each band keeps 5 to 11 px over that, and counts the hint
+   * whether or not it is up, so the camera does not jump as a hint comes and goes. `framing` checks the picture against the bands the page actually covers, so a
    * HUD that outgrows these numbers breaks a promise. The bottom band is never more than `bottomShare` of the
    * screen's height, so on a short screen the bowler keeps room to be drawn whole.
    */
-  const HUD_BAND = Object.freeze({ portrait: { top: 150, bottom: 140, bottomShare: 0.31 }, landscape: { top: 100, bottom: 110, bottomShare: 0.3 } });
+  const HUD_BAND = Object.freeze({ portrait: { top: 150, bottom: 120, bottomShare: 0.31 }, landscape: { top: 100, bottom: 110, bottomShare: 0.3 } });
   /** CSS pixels between the bottom HUD band and the bowler's feet at the address: the shoes reach this far below the foot bones. */
   const FEET_CLEARANCE = 20;
 
@@ -243,6 +243,10 @@
    * `gaugeSeconds`.
    */
   const KEYS = { stanceStep: 0.2, hookStep: 0.25, gaugeSeconds: 1.6 };
+  /** Cells in the pace gauge's bar, and the filled and empty cell: ten cells, a tenth of full pace each. */
+  const PACE_BAR_CELLS = 10;
+  const PACE_BAR_FULL = '▮';
+  const PACE_BAR_EMPTY = '▯';
 
   /**
    * What a screen reader hears for each kind of roll (`RULES.rollKindOf`), and each mark on the card in words.
@@ -265,12 +269,16 @@
     ['Curl the end of the swipe', 'hook: it turns once off the oil'],
     ['Aim for', 'the gap just right of the front pin'],
     ['Glowing dots', 'a good line: copy it until you have your own'],
+    ['Tap twice', 'roll at the pace gauge, no swipe needed'],
     ['Keys', '← → stand, ↑ ↓ hook, Space twice to roll'],
   ];
 
   /**
-   * Where the game's own HUD pieces sit, CSS pixels, inside the HUD layer (which already starts under the top bar).
-   * They stack in one column under the top bar, so each top is the one above it plus its height and a gap.
+   * Where the game's own HUD pieces sit, CSS pixels. Upright, the scorecard, the who-is-up line, a toast and the
+   * hint sit inside the HUD layer (which already starts under the top bar and ends over the action bar) and stack
+   * in one column, each top the one above it plus its height and a gap. The keys readout, and on a phone on its
+   * side the scorecard and the who-is-up line, are fixed to the screen instead: those offsets are from the
+   * screen's edge inside the safe area (`keysBottom`, `sideRowTop`, `sideBelowRow`).
    */
   const HUD_PLACE = Object.freeze({
     cardTop: 4, // the scorecard, just under the top bar
@@ -313,10 +321,11 @@
       & .bowl-total { text-align: center; font: 800 16px var(--display); }
       /* On a narrow phone three-digit totals in neighbouring frames would run together at 16 px. */
       @media (max-width: 400px) { & .bowl-total { font-size: 14px; } }
-      & .bowl-where { position: absolute; left: 50%; top: ${HUD_PLACE.whereTop}px; transform: translateX(-50%); padding: 4px 10px; border-radius: 999px; background: var(--panel); font: 800 14px var(--body); color: var(--ink); pointer-events: none; white-space: nowrap; max-width: calc(100vw - ${HUD_PLACE.edgeGap * 2}px); overflow: hidden; text-overflow: ellipsis; }
+      & .bowl-where { position: absolute; left: 50%; top: ${HUD_PLACE.whereTop}px; transform: translateX(-50%); padding: 4px 10px; border-radius: 999px; background: var(--panel); font: 800 14px var(--body); color: var(--ink); pointer-events: none; white-space: nowrap; box-sizing: border-box; max-width: calc(100vw - ${HUD_PLACE.edgeGap * 2}px); overflow: hidden; text-overflow: ellipsis; }
       /* Beside the How to play button, in the action bar's row, so it never stacks with a coaching hint. */
       & .bowl-keys { position: fixed; left: max(16px, env(safe-area-inset-left, 0px)); bottom: calc(env(safe-area-inset-bottom, 0px) + ${HUD_PLACE.keysBottom}px); max-width: calc(100vw - ${HUD_PLACE.cornerRoom}px); white-space: normal; padding: 6px 12px; border-radius: 8px; background: var(--panel); font: 700 14px var(--body); color: var(--ink); pointer-events: none; }
       & .bowl-keys[hidden] { display: none; }
+      & .bowl-keys-part { white-space: nowrap; }
       & .hint { bottom: ${HUD_PLACE.hintBottom}px; max-width: 82vw; padding: 8px 14px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); font: 800 16px/1.25 var(--body); text-align: center; }
       & .action { min-height: 48px; min-width: 120px; }
       & .action b { font: 800 16px var(--body); }
@@ -582,8 +591,8 @@
     let roll = null;
     /** The throw being delivered: kept from the swipe until the hand lets go of the ball. */
     let pendingThrow = null;
-    /** Whether the throw in flight was made with the pace gauge (keys or taps) rather than a swipe. */
-    let isGaugeThrow = false;
+    /** How the throw in flight was made (a RULES RollInput: 'swipe', 'keys' or 'taps'), so its cue names those controls. */
+    let throwMadeWith = 'swipe';
     let lastKnocked = [];
     let shownCue = null;
     /** The team's reaction to the last roll, played once the camera is back on them: `{ move, members }` or null. */
@@ -775,7 +784,7 @@
 
     /** Shows a cue's words in the hint (or hides the hint for none). */
     const showCue = (cue) => {
-      shownCue = cue ? RULES.cueText(cue, { byGauge: isGaugeThrow }) : null;
+      shownCue = cue ? RULES.cueText(cue, { madeWith: throwMadeWith }) : null;
       if (!shownCue) return hint.hide();
       hint.set(shownCue);
       hint.show();
@@ -1001,10 +1010,49 @@
 
     /** The pace gauge for keys and taps: up and down once per KEYS.gaugeSeconds. */
     const gaugePower = () => 1 - Math.abs(((keyAim.gaugeSeconds / KEYS.gaugeSeconds) % 1) * 2 - 1);
+    /**
+     * The keys and taps readout: where the bowler stands in words, the hook, and the pace gauge as a bar and a
+     * number. Each part is kept whole on one line, so a narrow screen wraps between parts, not inside one.
+     */
     const drawKeys = () => {
       if (keysReadout.hidden) return;
-      const pace = keyAim.gaugeSeconds === null ? 'Space: start pace' : 'Pace ' + Math.round(gaugePower() * 100) + '% · Space: roll';
-      keysReadout.textContent = 'Stand ' + Math.round(keyAim.stance * 100) + ' · Hook ' + Math.round(keyAim.curve * 100) + ' · ' + pace;
+      const isCharging = keyAim.gaugeSeconds !== null;
+      const parts = [standWords(keyAim.stance), 'Hook ' + signed(Math.round(keyAim.curve * 100)), ...(isCharging ? [pacePart(gaugePower())] : []), isCharging ? 'Space or tap: roll' : 'Space or tap: start pace'];
+      // A plain space between parts is where a narrow screen may wrap; inside a part it may not.
+      keysReadout.replaceChildren(...parts.flatMap((part, index) => (index ? [' ', readoutPart(part, true)] : [readoutPart(part, false)])));
+    };
+    /** "Stand middle", or how far left or right of it (hundredths of the widest stance). */
+    const standWords = (stance) => {
+      const away = Math.round(Math.abs(stance) * 100);
+      if (away === 0) return 'Stand middle';
+      return 'Stand ' + away + (stance < 0 ? ' left' : ' right');
+    };
+    /** A number with its sign written out, so +25 and -25 read apart. */
+    const signed = (value) => (value > 0 ? '+' + value : String(value));
+    /**
+     * The pace as a bar of PACE_BAR_CELLS cells and a percentage: the bar is a shape, so it reads without colour,
+     * and a screen reader is given the number alone.
+     * @param {number} power 0..1
+     * @returns {HTMLElement}
+     */
+    const pacePart = (power) => {
+      const filled = Math.round(power * PACE_BAR_CELLS);
+      const bar = ui.h('span', 'bowl-pace-bar', PACE_BAR_FULL.repeat(filled) + PACE_BAR_EMPTY.repeat(PACE_BAR_CELLS - filled));
+      bar.setAttribute('aria-hidden', 'true');
+      const part = ui.h('span', null, 'Pace ');
+      part.append(bar, ' ' + Math.round(power * 100) + '%');
+      return part;
+    };
+    /**
+     * One part of the readout, kept on one line, after a separator unless it is the first.
+     * @param {string|HTMLElement} part words or an element
+     * @param {boolean} isAfterAnother
+     * @returns {HTMLElement}
+     */
+    const readoutPart = (part, isAfterAnother) => {
+      const element = ui.h('span', 'bowl-keys-part', isAfterAnother ? '· ' : '');
+      element.append(part);
+      return element;
     };
 
     /** Picks the oil and the ball for a game: asked only when there is more than one of either to pick. */
@@ -1058,11 +1106,11 @@
     /**
      * Takes a throw: the bowler steps up and bowls; the roll begins when the ball leaves the hand.
      * @param {Object} thrown the throw (BowlThrow)
-     * @param {{byGauge?: boolean}} [made] `byGauge`: made with the pace gauge (keys or taps), so a cue names those controls
+     * @param {{madeWith?: string}} [made] how it was made, a RULES RollInput ('swipe', 'keys' or 'taps'), so a cue names those controls
      */
-    const deliver = (thrown, { byGauge = false } = {}) => {
+    const deliver = (thrown, { madeWith = 'swipe' } = {}) => {
       pendingThrow = thrown;
-      isGaugeThrow = byGauge;
+      throwMadeWith = madeWith;
       aimLine.visible = false;
       sfx.play('whoosh', { pitch: FEEL.rollPitch + thrown.power * FEEL.rollPitchByPower, vol: 0.5 });
       sfx.buzz(FEEL.releaseBuzzMs);
@@ -1100,7 +1148,7 @@
       up.stand(bowlerXFor(up, keyAim.stance), TEAM_LOOK.approachStart, TEAM_LOOK.facingPins);
     };
 
-    input.onDrag(({ phase, x, y, time }) => {
+    input.onDrag(({ phase, x, y, time, isTap }) => {
       if (flow.state !== 'aiming') return;
       if (phase === 'start') {
         keysReadout.hidden = true;
@@ -1116,6 +1164,8 @@
       if (phase !== 'end') return;
       const thrown = throwing.release();
       lastSwipe = thrown;
+      // A press and lift in place is a tap, which runs the pace gauge (onTap), not a swipe that fell short.
+      if (!thrown.isThrown && isTap) return;
       if (!thrown.isThrown) {
         aimLine.visible = false;
         showCue('swipeHarder');
@@ -1138,7 +1188,7 @@
       keysReadout.hidden = false;
       SWIPE_ACTIONS[direction]();
     });
-    input.onTap(() => {
+    input.onTap(({ fromKey }) => {
       if (flow.state !== 'aiming') return;
       keysReadout.hidden = false;
       if (keyAim.gaugeSeconds === null) {
@@ -1147,7 +1197,7 @@
       }
       const power = gaugePower();
       keyAim.gaugeSeconds = null;
-      deliver({ power, angle: 0, curve: keyAim.curve, stance: keyAim.stance }, { byGauge: true });
+      deliver({ power, angle: 0, curve: keyAim.curve, stance: keyAim.stance }, { madeWith: fromKey ? 'keys' : 'taps' });
     });
 
     drawOil();

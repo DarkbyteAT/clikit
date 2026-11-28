@@ -179,7 +179,13 @@
    */
   const isGoodRoll = (knocked, standingBefore) => standingBefore > 0 && knocked / standingBefore >= COACH.goodShare;
 
-  /** @typedef {{id: string, text: string, gaugeText?: string}} CoachCue one short line the coach can say (and its words after a gauge roll) */
+  /** @typedef {'swipe'|'keys'|'taps'} RollInput how a roll was made: a swipe, or the pace gauge run by keys or by taps */
+  /**
+   * One short line the coach can say. `byInput` holds other words for a roll made another way, keyed by RollInput;
+   * `text` is the swipe's words and the fallback. A tap player sets hook only by swiping, so a hook cue keeps its
+   * swipe words for taps.
+   * @typedef {{id: string, text: string, byInput?: Partial<Record<RollInput, string>>}} CoachCue
+   */
 
   /**
    * How far a control must move to earn one unit of blame for a gutter: angle in screen radians, stance and
@@ -202,22 +208,22 @@
   const GUTTER_CAUSES = Object.freeze([
     { id: 'gutterAngle', control: 'angle', limit: GUTTER_LIMITS.angle, text: 'Swipe straighter up the lane' },
     { id: 'gutterStance', control: 'stance', limit: GUTTER_LIMITS.stance, text: 'Start nearer the middle of the lane' },
-    { id: 'gutterCurve', control: 'curve', limit: GUTTER_LIMITS.curve, text: 'Curl less at the end of your swipe', gaugeText: 'Less hook: press the down arrow' },
+    { id: 'gutterCurve', control: 'curve', limit: GUTTER_LIMITS.curve, text: 'Curl less at the end of your swipe', byInput: { keys: 'Less hook: bring Hook back towards 0' } },
   ]);
 
   /**
    * What the coach says after a poor roll: one short imperative line per cause. The lines avoid colour words, so
    * a player who cannot tell the colours apart still reads them, and stay under 60 characters for a phone. A cue
-   * about a control a gauge roll sets differently (keys or taps: pace from the gauge, hook from the arrows) has
-   * `gaugeText` for that roll.
+   * about a control a gauge roll sets differently (pace from the gauge; with keys, hook from the arrows) has
+   * `byInput` words for that roll.
    * @type {ReadonlyArray<CoachCue>}
    */
   const COACH_CUES = Object.freeze([
     ...GUTTER_CAUSES.map(({ control: _control, limit: _limit, ...cue }) => cue),
-    { id: 'weak', text: 'Swipe faster for more pace', gaugeText: 'Roll when the pace gauge is higher' },
+    { id: 'weak', text: 'Swipe faster for more pace', byInput: { keys: 'Roll when the pace gauge is higher', taps: 'Roll when the pace gauge is higher' } },
     { id: 'wideLeft', text: 'Crossed left of the head pin: start further right' },
     { id: 'wideRight', text: 'Crossed right of the head pin: start further left' },
-    { id: 'tryHook', text: 'Curl the end of your swipe to hook into the pocket', gaugeText: 'Press the up arrow to hook into the pocket' },
+    { id: 'tryHook', text: 'Curl the end of your swipe to hook into the pocket', byInput: { keys: 'Add hook with the up or down arrow' } },
     // Not about a roll: a swipe too short or slow to let go of the ball, so a first try is never met with silence.
     { id: 'swipeHarder', text: 'Swipe up a little faster to let go' },
   ]);
@@ -650,16 +656,16 @@
   /**
    * The words for a cue id, for the way the roll was made.
    * @param {string} id a COACH_CUES id
-   * @param {{byGauge?: boolean}} [made] `byGauge`: the roll was made with the pace gauge (keys or taps), not a swipe
+   * @param {{madeWith?: RollInput}} [made] how the roll was made (default a swipe)
    * @returns {string} the cue's text
    * @throws {Error} when the id is unknown, naming the id and listing the known ids
    * @complexity O(COACH_CUES)
    * @example cueText('weak') // 'Swipe faster for more pace'
    */
-  const cueText = (id, { byGauge = false } = {}) => {
+  const cueText = (id, { madeWith = 'swipe' } = {}) => {
     const cue = COACH_CUES.find((row) => row.id === id);
     if (!cue) throw new Error(`Unknown coaching cue "${id}". Known cues: ${COACH_CUES.map((row) => row.id).join(', ')}.`);
-    return byGauge && cue.gaugeText ? cue.gaugeText : cue.text;
+    return (cue.byInput && cue.byInput[madeWith]) || cue.text;
   };
 
   // =====================================================================================================================
