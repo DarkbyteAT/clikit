@@ -62,6 +62,8 @@
     height: 44px; min-width: 44px; padding: 0 10px; font: 700 14px var(--display); backdrop-filter: blur(var(--blur));
    box-shadow: var(--shadow);
   }
+  /* The back and restart chips hold one glyph each: drawn large, so a player with low vision can tell them apart. */
+  #back, #restart { font-size: 22px; line-height: 1; }
   #game-name { font: 700 12px var(--display); letter-spacing: .12em; text-transform: uppercase; color: var(--dim); align-self: center; }
   @media (max-width: 560px) { #game-name { display: none; } }
   #stats { margin-left: auto; display: flex; flex-wrap: nowrap; justify-content: flex-end; gap: 6px; min-width: 0; }
