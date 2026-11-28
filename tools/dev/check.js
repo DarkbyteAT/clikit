@@ -31,6 +31,7 @@ const SMOKE_TIMEOUT_MS_PER_TARGET = 150000;
 const PAGE_TESTS = [
   { script: 'test-board.js', screen: 'board', timeoutMs: 900000 },
   { script: 'test-ui.js', screen: 'gallery', timeoutMs: 900000 },
+  { script: 'test-bowl-ui.js', screen: 'bowl', timeoutMs: 900000 },
 ];
 const DETAIL_WIDTH = 100;
 const MOST_FILES_NAMED = 3;

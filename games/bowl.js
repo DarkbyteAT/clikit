@@ -149,8 +149,8 @@
    * with `ui.covered`: upright (390 x 844 and 360 x 640) the top bar, scorecard and who-is-up line end 139 px down
    * and the corner button with a one-line hint reach 111 px up; on a phone on its side (844 x 390, 640 x 360) the top
    * row ends 91 px down and the bottom reaches 105 px up. Each band keeps 5 to 11 px over that, and counts the hint
-   * whether or not it is up, so the camera does not jump as a hint comes and goes. `framing` checks the picture against the bands the page actually covers, so a
-   * HUD that outgrows these numbers breaks a promise. The bottom band is never more than `bottomShare` of the
+   * whether or not it is up, so the camera does not jump as a hint comes and goes. `framing` checks the picture
+   * against the bands the page actually covers, so a HUD that outgrows these numbers breaks a promise. The bottom band is never more than `bottomShare` of the
    * screen's height, so on a short screen the bowler keeps room to be drawn whole.
    */
   const HUD_BAND = Object.freeze({ portrait: { top: 150, bottom: 120, bottomShare: 0.31 }, landscape: { top: 100, bottom: 110, bottomShare: 0.3 } });
@@ -269,7 +269,7 @@
     ['Curl the end of the swipe', 'hook: it turns once off the oil'],
     ['Aim for', 'the gap just right of the front pin'],
     ['Glowing dots', 'a good line: copy it until you have your own'],
-    ['Tap twice', 'roll at the pace gauge, no swipe needed'],
+    ['Tap twice', 'roll at the pace gauge, no swipe needed; you stand where you tap'],
     ['Keys', '← → stand, ↑ ↓ hook, Space twice to roll'],
   ];
 
@@ -280,6 +280,9 @@
    * side the scorecard and the who-is-up line, are fixed to the screen instead: those offsets are from the
    * screen's edge inside the safe area (`keysBottom`, `sideRowTop`, `sideBelowRow`).
    */
+  /** CSS pixels: a phone this narrow or narrower drops the words "is up" from the who-is-up line, so the line fits. */
+  const NARROW_PHONE_PX = 380;
+
   const HUD_PLACE = Object.freeze({
     cardTop: 4, // the scorecard, just under the top bar
     whereTop: 56, // the who-is-up line: under the scorecard (44 px frames, borders and a 6 px gap)
@@ -287,7 +290,7 @@
     hintBottom: 8, // the coaching hint, just above the action bar
     keysBottom: 20, // the keys readout, level with the How to play button in the action bar's row
     cornerRoom: 200, // width kept clear for the How to play corner button (about 110 px with its margin) and a gap
-    edgeGap: 8, // least gap between a centred line and the screen's edge; a longer line is cut short (it is also said aloud)
+    edgeGap: 8, // least gap between a centred line and the screen's edge; a longer line is cut short
     sideRowTop: 10, // on a phone on its side: the scorecard in the top bar's row, level with its buttons
     sideBelowRow: 64, // on a phone on its side: the who-is-up line under that row (44 px buttons, 10 px gap)
   });
@@ -326,6 +329,7 @@
       & .bowl-keys { position: fixed; left: max(16px, env(safe-area-inset-left, 0px)); bottom: calc(env(safe-area-inset-bottom, 0px) + ${HUD_PLACE.keysBottom}px); max-width: calc(100vw - ${HUD_PLACE.cornerRoom}px); white-space: normal; padding: 6px 12px; border-radius: 8px; background: var(--panel); font: 700 14px var(--body); color: var(--ink); pointer-events: none; }
       & .bowl-keys[hidden] { display: none; }
       & .bowl-keys-part { white-space: nowrap; }
+      @media (max-width: ${NARROW_PHONE_PX}px) { & .bowl-where-verb { display: none; } }
       & .hint { bottom: ${HUD_PLACE.hintBottom}px; max-width: 82vw; padding: 8px 14px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); font: 800 16px/1.25 var(--body); text-align: center; }
       & .action { min-height: 48px; min-width: 120px; }
       & .action b { font: 800 16px var(--body); }
@@ -497,7 +501,11 @@
   const create = (ctx) => {
     const { make, input, fx, sfx, ui, save, camera, THREE, renderer } = ctx;
     const models = RULES.createModels(save);
-    const isStill = prefersReducedMotion();
+    // Read live: a player who turns reduced motion on mid-game gets a still camera and no shake from then on.
+    const stillQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+    let isStill = prefersReducedMotion();
+    const onStillChange = (/** @type {MediaQueryListEvent} */ event) => (isStill = event.matches);
+    if (stillQuery) stillQuery.addEventListener('change', onStillChange);
 
     // ---- scene ----
     make.stage({ sky: [COLORS.skyTop, COLORS.skyBottom], fog: SCENE.fog, ...SCENE.light });
@@ -593,6 +601,8 @@
     let pendingThrow = null;
     /** How the throw in flight was made (a RULES RollInput: 'swipe', 'keys' or 'taps'), so its cue names those controls. */
     let throwMadeWith = 'swipe';
+    /** What the keys readout last showed, so it is rebuilt only when that changes. */
+    let keysShownAs = '';
     let lastKnocked = [];
     let shownCue = null;
     /** The team's reaction to the last roll, played once the camera is back on them: `{ move, members }` or null. */
@@ -630,18 +640,26 @@
       oilSheen.scale.z = pattern.oilLength;
       oilSheen.position.z = -pattern.oilLength / 2;
     };
-    /** Names a new bowler as they step up (the frame changed hands), not the first one, whom the how-to introduces. */
+    /**
+     * Names the bowler as they step up: the first one of a game in words only (the who-is-up line already shows
+     * them), each later one, when the frame changes hands, with a toast as well.
+     */
     const announceBowler = () => {
       const up = bowler().row;
-      if (lastBowlerId !== null && lastBowlerId !== up.id) {
+      if (lastBowlerId === null) ui.say(up.name + ' is up.');
+      else if (lastBowlerId !== up.id) {
         ui.toast(up.name + ' is up');
         ui.say(up.name + ' is up.');
       }
       lastBowlerId = up.id;
     };
+    /**
+     * Who is up, the oil and the ball, on one line. On a narrow phone the words "is up" go (the name comes first,
+     * so it still reads as whose turn it is), so the ball's name, said nowhere else during play, is never cut off.
+     */
     const drawWhere = () => {
       const up = bowler().row;
-      where.textContent = up.name + ' is up · ' + pattern.name + ' · ' + ballRow.name;
+      where.replaceChildren(up.name, ui.h('span', 'bowl-where-verb', ' is up'), ' · ' + pattern.name + ' · ' + ballRow.name);
     };
 
     /** Draws the ghost line, as faint as the player's success has made it (gone once the coach goes quiet). */
@@ -699,7 +717,8 @@
     /** Draws the scorecard: marks per roll and running totals. */
     const drawCard = () => {
       const scored = RULES.scoreCard(game.rolls);
-      const nowIndex = RULES.currentFrame(game.rolls);
+      // Once the game is over no frame is being bowled, so none is marked or said as now.
+      const nowIndex = RULES.isGameOver(game.rolls) ? -1 : RULES.currentFrame(game.rolls);
       card.replaceChildren(
         ...Array.from({ length: RULES.GAME.frames }, (_, index) => {
           const frame = scored.frames[index];
@@ -1016,10 +1035,16 @@
      */
     const drawKeys = () => {
       if (keysReadout.hidden) return;
+      // Rebuilt only when what it says changes (the gauge moves a cell or a percent at a time), not every frame.
+      const shownAs = [keyAim.stance, keyAim.curve, keyAim.gaugeSeconds === null ? null : Math.round(gaugePower() * 100)].join('|');
+      if (shownAs === keysShownAs) return;
+      keysShownAs = shownAs;
       const isCharging = keyAim.gaugeSeconds !== null;
       const parts = [standWords(keyAim.stance), 'Hook ' + signed(Math.round(keyAim.curve * 100)), ...(isCharging ? [pacePart(gaugePower())] : []), isCharging ? 'Space or tap: roll' : 'Space or tap: start pace'];
-      // A plain space between parts is where a narrow screen may wrap; inside a part it may not.
-      keysReadout.replaceChildren(...parts.flatMap((part, index) => (index ? [' ', readoutPart(part, true)] : [readoutPart(part, false)])));
+      // A plain space between parts is where a narrow screen may wrap; inside a part it may not. The separator ends
+      // the part before it, so a wrapped line never starts with one.
+      const lastIndex = parts.length - 1;
+      keysReadout.replaceChildren(...parts.flatMap((part, index) => [readoutPart(part, index < lastIndex), ...(index < lastIndex ? [' '] : [])]));
     };
     /** "Stand middle", or how far left or right of it (hundredths of the widest stance). */
     const standWords = (stance) => {
@@ -1044,14 +1069,14 @@
       return part;
     };
     /**
-     * One part of the readout, kept on one line, after a separator unless it is the first.
+     * One part of the readout, kept on one line, with a separator after it unless it is the last.
      * @param {string|HTMLElement} part words or an element
-     * @param {boolean} isAfterAnother
+     * @param {boolean} hasNext
      * @returns {HTMLElement}
      */
-    const readoutPart = (part, isAfterAnother) => {
-      const element = ui.h('span', 'bowl-keys-part', isAfterAnother ? '· ' : '');
-      element.append(part);
+    const readoutPart = (part, hasNext) => {
+      const element = ui.h('span', 'bowl-keys-part');
+      element.append(part, hasNext ? ' ·' : '');
       return element;
     };
 
@@ -1106,11 +1131,13 @@
     /**
      * Takes a throw: the bowler steps up and bowls; the roll begins when the ball leaves the hand.
      * @param {Object} thrown the throw (BowlThrow)
-     * @param {{madeWith?: string}} [made] how it was made, a RULES RollInput ('swipe', 'keys' or 'taps'), so a cue names those controls
+     * @param {{madeWith?: ('swipe'|'keys'|'taps')}} [made] how it was made (a RULES RollInput), so a cue names those controls
      */
     const deliver = (thrown, { madeWith = 'swipe' } = {}) => {
       pendingThrow = thrown;
       throwMadeWith = madeWith;
+      // A gauge started by a tap and then left for a swipe must not carry into the next ball.
+      keyAim.gaugeSeconds = null;
       aimLine.visible = false;
       sfx.play('whoosh', { pitch: FEEL.rollPitch + thrown.power * FEEL.rollPitchByPower, vol: 0.5 });
       sfx.buzz(FEEL.releaseBuzzMs);
@@ -1234,6 +1261,7 @@
         if (!isCameraRiding) view.render(camera);
       },
       dispose() {
+        if (stillQuery) stillQuery.removeEventListener('change', onStillChange);
         team.forEach((member) => member.figure.dispose());
         heldBall.geometry.dispose();
         view.dispose();
@@ -1254,6 +1282,9 @@
         ball: ballRow.id,
         bowler: bowler().row.id,
         hint: shownCue,
+        /** How the last roll was made (a RULES RollInput), and whether the pace gauge is running now. */
+        madeWith: throwMadeWith,
+        isGaugeRunning: keyAim.gaugeSeconds !== null,
         isCoachQuiet: coach.isQuiet,
         teamSettled: team.every((member) => member.figure.isSettled()),
         // The aiming seat's promises while watched: frames checked, frames each was broken in, where each first broke.

@@ -368,6 +368,7 @@ test('check: the browser tests of a screen are a row that their exit code decide
   assert.strictEqual(pageTestRows([], { isInstalled: () => false, run: passing, tests })[0].status, 'FAIL');
   assert.match(pageTestRows([], { allowMissing: ['playwright'], isInstalled: () => false, run: passing, tests })[0].detail, /NOT VERIFIED/);
   assert.ok(PAGE_TESTS.some((row) => row.script === 'test-board.js' && row.screen === 'board'), 'the board is held by the gate');
+  assert.ok(PAGE_TESTS.some((row) => row.script === 'test-bowl-ui.js' && row.screen === 'bowl'), "Lantern Lanes' input wiring is held by the gate");
   // The components' browser tests are a row of their own: a broken component fails the check (exit 1), and the gallery names its screen.
   const uiRows = pageTestRows(['gallery'], { isInstalled: installed, run: failing });
   assert.deepStrictEqual(uiRows.map((row) => [row.name, row.status]), [['page tests (test-ui.js)', 'FAIL']], 'test-ui.js exiting 1 fails its row');

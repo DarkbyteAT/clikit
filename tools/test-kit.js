@@ -5508,21 +5508,34 @@ loadKitFile('games/bowl-rules.js');
     const spare = BOWL.playRoll(rollOf(middle, BALLS[0], house, ['p7']));
     assert.deepStrictEqual(plain(spare), plain([]), 'pins not in the rack are not there to hit');
   });
-  test('bowl pace: on lines that reach the head pin, each step up in pace carries more pins on average', () => {
+  test('bowl pace: on lines that reach the head pin at every pace, each step up in pace carries more pins on average, by a clear margin', () => {
     // Many lines, so the trend is measured over more than the scatter of a single roll: every twentieth of the
-    // stance across the lane, straight and with two hooks. Only rolls that reach the head pin count: pace also
-    // moves where a ball arrives, and what this guards is how much a hit in the pocket carries (PIN_HIT).
+    // stance across the lane, straight and with two hooks. Only lines that reach the head pin at all three paces
+    // count, so each pace is averaged over the same lines: pace also moves where a ball arrives, and what this
+    // guards is how much a hit in the pocket carries (PIN_HIT).
     const stances = Array.from({ length: 21 }, (_unused, index) => -0.5 + index * 0.05);
     const curves = [0, 0.25, 0.5];
+    const paces = [0.35, 0.65, 1];
     const NEAR_HEAD_PIN = 0.2; // metres either side of the head pin's line
-    const averageNearHeadAt = (power) => {
-      const rolls = stances.flatMap((stance) => curves.map((curve) => rollOf({ power, angle: 0, curve, stance })));
-      const counts = rolls.map((roll) => BOWL.playRoll(roll).length);
-      const nearHead = counts.filter((_count, index) => rolls[index].arrivalX !== null && Math.abs(rolls[index].arrivalX) < NEAR_HEAD_PIN);
-      return nearHead.reduce((sum, count) => sum + count, 0) / nearHead.length;
-    };
-    const [soft, middling, hard] = [0.35, 0.65, 1].map(averageNearHeadAt);
-    assert.ok(soft < middling && middling < hard, `pins carried rise with pace: ${soft.toFixed(2)}, ${middling.toFixed(2)}, ${hard.toFixed(2)}`);
+    // Pins on average from the softest pace to full pace. Measured 0.71 at restitution 0.95 and 0.28 at the old 0.72.
+    const MIN_PACE_GAIN_PINS = 0.5;
+    const lines = stances.flatMap((stance) => curves.map((curve) => ({ stance, curve })));
+    // Each roll is played first: where it arrived is known only once it has been played.
+    const playedByLine = lines.map((line) =>
+      paces.map((power) => {
+        const roll = rollOf({ power, angle: 0, ...line });
+        const pins = BOWL.playRoll(roll).length;
+        return { pins, arrivalX: roll.arrivalX };
+      })
+    );
+    const reachesHeadPin = (played) => played.arrivalX !== null && Math.abs(played.arrivalX) < NEAR_HEAD_PIN;
+    const kept = playedByLine.filter((played) => played.every(reachesHeadPin));
+    const averages = paces.map((_pace, index) => kept.reduce((sum, played) => sum + played[index].pins, 0) / kept.length);
+    const [soft, middling, hard] = averages;
+    const shown = averages.map((average) => average.toFixed(2)).join(', ');
+    assert.ok(kept.length >= lines.length / 2, `most lines reach the head pin at every pace (${kept.length} of ${lines.length})`);
+    assert.ok(soft < middling && middling < hard, `pins carried rise with pace: ${shown}`);
+    assert.ok(hard - soft >= MIN_PACE_GAIN_PINS, `full pace carries at least ${MIN_PACE_GAIN_PINS} pins more than soft: ${shown}`);
   });
   test('bowl headless: the stand-in player finds a strong line, plays whole games and earns coins and unlocks', () => {
     assert.strictEqual(BOWL.bestPayingPattern([house, short, long]).id, 'long', 'the bot picks the best-paying pattern');
@@ -5620,18 +5633,23 @@ loadKitFile('games/bowl-rules.js');
       assert.ok(text.length < 60, `${row.id} stays under 60 characters, ${text.length}`);
     });
     const keyCues = plain(BOWL.COACH_CUES).filter((row) => row.byInput && row.byInput.keys);
-    assert.deepStrictEqual(keyCues.map((row) => row.id).sort(), ['gutterCurve', 'tryHook', 'weak'], 'the cues about pace and hook have words for a keys roll');
+    assert.deepStrictEqual(keyCues.map((row) => row.id).sort(), ['gutterCurve', 'gutterStance', 'tryHook', 'weak', 'wideLeft', 'wideRight'], 'every cue about a roll has words for a keys roll (a cue to swipe harder follows only a swipe)');
     keyCues.forEach((row) => {
       const keyWords = BOWL.cueText(row.id, { madeWith: 'keys' });
+      const tapWords = BOWL.cueText(row.id, { madeWith: 'taps' });
+      assert.ok(tapWords.length < 60, `${row.id} after a tap roll stays under 60 characters: ${tapWords}`);
       assert.ok(!/swipe/i.test(keyWords) && keyWords.length < 60, `${row.id} after a keys roll does not talk of swiping: ${keyWords}`);
     });
     // Hook comes back towards nothing whichever way it was set, so the words name no one arrow.
     assert.ok(!/up arrow|down arrow/.test(BOWL.cueText('gutterCurve', { madeWith: 'keys' })), 'too much hook either way is one cue');
     assert.ok(!/swipe/i.test(BOWL.cueText('weak', { madeWith: 'taps' })), 'a tap roll is told about the gauge');
-    assert.strictEqual(BOWL.cueText('tryHook', { madeWith: 'taps' }), BOWL.cueText('tryHook'), 'a tap player hooks only by swiping, so the swipe words stand');
+    assert.ok(/^Swipe/.test(BOWL.cueText('tryHook', { madeWith: 'taps' })), 'a tap player hooks only by swiping, so is told to swipe, not to curl a swipe they did not make');
     assert.ok(!/arrow/.test(BOWL.cueText('gutterCurve', { madeWith: 'taps' })), 'a tap player is never told to press an arrow');
-    assert.strictEqual(BOWL.cueText('wideLeft', { madeWith: 'keys' }), BOWL.cueText('wideLeft'), 'a cue about where to stand is the same for every input');
+    assert.ok(/right arrow/.test(BOWL.cueText('wideLeft', { madeWith: 'keys' })) && /left arrow/.test(BOWL.cueText('wideRight', { madeWith: 'keys' })), 'a keys player is told which arrow moves them across');
+    assert.ok(['wideLeft', 'wideRight', 'gutterStance'].every((id) => /tap/i.test(BOWL.cueText(id, { madeWith: 'taps' })) && /^Start|start/.test(BOWL.cueText(id))), 'a tap player is told where to tap, a swipe player where to start');
     assert.throws(() => BOWL.cueText('nope'), (error) => error.message.includes('nope') && BOWL.COACH_CUES.every((row) => error.message.includes(row.id)));
+    assert.throws(() => BOWL.cueText('weak', { madeWith: 'tap' }), (error) => error.message.includes('"tap"') && BOWL.ROLL_INPUTS.every((input) => error.message.includes(input)), 'a misspelt way to roll is an error naming the known ones');
+    BOWL.ROLL_INPUTS.forEach((input) => assert.strictEqual(typeof BOWL.cueText('weak', { madeWith: input }), 'string', `${input} is a known way to roll`));
   });
 }
 runner.done();

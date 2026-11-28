@@ -180,10 +180,12 @@
   const isGoodRoll = (knocked, standingBefore) => standingBefore > 0 && knocked / standingBefore >= COACH.goodShare;
 
   /** @typedef {'swipe'|'keys'|'taps'} RollInput how a roll was made: a swipe, or the pace gauge run by keys or by taps */
+  /** Every RollInput, so a misspelt one is an error rather than quietly the swipe's words. */
+  const ROLL_INPUTS = Object.freeze(['swipe', 'keys', 'taps']);
   /**
    * One short line the coach can say. `byInput` holds other words for a roll made another way, keyed by RollInput;
-   * `text` is the swipe's words and the fallback. A tap player sets hook only by swiping, so a hook cue keeps its
-   * swipe words for taps.
+   * `text` is the swipe's words and the fallback. A tap player sets hook only by swiping, so a hook cue for taps
+   * tells them to swipe; too much hook on a tap roll came from the arrows, so it gets the keys' words.
    * @typedef {{id: string, text: string, byInput?: Partial<Record<RollInput, string>>}} CoachCue
    */
 
@@ -207,23 +209,23 @@
    */
   const GUTTER_CAUSES = Object.freeze([
     { id: 'gutterAngle', control: 'angle', limit: GUTTER_LIMITS.angle, text: 'Swipe straighter up the lane' },
-    { id: 'gutterStance', control: 'stance', limit: GUTTER_LIMITS.stance, text: 'Start nearer the middle of the lane' },
-    { id: 'gutterCurve', control: 'curve', limit: GUTTER_LIMITS.curve, text: 'Curl less at the end of your swipe', byInput: { keys: 'Less hook: bring Hook back towards 0' } },
+    { id: 'gutterStance', control: 'stance', limit: GUTTER_LIMITS.stance, text: 'Start nearer the middle of the lane', byInput: { keys: 'Stand nearer the middle with the left or right arrow', taps: 'Tap nearer the middle of the lane' } },
+    { id: 'gutterCurve', control: 'curve', limit: GUTTER_LIMITS.curve, text: 'Curl less at the end of your swipe', byInput: { keys: 'Less hook: bring Hook back towards 0', taps: 'Less hook: bring Hook back towards 0' } },
   ]);
 
   /**
    * What the coach says after a poor roll: one short imperative line per cause. The lines avoid colour words, so
    * a player who cannot tell the colours apart still reads them, and stay under 60 characters for a phone. A cue
-   * about a control a gauge roll sets differently (pace from the gauge; with keys, hook from the arrows) has
-   * `byInput` words for that roll.
+   * about a control a gauge roll sets differently (pace from the gauge; with keys, the stance and hook from the
+   * arrows; with taps, the stance from where the finger lands) has `byInput` words for that roll.
    * @type {ReadonlyArray<CoachCue>}
    */
   const COACH_CUES = Object.freeze([
     ...GUTTER_CAUSES.map(({ control: _control, limit: _limit, ...cue }) => cue),
     { id: 'weak', text: 'Swipe faster for more pace', byInput: { keys: 'Roll when the pace gauge is higher', taps: 'Roll when the pace gauge is higher' } },
-    { id: 'wideLeft', text: 'Crossed left of the head pin: start further right' },
-    { id: 'wideRight', text: 'Crossed right of the head pin: start further left' },
-    { id: 'tryHook', text: 'Curl the end of your swipe to hook into the pocket', byInput: { keys: 'Add hook with the up or down arrow' } },
+    { id: 'wideLeft', text: 'Crossed left of the head pin: start further right', byInput: { keys: 'Crossed left: press the right arrow to stand further right', taps: 'Crossed left of the head pin: tap further right' } },
+    { id: 'wideRight', text: 'Crossed right of the head pin: start further left', byInput: { keys: 'Crossed right: press the left arrow to stand further left', taps: 'Crossed right of the head pin: tap further left' } },
+    { id: 'tryHook', text: 'Curl the end of your swipe to hook into the pocket', byInput: { keys: 'Add hook with the up or down arrow', taps: 'Swipe, and curl its end, to hook into the pocket' } },
     // Not about a roll: a swipe too short or slow to let go of the ball, so a first try is never met with silence.
     { id: 'swipeHarder', text: 'Swipe up a little faster to let go' },
   ]);
@@ -658,11 +660,12 @@
    * @param {string} id a COACH_CUES id
    * @param {{madeWith?: RollInput}} [made] how the roll was made (default a swipe)
    * @returns {string} the cue's text
-   * @throws {Error} when the id is unknown, naming the id and listing the known ids
+   * @throws {Error} when the id or `madeWith` is unknown, naming it and listing the known ones
    * @complexity O(COACH_CUES)
    * @example cueText('weak') // 'Swipe faster for more pace'
    */
   const cueText = (id, { madeWith = 'swipe' } = {}) => {
+    if (!ROLL_INPUTS.includes(madeWith)) throw new Error(`Unknown way to make a roll "${madeWith}". Known: ${ROLL_INPUTS.join(', ')}.`);
     const cue = COACH_CUES.find((row) => row.id === id);
     if (!cue) throw new Error(`Unknown coaching cue "${id}". Known cues: ${COACH_CUES.map((row) => row.id).join(', ')}.`);
     return (cue.byInput && cue.byInput[madeWith]) || cue.text;
@@ -860,6 +863,7 @@
     TEAM,
     COACH,
     COACH_CUES,
+    ROLL_INPUTS,
     currentFrame,
     bowlerFor,
     adviceFor,

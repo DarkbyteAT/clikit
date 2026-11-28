@@ -2540,23 +2540,35 @@ it); a separate key event for Space (every game that treats Space as a tap would
 **Decision.** Ball and pin hits bounce at a restitution of 0.95 (was 0.72), with the upgrade rows deepened and their
 growth eased (to 8% a level) so `make sim GAME=bowl` still has no dead stretch. The rules name each roll (strike,
 spare, miss, open) from the rack it was thrown at (`rollKindOf`), which the card, the tallies, the announcement
-and the coach all read. A gutter is blamed on the control that most caused it (line, stance or curl), a cleared
-rack is never coached, and a cue's words follow how the roll was made (`RollInput`): a keys roll is told about
-the gauge and the arrows, a tap roll about the gauge, a swipe about the swipe. A press and lift in place starts the
-gauge and is not told to swipe harder. The HUD: the scorecard and who-is-up line sit just under the top bar (on a
-phone on its side, in the top bar's row), the How to play button sits in the bottom-right corner, the keys readout
-beside it (where the bowler stands in words, the pace as a bar and a number), and the coaching hint just above the
-bottom bar on one line.
+and the coach all read. A gutter is blamed on the control that most caused it (line, stance or curl), and a cleared
+rack is never coached. The HUD: the scorecard and who-is-up line sit just under the top bar (on a phone on its
+side, in the top bar's row), the How to play button sits in the bottom-right corner, the keys readout beside it,
+and the coaching hint just above the bottom bar on one line.
 
 **Why.** At 0.72 a soft and a hard throw on the same line felled the same pins, so the how-to's "faster hits
-harder" was false; a lively hit passes more of the ball's pace into the pins that carry it on (measured over 63
-lines, on those that reach the head pin: at 0.72 the count was flat from half pace up, 7.9 to 7.9 pins; at 0.95 it
-rises at every step, 7.7 pins at a fifth of full pace to 8.3 at full pace). A gutter first ball
-followed by ten was counted and cheered as a strike. "Strike! Swipe faster for more pace" praised and corrected
-the same roll, so a cleared rack gets praise alone. A cue that names a swipe, or an arrow key, is advice the player
-cannot follow when they bowled another way. The old HUD covered 200 px at the top and 262 at the bottom of a
-390 x 844 phone and most of a phone on its side, its full-width button swallowed swipes that started low, and its
-hint covered the bowler on a 360 x 640 phone. Rejected: a speed threshold for knocking a pin (measured: topple
-speeds from 0.45 to 2.8 m/s left the pace curve flat); hiding the who-is-up line (the only place the ball and the
-oil are named during play); one gauge wording for keys and taps (a tap player has no arrows, and hooks only by
-swiping).
+harder" was false; a lively hit passes more of the ball's pace into the pins that carry it on (measured over the 46
+of 63 lines that reach the head pin at every pace: at 0.72, 7.7, 8.0 and 8.0 pins at soft, middling and full pace;
+at 0.95, 7.7, 8.2 and 8.4). A gutter first ball followed by ten was counted and cheered as a strike. "Strike! Swipe
+faster for more pace" praised and corrected the same roll, so a cleared rack gets praise alone. The old HUD covered
+200 px at the top and 262 at the bottom of a 390 x 844 phone and most of a phone on its side, its full-width button
+swallowed swipes that started low, and its hint covered the bowler on a 360 x 640 phone. Rejected: a speed
+threshold for knocking a pin (measured: topple speeds from 0.45 to 2.8 m/s left the pace curve flat); hiding the
+who-is-up line (the only place the ball and the oil are named during play; on a phone 380 px wide or narrower it
+drops "is up" instead, so the ball's name is never cut off).
+
+## Lantern Lanes: three ways to roll, and the coach speaks to the one used
+
+**Decision.** A roll is made by a swipe, by the pace gauge run with keys (Space, the arrows), or by the gauge run
+with taps (tap once to start it, again to roll; the bowler stands where the finger lands). The game records which
+(`RollInput`, from the kit's `isFromKey`), and a cue's words follow it: a keys roll is told about the gauge and
+the arrows, a tap roll about the gauge and swiping, a swipe about the swipe. A press and lift in place (the kit's
+`isTap` on the drag's end) starts the gauge and is not told to swipe harder. A gauge left running when a swipe
+rolls is stopped, so the next ball starts fresh. The keys readout says where the bowler stands in words and the
+pace as a bar and a number, and wraps only between its parts. `tools/test-bowl-ui.js` (run by `check bowl`)
+holds this wiring.
+
+**Why.** A cue that names a swipe, or an arrow key, is advice the player cannot follow when they bowled another
+way. A tap read as a too-slow swipe told a tap player to do something they never meant to. A gauge that kept
+running into the next ball rolled at once on the next tap, at a pace nobody chose. Rejected: one gauge wording for
+keys and taps (a tap player has no arrows, and hooks only by swiping); a misspelt way to roll falling back to the
+swipe's words (it is an error naming the known ones).
