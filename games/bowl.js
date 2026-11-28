@@ -147,12 +147,13 @@
   /**
    * How much of the screen the interface covers, CSS pixels, as measured on a 390 x 844 and a 360 x 640 phone. Top:
    * the stats, the scorecard and who is up (its bottom edge is 191 px down). Bottom: the action bar, the keys
-   * readout and a two-line coaching hint above them (its top edge is 260 px up). The aiming seat keeps the bowler's
-   * feet above the bottom band and the pins below the top one, and `framing` checks both every frame. The bottom
+   * readout and a two-line coaching hint above them (its top edge is 260 px up). The aiming seat is solved against
+   * these, so the camera does not jump as a hint comes and goes; `framing` checks the picture against the bands the
+   * page actually covers (`ui.covered`), so a HUD that outgrows these numbers breaks a promise. The bottom
    * band is never more than `bottomShare` of the screen's height: on a phone shorter than 845 px (or held
    * sideways) a hint may cover the bowler's shoes at the address, the price of a bowler big enough to read there.
    */
-  const HUD_BAND = Object.freeze({ portrait: { top: 200, bottom: 262, bottomShare: 0.31 }, landscape: { top: 200, bottom: 90, bottomShare: 0.25 } });
+  const HUD_BAND = Object.freeze({ portrait: { top: 150, bottom: 140, bottomShare: 0.31 }, landscape: { top: 100, bottom: 110, bottomShare: 0.3 } });
   /** CSS pixels between the bottom HUD band and the bowler's feet at the address: the shoes reach this far below the foot bones. */
   const FEET_CLEARANCE = 20;
 
@@ -178,8 +179,10 @@
     // Metres; 5 cm over the pin tops, so the seat's search, which stops within a hair of the band, leaves them clear.
     under: { y: PIN.height + 0.05, z: Math.min(...PIN_LAYOUT.map((slot) => RULES.pinSpot(slot).z)) },
     least: 14,
-    portrait: { fov: 18, height: 4.8 },
-    landscape: { fov: 24, height: 3 },
+    // Metres: a tall phone rises towards the top of the range until the pins meet the HUD, filling the sky between
+    // them; a short one stays low and backs off. Capped so the lane is never seen from overhead.
+    portrait: { fov: 18, heightRange: [4.8, 7] },
+    landscape: { fov: 24, heightRange: [3, 4.5] },
   });
 
   /**
@@ -232,7 +235,7 @@
    * The ghost line that teaches: an example throw drawn on the lane as glowing dots, sampled every `every`
    * seconds of its roll. It breathes (unless the player asked for reduced motion) and fades with each good roll.
    */
-  const GHOST = { thrown: { power: 0.75, angle: 0, curve: 0.6, stance: -0.3 }, every: 0.12, most: 24, radius: 0.03, opacity: 0.55, breathe: 0.25, breathsPerSecond: 0.8 };
+  const GHOST = { thrown: { power: 0.75, angle: 0, curve: 0.6, stance: -0.3 }, every: 0.12, most: 24, radius: 0.045, opacity: 0.85, breathe: 0.2, breathsPerSecond: 0.8 };
 
   /**
    * Keyboard play (and two taps): ←/→ step where the bowler stands, ↑/↓ add or take away hook, Space or Enter
@@ -240,6 +243,17 @@
    * `gaugeSeconds`.
    */
   const KEYS = { stanceStep: 0.2, hookStep: 0.25, gaugeSeconds: 1.6 };
+
+  /**
+   * What a screen reader hears for each kind of roll (`RULES.rollKindOf`), and each mark on the card in words.
+   */
+  const SPOKEN_RESULT = {
+    strike: () => 'Strike!',
+    spare: (knocked) => 'Spare, ' + knocked + ' to clear the rack.',
+    gutter: () => 'Missed: no pins.',
+    open: (knocked) => knocked + (knocked === 1 ? ' pin.' : ' pins.'),
+  };
+  const SPOKEN_MARK = { X: 'strike', '/': 'spare', '-': 'miss' };
 
   /** Strike and spare words, and what a good game is called on the results card. */
   const WORDS = { strike: 'STRIKE', spare: 'SPARE', miss: 'Miss', fine: 200, good: 120 };
@@ -250,6 +264,7 @@
     ['Where the swipe starts', 'where your bowler stands'],
     ['Curl the end of the swipe', 'hook: it turns once off the oil'],
     ['Aim for', 'the gap just right of the front pin'],
+    ['Glowing dots', 'a good line: copy it until you have your own'],
     ['Keys', '← → stand, ↑ ↓ hook, Space twice to roll'],
   ];
 
@@ -269,25 +284,38 @@
       '--stat-size': '20px',
       '--floater': '#ffe2a8',
     },
-    layout: { stats: 'top-center', actions: 'bottom' },
+    // The How to play button sits in the corner, so a swipe that starts low in the middle lands on the lane.
+    layout: { stats: 'top-center', actions: 'bottom-right' },
     css: `
-      & .bowl-card { position: absolute; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 64px); transform: translateX(-50%); display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)) minmax(0, 1.6fr); width: min(96vw, 520px); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); font: 700 13px var(--body); color: var(--ink); pointer-events: none; }
+      /* Offsets are inside the HUD layer, which already sits within the safe area, under the top bar and over the action bar. */
+      & .bowl-card { position: absolute; left: 50%; top: 4px; transform: translateX(-50%); display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)) minmax(0, 1.6fr); width: min(96vw, 520px); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); font: 700 13px var(--body); color: var(--ink); pointer-events: none; }
       & .bowl-frame { display: grid; grid-template-rows: auto auto; border-left: 1px solid var(--line); min-height: 44px; }
       & .bowl-frame:first-child { border-left: 0; }
       & .bowl-frame.is-now { background: rgba(255, 176, 74, 0.22); box-shadow: inset 0 -3px 0 var(--accent); }
       & .bowl-marks { display: flex; justify-content: flex-end; gap: 3px; padding: 1px 3px; min-height: 22px; font: 800 17px/1.25 var(--body); color: var(--ink); }
       & .bowl-marks b { font-weight: 900; text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 2px; }
       & .bowl-total { text-align: center; font: 800 16px var(--display); }
-      & .bowl-where { position: absolute; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 118px); transform: translateX(-50%); padding: 4px 10px; border-radius: 999px; background: var(--panel); font: 800 14px var(--body); color: var(--ink); pointer-events: none; white-space: nowrap; }
-      & .bowl-keys { position: absolute; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 84px); transform: translateX(-50%); padding: 6px 12px; border-radius: 8px; background: var(--panel); font: 700 14px var(--body); color: var(--ink); pointer-events: none; white-space: nowrap; }
+      & .bowl-where { position: absolute; left: 50%; top: 56px; transform: translateX(-50%); padding: 4px 10px; border-radius: 999px; background: var(--panel); font: 800 14px var(--body); color: var(--ink); pointer-events: none; white-space: nowrap; }
+      /* Beside the How to play button, in the action bar's row, so it never stacks with a coaching hint. */
+      & .bowl-keys { position: fixed; left: max(16px, env(safe-area-inset-left, 0px)); bottom: calc(env(safe-area-inset-bottom, 0px) + 20px); max-width: calc(100vw - 200px); white-space: normal; padding: 6px 12px; border-radius: 8px; background: var(--panel); font: 700 14px var(--body); color: var(--ink); pointer-events: none; }
       & .bowl-keys[hidden] { display: none; }
-      & .hint { bottom: calc(env(safe-area-inset-bottom, 0px) + 140px); max-width: 82vw; padding: 8px 14px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); font: 800 16px/1.25 var(--body); text-align: center; }
+      & .hint { bottom: 8px; max-width: 82vw; padding: 8px 14px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); font: 800 16px/1.25 var(--body); text-align: center; }
       & .action { min-height: 48px; min-width: 120px; }
       & .action b { font: 800 16px var(--body); }
-      & .toast { top: calc(env(safe-area-inset-top, 0px) + 168px); font-family: var(--display); font-weight: 800; letter-spacing: 0.04em; }
+      & .toast { top: 96px; font-family: var(--display); font-weight: 800; letter-spacing: 0.04em; }
       & .modal-card .rows span { color: var(--dim); }
       & .modal-card .rows b { text-align: right; }
       & .primary, & .choice { min-height: 48px; }
+      /* A phone on its side: the scorecard moves up into the top bar's row, between the buttons and the stats, the
+         keys readout goes under the buttons, and the hint keeps to one line, so the lane keeps the middle of the screen. */
+      @media (orientation: landscape) and (max-height: 520px) {
+        & #game-name { display: none; }
+        & #hud-top #stats { margin-inline: auto 0; justify-content: flex-end; }
+        & .bowl-card { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 10px); width: min(46vw, 440px); }
+        & .bowl-where { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 64px); }
+        & .bowl-keys { bottom: auto; top: calc(env(safe-area-inset-top, 0px) + 64px); max-width: 26vw; }
+        & .hint { max-width: 58vw; font-size: 15px; }
+      }
     `,
   };
 
@@ -517,6 +545,9 @@
     const coinStat = ui.stat('Coins', models.wallet.get());
     models.wallet.on(() => coinStat.set(models.wallet.get()));
     const card = ui.el('div', 'bowl-card');
+    // A list a screen reader can step through, one frame at a time, in words (the marks themselves are hidden from it).
+    card.setAttribute('role', 'list');
+    card.setAttribute('aria-label', 'Scorecard');
     const where = ui.el('div', 'bowl-where');
     const keysReadout = ui.el('div', 'bowl-keys');
     keysReadout.hidden = true;
@@ -572,7 +603,10 @@
     /** Names a new bowler as they step up (the frame changed hands), not the first one, whom the how-to introduces. */
     const announceBowler = () => {
       const up = bowler().row;
-      if (lastBowlerId !== null && lastBowlerId !== up.id) ui.toast(up.name + ' is up');
+      if (lastBowlerId !== null && lastBowlerId !== up.id) {
+        ui.toast(up.name + ' is up');
+        ui.say(up.name + ' is up.');
+      }
       lastBowlerId = up.id;
     };
     const drawWhere = () => {
@@ -619,6 +653,19 @@
       fallenPins.commit();
     };
 
+    /**
+     * One frame of the card in words: "Frame 2: 7, spare. Total 27. Now bowling."
+     * @param {number} index 0..9
+     * @param {?{marks: string[], total: ?number}} frame the scored frame, or undefined before it begins
+     * @param {boolean} isNow is this the frame being bowled?
+     * @returns {string}
+     */
+    const spokenFrame = (index, frame, isNow) => {
+      const marks = frame ? frame.marks.map((mark) => SPOKEN_MARK[mark] || mark).join(', ') : 'not bowled';
+      const total = frame && frame.total !== null ? '. Total ' + frame.total : '';
+      return 'Frame ' + (index + 1) + ': ' + marks + total + (isNow ? '. Now bowling.' : '.');
+    };
+
     /** Draws the scorecard: marks per roll and running totals. */
     const drawCard = () => {
       const scored = RULES.scoreCard(game.rolls);
@@ -627,9 +674,14 @@
         ...Array.from({ length: RULES.GAME.frames }, (_, index) => {
           const frame = scored.frames[index];
           const box = ui.h('div', 'bowl-frame' + (index === nowIndex ? ' is-now' : ''));
+          box.setAttribute('role', 'listitem');
+          box.setAttribute('aria-label', spokenFrame(index, frame, index === nowIndex));
           const marks = ui.h('div', 'bowl-marks');
+          marks.setAttribute('aria-hidden', 'true');
           marks.append(...(frame ? frame.marks.map((mark) => markNode(ui.h, mark)) : []));
-          box.append(marks, ui.h('div', 'bowl-total', frame && frame.total !== null ? String(frame.total) : ''));
+          const total = ui.h('div', 'bowl-total', frame && frame.total !== null ? String(frame.total) : '');
+          total.setAttribute('aria-hidden', 'true');
+          box.append(marks, total);
           return box;
         })
       );
@@ -660,14 +712,15 @@
     };
 
     /**
-     * Shows what the roll did: STRIKE, SPARE or the count over the pins. The team's reaction (the bench cheers a
-     * clear, the bowler slumps at nothing) is kept for the cut back to the seat: while the result shows, the
-     * camera is down at the pins and the team is out of the picture.
+     * Shows what the roll did, as the rules name it (`RULES.rollKindOf`): STRIKE, SPARE, a miss or the count over
+     * the pins. The team's reaction (the bench cheers a strike or a spare, the
+     * bowler slumps at nothing) is kept for the cut back to the seat: while the result shows, the camera is down at
+     * the pins and the team is out of the picture.
+     * @param {{kind: string, knocked: number}} recorded the game as `RULES.recordRoll` returned it
      */
-    const announce = (count, standingBefore) => {
-      const isClear = count === standingBefore;
-      if (isClear) {
-        if (standingBefore === PIN_COUNT) celebrateStrike();
+    const announce = ({ kind, knocked }) => {
+      if (kind === 'strike' || kind === 'spare') {
+        if (kind === 'strike') celebrateStrike();
         else {
           fx.floater(WORDS.spare, pinsHeart, { size: WORD_SIZE.spare });
           sfx.play('perfect');
@@ -675,8 +728,8 @@
         pendingReaction = { move: 'cheer', members: team.filter((member) => member !== bowler()) };
         return;
       }
-      fx.floater(count === 0 ? WORDS.miss : String(count), pinsHeart, { size: WORD_SIZE.count });
-      if (count === 0) pendingReaction = { move: 'slump', members: [bowler()] };
+      fx.floater(kind === 'gutter' ? WORDS.miss : String(knocked), pinsHeart, { size: WORD_SIZE.count });
+      if (kind === 'gutter') pendingReaction = { move: 'slump', members: [bowler()] };
     };
     /** Plays the reaction kept from the last roll, now that the team is in the picture again. */
     const playReaction = () => {
@@ -686,11 +739,16 @@
       members.forEach((member) => member[move]());
     };
 
-    /** Shows a coaching cue for the roll just made, unless the player has shown they no longer need them. */
-    const coachAfterRoll = (thrown, count, standingBefore) => {
-      const wasGood = count / standingBefore >= RULES.COACH.goodShare;
-      const cue = coach.isQuiet ? null : RULES.adviceFor({ thrown, isGutter: roll.isGutter, knocked: count, standingBefore, arrivalX: roll.arrivalX });
-      coach = RULES.coachAfter(coach, wasGood);
+    /**
+     * Shows a coaching cue for the roll just made, unless the player has shown they no longer need them. Whether
+     * the roll was good is the rules' call (`recordRoll`'s `wasGood`), the same one the cue is chosen by.
+     * @param {Object} thrown the throw (BowlThrow)
+     * @param {{knocked: number, wasGood: boolean}} recorded the game as `RULES.recordRoll` returned it
+     * @param {number} standingBefore pins standing before the roll
+     */
+    const coachAfterRoll = (thrown, recorded, standingBefore) => {
+      const cue = coach.isQuiet ? null : RULES.adviceFor({ thrown, isGutter: roll.isGutter, knocked: recorded.knocked, standingBefore, arrivalX: roll.arrivalX });
+      coach = RULES.coachAfter(coach, recorded.wasGood);
       showCue(cue);
     };
 
@@ -761,10 +819,12 @@
           enter: () => {
             const standingBefore = game.standing.length;
             lastKnocked = [...roll.down];
-            const count = lastKnocked.filter((id) => game.standing.includes(id)).length;
-            announce(count, standingBefore);
-            coachAfterRoll(pendingThrow, count, standingBefore);
+            // The rules count the pins and name the roll; the page only shows and says what they decided.
             game = RULES.recordRoll(game, lastKnocked);
+            announce(game);
+            coachAfterRoll(pendingThrow, game, standingBefore);
+            // One line for a screen reader, so the result and the cue are not said over each other.
+            ui.say(SPOKEN_RESULT[game.kind](game.knocked) + (shownCue ? ' ' + shownCue : ''));
             drawCard();
           },
           update(dt) {
@@ -851,9 +911,13 @@
       front: Math.max(...PIN_LAYOUT.map((slot) => RULES.pinSpot(slot).z)) + PIN.radius,
       back: Math.min(...PIN_LAYOUT.map((slot) => RULES.pinSpot(slot).z)) - PIN.radius,
     };
-    /** Where the bowler, the teammates, the pins, the lane and the HUD bands are on screen now, CSS pixels (y down). */
+    /**
+     * Where the bowler, the teammates, the pins, the lane and the HUD bands are on screen now, CSS pixels (y down).
+     * The bands are measured from the page (`ui.covered`), not read from HUD_BAND, so a promise breaks when the HUD
+     * grows past what the seat was solved for, not only when the picture moves.
+     */
     const seenNow = () => {
-      const bands = hudBands(ctx.size);
+      const bands = ui.covered();
       const corners = (points) => points.map(([x, y, z]) => discRect(x, y, z, 0)).reduce(Kit.seat.rect.union);
       const up = bowler();
       const bowlerParts = figureParts(up.figure);
@@ -1027,6 +1091,7 @@
       if (!thrown.isThrown) {
         aimLine.visible = false;
         showCue('swipeHarder');
+        ui.say(shownCue);
         return;
       }
       deliver({ ...thrown, stance: keyAim.stance });
@@ -1105,6 +1170,7 @@
         total: RULES.scoreCard(game.rolls).total,
         standing: game.standing.length,
         lastKnocked: lastKnocked.length,
+        lastKind: game.kind || null,
         ballZ: roll ? roll.ball.z : LANE.releaseZ,
         pattern: pattern.id,
         ball: ballRow.id,

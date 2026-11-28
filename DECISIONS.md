@@ -2502,3 +2502,21 @@ never break it; measuring the page lets it fail. A game's result (a strike, who 
 floater and a toast, which a screen reader does not see. Rejected: each game measuring its own elements (it cannot
 see the kit's top bar or action bar without reading the kit's insides); `Kit.ui.announce`'s visible banner queue
 for every roll (a banner per roll covers the lane).
+
+## Lantern Lanes: a livelier hit, so pace knocks more pins; the HUD moves out of the lane's way
+
+**Decision.** Ball and pin hits bounce at a restitution of 0.95 (was 0.72), with the upgrade rows deepened and their
+growth eased (to 8% a level) so `make sim GAME=bowl` still has no dead stretch. The rules name each roll (strike,
+spare, gutter, open) from the rack it was thrown at (`rollKindOf`), which the card, the tallies, the announcement
+and the coach all read; a gutter is blamed on the control that most caused it (line, stance or curl). The HUD:
+the scorecard and who-is-up line sit just under the top bar (on a phone on its side, in the top bar's row), the
+How to play button sits in the bottom-right corner, the keys readout beside it, and the coaching hint just above
+the bottom bar on one line.
+
+**Why.** At 0.72 a soft and a hard throw on the same line felled the same pins, so the how-to's "faster hits
+harder" was false; a lively hit passes more of the ball's pace into the pins that carry it on. A gutter first ball
+followed by ten was counted and cheered as a strike. The old HUD covered 200 px at the top and 262 at the bottom of
+a 390 x 844 phone and most of a phone on its side, its full-width button swallowed swipes that started low, and
+its hint covered the bowler on a 360 x 640 phone. Rejected: a speed threshold for knocking a pin (measured: topple
+speeds from 0.45 to 2.8 m/s left the pace curve flat); hiding the who-is-up line (the only place the ball and the
+oil are named during play).

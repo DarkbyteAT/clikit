@@ -93,9 +93,16 @@
   const AIM = Object.freeze({ slowest: 4.5, fastest: 9, laneRadiansPerScreenRadian: 0.08 });
 
   /** A roll ends when everything rests, or at the latest after this many seconds (a pin spinning in a corner). */
-  const ROLL = Object.freeze({ step: 1 / 120, longestSeconds: 9, restitution: 0.72 });
+  const ROLL = Object.freeze({ step: 1 / 120, longestSeconds: 9 });
 
-  /** Ten frames; a frame is ten pins. */
+  /**
+   * How lively a ball-pin hit is. `restitution` is the share of the hit's closing speed (0..1) the two discs
+   * bounce apart with, dimensionless. A lively 0.95 passes more of each hit into the pin, so the pin it strikes
+   * carries the hit into the back row; a dull 0.72 let soft and hard throws fell the same seven pins on a
+   * straight line, and the how-to's "faster hits harder" was false.
+   */
+  const PIN_HIT = Object.freeze({ restitution: 0.95 });
+
   /** Ten frames of ten pins; the tenth frame holds up to three rolls, and a strike or spare counts the next rolls up to three in all. */
   const GAME = Object.freeze({ frames: 10, pins: PIN_COUNT, mostRollsCounted: 3 });
 
@@ -105,11 +112,13 @@
   /**
    * The build: each row pulls against another. Grip makes every ball hook more (more carry, less control); Arm
    * throws faster (less hook, harder hits); Touch narrows the aim so small swipes are finer (less reach for spares).
+   * The rows run deep and grow at 8% a level because a lively hit raises a game's score: coins arrive faster, so
+   * shallower rows ran out of things to buy, while steeper rows left ten-minute waits before the next level.
    */
   const UPGRADES = [
-    { id: 'grip', name: 'Grip', max: 11, cost: { base: 25, growth: 1.13 }, mods: { hookPower: { add: 0.12 } }, desc: 'Every ball hooks more' },
-    { id: 'arm', name: 'Arm', max: 11, cost: { base: 30, growth: 1.13 }, mods: { armPower: { add: 0.04 } }, desc: 'Faster balls hit harder and hook less' },
-    { id: 'touch', name: 'Touch', max: 9, cost: { base: 20, growth: 1.13 }, mods: { aimFinesse: { mul: 0.9 } }, desc: 'Finer aim, shorter reach' },
+    { id: 'grip', name: 'Grip', max: 15, cost: { base: 25, growth: 1.08 }, mods: { hookPower: { add: 0.12 } }, desc: 'Every ball hooks more' },
+    { id: 'arm', name: 'Arm', max: 15, cost: { base: 30, growth: 1.08 }, mods: { armPower: { add: 0.04 } }, desc: 'Faster balls hit harder and hook less' },
+    { id: 'touch', name: 'Touch', max: 13, cost: { base: 20, growth: 1.08 }, mods: { aimFinesse: { mul: 0.9 } }, desc: 'Finer aim, shorter reach' },
     ...BALLS.filter((ball) => ball.cost > 0).map((ball) => ({ id: ball.id, name: ball.name, max: 1, cost: ball.cost, desc: ball.desc })),
   ];
 
@@ -160,7 +169,41 @@
     quietAfterGood: 3, // consecutive good rolls after which the hints stop for good
   });
 
+  /**
+   * Did a roll knock down enough of the pins that stood before it to count as good? An empty rack is never good,
+   * so a finished rack cannot divide by zero. Both the roll record and the coach read this one rule.
+   * @param {number} knocked pins knocked by this roll
+   * @param {number} standingBefore pins standing before the roll
+   * @returns {boolean}
+   * @complexity O(1)
+   */
+  const isGoodRoll = (knocked, standingBefore) => standingBefore > 0 && knocked / standingBefore >= COACH.goodShare;
+
   /** @typedef {{id: string, text: string}} CoachCue one short line the coach can say */
+
+  /**
+   * How far a control must move to earn one unit of blame for a gutter: angle in screen radians, stance and
+   * curve as a share of their -1..1 range. The control with the most units is blamed, so a full swipe and a
+   * full hook compare fairly. The values sit just past an ordinary aim correction, so a small wobble is not
+   * blamed on the wrong control.
+   */
+  const GUTTER_LIMITS = Object.freeze({
+    angle: 0.05, // screen radians, a tenth of the widest swipe
+    stance: 0.1, // share of the widest stance from the centre
+    curve: 0.05, // share of a full curl
+  });
+
+  /**
+   * Why a throw reached the gutter: one row per control that can steer the ball off the boards, each with the
+   * value that earns one unit of blame for that control and its own cue text. The cue names the control with
+   * the most units, so a full left swipe from the centre is an aim problem, not a stance or a hook problem.
+   * @type {ReadonlyArray<CoachCue & {control: 'angle'|'stance'|'curve', limit: number}>}
+   */
+  const GUTTER_CAUSES = Object.freeze([
+    { id: 'gutterAngle', control: 'angle', limit: GUTTER_LIMITS.angle, text: 'Swipe straighter up the lane' },
+    { id: 'gutterStance', control: 'stance', limit: GUTTER_LIMITS.stance, text: 'Start nearer the middle of the lane' },
+    { id: 'gutterCurve', control: 'curve', limit: GUTTER_LIMITS.curve, text: 'Curl less at the end of your swipe' },
+  ]);
 
   /**
    * What the coach says after a poor roll: one short imperative line per cause. The lines avoid colour words, so
@@ -168,7 +211,7 @@
    * @type {ReadonlyArray<CoachCue>}
    */
   const COACH_CUES = Object.freeze([
-    { id: 'gutter', text: 'Start nearer the middle, or curl less' },
+    ...GUTTER_CAUSES.map(({ id, text }) => ({ id, text })),
     { id: 'weak', text: 'Swipe faster for more pace' },
     { id: 'wideLeft', text: 'Crossed left of the head pin: start further right' },
     { id: 'wideRight', text: 'Crossed right of the head pin: start further left' },
@@ -281,7 +324,7 @@
       roll.ball.z += roll.ball.vz * dt;
       roll.isBallGone = roll.isBallGone || roll.ball.z < PIT_Z;
     }
-    const hits = Kit.discs.step(roll.discs, dt, { surfaceAt: roll.surfaceAt, restitution: ROLL.restitution });
+    const hits = Kit.discs.step(roll.discs, dt, { surfaceAt: roll.surfaceAt, restitution: PIN_HIT.restitution });
     hits.forEach((hit) => {
       events.push({ kind: 'hit', id: hit.a === 'ball' || hit.b === 'ball' ? 'ball' : 'pin', speed: hit.speed });
       if (hit.speed < PIN.toppleSpeed) return;
@@ -372,6 +415,21 @@
   };
 
   /**
+   * Does the tenth frame's next roll start a fresh rack? A rack lasts until a ball clears it; a strike clears it
+   * on its own, a spare clears it with the second ball, and a gutter ball leaves the same rack for the next ball.
+   * @param {number[]} tenth the tenth frame's rolls
+   * @returns {boolean}
+   */
+  const isFreshRackAfterTenth = (tenth) =>
+    tenth.reduce(
+      (rack, count) => {
+        const pinsLeft = rack.pinsLeft - count;
+        return pinsLeft === 0 ? { pinsLeft: GAME.pins, ballsOnRack: 0 } : { pinsLeft, ballsOnRack: rack.ballsOnRack + 1 };
+      },
+      { pinsLeft: GAME.pins, ballsOnRack: 0 }
+    ).ballsOnRack === 0;
+
+  /**
    * Does the next roll get a fresh rack of ten? After a strike, at the end of a frame, and in the tenth after a
    * strike or a spare.
    * @param {number[]} rolls the game so far
@@ -382,24 +440,42 @@
     const last = frames[frames.length - 1];
     if (!last) return true;
     if (frames.length < GAME.frames) return last[0] === GAME.pins || last.length === 2;
-    // The tenth: fresh after every strike and after a spare; otherwise the pins left stand.
-    const knockedSinceRack = last.reduce((pins, count) => (pins === GAME.pins ? count : pins + count), 0);
-    return knockedSinceRack === GAME.pins;
+    return isFreshRackAfterTenth(last);
+  };
+
+  /** @typedef {'strike'|'spare'|'open'|'gutter'} RollKind what a roll did to the rack */
+
+  /**
+   * What a roll is, given every roll in the game before it: a strike only when it is the first ball on a fresh
+   * rack, a spare when it clears the rack an earlier ball left, a gutter when it knocks nothing, else open. The
+   * fresh-rack question comes from `needsFreshRack`, so a gutter first ball then ten is a spare, and the tenth
+   * frame's X, 0, 10 is a strike, a gutter and a spare, never two strikes.
+   * @param {number[]} rolls pins per roll, in order, including this roll
+   * @param {number} index this roll's index in `rolls`
+   * @returns {RollKind}
+   * @complexity O(rolls^2) because `framesOf` copies the history; at most 21 rolls, so the cost is bounded
+   * @example rollKindOf([0, 10], 1) // 'spare'
+   */
+  const rollKindOf = (rolls, index) => {
+    const count = rolls[index];
+    if (count === 0) return 'gutter';
+    if (needsFreshRack(rolls.slice(0, index))) return count === GAME.pins ? 'strike' : 'open';
+    // The fresh-rack branch above covers index 0, so the previous roll is the other ball of this frame.
+    const previousCount = rolls[index - 1];
+    return previousCount + count === GAME.pins ? 'spare' : 'open';
   };
 
   /**
    * The mark a roll gets on the card: X a strike, / a spare, - nothing, else the count.
-   * @param {number[]} frame the frame's rolls
-   * @param {number} index which roll of the frame
+   * @param {number[]} rolls the game's rolls, in order
+   * @param {number} index which roll of the game
    * @returns {string}
    */
-  const markOf = (frame, index) => {
-    const count = frame[index];
-    const previous = index > 0 ? frame[index - 1] : null;
-    const isFreshBall = index === 0 || previous === GAME.pins || (index === 2 && frame[0] + frame[1] === GAME.pins && frame[0] !== GAME.pins) || (index === 2 && frame[0] === GAME.pins && frame[1] === GAME.pins);
-    if (isFreshBall && count === GAME.pins) return 'X';
-    if (!isFreshBall && previous + count === GAME.pins) return '/';
-    return count === 0 ? '-' : String(count);
+  const markOf = (rolls, index) => {
+    const kind = rollKindOf(rolls, index);
+    if (kind === 'strike') return 'X';
+    if (kind === 'spare') return '/';
+    return kind === 'gutter' ? '-' : String(rolls[index]);
   };
 
   /**
@@ -430,7 +506,7 @@
       const counted = rolls.slice(start, start + rollsCounted);
       const isKnown = isComplete && counted.length === rollsCounted;
       if (isKnown) runningTotal += counted.reduce((sum, count) => sum + count, 0);
-      return { rolls: frame, marks: frame.map((_count, index) => markOf(frame, index)), total: isKnown ? runningTotal : null };
+      return { rolls: frame, marks: frame.map((_count, index) => markOf(rolls, start + index)), total: isKnown ? runningTotal : null };
     });
     return { frames: scored, total: runningTotal };
   };
@@ -447,19 +523,28 @@
   const createGame = () => ({ rolls: [], standing: PIN_LAYOUT.map((slot) => slot.id), strikes: 0, spares: 0 });
 
   /**
-   * Records a roll: its count on the card, a strike or spare tallied, and the rack for the next roll.
+   * Records a roll: its count on the card, a strike or spare tallied, and the rack for the next roll. The same
+   * result also carries what the page needs to announce and coach the roll, so the rules own those facts:
+   * `knocked` (pins), `kind` (from `rollKindOf`) and `wasGood` (against COACH.goodShare).
    * @param {BowlGame} game
    * @param {string[]} knocked ids of the pins this roll knocked over
-   * @returns {BowlGame} a new game; the input is not changed
+   * @returns {BowlGame & {knocked: number, kind: RollKind, wasGood: boolean}} a new game; the input is not changed
    */
   const recordRoll = (game, knocked) => {
     const standingBefore = game.standing;
     const count = knocked.filter((id) => standingBefore.includes(id)).length;
     const rolls = [...game.rolls, count];
-    const isStrike = count === GAME.pins;
-    const isSpare = !isStrike && standingBefore.length < GAME.pins && count === standingBefore.length;
+    const kind = rollKindOf(rolls, rolls.length - 1);
     const standing = needsFreshRack(rolls) ? PIN_LAYOUT.map((slot) => slot.id) : standingBefore.filter((id) => !knocked.includes(id));
-    return { rolls, standing, strikes: game.strikes + (isStrike ? 1 : 0), spares: game.spares + (isSpare ? 1 : 0) };
+    return {
+      rolls,
+      standing,
+      strikes: game.strikes + (kind === 'strike' ? 1 : 0),
+      spares: game.spares + (kind === 'spare' ? 1 : 0),
+      knocked: count,
+      kind,
+      wasGood: isGoodRoll(count, standingBefore.length),
+    };
   };
 
   // =====================================================================================================================
@@ -511,9 +596,27 @@
   };
 
   /**
-   * Picks one coaching cue for a roll, cheapest cause first: a gutter, then too little power, then a roll good
-   * enough that nothing needs saying, then where the ball crossed the head pin, then a straight ball on a full
-   * rack. The order is the point: the first cause that applies is the one the player can act on.
+   * Which control sent a gutter ball off the boards: the one with the most units of blame, where a control's
+   * units are its throw value as a share of the value that earns one unit, so a full swipe and a full hook
+   * compare fairly.
+   * @param {BowlThrow} thrown
+   * @returns {string} a gutter cue id from GUTTER_CAUSES
+   * @complexity O(GUTTER_CAUSES)
+   */
+  const gutterCueOf = (thrown) =>
+    GUTTER_CAUSES.reduce(
+      (worst, cause) => {
+        const share = Math.abs(thrown[cause.control]) / cause.limit;
+        return share > worst.share ? { id: cause.id, share } : worst;
+      },
+      { id: GUTTER_CAUSES[0].id, share: -Infinity }
+    ).id;
+
+  /**
+   * Picks one coaching cue for a roll, cheapest cause first: a gutter (split by whether the line, the stance or
+   * the hook caused it), then too little power, then a roll good enough that nothing needs saying, then where
+   * the ball crossed the head pin, then a straight ball on a full rack. The order is the point: the first cause
+   * that applies is the one the player can act on.
    * @param {{thrown: BowlThrow, isGutter: boolean, knocked: number, standingBefore: number, arrivalX: ?number}} roll
    *   `thrown` is the throw, `knocked` and `standingBefore` are pin counts, `arrivalX` is metres or null
    * @returns {?string} a COACH_CUES id, or null for no hint
@@ -521,9 +624,9 @@
    * @example adviceFor({ thrown: { power: 0.2, angle: 0, curve: 0, stance: 0 }, isGutter: false, knocked: 3, standingBefore: 10, arrivalX: 0 }) // 'weak'
    */
   const adviceFor = ({ thrown, isGutter, knocked, standingBefore, arrivalX }) => {
-    if (isGutter) return 'gutter';
+    if (isGutter) return gutterCueOf(thrown);
     if (thrown.power < COACH.weakPower) return 'weak';
-    if (knocked / standingBefore >= COACH.goodShare) return null;
+    if (isGoodRoll(knocked, standingBefore)) return null;
     if (arrivalX !== null && arrivalX < COACH.wideLeftX) return 'wideLeft';
     if (arrivalX !== null && arrivalX > COACH.wideRightX) return 'wideRight';
     if (thrown.curve === 0 && standingBefore === GAME.pins) return 'tryHook';
@@ -678,6 +781,20 @@
     return game;
   };
 
+  /**
+   * The open pattern that pays the most coins per point; ties keep the earlier row.
+   * @param {typeof OIL_PATTERNS} patterns at least one open pattern
+   * @returns {typeof OIL_PATTERNS[number]}
+   */
+  const bestPayingPattern = (patterns) => patterns.reduce((best, pattern) => (pattern.payout > best.payout ? pattern : best));
+
+  /**
+   * The owned ball with the most hook (m/s^2 of sideways acceleration); ties keep the earlier row.
+   * @param {typeof BALLS} balls at least one owned ball
+   * @returns {typeof BALLS[number]}
+   */
+  const hookiestBall = (balls) => balls.reduce((best, ball) => (ball.hook > best.hook ? ball : best));
+
   /** The standard progression interface that tools/sim.js drives (see games/README.md "Headless model"). */
   const PROGRESSION = {
     createState: () => createModels(),
@@ -690,9 +807,9 @@
         models.upgrades.buy(action.id);
         return { seconds: BOT.shopSeconds };
       }
-      // The stand-in plays its best-paying open pattern with its hookiest ball.
-      const pattern = openPatterns(models).slice(-1)[0];
-      const ball = ownedBalls(models).slice(-1)[0];
+      // The stand-in plays its best-paying open pattern with its hookiest owned ball.
+      const pattern = bestPayingPattern(openPatterns(models));
+      const ball = hookiestBall(ownedBalls(models));
       const game = simulateGame({ ball, pattern, stats: readStats(models) }, random);
       settleGame(models, game, pattern);
       return { seconds: game.rolls.length * BOT.secondsPerRoll + BOT.betweenGamesSeconds, unlocked: models.newUnlocks.splice(0) };
@@ -739,6 +856,7 @@
     framesOf,
     isGameOver,
     needsFreshRack,
+    rollKindOf,
     scoreCard,
     createGame,
     recordRoll,
@@ -751,6 +869,8 @@
     pocketThrow,
     spareThrow,
     simulateGame,
+    bestPayingPattern,
+    hookiestBall,
     PROGRESSION,
   };
 })();
