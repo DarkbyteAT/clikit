@@ -57,6 +57,12 @@
    * the HUD needs nothing from the page's stylesheet.
    */
   const VISUALLY_HIDDEN = 'position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;';
+  /**
+   * Milliseconds between emptying the spoken line and giving it its words. Emptied and filled in one task, the
+   * text is unchanged by the time the reader looks, so a line said twice would be said once; a short gap makes
+   * each line its own change.
+   */
+  const SAY_GAP_MS = 100;
 
   /** Label slug for a data attribute: "Fire Rate" -> "fire-rate". */
   const slugOf = (label) => label.toLowerCase().replace(/[^a-z0-9]+/g, '-');
@@ -288,27 +294,31 @@
       };
     }
 
-    /** The live region `say` speaks through, made on first use. */
-    let spoken = null;
+    /**
+     * The live region `say` speaks through. It is made with the HUD, before anything is said: a region added
+     * together with its first words is often not read out at all.
+     */
+    const spoken = track(h('div', 'ui-said'));
+    spoken.setAttribute('role', 'status');
+    spoken.setAttribute('aria-live', 'polite');
+    spoken.style.cssText = VISUALLY_HIDDEN;
+    hudLayer.appendChild(spoken);
+    /** The words waiting for SAY_GAP_MS to pass, so a later line replaces an earlier one not yet said. */
+    let sayTimer = 0;
     /**
      * Says a line to a screen reader without showing it: what a sighted player reads from the scene (a strike, who
-     * is up) said in words. Polite, so it waits for the reader to finish what it is saying. Saying the same line
-     * twice says it twice.
+     * is up) said in words. Polite, so it waits for the reader to finish what it is saying. The words arrive
+     * SAY_GAP_MS after the call, so saying the same line twice says it twice, and a second line said within that
+     * gap replaces the first.
      * @param {string} text
      * @returns {void}
      * @example ui.say('Strike! Otto is up.');
      */
     function say(text) {
-      if (!spoken) {
-        spoken = track(h('div', 'ui-said'));
-        spoken.setAttribute('role', 'status');
-        spoken.setAttribute('aria-live', 'polite');
-        spoken.style.cssText = VISUALLY_HIDDEN;
-        hudLayer.appendChild(spoken);
-      }
-      // Emptied first, so a repeated line is still a change the reader hears.
+      // Emptied now and filled a moment later, so a repeated line is still a change the reader hears.
       spoken.textContent = '';
-      spoken.textContent = text;
+      clearTimeout(sayTimer);
+      sayTimer = setTimeout(() => (spoken.textContent = text), SAY_GAP_MS);
     }
 
     /**
@@ -349,12 +359,43 @@
       modal.textContent = '';
     };
 
+    /** Id the modal's title heading is given, so the dialog can be named by it. */
+    const MODAL_TITLE_ID = 'modal-title';
+
+    /**
+     * Names the dialog by the card's first heading, so a screen reader announces "How to play, dialog" and not
+     * only "dialog". A card with no heading leaves the dialog unnamed.
+     * @param {HTMLElement} card the card `build` filled
+     * @returns {void}
+     */
+    const nameModalByTitle = (card) => {
+      const title = card.querySelector('h1, h2, h3');
+      if (!title) return modal.removeAttribute('aria-labelledby');
+      title.id = MODAL_TITLE_ID;
+      modal.setAttribute('aria-labelledby', MODAL_TITLE_ID);
+    };
+
+    /**
+     * Takes focus off a HUD button a closed modal gave it back to. The game resumes as the modal closes, and a
+     * focused button keeps Space and Enter for itself (see Kit.input), so the game's own keys would press the
+     * button that opened the modal and open it again. The browser keeps its place in the tab order, so the next
+     * Tab still lands after that button.
+     * @returns {void}
+     */
+    const handFocusToGame = () => {
+      const focused = document.activeElement;
+      const hudTop = document.getElementById('hud-top');
+      const isOnHud = focused instanceof HTMLElement && (actionBar.contains(focused) || (hudTop && hudTop.contains(focused)));
+      if (isOnHud) focused.blur();
+    };
+
     /**
      * Opens the modal with an empty card and hands it to `build(card, close)`. Calling `close(value)`
      * hides the modal, resumes the game and resolves the returned promise with the value.
      *
      * The host is a native <dialog> shown with showModal(): the browser keeps keyboard focus inside it, makes the
-     * rest of the page inert and returns focus when it closes. Focus starts on the card, not on a button, so a
+     * rest of the page inert and returns focus when it closes (taken off again when that is a HUD button, see
+     * `handFocusToGame`). Focus starts on the card, not on a button, so a
      * key the player was already holding for the game cannot press an option the moment the modal appears.
      * @param {(card: HTMLElement, close: (value?: any) => void) => void} build
      * @param {{escapeCloses?: boolean}} [options] `escapeCloses`: Escape dismisses the modal (resolving undefined);
@@ -372,6 +413,7 @@
       return new Promise((resolve) => {
         const close = (value) => {
           hideModal();
+          handFocusToGame();
           ctx.paused = false;
           resolve(value);
         };
@@ -381,6 +423,7 @@
           if (escapeCloses) close();
         };
         build(card, close);
+        nameModalByTitle(card);
       });
     }
 
@@ -418,12 +461,13 @@
 
     /**
      * End-of-run / level-clear modal with one button.
-     * @param {{title: string, text?: string, stats?: Array<[string, (number|string)]>, button?: string}} spec
-     *   `stats` are [label, value] lines; `button` is the button's label (default 'Play again')
+     * @param {{title: string, text?: string, stats?: Array<[string, (number|string)]>, button?: string, escapeCloses?: boolean}} spec
+     *   `stats` are [label, value] lines; `button` is the button's label (default 'Play again'); `escapeCloses`:
+     *   Escape dismisses it as the button does (for a reference sheet such as a how-to; leave it off for a result)
      * @returns {Promise<void>} resolves when the button is pressed
      * @example ui.banner({ title: 'Run over', text: 'The mine caved in', stats: [['Depth', 42]] }).then(() => ctx.restart());
      */
-    const banner = ({ title, text, stats: rows, button: buttonLabel = 'Play again' }) =>
+    const banner = ({ title, text, stats: rows, button: buttonLabel = 'Play again', escapeCloses = false }) =>
       openModal((card, close) => {
         card.append(h('h2', null, title));
         if (text) card.append(h('p', null, text));
@@ -433,7 +477,7 @@
           card.append(table);
         }
         card.append(button('primary', buttonLabel, () => close()));
-      });
+      }, { escapeCloses });
 
     /**
      * A full-height scrollable sheet for inventories, skill trees and shops.

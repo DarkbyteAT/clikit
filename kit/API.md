@@ -5584,11 +5584,11 @@ bar.set('dash', { sub: '2s', disabled: true });
 const index = await ui.choose({ title: 'Level up', options: [{ title: 'Haste', desc: '+10% speed', tag: 'New' }] });
 ```
 
-#### `Kit.ui().banner({ title, text, stats: rows, button: buttonLabel = 'Play again' })`
+#### `Kit.ui().banner({ title, text, stats: rows, button: buttonLabel = 'Play again', escapeCloses = false })`
 
 End-of-run / level-clear modal with one button.
 
-- `spec` *{title: string, text?: string, stats?: Array\<[string, (number\|string)]\>, button?: string}* - `stats` are [label, value] lines; `button` is the button's label (default 'Play again')
+- `spec` *{title: string, text?: string, stats?: Array\<[string, (number\|string)]\>, button?: string, escapeCloses?: boolean}* - `stats` are [label, value] lines; `button` is the button's label (default 'Play again'); `escapeCloses`: Escape dismisses it as the button does (for a reference sheet such as a how-to; leave it off for a result)
 
 **Returns** *Promise\<void\>* resolves when the button is pressed
 
@@ -5615,8 +5615,9 @@ A persistent instruction near the bottom; hide it after the player's first input
 #### `Kit.ui().say(text)`
 
 Says a line to a screen reader without showing it: what a sighted player reads from the scene (a strike, who
-is up) said in words. Polite, so it waits for the reader to finish what it is saying. Saying the same line
-twice says it twice.
+is up) said in words. Polite, so it waits for the reader to finish what it is saying. The words arrive
+SAY_GAP_MS after the call, so saying the same line twice says it twice, and a second line said within that
+gap replaces the first.
 
 - `text` *string*
 

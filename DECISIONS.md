@@ -2503,6 +2503,20 @@ floater and a toast, which a screen reader does not see. Rejected: each game mea
 see the kit's top bar or action bar without reading the kit's insides); `Kit.ui.announce`'s visible banner queue
 for every roll (a banner per roll covers the lane).
 
+## A pausing modal hands focus back to the game, is named by its title, and a banner may close on Escape: `Kit.ui`
+
+**Decision.** When a modal opened through `ctx.ui` closes and the browser gives focus back to a HUD button (the
+top bar or the action bar), the HUD takes it off that button; the tab order keeps its place. The dialog is named
+by the card's first heading (`aria-labelledby`). `ui.banner` takes `escapeCloses` for a reference sheet. `ui.say`'s
+live region is made with the HUD, and its words arrive `SAY_GAP_MS` (100 ms) after it is emptied.
+
+**Why.** `Kit.input` leaves Space and Enter to a focused button, so after a how-to opened from its HUD button
+closed, the game's roll key pressed the button and opened the how-to again (two reviewers found it). A dialog with
+no name is read as only "dialog". A region made in the same moment as its first words, or emptied and refilled in
+one task, is often not read at all. Rejected: each game blurring its own opener (every game with a HUD button would
+copy it); moving focus onto the canvas (a canvas that takes focus shows a ring over the game and joins the tab
+order); Escape on every banner (a result card must be answered).
+
 ## Lantern Lanes: a livelier hit, so pace knocks more pins; the HUD moves out of the lane's way
 
 **Decision.** Ball and pin hits bounce at a restitution of 0.95 (was 0.72), with the upgrade rows deepened and their

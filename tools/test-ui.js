@@ -402,6 +402,7 @@ async function main() {
   await read(`(window.__panelResult = 'open', Kit.current.ui.panel({ title: 'Legacy sheet', build: (body) => { for (let row = 0; row < 40; row++) body.append(Kit.ui.h('div', 'rows', 'Row ' + row)); } }).then((value) => (window.__panelResult = value === undefined ? 'closed' : value)), true)`);
   await settle();
   check('ui.panel: opens in the native modal, pauses the game, focus on the card', await read(`(() => { const modal = document.getElementById('modal'); return modal.matches(':modal') && !modal.hidden && Kit.current.paused && document.activeElement.classList.contains('modal-card'); })()`));
+  check('ui modal: the dialog is named by its title', await read(`(() => { const modal = document.getElementById('modal'); const title = document.getElementById(modal.getAttribute('aria-labelledby')); return Boolean(title) && modal.contains(title) && title.textContent === 'Legacy sheet'; })()`));
   await checkDrag('ui.panel: the sheet body scrolls under a finger', '#modal .sheet-body');
   await shot('legacy-panel');
   await page.keyboard.press('Escape');
@@ -415,6 +416,71 @@ async function main() {
   check('ui.choose: Escape and a held game key do not answer it', (await read(`window.__choice`)) === 'open');
   await press('#modal .choice:nth-of-type(2)');
   check('ui.choose: a pick resolves with its index', (await read(`window.__choice`)) === 1);
+  // A result banner waits for its button; a reference banner given escapeCloses also closes on Escape.
+  await read(`(window.__banner = 'open', Kit.current.ui.banner({ title: 'Result' }).then(() => (window.__banner = 'closed')), true)`);
+  await settle();
+  await page.keyboard.press('Escape');
+  await settle();
+  const resultAfterEscape = await read(`window.__banner`);
+  await press('#modal .primary');
+  await read(`(window.__sheet = 'open', Kit.current.ui.banner({ title: 'Reference', escapeCloses: true }).then(() => (window.__sheet = 'closed')), true)`);
+  await settle();
+  await page.keyboard.press('Escape');
+  await settle();
+  check('ui.banner: Escape leaves a result banner open and closes one given escapeCloses', resultAfterEscape === 'open' && (await read(`window.__banner`)) === 'closed' && (await read(`window.__sheet`)) === 'closed', { resultAfterEscape });
+
+  // A HUD button that opened a pausing modal does not keep focus after it, or the game's Space would press it again.
+  const handedBack = await read(`(() => {
+    const opener = Kit.ui.h('button', 'test-opener', 'Open');
+    document.getElementById('actions').append(opener);
+    opener.focus();
+    const wasOnOpener = document.activeElement === opener;
+    let closeIt = null;
+    Kit.current.ui.panel({ title: 'Opened from the HUD', build: (_body, close) => (closeIt = close) });
+    return new Promise((resolve) => requestAnimationFrame(() => {
+      closeIt();
+      const after = document.activeElement;
+      opener.remove();
+      resolve({ wasOnOpener, focusAfter: after ? after.tagName + '.' + after.className : null, isOpenerFocused: after === opener });
+    }));
+  })()`);
+  check('ui modal: closing it takes focus off the HUD button that opened it, so game keys reach the game', handedBack.wasOnOpener && !handedBack.isOpenerFocused, handedBack);
+
+  // ---- ui.say and ui.covered ----
+  const said = await read(`(() => {
+    const regions = () => document.querySelectorAll('#hud-layer .ui-said');
+    Kit.current.ui.say('First line');
+    const atOnce = regions()[0].textContent;
+    return new Promise((resolve) => setTimeout(() => {
+      Kit.current.ui.say('First line');
+      const emptiedForRepeat = regions()[0].textContent;
+      setTimeout(() => {
+        const region = regions()[0];
+        resolve({ count: regions().length, role: region.getAttribute('role'), live: region.getAttribute('aria-live'), atOnce, emptiedForRepeat, text: region.textContent, width: region.getBoundingClientRect().width });
+      }, 300);
+    }, 300));
+  })()`);
+  check('ui.say: one polite status region, made with the HUD, visually hidden, emptied and then filled so a repeat is a change', said.count === 1 && said.role === 'status' && said.live === 'polite' && said.atOnce === '' && said.emptiedForRepeat === '' && said.text === 'First line' && said.width <= 1, said);
+  const bands = await read(`(() => {
+    const ui = Kit.current.ui;
+    const before = ui.covered();
+    const hudTop = document.getElementById('hud-top').getBoundingClientRect().bottom;
+    const hidden = ui.el('div', 'test-hidden-widget', 'hidden');
+    hidden.style.cssText = 'position:absolute;left:0;bottom:0;height:300px;width:50px;display:none';
+    const withHidden = ui.covered();
+    // The spoken line takes no room on screen, wherever it sits: moved low, it still adds nothing.
+    const spokenLine = document.querySelector('#hud-layer .ui-said');
+    spokenLine.style.top = '60vh';
+    const withSpokenLow = ui.covered();
+    spokenLine.style.top = '';
+    const low = ui.el('div', 'test-low-widget', 'low');
+    low.style.cssText = 'position:fixed;left:0;bottom:0;height:200px;width:50px';
+    const withLow = ui.covered();
+    hidden.remove();
+    low.remove();
+    return { before, hudTop, withHidden, withSpokenLow, withLow };
+  })()`);
+  check('ui.covered: counts the top bar, ignores a hidden widget and the spoken line, and grows with a widget low on the screen', bands.before.top >= bands.hudTop && bands.withHidden.bottom === bands.before.bottom && bands.withHidden.top === bands.before.top && bands.withSpokenLow.bottom === bands.before.bottom && bands.withLow.bottom >= 200 && bands.withLow.bottom > bands.before.bottom, bands);
 
   // ---- leaving ----
   await read(`Kit.ui.notify('left behind'); Kit.current.ui.dialog({ title: 'Left open' }); true`);
