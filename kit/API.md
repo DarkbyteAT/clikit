@@ -4833,6 +4833,8 @@ _Undocumented: add a JSDoc block in the source._
   - `tx` *number* - total offset from the gesture's start, pixels
   - `ty` *number* - total offset from the gesture's start, pixels
   - `time` *number* - when the browser saw the finger there, milliseconds on the `performance.now()` clock: the event's own time, not the handler's, so speed and flicks are measured rightly on a frame that ran late
+  - `[isTap]` *boolean* - on a drag's `end`: the gesture is also read as a tap (a tap event follows), so a game that reads drags as throws can let it be a tap instead of a throw that was too short
+  - `[fromKey]` *boolean* - on a tap: Space or Enter made it, not a finger or the mouse, so a game can name the controls the player is using
 
 ## fx.js
 
@@ -5616,8 +5618,8 @@ A persistent instruction near the bottom; hide it after the player's first input
 
 Says a line to a screen reader without showing it: what a sighted player reads from the scene (a strike, who
 is up) said in words. Polite, so it waits for the reader to finish what it is saying. The words arrive
-SAY_GAP_MS after the call, so saying the same line twice says it twice, and a second line said within that
-gap replaces the first.
+SAY_GAP_MS (100 ms) after the call, so saying the same line twice says it twice, and a second line said
+within that gap replaces the first.
 
 - `text` *string*
 

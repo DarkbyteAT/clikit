@@ -308,8 +308,8 @@
     /**
      * Says a line to a screen reader without showing it: what a sighted player reads from the scene (a strike, who
      * is up) said in words. Polite, so it waits for the reader to finish what it is saying. The words arrive
-     * SAY_GAP_MS after the call, so saying the same line twice says it twice, and a second line said within that
-     * gap replaces the first.
+     * SAY_GAP_MS (100 ms) after the call, so saying the same line twice says it twice, and a second line said
+     * within that gap replaces the first.
      * @param {string} text
      * @returns {void}
      * @example ui.say('Strike! Otto is up.');
@@ -654,6 +654,7 @@
 
     /** Removes everything this HUD added and closes any open modal, dialog or notice. */
     const dispose = () => {
+      clearTimeout(sayTimer);
       ownedElements.forEach((element) => element.remove());
       mountedViews.splice(0).forEach((disposeView) => disposeView());
       if (Kit.ui.closeDialogs) Kit.ui.closeDialogs();

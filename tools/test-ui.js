@@ -430,9 +430,9 @@ async function main() {
   check('ui.banner: Escape leaves a result banner open and closes one given escapeCloses', resultAfterEscape === 'open' && (await read(`window.__banner`)) === 'closed' && (await read(`window.__sheet`)) === 'closed', { resultAfterEscape });
 
   // A HUD button that opened a pausing modal does not keep focus after it, or the game's Space would press it again.
-  const handedBack = await read(`(() => {
+  const handedBackFrom = (barId) => read(`(() => {
     const opener = Kit.ui.h('button', 'test-opener', 'Open');
-    document.getElementById('actions').append(opener);
+    document.getElementById('${barId}').append(opener);
     opener.focus();
     const wasOnOpener = document.activeElement === opener;
     let closeIt = null;
@@ -444,7 +444,18 @@ async function main() {
       resolve({ wasOnOpener, focusAfter: after ? after.tagName + '.' + after.className : null, isOpenerFocused: after === opener });
     }));
   })()`);
-  check('ui modal: closing it takes focus off the HUD button that opened it, so game keys reach the game', handedBack.wasOnOpener && !handedBack.isOpenerFocused, handedBack);
+  for (const barId of ['actions', 'hud-top']) {
+    const handedBack = await handedBackFrom(barId);
+    check(`ui modal: closing it takes focus off the ${barId} button that opened it, so game keys reach the game`, handedBack.wasOnOpener && !handedBack.isOpenerFocused, handedBack);
+  }
+  // The tab order keeps its place: after the restart chip opened and closed a modal, Tab goes on past it.
+  await read(`(() => { document.getElementById('restart').focus(); Kit.current.ui.banner({ title: 'From restart', escapeCloses: true }); return true; })()`);
+  await settle();
+  await page.keyboard.press('Escape');
+  await settle();
+  const focusOnClose = await read(`document.activeElement === document.body`);
+  await page.keyboard.press('Tab');
+  check('ui modal: after it closes, Tab goes on from the button that opened it', focusOnClose && (await read(`(() => { const restart = document.getElementById('restart'); const now = document.activeElement; return now !== restart && now !== document.body && Boolean(restart.compareDocumentPosition(now) & Node.DOCUMENT_POSITION_FOLLOWING); })()`)), await read(`document.activeElement.id || document.activeElement.className`));
 
   // ---- ui.say and ui.covered ----
   const said = await read(`(() => {
@@ -456,11 +467,21 @@ async function main() {
       const emptiedForRepeat = regions()[0].textContent;
       setTimeout(() => {
         const region = regions()[0];
-        resolve({ count: regions().length, role: region.getAttribute('role'), live: region.getAttribute('aria-live'), atOnce, emptiedForRepeat, text: region.textContent, width: region.getBoundingClientRect().width });
+        const repeated = region.textContent;
+        // Two lines in one moment: the later one is said, the earlier one never reaches the reader.
+        const shown = [];
+        const watcher = new MutationObserver(() => shown.push(region.textContent));
+        watcher.observe(region, { childList: true, characterData: true, subtree: true });
+        Kit.current.ui.say('Overtaken');
+        Kit.current.ui.say('Second line');
+        setTimeout(() => {
+          watcher.disconnect();
+          resolve({ count: regions().length, role: region.getAttribute('role'), live: region.getAttribute('aria-live'), atOnce, emptiedForRepeat, repeated, wasOvertakenShown: shown.includes('Overtaken'), text: region.textContent, width: region.getBoundingClientRect().width });
+        }, 300);
       }, 300);
     }, 300));
   })()`);
-  check('ui.say: one polite status region, made with the HUD, visually hidden, emptied and then filled so a repeat is a change', said.count === 1 && said.role === 'status' && said.live === 'polite' && said.atOnce === '' && said.emptiedForRepeat === '' && said.text === 'First line' && said.width <= 1, said);
+  check('ui.say: one polite status region, made with the HUD, visually hidden, emptied and then filled so a repeat is a change, the later of two lines said', said.count === 1 && said.role === 'status' && said.live === 'polite' && said.atOnce === '' && said.emptiedForRepeat === '' && said.repeated === 'First line' && said.text === 'Second line' && !said.wasOvertakenShown && said.width <= 1, said);
   const bands = await read(`(() => {
     const ui = Kit.current.ui;
     const before = ui.covered();

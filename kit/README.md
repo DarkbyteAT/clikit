@@ -145,7 +145,7 @@ Kit.pack.toText(catalog.encode(recipe));                              // an 8-ch
 
 | File | Owns |
 |---|---|
-| `input.js` | `Kit.input(ctx)`: tap / swipe / drag, the virtual stick, pointer-to-world picking; keys a focused control or field uses are not also game input |
+| `input.js` | `Kit.input(ctx)`: tap / swipe / drag, the virtual stick, pointer-to-world picking; keys a focused control or field uses are not also game input; a tap says whether a key made it |
 | `place-pointer.js` | `Kit.placement.pointerOnPlane`: where the pointer ray meets any plane (upright boards, tilted tables), for `Kit.placement` on a board that is not the floor |
 | `fx.js` | `Kit.fx(ctx)`: particles, rings, frames, pops, shake, flash, floaters, hitstop, slow motion |
 | `sfx.js` | `Kit.sfx`: WebAudio synth, preset table, mute, haptic buzz |

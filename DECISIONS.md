@@ -2517,6 +2517,16 @@ one task, is often not read at all. Rejected: each game blurring its own opener 
 copy it); moving focus onto the canvas (a canvas that takes focus shows a ring over the game and joins the tab
 order); Escape on every banner (a result card must be answered).
 
+## A tap says whether a key made it, and a drag says when it ends as a tap: `Kit.input`
+
+**Decision.** A tap event carries `fromKey` (true for Space or Enter, false for a finger or the mouse), and a
+drag's `end` carries `isTap` when the same press is about to be read as a tap.
+
+**Why.** A game that reads both a swipe (drags) and a two-tap gauge (taps) saw a tap first as a swipe too short to
+throw and told the player to swipe harder, and could not tell a keyboard player from a touch player when it named
+the controls to use. Rejected: the game measuring the drag itself (it would copy the kit's tap rule and drift from
+it); a separate key event for Space (every game that treats Space as a tap would have to listen twice).
+
 ## Lantern Lanes: a livelier hit, so pace knocks more pins; the HUD moves out of the lane's way
 
 **Decision.** Ball and pin hits bounce at a restitution of 0.95 (was 0.72), with the upgrade rows deepened and their

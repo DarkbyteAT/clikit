@@ -5338,7 +5338,7 @@ loadKitFile('kit/fling.js');
   /** A fresh page for one input layer: the listeners it adds are kept by event type, so a test can fire them. */
   const inputPage = () => {
     const listeners = {};
-    const target = { addEventListener: (type, handler) => (listeners[type] = handler), removeEventListener: () => {} };
+    const target = { addEventListener: (type, handler) => (listeners[type] = handler), removeEventListener: () => {}, setPointerCapture: () => {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 390, height: 844 }) };
     // Picking needs THREE; these keys never pick, so the stand-ins only have to construct.
     const THREE = { Raycaster: function Raycaster() {}, Plane: function Plane() {}, Vector3: function Vector3() {}, Vector2: function Vector2() {} };
     const page = { ...target, console, performance, THREE, document: { getElementById: () => null } };
@@ -5347,9 +5347,15 @@ loadKitFile('kit/fling.js');
     ['core', 'input'].forEach((name) => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', `${name}.js`), 'utf8'), page, { filename: `${name}.js` }));
     const input = page.Kit.input({ renderer: { domElement: target }, size: { w: 390, h: 844 }, paused: false });
     const heard = [];
-    input.onTap(() => heard.push('tap'));
+    const taps = [];
+    const dragEnds = [];
+    input.onTap((info) => {
+      heard.push('tap');
+      taps.push(info);
+    });
     input.onSwipe((direction) => heard.push(direction));
-    return { listeners, heard };
+    input.onDrag((info) => info.phase === 'end' && dragEnds.push(info));
+    return { listeners, heard, taps, dragEnds };
   };
   /** An element of a tag: `closest` matches a selector list by tag name alone, enough for these selectors. */
   const elementOf = (tag) => ({ closest: (selectors) => (selectors.split(',').some((selector) => selector.trim() === tag) ? {} : null) });
@@ -5370,6 +5376,18 @@ loadKitFile('kit/fling.js');
     assert.deepStrictEqual([...heard], ['tap', 'tap', 'left'], 'a field being typed in keeps every key');
     press(listeners, ' ', null);
     assert.deepStrictEqual([...heard], ['tap', 'tap', 'left', 'tap'], 'a key with no target (a synthetic event) still taps');
+  });
+  test('input: a tap says whether a key made it, and the drag a finger tap ends says it was a tap', () => {
+    const { listeners, taps, dragEnds } = inputPage();
+    const finger = (type, pointerId, clientX, clientY) => listeners[type]({ pointerId, clientX, clientY, timeStamp: 0, preventDefault: () => {} });
+    press(listeners, ' ', elementOf('body'));
+    finger('pointerdown', 1, 100, 400);
+    finger('pointerup', 1, 100, 400);
+    finger('pointerdown', 2, 100, 600);
+    finger('pointermove', 2, 100, 200);
+    finger('pointerup', 2, 100, 200);
+    assert.deepStrictEqual(taps.map((info) => info.fromKey), [true, false], 'Space taps from a key, a finger taps from the screen');
+    assert.deepStrictEqual(dragEnds.map((info) => info.isTap), [true, false], 'a press and lift in place is a tap; a long drag is not');
   });
 }
 // ---- Lantern Lanes rules (games/bowl-rules.js) ----
