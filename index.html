@@ -59,7 +59,7 @@
   #hud-top { display: flex; align-items: flex-start; gap: 8px; }
   .chip {
     pointer-events: auto; background: var(--panel); border: var(--border) solid var(--line); border-radius: var(--radius);
-    height: 38px; min-width: 38px; padding: 0 10px; font: 700 14px var(--display); backdrop-filter: blur(var(--blur));
+    height: 44px; min-width: 44px; padding: 0 10px; font: 700 14px var(--display); backdrop-filter: blur(var(--blur));
    box-shadow: var(--shadow);
   }
   #game-name { font: 700 12px var(--display); letter-spacing: .12em; text-transform: uppercase; color: var(--dim); align-self: center; }
@@ -121,7 +121,9 @@
   #modal { width: auto; height: auto; max-width: none; max-height: none; margin: 0; border: 0; box-sizing: border-box; overflow: visible; }
   #modal::backdrop { background: none; }
   #modal:not([open]) { display: none; }
-  #modal { position: fixed; inset: 0; display: grid; place-items: center; grid-template-rows: minmax(0, 1fr); background: var(--scrim); backdrop-filter: blur(3px); padding: 16px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+  /* "safe center": a card taller than the screen (a phone on its side) starts at the top and the host scrolls, so its
+     title and its buttons can both be reached. */
+  #modal { position: fixed; inset: 0; display: grid; place-items: safe center; overflow-y: auto; grid-template-rows: minmax(0, 1fr); background: var(--scrim); backdrop-filter: blur(3px); padding: 16px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
   .modal-card { width: min(380px, 100%); display: flex; flex-direction: column; gap: 10px; animation: pop .22s cubic-bezier(.2, 1.4, .4, 1); }
   @keyframes pop { from { opacity: 0; transform: scale(.9) translateY(10px); } }
   .modal-card h2 { margin: 0; font: 700 30px var(--display); text-wrap: balance; }
