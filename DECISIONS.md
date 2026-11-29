@@ -2519,3 +2519,19 @@ reliable under a finger). Handing a viewer the whole map with light 0 (the data 
 map; a page check proves the viewer's board holds only what it sees or remembers, and went red when the whole map
 was handed). 40 px rows under a fine pointer, as the board rail has. **Gaps recorded:** the board has no intent
 for a press on a cell's side, and no terrain look for a pit (the screen hands one in).
+
+## A plan's words are bounded: long text is cut, too many is the page's mistake
+
+**Decision.** Text in a plan or a stepper row can be another player's words, so the kit holds them to
+`Kit.uiLogic.PLAN_LIMITS` (12 lines, 6 blockers, 100 rows; 80 characters of title, 40 of a label, 160 of a value
+or a cost, 240 of a reason, 32 of a button). A text over its limit is cut and ends in a mark. A list over its
+limit is refused by `planChecked` and the amount rules, naming the limit and the fix. `ConfirmPanel` and
+`AmountStepper` draw through `planDrawn` and `amountRowsDrawn`, which keep lists to the limit with a note of
+how many were left out. Trailing full stops are trimmed by a walk from the end. Blockers are keyed by place.
+
+**Why.** The security review of 2026-11-29 froze a page for 3.3 seconds with 40,000 dots and a letter in one
+line (a pattern that backs off), and drew a 5 MB title with 200,000 lines. Refusing a long text would let one
+player's words stop another player's act, so text is cut; the page builds the lists, so too many is its mistake
+and it is told. **Rejected:** refusing long text. Cutting lists silently in `planChecked` (it hides a page's
+mistake). An option that raises the limits (no use found needs more). **Still the page's:** a plan built wrong
+(no title, an empty field) throws in the panel; a page that puts a player's text into a line checks it first.
