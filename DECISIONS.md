@@ -2478,3 +2478,44 @@ Which boundaries are heavier is a pure sum, `Kit.boardPicture.gridLines`.
 **Why.** Asked for by the play-screen team: a pale line on every cell and a darker one every few cells helps
 count distance by eye. Both spacings suit someone (every 5 cells, every 10, a room module), so it is a number the
 page gives. **Rejected:** on by default (it would change the look of every board already approved).
+
+## What one player can do to another's view: closed after the security review
+
+**Decision.** In `Kit.viewerView`: a footprint is cut to the board before any cell is listed. Owner names come
+only from the viewer's `owns` list, which whoever holds the scene sets; a viewer's id is never an owner name.
+Every ruled thing is copied once, checked by its row (`check`) and given its cells, owner and look before the
+viewer is read, so a malformed thing is refused in the same words for every viewer. Kinds are looked up by their
+own names only. The viewer is copied once and rule functions get the frozen copy. A memory's whole shape is
+checked. `board.light` is always sent (null when the scene has no light map). The doors row sends `state`
+through `seenAs` (a locked door looks shut to all but its owner and a referee; a state the row does not know
+looks shut); the lights row sends `bright`, `dim`, `colour` and `isOn`, as `Kit.light` rows have them.
+
+**Why.** The review of 2026-11-29 found that the bytes promise held but that one player could stall every view
+(ten hidden pieces of size 2,000 took 13 seconds), gain the referee's notes by joining under the id "referee",
+or break everyone else's view with one malformed mark. **Rejected:** refusing a size that reaches past the board
+(a piece hanging over the edge is legitimate). The id as an owner name nobody declared. Dropping a malformed
+thing for everyone (it loses data silently and hides the fault). Stripping ids from errors (the error loses its
+fix; the header says an error's words are for whoever holds the scene and never go to a viewer). Sending a
+game's unknown door states as they are (it would tell a game's own secret states). **Still the caller's:** the
+glow of a light the viewer cannot see is told by the light map the caller hands in; the header gives the recipe
+for a game that wants no such glow (build the light map from the lights that viewer is shown).
+
+## A palette of rows, and a screen that makes a map and plays on it
+
+**Decision.** `Kit.ui.TilePalette` is one radio group of rows in groups (one Tab stop; arrows, Home and End pass
+over disabled rows), each row a button 44 px high at every pointer with a swatch (a fill and a glyph), a hint and,
+when it cannot be chosen, why; it stands, or lies in a sideways `ScrollPane` on a phone. A disabled row uses
+`aria-disabled`, so the row and its reason are still read out. The `mapmaker` screen edits a `Kit.mapMake`
+map and plays on a copy of it: what Play changes (doors, lamps) is dropped on going back to Make. A wall's or a
+door's side is chosen in a palette of sides. Ground and rooms are painted with the board's fog tool. A viewer's
+board is `Kit.boardPicture.cut` of the ground by `Kit.light.boardLight`, with the viewer's own piece always
+kept, pools of light only for lamps seen now, and room names cut to remembered cells.
+
+**Why.** A palette's rows are whatever a page chooses one of (kinds of ground, tools, viewers), so the component
+knows nothing of maps. Play on a copy keeps one undo history and means a map is never changed by playing on it.
+The board's `cellChosen` carries only the cell, so a side cannot be read from where a tap fell.
+**Rejected:** Play editing the made map. Guessing the nearest side from `pointerMoved` (throttled, and not
+reliable under a finger). Handing a viewer the whole map with light 0 (the data the board holds would leak the
+map; a page check proves the viewer's board holds only what it sees or remembers, and went red when the whole map
+was handed). 40 px rows under a fine pointer, as the board rail has. **Gaps recorded:** the board has no intent
+for a press on a cell's side, and no terrain look for a pit (the screen hands one in).
