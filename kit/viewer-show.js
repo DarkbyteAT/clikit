@@ -3,12 +3,13 @@
  *
  * Owns:  the `viewers` screen (open the page with `?play=viewers`): a small made-up cellar on a square board, drawn
  *        once for the referee with everything on it and once for the viewer chosen with a switch, from that
- *        viewer's view alone; beside each board the size of the bytes sent and their digest; three buttons that
- *        change the cellar (move the hidden piece, move a seen piece, open or shut the door) and say in words
- *        whether the viewer's bytes stayed equal; and the screen's own rule for which cells a viewer sees now
+ *        viewer's view alone; beside each board the size of the bytes sent, their digest and the doors as each is
+ *        sent them; four buttons that change the cellar (move the hidden piece, move a seen piece, open or shut the
+ *        door, and the referee's lock on the vault door, which a player is sent as shut either way) and say in
+ *        words whether the viewer's bytes stayed equal; and the screen's own rule for which cells a viewer sees now
  *        (Kit.sight.fov from the pieces the viewer owns, walls and a shut door stopping sight). That rule is the
  *        screen's: a product writes its own and hands the model the result. Each viewer's owner names are the
- *        screen's own record of who plays what (`owns»), never taken from the viewer.
+ *        screen's own record of who plays what (`owns`), never taken from the viewer.
  * Does not own: what a viewer is sent (kit/viewer-view.js), the board (kit/ui/board.js) or sight (kit/sight.js).
  *
  * @layer screens
@@ -20,13 +21,16 @@
   const { LIGHT } = Kit.boardPicture;
 
   const BACKDROP_COLOR = 0x0b0d12;
-  /** The cellar, one text row a map row: a hall across the top, a door down into a store room, and a sealed room. */
+  /**
+   * The cellar, one text row a map row: a hall across the top, a door down into a store room, and a sealed room
+   * behind the vault door (the gap in the fifth row at column 8).
+   */
   const MAP_ROWS = [
     '##########',
     '#........#',
     '#........#',
     '#........#',
-    '##.#######',
+    '##.####.##',
     '#....#...#',
     '#....#...#',
     '#....#...#',
@@ -48,7 +52,7 @@
   /** How far a piece sees, in cells: across the whole cellar, so only walls and the shut door hide anything. */
   const SIGHT_CELLS = 12;
   /**
-   * The two viewers the switch offers. Each owns what its `owns» names (here only its own seat) and sees from the
+   * The two viewers the switch offers. Each owns what its `owns` names (here only its own seat) and sees from the
    * pieces it owns. The screen holds this list; a viewer never sets its own.
    */
   const VIEWERS = [
@@ -68,8 +72,18 @@
     { id: 'rat', name: 'Rat', x: 4, y: 1, owner: 'referee', glyph: 'r', colour: '#b9b2a6', states: ['foe'] },
     { id: 'sentry', name: 'Sentry', x: 6, y: 6, owner: 'referee', glyph: 'X', colour: '#d779b0', states: ['foe'] },
   ];
-  /** The door between the hall and the store room, a Kit.doors row: it fills its cell (no side) and starts shut. */
-  const DOORS = [{ id: 'cellar-door', x: 2, y: 4, side: null, state: 'shut', label: 'Door' }];
+  /** The door a player may open, between the hall and the store room. */
+  const CELLAR_DOOR_ID = 'cellar-door';
+  /** The door only the referee locks and unlocks, between the hall and the sealed room. It is never opened. */
+  const VAULT_DOOR_ID = 'vault-door';
+  /**
+   * The doors as Kit.doors rows: each fills its cell (no side) and starts shut. Nobody owns them, so under the kit's
+   * row a player is sent a locked door as shut; only the referee is sent "locked".
+   */
+  const DOORS = [
+    { id: CELLAR_DOOR_ID, x: 2, y: 4, side: null, state: 'shut', label: 'Cellar door' },
+    { id: VAULT_DOOR_ID, x: 7, y: 4, side: null, state: 'shut', label: 'Vault door' },
+  ];
   /** Where a button walks its piece: to the next cell of the list on each press, round and round. */
   const WALKS = {
     hidden: { pieceId: 'sentry', cells: [{ x: 7, y: 7 }, { x: 8, y: 6 }, { x: 7, y: 5 }, { x: 6, y: 6 }] },
@@ -138,9 +152,16 @@
     return { ...scene, things: { ...scene.things, pieces } };
   };
 
-  /** The scene with every door turned: shut ones open, open ones shut. */
-  const doorsTurned = (scene) => ({ ...scene, things: { ...scene.things, doors: scene.things.doors.map((door) => ({ ...door, state: door.state === 'open' ? 'shut' : 'open' })) } });
-  const isDoorOpen = (scene) => scene.things.doors.some((door) => door.state === 'open');
+  /** A door of a scene by id. */
+  const doorOf = (scene, doorId) => scene.things.doors.find((door) => door.id === doorId);
+  /** The scene with one door moved to the state a function gives it. */
+  const withDoorState = (scene, doorId, nextState) => ({ ...scene, things: { ...scene.things, doors: scene.things.doors.map((door) => (door.id === doorId ? { ...door, state: nextState(door.state) } : door)) } });
+  /** The cellar door turned: shut it opens, open it shuts. */
+  const cellarTurned = (scene) => withDoorState(scene, CELLAR_DOOR_ID, (state) => (state === 'open' ? 'shut' : 'open'));
+  const isDoorOpen = (scene) => doorOf(scene, CELLAR_DOOR_ID).state === 'open';
+  /** The vault door's lock turned by the referee: shut it locks, locked it unlocks (to shut). */
+  const vaultTurned = (scene) => withDoorState(scene, VAULT_DOOR_ID, (state) => (state === 'locked' ? 'shut' : 'locked'));
+  const isVaultLocked = (scene) => doorOf(scene, VAULT_DOOR_ID).state === 'locked';
   /** Where a walk's piece stands now, in words. */
   const walkWords = (scene, walk, where) => 'The ' + pieceOf(scene, walk.pieceId).name + ' moved to ' + cellWords(pieceOf(scene, walk.pieceId)) + ', ' + where + '.';
 
@@ -148,7 +169,13 @@
   const CHANGES = [
     { id: 'hidden', label: () => 'Move the hidden piece', apply: (scene) => walked(scene, WALKS.hidden), words: (scene) => walkWords(scene, WALKS.hidden, 'inside the sealed room') },
     { id: 'seen', label: () => 'Move a seen piece', apply: (scene) => walked(scene, WALKS.seen), words: (scene) => walkWords(scene, WALKS.seen, 'in the hall') },
-    { id: 'door', label: (scene) => (isDoorOpen(scene) ? 'Shut the door' : 'Open the door'), apply: doorsTurned, words: (scene) => (isDoorOpen(scene) ? 'The door to the store room is open.' : 'The door to the store room is shut.') },
+    { id: 'door', label: (scene) => (isDoorOpen(scene) ? 'Shut the door' : 'Open the door'), apply: cellarTurned, words: (scene) => (isDoorOpen(scene) ? 'The door to the store room is open.' : 'The door to the store room is shut.') },
+    {
+      id: 'lock',
+      label: (scene) => (isVaultLocked(scene) ? 'Unlock the vault door' : 'Lock the vault door'),
+      apply: vaultTurned,
+      words: (scene) => (isVaultLocked(scene) ? 'The referee locked the vault door.' : 'The referee unlocked the vault door; it is shut.'),
+    },
   ];
 
   // ---- what each viewer sees and is sent ---------------------------------------------------------------------------
@@ -283,6 +310,8 @@
     return { kind: 'changed', words: 'Changed: what ' + name + ' is sent differs from before, at ' + listWords(paths) + '.' };
   };
 
+  /** Each door of a list with the state it was sent, sorted by label, in words: "Cellar door: shut; Vault door: locked". */
+  const doorWords = (doors) => doors.map((door) => (door.label || door.id) + ': ' + door.state).sort().join('; ') || 'none';
   /** The names of the pieces in a list, sorted, in words. */
   const pieceNames = (pieces) => pieces.map((piece) => piece.name).sort().join(', ') || 'none';
   const countSeen = (view) => view.board.seen.filter((isSeen) => isSeen === 1).length;
@@ -332,6 +361,7 @@
         <dl class="viewers-facts">
           <dt>Bytes sent</dt><dd>${now.referee.bytes.length} bytes</dd>
           <dt>Digest</dt><dd class="viewers-digest">${now.referee.digest}</dd>
+          <dt>Doors</dt><dd class="viewers-doors">${doorWords(now.referee.view.things.doors)}</dd>
           <dt>Not sent to ${chosen.name}</dt><dd>pieces: ${hiddenPieces}; ${hidden.cells.length} cells as they are now</dd>
         </dl>
       </section>`;
@@ -351,6 +381,7 @@
           <dt>Digest</dt><dd class="viewers-digest">${sent.digest}</dd>
           <dt>Cells seen now</dt><dd class="viewers-seen">${countSeen(sent.view)}</dd>
           <dt>Pieces sent</dt><dd>${pieceNames(sent.view.things.pieces)}</dd>
+          <dt>Doors sent</dt><dd class="viewers-doors">${doorWords(sent.view.things.doors)}</dd>
           <dt>Remembered</dt><dd>${pieceNames(sent.view.lastSeen.pieces)}</dd>
         </dl>
       </section>`;

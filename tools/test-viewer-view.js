@@ -149,7 +149,7 @@ const MAKERS = {
     place: null,
   },
   lights: {
-    make: (rng, id, cell) => ({ id, x: cell.x, y: cell.y, bright: rng.int(0, 3), dim: rng.int(0, 2), colour: '#fa4', isOn: rng.chance(0.8), fuel: rng.int(0, 9) }),
+    make: (rng, id, cell) => withoutAbsent({ id, x: cell.x, y: cell.y, bright: rng.int(0, 3), dim: rng.int(0, 2), gives: rng.chance(0.4) ? { bright: rng.pick(['bright', 'dim']), dim: rng.pick(['dim', 'dark']) } : undefined, colour: '#fa4', isOn: rng.chance(0.8), fuel: rng.int(0, 9) }),
     place: (light, cell) => ({ ...light, x: cell.x, y: cell.y }),
   },
   clues: {
@@ -1033,12 +1033,25 @@ test('doors: a locked door looks shut to everyone but its owner and a referee; i
   assert.ok(!new TextDecoder().decode(bytesOf(kept, ANN, { rules: ownedDoors })).includes('brass'), 'the key was sent');
 });
 
-test('lights: the row sends what Kit.light reads (bright, dim, colour, isOn)', () => {
+test('lights: the row sends what Kit.light reads (bright, dim, gives, colour, isOn), and a hidden light\'s gives changes no byte', () => {
   const scene = handScene();
-  const lamp = { id: 'lamp', x: 1, y: 0, bright: 2, dim: 3, colour: '#fa4', isOn: true, fuel: 5 };
+  const gives = { bright: 'dim', dim: 'dark' };
+  const lamp = { id: 'lamp', x: 1, y: 0, bright: 2, dim: 3, gives, colour: '#fa4', isOn: true, fuel: 5 };
   const view = viewerView.of(withThings(scene, 'lights', [lamp]), ANN);
-  assert.deepStrictEqual(view.things.lights, [{ id: 'lamp', x: 1, y: 0, bright: 2, dim: 3, colour: '#fa4', isOn: true }]);
+  assert.deepStrictEqual(view.things.lights, [{ id: 'lamp', x: 1, y: 0, bright: 2, dim: 3, gives, colour: '#fa4', isOn: true }]);
   assert.strictEqual(Kit.light.problemOf(view.things.lights[0]), null);
+  // Accept arm: a shown light's gives reaches the bytes.
+  const bytesWith = (lights) => viewerView.bytes(viewerView.of(withThings(scene, 'lights', lights), ANN));
+  assert.ok(!sameBytes(bytesWith([lamp]), bytesWith([{ ...lamp, gives: { bright: 'bright' } }])), 'a shown light\'s gives did not reach the bytes');
+  // The torch stands on an unseen cell: what its ranges give changes no byte.
+  const torch = scene.things.lights[0];
+  assert.ok(sameBytes(bytesWith([torch]), bytesWith([{ ...torch, gives }])), 'a hidden light\'s gives reached the bytes');
+  assert.ok(sameBytes(bytesWith([torch]), bytesWith([{ ...torch, gives: { dim: 'bright' } }])), 'a hidden light\'s gives reached the bytes');
+  // A gives that is not { bright?, dim? } of level ids is refused for every viewer alike.
+  const odd = withThings(scene, 'lights', [{ ...torch, gives: { far: 'dim' } }]);
+  const words = [ANN, { id: 'ref', seesAll: true }].map((viewer) => errorOf(() => viewerView.of(odd, viewer)));
+  assert.match(words[0], /things\.lights\["torch"\] has gives \{"far":"dim"\}; fix: give \{ bright\?: a level id, dim\?: a level id \}/);
+  assert.strictEqual(words[1], words[0]);
 });
 
 /**

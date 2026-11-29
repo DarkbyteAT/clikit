@@ -2,13 +2,14 @@
  * Page test of the viewers screen (kit/viewer-show.js): what each viewer is sent, pressed and read back the way a
  * person would.
  *
- * Owns:  the checks of the `viewers» screen: the referee's board holds the hidden piece and the viewer's part of the
+ * Owns:  the checks of the `viewers` screen: the referee's board holds the hidden piece and the viewer's part of the
  *        page holds nothing of it (its words, its piece buttons, its markup); moving the hidden piece moves it on the
  *        referee's board, leaves the viewer's digest as it was and says "Equal"; moving a seen piece changes the
  *        digest and says so; switching viewer shows the other viewer's view (its own piece's bar figures, and not
  *        the first viewer's); opening the door lets the viewer see more cells, and shutting it again leaves what
- *        it saw there remembered; every button is a finger wide;
- *        nothing is wider than the window.
+ *        it saw there remembered; the referee locking the vault door leaves the viewer's bytes as they were, the
+ *        viewer is sent that door as shut while the referee's part says locked, and unlocking it leaves the bytes
+ *        as they were too; every button is a finger wide; nothing is wider than the window.
  * Does not own: the browser, the window sizes or the counting (tools/test-pages.js), or the model's promise
  *        (tools/test-viewer-view.js).
  *
@@ -29,6 +30,8 @@ const VIEWERS = {
   ann: { name: 'Ann', button: 'Ann (Scout)', pieceId: 'scout', barLabel: '8/10' },
   bo: { name: 'Bo', button: 'Bo (Guard)', pieceId: 'guard', barLabel: '5/10' },
 };
+/** The door only the referee locks, as both parts of the page name it with its state. */
+const VAULT = { label: 'Vault door', lock: 'Lock the vault door', unlock: 'Unlock the vault door', looksTo: 'Vault door: shut', is: 'Vault door: locked' };
 /** The two parts of the page: the referee's board and the chosen viewer's. */
 const PARTS = { viewer: '.viewers-show [data-part="viewer"]', referee: '.viewers-show [data-part="referee"]' };
 
@@ -59,6 +62,8 @@ const readScreen = (page) =>
         viewerPieces: piecesOf(viewer),
         refereePieces: piecesOf(referee),
         refereeChange: words(referee.querySelector('.viewers-change')),
+        viewerDoors: words(viewer.querySelector('.viewers-doors')),
+        refereeDoors: words(referee.querySelector('.viewers-doors')),
         hiddenAt: hiddenBox ? { x: Math.round(hiddenBox.left - refereeBoard.left), y: Math.round(hiddenBox.top - refereeBoard.top) } : null,
       };
     },
@@ -177,6 +182,18 @@ module.exports = {
     await shot('door-shut');
     check('shutting the door takes Ann back to the cells she saw before', doorShut.seen === backToAnn.seen, [backToAnn.seen, doorShut.seen]);
     check('what Ann remembers of the store room is still sent once the door is shut', doorShut.digest !== backToAnn.digest && doorShut.digest !== doorOpen.digest, [backToAnn.digest, doorOpen.digest, doorShut.digest]);
+
+    // The referee locks the vault door: a player is sent it as shut, so Ann's bytes do not change; the referee is sent locked.
+    await pressButton(page, settle, VAULT.lock);
+    const locked = await readScreen(page);
+    await showViewerPart(page, size);
+    await shot('vault-locked');
+    check("locking the vault door leaves Ann's digest and size as they were", locked.digest === doorShut.digest && locked.size === doorShut.size && (locked.verdict || '').startsWith('Equal'), [doorShut.digest, locked.digest, locked.verdict]);
+    check('Ann is sent the vault door as shut while it is locked', (locked.viewerDoors || '').includes(VAULT.looksTo), locked.viewerDoors);
+    check("the referee's part says the vault door is locked", (locked.refereeDoors || '').includes(VAULT.is), locked.refereeDoors);
+    await pressButton(page, settle, VAULT.unlock);
+    const unlocked = await readScreen(page);
+    check("unlocking the vault door leaves Ann's digest as it was, and the referee's part says shut", unlocked.digest === doorShut.digest && (unlocked.refereeDoors || '').includes(VAULT.looksTo), [unlocked.digest, unlocked.refereeDoors]);
 
     const sizes = await readSizes(page);
     check('every button is a finger wide', sizes.small.length === 0, sizes.small);

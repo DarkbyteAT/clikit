@@ -1,50 +1,50 @@
 /**
  * Kit viewer view: what one viewer is sent of a scene, made only from what that viewer may see.
  *
- * Owns:  Kit.viewerView: `RULES» (the kit's rule rows for common kinds of thing: pieces, doors, marks, notes,
- *        lights, each with the check of its own fields), `rulesFor» (a caller's rows laid over them), `of» (one
- *        viewer's view of a scene), `remembered» (a viewer's memory, built from the views it was sent), `bytes» (a
- *        view as canonical JSON in UTF-8), `digest» (a short text for showing two byte strings are equal),
- *        `differences» (the paths at which two views differ) and `hiddenFrom» (what a viewer is not sent, for a
+ * Owns:  Kit.viewerView: `RULES` (the kit's rule rows for common kinds of thing: pieces, doors, marks, notes,
+ *        lights, each with the check of its own fields), `rulesFor` (a caller's rows laid over them), `of` (one
+ *        viewer's view of a scene), `remembered` (a viewer's memory, built from the views it was sent), `bytes` (a
+ *        view as canonical JSON in UTF-8), `digest` (a short text for showing two byte strings are equal),
+ *        `differences` (the paths at which two views differ) and `hiddenFrom` (what a viewer is not sent, for a
  *        referee's screen and for tests).
  * Does not own: sight or light (the caller hands in which cells the viewer sees now, and the light map), any rule
  *        of a game or any list of roles (who may see what is the rule rows and the viewer's owner names), who
  *        owns what (the caller hands in each viewer's owner names), sending, or drawing.
  *
  * The promise. A view is made only from the parts of a scene the viewer may see, so two scenes that differ only
- * in what the viewer may not see give that viewer equal views, and `bytes» gives equal views equal bytes. Equal
+ * in what the viewer may not see give that viewer equal views, and `bytes` gives equal views equal bytes. Equal
  * bytes are also equal in length, so the size of what is sent says nothing about hidden content either.
  *
  * Closed here (the caller need not mind them):
  * - A thing that is not shown leaves no trace: no entry, no blank, no count, no gap in a list, no field naming it.
  *   Every kind that has a rule is sent as a list, even an empty one, so whether a kind is present in the scene is
  *   not told either.
- * - List order and key order: every list of things is sorted by id, and `bytes» sorts object keys, so the order
+ * - List order and key order: every list of things is sorted by id, and `bytes` sorts object keys, so the order
  *   in which the scene's lists and objects were built never reaches the bytes.
- * - Fields: a shown thing carries only its rule's `fields» (and `ownedFields» for its owner). A field the thing
+ * - Fields: a shown thing carries only its rule's `fields` (and `ownedFields` for its owner). A field the thing
  *   lacks is left out and a field that is null is sent as null; numbers are written one way (-0 as 0), and
  *   undefined, NaN, Infinity, functions and class instances are refused, never silently changed.
  * - One check for every viewer. Every thing of a kind with a rule is copied as plain data once, and checked by its
- *   row (`check»: the kit's rows refuse a piece, door or light off the board, a mark whose points are not numbers,
+ *   row (`check`: the kit's rows refuse a piece, door or light off the board, a mark whose points are not numbers,
  *   an owner that is not a text), and its cells, owner and look are worked out, all before anything about the
  *   viewer is read. So a bad thing anywhere in the scene, hidden or not, is refused for every viewer in the same
  *   words: it never gives its owner a view and breaks everyone else's. It is refused, not dropped, so the fault is
  *   found where it was made.
  * - Size: a piece's footprint is cut to the board before any of its cells is listed, so a piece given a huge size
  *   costs no more than one that covers the whole board.
- * - A kind with no rule is not sent at all (fail closed). With `kindWithoutRule: 'throw'» the call throws instead,
+ * - A kind with no rule is not sent at all (fail closed). With `kindWithoutRule: 'throw'` the call throws instead,
  *   naming the kind, so a missing row is found while developing. Kinds and rows are looked up by their own names
  *   only: a kind called "constructor", "toString" or "__proto__" is a kind like any other.
- * - Tiles: a cell not seen now and never sent before is null. Light is sent only for cells seen now. `board.light»
+ * - Tiles: a cell not seen now and never sent before is null. Light is sent only for cells seen now. `board.light`
  *   is always sent: null when the scene has no light map.
- * - Owner names: a viewer owns only what its `owns» names. Its id is never an owner name, so a player cannot gain
+ * - Owner names: a viewer owns only what its `owns` names. Its id is never an owner name, so a player cannot gain
  *   what an owner name owns by choosing that name as its id.
  * - The viewer is read once: its id, sees, owns and seesAll are copied at the entry and only the copy is read; a
  *   rule's functions are handed that copy (frozen), never the object the caller passed.
  * - Doors (the kit's row): a viewer who does not own a door is sent what its state looks like, not what it is: a
- *   locked door is sent as shut (the row's `seenAs»). Only its owner and a referee are sent "locked".
+ *   locked door is sent as shut (the row's `seenAs`). Only its owner and a referee are sent "locked".
  * - Memory is built only from views, so it cannot hold anything the viewer was not sent. A memory names its viewer,
- *   and `of» refuses another viewer's memory. `of» checks a memory's whole shape: only its own keys, one tile a
+ *   and `of` refuses another viewer's memory. `of` checks a memory's whole shape: only its own keys, one tile a
  *   cell, each a text or null, each kind a list of things with ids of their own, each passing its row's check and
  *   standing on the board.
  * - A thing last seen on a cell that is seen now, and not shown now, is dropped from what is remembered: the viewer
@@ -53,49 +53,49 @@
  *
  * The caller must mind:
  * - Owner names are set by whoever holds the scene, from its own record of who plays what, never taken from the
- *   viewer's own claim: `owns» is the whole of what a viewer may own, so list the viewer's own seat in it too.
+ *   viewer's own claim: `owns` is the whole of what a viewer may own, so list the viewer's own seat in it too.
  * - Light from lights the viewer is not shown. A light that is not shown is not sent, but the light level of every
  *   seen cell is, and that level is whatever the light map handed in holds. So a hidden light's glow on seen cells
  *   is told, and where the light stands can be worked out from it: four places of one hidden torch can give four
  *   different views. Many games want exactly that (the glow of a lamp round a corner). A game that wants no glow
  *   from lights the viewer is not shown builds the map it hands in from the lights that viewer is shown, one map a
- *   viewer: `const shown = Kit.viewerView.of({ ...scene, board: { ...scene.board, light: null } }, viewer).things.lights»,
- *   then `Kit.light.levels(grid, shown, { blocksSight })» (it takes any list of light rows), and the view is made
- *   with that map as `board.light».
- * - Whether the scene has a light map is told (`board.light» is null without one). A game that turns light on and
+ *   viewer: `const shown = Kit.viewerView.of({ ...scene, board: { ...scene.board, light: null } }, viewer).things.lights`,
+ *   then `Kit.light.levels(grid, shown, { blocksSight })` (it takes any list of light rows), and the view is made
+ *   with that map as `board.light`.
+ * - Whether the scene has a light map is told (`board.light` is null without one). A game that turns light on and
  *   off for a reason the viewer may not know hands in a map every time (all bright for daylight).
  * - Errors. An error's words are for whoever holds the scene: they name kinds, ids and fields of things the viewer
  *   may not see. Never pass an error's text to a viewer; tell it only that its view could not be made.
  * - A refused thing stops every viewer's view until it is fixed, so check what a player hands in before it enters
  *   the scene (Kit.doors.cleaned for a door read from saved data).
  * - A memory is kept by whoever holds the scene, one for each viewer, and never taken from a viewer's machine.
- *   `of» checks its shape, but cannot tell a planted tile or thing from one that was sent.
+ *   `of` checks its shape, but cannot tell a planted tile or thing from one that was sent.
  * - Ids are sent with every shown thing. An id that says what a thing is ("trap-3") gives that away once the thing
  *   is shown; use ids that say nothing ("t-81f2"). Names and labels are sent as they are, too. The board's size
  *   (w, h) is sent to everyone.
  * - A thing that straddles seen and unseen cells (a piece two cells a side) is shown whole when any of its cells is
- *   seen, with its real place and size. A caller that wants it shown only when every cell is seen writes `shown» as
+ *   seen, with its real place and size. A caller that wants it shown only when every cell is seen writes `shown` as
  *   a function.
  * - A door between a seen and an unseen cell is shown (a cell beside it is seen); what lies past it is not.
  * - Door states of a game's own (Kit.doors.configured): the kit's row knows only open, shut and locked, and sends
  *   any other state as "shut" to a viewer who does not own the door. A game with states of its own lays its own
- *   doors row: `{ ...Kit.viewerView.RULES.doors, seenAs: (door) => ({ ...door, state: lookOf(door.state) }) }».
- * - A thing with no place (an empty `cellsOf») is never in sight: give its kind 'owned', 'always' or a function.
+ *   doors row: `{ ...Kit.viewerView.RULES.doors, seenAs: (door) => ({ ...door, state: lookOf(door.state) }) }`.
+ * - A thing with no place (an empty `cellsOf`) is never in sight: give its kind 'owned', 'always' or a function.
  * - A mark that reaches from seen into unseen cells is sent whole, every point of it.
  * - A remembered tile is what the viewer saw last. When the map changes there, the viewer keeps the old tile until
  *   it sees the cell again; that is the point of memory, but a page that wants changes told must send them.
  * - Absent and null: a field missing from one thing and null on another is sent as it is. Where that difference
  *   itself tells something, give every thing the field.
- * - A `shown» function, a `cellsOf», a `check» and a `seenAs» are the caller's code: whatever they read decides
+ * - A `shown` function, a `cellsOf`, a `check` and a `seenAs` are the caller's code: whatever they read decides
  *   what is sent, and one that throws for one viewer and not another tells the difference.
- * - `fields» and `ownedFields» may be functions of (thing, viewer), so one kind sends different fields in different
+ * - `fields` and `ownedFields` may be functions of (thing, viewer), so one kind sends different fields in different
  *   states: a card lying face up sends its face, face down only its back. Which names are sent is itself seen (a
- *   view holding `face» says the card is face up), so choose by state the viewer may know. And a thing keeps its id
+ *   view holding `face` says the card is face up), so choose by state the viewer may know. And a thing keeps its id
  *   when it turns over or changes hands: a viewer who once saw a card's face knows that card again by its id when it
  *   lies face down. Give a card a new id when it is shuffled or passes out of sight, where that matters.
- * - Time: `of» takes longer for a scene with more things, hidden ones included. A viewer who can time the reply
+ * - Time: `of` takes longer for a scene with more things, hidden ones included. A viewer who can time the reply
  *   learns something of the hidden count; send at a fixed pace if that matters.
- * - A referee (`seesAll») is sent every field of every thing of every kind that has a rule (a door's real state
+ * - A referee (`seesAll`) is sent every field of every thing of every kind that has a rule (a door's real state
  *   too), every tile and every light level; never a kind with no rule.
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-viewer-view.js.
@@ -115,7 +115,7 @@
    * @typedef {Object} Scene
    * @property {SceneBoard} board
    * @property {Object<string, Array<Object>>} things  lists of things by kind ('pieces', 'doors', ...). Every thing
-   *   has an `id», a text unique within its kind
+   *   has an `id`, a text unique within its kind
    */
   /**
    * @typedef {Object} Viewer
@@ -142,16 +142,16 @@
   /**
    * @typedef {Object} KindRule   how one kind of thing is shown: a row
    * @property {function(Object, BoardSize): Array<{x: number, y: number}>} cellsOf  the cells it stands on or touches;
-   *   empty for a thing with no place. When `remembers» is true it is also asked of the thing as it was sent, so it
-   *   must work on the fields in `fields»
+   *   empty for a thing with no place. When `remembers` is true it is also asked of the thing as it was sent, so it
+   *   must work on the fields in `fields`
    * @property {ShownRule} shown
-   * @property {FieldNames} fields            the only fields sent when it is shown (`id» is always sent)
+   * @property {FieldNames} fields            the only fields sent when it is shown (`id` is always sent)
    * @property {FieldNames} [ownedFields]      more fields sent to its owner
    * @property {function(Object): (string|null)} [ownerOf]  the owner name of a thing, or null; absent: nothing is owned
    * @property {boolean} [remembers]          a viewer's memory keeps things of this kind where they were last seen
    * @property {function(Object, BoardSize): (string|null)} [check]  what is wrong with a thing, in words that follow its
    *   name ("stands at (9, 0), off a board 5 by 2; fix: ..."), or null for a good one. Asked once of every thing for
-   *   the whole scene, and of things in a memory as they were sent, so it must pass the fields in `fields»
+   *   the whole scene, and of things in a memory as they were sent, so it must pass the fields in `fields`
    * @property {function(Object): Object} [seenAs]  the thing as it looks to a viewer who does not own it (a locked door
    *   looks shut); it keeps its id. Absent: it looks as it is
    */
@@ -172,7 +172,7 @@
    *   were last sent, sorted by id; empty without a memory
    */
   /**
-   * @typedef {Object} Memory   what a viewer has been sent before, from `remembered»
+   * @typedef {Object} Memory   what a viewer has been sent before, from `remembered`
    * @property {string} viewer
    * @property {number} w
    * @property {number} h
@@ -182,7 +182,7 @@
   /**
    * @typedef {Object} ViewOptions
    * @property {Object<string, KindRule|null>} [rules]  rows laid over RULES (see rulesFor); null removes the kit's row
-   * @property {Memory|null} [memory]        this viewer's memory, from `remembered»
+   * @property {Memory|null} [memory]        this viewer's memory, from `remembered`
    * @property {'drop'|'throw'} [kindWithoutRule='drop']  what to do with a kind in the scene that has no rule: leave it
    *   out of the view, or throw naming it (for development)
    */
@@ -196,7 +196,7 @@
 
   const OPTION_NAMES = ['rules', 'memory', 'kindWithoutRule'];
   const KIND_WITHOUT_RULE = ['drop', 'throw'];
-  /** The keys a memory has, as `remembered» makes it. */
+  /** The keys a memory has, as `remembered` makes it. */
   const MEMORY_KEYS = ['viewer', 'w', 'h', 'tiles', 'things'];
   /** How many hex digits a digest has: Kit.seeded.hasher gives a whole number below 2^53, which is 14 hex digits. */
   const DIGEST_HEX_DIGITS = 14;
@@ -254,14 +254,27 @@
   const pointsProblem = (mark) => (Array.isArray(mark.points) && mark.points.every(isPoint) ? null : 'has points that are not a list of { x, y } with finite numbers; fix: give points: [{ x, y }, ...]');
   const isReach = (value) => Number.isFinite(value) && value >= 0;
   const reachProblem = (light) => (isReach(light.bright) && isReach(light.dim) ? null : 'has bright ' + valueWords(light.bright) + ' and dim ' + valueWords(light.dim) + '; fix: give each as cells, 0 or more, as Kit.light rows hold them');
+  /** A light's ranges, as Kit.light rows name them in `gives`. */
+  const LIGHT_RANGES = ['bright', 'dim'];
+  /**
+   * Is a light's `gives` absent, or a level id (a text) for some of its ranges? Which ids are levels is the game's
+   * (Kit.light.configured), so Kit.light checks the ids themselves.
+   */
+  const givesProblem = (light) => {
+    const gives = light.gives;
+    if (gives === undefined) return null;
+    const isLevelId = (range) => gives[range] === undefined || (typeof gives[range] === 'string' && gives[range] !== '');
+    const isGives = isPlainObject(gives) && Object.keys(gives).every((range) => LIGHT_RANGES.includes(range)) && LIGHT_RANGES.every(isLevelId);
+    return isGives ? null : 'has gives ' + (isPlainObject(gives) ? JSON.stringify(gives) : valueWords(gives)) + '; fix: give { bright?: a level id, dim?: a level id }, as Kit.light rows hold it, or leave it out';
+  };
   const isOnProblem = (light) => (light.isOn === undefined || typeof light.isOn === 'boolean' ? null : 'has isOn ' + valueWords(light.isOn) + '; fix: true, false, or leave it out');
 
   // ---- the kit's rows: places and looks ----------------------------------------------------------------------------
 
-  /** The owner of a thing in the kit's rows: its `owner» field when that is a text. */
+  /** The owner of a thing in the kit's rows: its `owner` field when that is a text. */
   const ownerField = (thing) => (typeof thing.owner === 'string' ? thing.owner : null);
   /**
-   * The cells a piece covers on the board: `size» cells a side from its top-left cell (x, y), as Kit.ui.Board places
+   * The cells a piece covers on the board: `size` cells a side from its top-left cell (x, y), as Kit.ui.Board places
    * it, cut to the board before any cell is listed, so a huge size costs no more than the board's own cells.
    * @param {Object} piece
    * @param {BoardSize} board
@@ -347,13 +360,13 @@
     lights: {
       cellsOf: standingCell,
       shown: 'inSight',
-      fields: ['id', 'x', 'y', 'bright', 'dim', 'colour', 'isOn'],
+      fields: ['id', 'x', 'y', 'bright', 'dim', 'gives', 'colour', 'isOn'],
       remembers: true,
-      check: (light, board) => firstProblem(light, board, [placeProblem, reachProblem, isOnProblem]),
+      check: (light, board) => firstProblem(light, board, [placeProblem, reachProblem, isOnProblem, givesProblem]),
     },
   };
 
-  /** How each named `shown» decides, from whether the viewer owns the thing and whether it is in sight now. */
+  /** How each named `shown` decides, from whether the viewer owns the thing and whether it is in sight now. */
   const SHOWN = {
     inSight: (asked) => asked.isInSight(),
     owned: (asked) => asked.isOwned,
@@ -597,7 +610,7 @@
    * @property {Viewer} viewer        a frozen copy { id, owns, seesAll }, handed to a rule's functions
    * @property {boolean} seesAll
    * @property {Uint8Array} seen      1 for each cell seen now
-   * @property {Set<string>} owners   the owner names from `owns», and nothing else
+   * @property {Set<string>} owners   the owner names from `owns`, and nothing else
    */
 
   /**
@@ -697,7 +710,7 @@
   /** Is (x, y) a cell of the board that the viewer sees now? A cell off the board, or not a whole cell, is never seen. */
   const seenTest = (width, height, seen) => (x, y) => Number.isInteger(x) && Number.isInteger(y) && x >= 0 && y >= 0 && x < width && y < height && seen[y * width + x] === 1;
 
-  /** Is this thing owned by this viewer: is its owner one of the names the viewer's `owns» lists? */
+  /** Is this thing owned by this viewer: is its owner one of the names the viewer's `owns` lists? */
   const isOwnedBy = (entry, looker) => entry.owner !== null && looker.owners.has(entry.owner);
 
   /**
@@ -816,7 +829,7 @@
    */
   const of = (scene, viewer, options = {}) => viewAndScene(scene, viewer, options, 'of').view;
 
-  /** Check that a value is a view as `of» makes them. */
+  /** Check that a value is a view as `of` makes them. */
   const checkView = (view, caller) => {
     const isView = isPlainObject(view) && typeof view.viewer === 'string' && isPlainObject(view.board) && Array.isArray(view.board.tiles) && isPlainObject(view.things) && isPlainObject(view.lastSeen);
     if (!isView) fail(caller, 'the view is not one; fix: pass what Kit.viewerView.of returned');
@@ -826,7 +839,7 @@
    * A viewer's memory after it was sent a view: the tiles it has been sent, and every thing as last sent. Built only
    * from views, never from a scene, so it cannot hold anything the viewer was not sent.
    * @param {Memory|null|undefined} memory  the memory the view was made with (only its viewer is checked: the view already holds what it remembered)
-   * @param {View} view                     from `of», made with that memory
+   * @param {View} view                     from `of`, made with that memory
    * @returns {Memory} a new memory
    * @throws when the view is not one, or the memory is another viewer's
    * @complexity O(cells + things in the view)
@@ -960,7 +973,7 @@
    * @param {Viewer} viewer
    * @param {ViewOptions} [options]  the options the view is made with
    * @returns {{things: Object<string, string[]>, cells: Array<{x: number, y: number}>}} only kinds with something hidden are listed
-   * @complexity as `of»
+   * @complexity as `of`
    * @example Kit.viewerView.hiddenFrom(scene, { id: 'ref', seesAll: true }) // { things: {}, cells: [] }
    */
   const hiddenFrom = (scene, viewer, options = {}) => {
