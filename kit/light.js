@@ -130,7 +130,8 @@
     throw new Error('Kit.light.' + where + ': ' + message);
   }
 
-  const isPlainObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
+  /** An object made as {} or Object.create(null) is: the kit's one rule for this (Kit.doors.isPlainObject). */
+  const isPlainObject = (value) => Kit.doors.isPlainObject(value);
   const hasOwn = (table, key) => typeof key === 'string' && Object.getOwnPropertyDescriptor(table, key) !== undefined;
   const isReach = (value) => Number.isFinite(value) && value >= 0;
   /** A value in a message: short plain text quoted, anything else described, so a hostile value cannot fill a page. */

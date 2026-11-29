@@ -2,12 +2,15 @@
  * Kit map make: a map as plain data, the pure edits that make one, the rooms it holds, and the ground that
  * Kit.ui.Board, Kit.sight and Kit.measure read from it.
  *
- * Owns:  Kit.mapMake - the map (MapData: tiles, walls, doors, lights, regions, pictures), the kit's tile kinds
+ * Owns:  Kit.mapMake - the map (MapData: tiles, walls, doors, lights, regions, art), the kit's tile kinds
  *        (TILES) and wall kinds (WALL_KINDS) with a caller's rows laid over them (configured), a blank map, the
  *        edits (each returns a new map and throws an Error naming the fix on a bad cell, id or size; the paint
  *        bucket's reach is a row of FILL_REACHES, by default the room), the rooms of
- *        a map (rooms, roomRegions), the ground as a board (boardOf), and cleaning a map read from saved data
- *        (cleaned, LIMITS), saying why one is refused (cleanedOrWhy).
+ *        a map (rooms, roomRegions), the ground as a board (boardOf), cleaning a map read from saved data
+ *        (cleaned, LIMITS) and saying why one is refused (cleanedOrWhy), a map as a scene for Kit.viewerView
+ *        (sceneOf), and a viewer's view back as a map whose unknown cells are null (mapOfView), which boardOf
+ *        draws as cells with no ground. A game's own plain-data fields on a tile, a wall kind or a door state ride
+ *        on its row and on the board's cells and edges.
  * Does not own: what a door's states and acts are (Kit.doors), light and sight (Kit.light, Kit.sight), routes and
  *        distances (Kit.measure, over boardOf), undo (Kit.history over whole maps), drawing, or any game rule: what
  *        a tile costs to cross or what a wall stops are rows the caller can replace. Squares only.
@@ -173,6 +176,11 @@
   /** The options configured() reads, by name. */
   const OPTION_NAMES = ['tiles', 'wallKinds', 'doors', 'light'];
 
+  /** A map's lists of rows, in the order a map holds them, each a kind of thing in a scene (sceneOf). */
+  const MAP_LISTS = Object.freeze(['walls', 'doors', 'lights', 'regions', 'art']);
+  /** The kinds a viewer remembers where it last saw them (a view's lastSeen), which mapOfView joins to those shown now. */
+  const VIEW_REMEMBERED_LISTS = Object.freeze(['walls', 'doors']);
+
   /**
    * How far the paint bucket (filled) spreads, by the value of its "within" option.
    *   room  as far as a piece could walk, by the rule rooms() uses for where a room ends: another tile, a wall kind
@@ -205,7 +213,8 @@
   }
 
   const hasOwn = (table, key) => typeof key === 'string' && Object.getOwnPropertyDescriptor(table, key) !== undefined;
-  const isPlainObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
+  /** An object made as {} or Object.create(null) is: the kit's one rule for this (Kit.doors.isPlainObject). */
+  const isPlainObject = (value) => Kit.doors.isPlainObject(value);
   const isWholeBetween = (value, low, high) => Number.isInteger(value) && value >= low && value <= high;
   const isBetween = (value, low, high) => Number.isFinite(value) && value >= low && value <= high;
   const shown = (value) => (value === undefined ? 'undefined' : JSON.stringify(value));
@@ -224,7 +233,7 @@
     if (!isPlainObject(map)) fail(where, 'the map is ' + shown(map) + '; fix: pass a map from Kit.mapMake.blank(w, h)');
     if (!isWholeBetween(map.w, 1, Number.MAX_SAFE_INTEGER) || !isWholeBetween(map.h, 1, Number.MAX_SAFE_INTEGER)) fail(where, 'the map is ' + map.w + ' by ' + map.h + '; fix: pass a map from Kit.mapMake.blank(w, h)');
     if (!Array.isArray(map.tiles) || map.tiles.length !== map.w * map.h) fail(where, 'the map has ' + (Array.isArray(map.tiles) ? map.tiles.length : 'no') + ' tiles for ' + map.w * map.h + ' cells; fix: one tile id a cell, row by row');
-    const lists = ['walls', 'doors', 'lights', 'regions', 'art'].filter((name) => !Array.isArray(map[name]));
+    const lists = MAP_LISTS.filter((name) => !Array.isArray(map[name]));
     if (lists.length) fail(where, 'the map has no list of ' + lists.join(', ') + '; fix: pass a map from Kit.mapMake.blank(w, h), or Kit.mapMake.cleaned(saved)');
   }
 
@@ -260,17 +269,37 @@
   const withRow = (rows, row) => (rows.some((other) => other.id === row.id) ? rows.map((other) => (other.id === row.id ? row : other)) : [...rows, row]);
   const withoutRow = (rows, index) => rows.filter((_row, at) => at !== index);
 
-  /** Check a caller's tile row. */
+  /** The fields of a tile row the kit reads; any other field is the game's own (cover, movement points by mode ...). */
+  const TILE_FIELDS = Object.freeze(['id', 'label', 'blocksMove', 'blocksSight', 'moveCost']);
+  /** Names a tile's own field may not take: the kit's fields, and those it puts on the cell a door fills. */
+  const TILE_RESERVED_FIELDS = Object.freeze([...TILE_FIELDS, 'isDoor', 'doorId', 'state']);
+  /** The fields of a wall kind row the kit reads; any other field is the game's own. */
+  const WALL_KIND_FIELDS = Object.freeze(['label', 'blocksMove', 'blocksSight']);
+  /** Names a wall kind's own field may not take: the kit's fields, and those it puts on the wall's edge row. */
+  const WALL_KIND_RESERVED_FIELDS = Object.freeze([...WALL_KIND_FIELDS, 'x', 'y', 'side', 'id', 'kind', 'isDoor', 'state']);
+
+  /** Throw when a caller's row has own fields that are not plain data, or take a name the kit uses. */
+  function checkOwnFields(what, id, row, kitFields, reservedFields) {
+    const problem = Kit.doors.ownFieldsProblem(row, kitFields, reservedFields);
+    if (problem !== null) fail('configured', what + ' "' + id + '" ' + problem);
+  }
+
+  /** Check a caller's tile row: the kit's fields, then its own. */
   function checkTileRow(id, row) {
     const isGood = Kit.doors.isId(id, LIMITS.ID_LENGTH) && isPlainObject(row) && typeof row.label === 'string' && typeof row.blocksMove === 'boolean' && typeof row.blocksSight === 'boolean' && Number.isFinite(row.moveCost) && row.moveCost > 0;
     if (!isGood) fail('configured', 'tile "' + id + '" is ' + shown(row) + '; fix: give { label, blocksMove: true|false, blocksSight: true|false, moveCost: a number above 0 }');
+    checkOwnFields('tile', id, row, TILE_FIELDS, TILE_RESERVED_FIELDS);
   }
 
-  /** Check a caller's wall kind row. */
+  /** Check a caller's wall kind row: the kit's fields, then its own. */
   function checkWallKindRow(id, row) {
     const isGood = Kit.doors.isId(id, LIMITS.ID_LENGTH) && isPlainObject(row) && typeof row.label === 'string' && typeof row.blocksMove === 'boolean' && typeof row.blocksSight === 'boolean';
     if (!isGood) fail('configured', 'wall kind "' + id + '" is ' + shown(row) + '; fix: give { label, blocksMove: true|false, blocksSight: true|false }');
+    checkOwnFields('wall kind', id, row, WALL_KIND_FIELDS, WALL_KIND_RESERVED_FIELDS);
   }
+
+  /** A row's own fields (all but the kit's), as a frozen copy of plain data. */
+  const ownCopy = (row, kitFields) => Kit.doors.frozenCopy(Kit.doors.ownFieldsOf(row, kitFields));
 
   // ---- the functions over one set of tables ---------------------------------------------------------------------------
 
@@ -641,9 +670,10 @@
 
     // ---- rooms --------------------------------------------------------------------------------------------------
 
-    /** The tile row of one cell, or throw when the map names a tile not in force. */
+    /** The tile row of one cell; null for a cell with no ground (a viewer's unknown cell); or throw when the map names a tile not in force. */
     const tileAt = (map, index, where) => {
       const tileId = map.tiles[index];
+      if (tileId === null) return null;
       if (!hasOwn(tiles, tileId)) fail(where, 'cell (' + (index % map.w) + ', ' + Math.floor(index / map.w) + ') holds unknown tile ' + shown(tileId) + '; fix: paint it with one of ' + Object.keys(tiles).join(', ') + ', or add that tile with Kit.mapMake.configured({ tiles })');
       return tiles[tileId];
     };
@@ -657,10 +687,11 @@
     /** The cells doors fill, by index (y * w + x). */
     const doorCells = (map) => new Set(doors.cellDoors(map.doors).map((door) => door.y * map.w + door.x));
 
-    /** 1 for each cell a piece could stand on: its tile does not block movement and no door fills it. */
+    /** 1 for each cell a piece could stand on: it has ground, its tile does not block movement and no door fills it. */
     const standable = (map, where) => {
       const filledByDoor = doorCells(map);
-      return Uint8Array.from(map.tiles, (_tileId, index) => (tileAt(map, index, where).blocksMove || filledByDoor.has(index) ? 0 : 1));
+      const canStandOn = (tile, index) => tile !== null && !tile.blocksMove && !filledByDoor.has(index);
+      return Uint8Array.from(map.tiles, (_tileId, index) => (canStandOn(tileAt(map, index, where), index) ? 1 : 0));
     };
 
     /** What ends a room on a boundary: a wall whose kind blocks movement, and every door with a side, open or not. */
@@ -731,34 +762,43 @@
 
     // ---- the ground as a board ------------------------------------------------------------------------------------
 
-    /** The terrain a door that fills a cell stands as: its state's row, drawn as a door. */
+    /**
+     * The terrain a door that fills a cell stands as: its state's row, drawn as a door, with the state's own fields.
+     * It costs what the ground under it costs to cross; a door on a cell with no ground costs what a blank map's
+     * tile does.
+     */
     const doorTerrain = (door, under) => {
       const state = doors.STATES[door.state];
       const isBlocking = state.blocksMove || state.blocksSight;
+      const ground = under === null ? tiles[BLANK_TILE] : under;
       return {
+        ...doors.stateOwnFields(door.state),
         id: isBlocking ? DOOR_LOOKS.blocking : DOOR_LOOKS.open,
         label: typeof door.label === 'string' ? door.label : state.label,
         blocksSight: state.blocksSight,
         blocksMove: state.blocksMove,
-        moveCost: under.moveCost,
+        moveCost: ground.moveCost,
         isDoor: true,
         doorId: door.id,
         state: door.state,
       };
     };
 
-    /** A wall as a Kit.edges row, carrying what it blocks and what the Board reads. */
+    /** A wall as a Kit.edges row, carrying what it blocks, what the Board reads, and its kind's own fields. */
     const wallEdge = (wall) => {
       const kind = wallKindOf(wall, 'boardOf');
-      return { x: wall.x, y: wall.y, side: wall.side, id: wall.kind, kind: wall.kind, label: kind.label, blocksSight: kind.blocksSight, blocksMove: kind.blocksMove };
+      const edge = { x: wall.x, y: wall.y, side: wall.side, id: wall.kind, kind: wall.kind, label: kind.label, blocksSight: kind.blocksSight, blocksMove: kind.blocksMove };
+      return { ...edge, ...Kit.doors.ownFieldsOf(kind, WALL_KIND_FIELDS) };
     };
 
     /**
      * The ground as Kit.ui.Board, Kit.sight, Kit.light and Kit.measure take it: a Kit.grid of Terrain with an
-     * edges set. A cell holds its tile's row ({ id, label, blocksSight, blocksMove, moveCost }); a cell a door fills
-     * holds the terrain its state says, drawn as a door. The edges hold the walls, each blocking what its kind says,
-     * and the doors with a side, each blocking what its state says (a door wins over a wall on its boundary).
-     * @param {MapData} map
+     * edges set. A cell holds its tile's row ({ id, label, blocksSight, blocksMove, moveCost, and the game's own
+     * fields }); a cell whose tile is null (a cell a viewer knows nothing of, from mapOfView) holds null, so the
+     * Board draws nothing there; a cell a door fills holds the terrain its state says, drawn as a door. The edges
+     * hold the walls, each blocking what its kind says, and the doors with a side, each blocking what its state
+     * says (a door wins over a wall on its boundary); each carries its kind's or state's own fields.
+     * @param {MapData} map   tiles may be null, as mapOfView gives them
      * @returns {Object} a Kit.grid (w, h, get, inside and the rest) with one more field, edges: a Kit.edges set
      * @complexity O(cells + walls + doors) time and space. Build it again after a door moves: the result is a copy.
      * @example
@@ -772,7 +812,8 @@
       const fill = (x, y) => {
         const index = y * map.w + x;
         const under = tileAt(map, index, 'boardOf');
-        return doorOf.has(index) ? doorTerrain(doorOf.get(index), under) : terrainOf[map.tiles[index]];
+        if (doorOf.has(index)) return doorTerrain(doorOf.get(index), under);
+        return under === null ? null : terrainOf[map.tiles[index]];
       };
       // Doors come after walls, so where both stand on one boundary Kit.edges keeps the door.
       const edges = Kit.edges([...map.walls.map(wallEdge), ...doors.edgeRows(map.doors)]);
@@ -816,8 +857,8 @@
       return { rows: results.map((result) => result.row), why: null };
     };
 
-    const cleanTile = (map) => (tileId, index) => {
-      if (hasOwn(tiles, tileId)) return kept(tileId);
+    const cleanTile = (map, allowsNoGround) => (tileId, index) => {
+      if (hasOwn(tiles, tileId) || (allowsNoGround && tileId === null)) return kept(tileId);
       const cell = '(' + (index % map.w) + ', ' + Math.floor(index / map.w) + ')';
       return refused('cell ' + cell + ' holds ' + quoted(tileId) + ', which is not a tile in force; fix: use one of ' + Object.keys(tiles).join(', ') + ', or read it with a maker configured with that tile');
     };
@@ -869,8 +910,8 @@
     };
 
     /** How each list of a saved map is read, in the order a map holds them. */
-    const partRules = (map, bounds) => [
-      { part: 'tiles', most: map.w * map.h, mostName: 'one a cell of a map ' + map.w + ' by ' + map.h, isExact: true, cleanOne: cleanTile(map) },
+    const partRules = (map, bounds, allowsNoGround) => [
+      { part: 'tiles', most: map.w * map.h, mostName: 'one a cell of a map ' + map.w + ' by ' + map.h, isExact: true, cleanOne: cleanTile(map, allowsNoGround) },
       { part: 'walls', most: bounds.WALLS_MAX, mostName: 'WALLS_MAX', cleanOne: cleanWall(map) },
       { part: 'doors', most: bounds.DOORS_MAX, mostName: 'DOORS_MAX', cleanOne: cleanDoor(map, bounds) },
       { part: 'lights', most: bounds.LIGHTS_MAX, mostName: 'LIGHTS_MAX', cleanOne: cleanLight(map, bounds) },
@@ -925,10 +966,10 @@
     };
 
     /** LIMITS with a caller's laid over them, each a whole number above 0. */
-    const limitsOver = (given) => {
-      if (!isPlainObject(given)) fail('cleaned', 'limits are ' + shown(given) + '; fix: pass rows of LIMITS such as { SIDE_MAX: 64 }, or leave them out');
+    const limitsOver = (given, where = 'cleaned') => {
+      if (!isPlainObject(given)) fail(where, 'limits are ' + shown(given) + '; fix: pass rows of LIMITS such as { SIDE_MAX: 64 }, or leave them out');
       Object.entries(given).forEach(([name, value]) => {
-        if (!hasOwn(LIMITS, name) || !isWholeBetween(value, 1, Number.MAX_SAFE_INTEGER)) fail('cleaned', 'limit ' + name + ' = ' + shown(value) + '; fix: the limits are ' + Object.keys(LIMITS).join(', ') + ', each a whole number above 0');
+        if (!hasOwn(LIMITS, name) || !isWholeBetween(value, 1, Number.MAX_SAFE_INTEGER)) fail(where, 'limit ' + name + ' = ' + shown(value) + '; fix: the limits are ' + Object.keys(LIMITS).join(', ') + ', each a whole number above 0');
       });
       return { ...LIMITS, ...given };
     };
@@ -947,12 +988,21 @@
      * const read = Kit.mapMake.cleanedOrWhy(JSON.parse(pasted));
      * if (!read.ok) status.textContent = 'Not loaded: ' + read.why;
      */
-    const cleanedOrWhy = (untrusted, limits = {}) => {
-      const bounds = limitsOver(limits);
+    const cleanedOrWhy = (untrusted, limits = {}) => readMap(untrusted, limitsOver(limits), false);
+
+    /**
+     * A map read from data, checked by the rules of cleaned.
+     * @param {*} untrusted
+     * @param {Object<string, number>} bounds    LIMITS with the caller's laid over them
+     * @param {boolean} allowsNoGround            a tile may be null: a cell with no ground (a viewer's unknown cell)
+     * @returns {{ok: true, map: MapData, why: null} | {ok: false, map: null, why: string}}
+     * @complexity O(cells + rows + their text)
+     */
+    const readMap = (untrusted, bounds, allowsNoGround) => {
       const sizeWhy = savedSizeProblem(untrusted, bounds);
       if (sizeWhy !== null) return { ok: false, map: null, why: sizeWhy };
       const map = /** @type {Object} */ ({ w: untrusted.w, h: untrusted.h });
-      for (const rule of partRules(map, bounds)) {
+      for (const rule of partRules(map, bounds, allowsNoGround)) {
         const result = cleanList(untrusted[rule.part], rule);
         if (result.why !== null) return { ok: false, map: null, why: result.why };
         map[rule.part] = result.rows;
@@ -960,6 +1010,68 @@
       const repeatWhy = repeatProblem(map);
       return repeatWhy === null ? { ok: true, map, why: null } : { ok: false, map: null, why: repeatWhy };
     };
+
+    // ---- a map as a scene, and a view as a map --------------------------------------------------------------------
+
+    /** A copy of plain data, lists and objects copied all the way down, so a caller may change it freely. */
+    const plainCopyOf = (value) => {
+      if (Array.isArray(value)) return value.map(plainCopyOf);
+      if (isPlainObject(value)) return Object.fromEntries(Object.keys(value).map((name) => [name, plainCopyOf(value[name])]));
+      return value;
+    };
+
+    /**
+     * A made map as a scene for Kit.viewerView.of: the ground as the board, and each of the map's own lists as a
+     * kind of thing, plain copies with nothing added to a row. The caller adds its own kinds (pieces, notes) and
+     * the board's light.
+     * @param {MapData} map
+     * @returns {{board: {w: number, h: number, tiles: string[]}, things: Object<string, Object[]>}} things: walls, doors, lights, regions, art
+     * @complexity O(cells + rows)
+     * @example
+     * const scene = Kit.mapMake.sceneOf(map);
+     * const view = Kit.viewerView.of({ board: { ...scene.board, light }, things: { ...scene.things, pieces } }, viewer);
+     */
+    const sceneOf = (map) => {
+      checkMap(map, 'sceneOf');
+      const things = Object.fromEntries(MAP_LISTS.map((part) => [part, plainCopyOf(map[part])]));
+      return { board: { w: map.w, h: map.h, tiles: map.tiles.slice() }, things };
+    };
+
+    /** A list of a view's things, or none when the view has no such kind. */
+    const viewListOf = (group, part) => (group === undefined || group[part] === undefined ? [] : group[part]);
+
+    /**
+     * A viewer's view back as map data of the shape of a made map, holding only what the view holds: its tiles
+     * (null where the viewer knows nothing), the walls and doors it shows now and those it last saw together, and
+     * the lights, regions and pictures it shows now. Read by the rules of cleaned, with null tiles allowed, so a
+     * view cannot put markup or a huge board onto a page. Draw it with boardOf: a null tile is a cell with no
+     * ground.
+     * @param {Object} view                        what Kit.viewerView.of returned: { viewer, board, things, lastSeen }
+     * @param {Object<string, number>} [limits]    rows laid over LIMITS
+     * @returns {MapData} tiles may be null
+     * @throws when the view is not of that shape, or a part of it breaks a rule of cleaned (the words say which)
+     * @complexity O(cells + rows + their text)
+     * @example const board = Kit.mapMake.boardOf(Kit.mapMake.mapOfView(view));
+     */
+    const mapOfView = (view, limits = {}) => {
+      const bounds = limitsOver(limits, 'mapOfView');
+      const shapeFix = '; fix: pass what Kit.viewerView.of returned: { viewer, board: { w, h, tiles }, things, lastSeen }';
+      if (!isPlainObject(view) || !isPlainObject(view.board) || !isPlainObject(view.things)) fail('mapOfView', 'the view is ' + viewWords(view) + shapeFix);
+      if (view.lastSeen !== undefined && !isPlainObject(view.lastSeen)) fail('mapOfView', 'the view\'s lastSeen is ' + quoted(view.lastSeen) + shapeFix);
+      const joined = (part) => {
+        const shownNow = viewListOf(view.things, part);
+        const before = VIEW_REMEMBERED_LISTS.includes(part) ? viewListOf(view.lastSeen, part) : [];
+        if (!Array.isArray(shownNow) || !Array.isArray(before)) fail('mapOfView', 'the view\'s ' + part + ' is not a list' + shapeFix);
+        return [...shownNow, ...before];
+      };
+      const untrusted = { w: view.board.w, h: view.board.h, tiles: view.board.tiles, ...Object.fromEntries(MAP_LISTS.map((part) => [part, joined(part)])) };
+      const read = readMap(untrusted, bounds, true);
+      if (!read.ok) fail('mapOfView', 'in the view, ' + read.why);
+      return read.map;
+    };
+
+    /** A view in a message: its own keys, or what it is. */
+    const viewWords = (view) => (isPlainObject(view) ? 'an object with ' + (Object.keys(view).join(', ') || 'nothing') + ' (board ' + quoted(view.board) + ', things ' + quoted(view.things) + ')' : quoted(view));
 
     /**
      * A map read from saved data, checked: a copy holding only the known fields, or null when anything is out of
@@ -982,7 +1094,8 @@
      * The same functions with a caller's rows laid over these tables, as Kit.boardPicture.tablesFor lays a product's
      * rows over the kit's: a row of the same id replaces the kit's whole, and every other row stays.
      * @param {{tiles?: Object<string, Object>, wallKinds?: Object<string, WallKind>, doors?: Object, light?: Object}} [options]
-     *   tiles: TileKind rows by id (the id is taken from the key); wallKinds: WallKind rows by id; doors: the options
+     *   tiles: TileKind rows by id (the id is taken from the key), each with any fields of the game's own as plain
+     *   data, kept on the row and on boardOf's cells; wallKinds: WallKind rows by id, the same; doors: the options
      *   of Kit.doors.configured (states, acts, allows), laid over the doors in force here; light: the options of
      *   Kit.light.configured (levels), laid over the light in force here, so a light may give a game's own level
      * @returns {Object} the members of Kit.mapMake, over the merged tables
@@ -1003,8 +1116,9 @@
       if (!isPlainObject(givenTiles) || !isPlainObject(givenWalls)) fail('configured', 'tiles and wallKinds are tables of rows by id; fix: pass objects such as { lava: { label, blocksMove, blocksSight, moveCost } }');
       Object.entries(givenTiles).forEach(([id, row]) => checkTileRow(id, row));
       Object.entries(givenWalls).forEach(([id, row]) => checkWallKindRow(id, row));
-      const tileRows = Object.fromEntries(Object.entries(givenTiles).map(([id, row]) => [id, { id, label: row.label, blocksMove: row.blocksMove, blocksSight: row.blocksSight, moveCost: row.moveCost }]));
-      const wallRows = Object.fromEntries(Object.entries(givenWalls).map(([id, row]) => [id, { label: row.label, blocksMove: row.blocksMove, blocksSight: row.blocksSight }]));
+      // The kit's fields as checked, then the game's own as a frozen copy, so a later change to the caller's object changes nothing here.
+      const tileRows = Object.fromEntries(Object.entries(givenTiles).map(([id, row]) => [id, { id, label: row.label, blocksMove: row.blocksMove, blocksSight: row.blocksSight, moveCost: row.moveCost, ...ownCopy(row, TILE_FIELDS) }]));
+      const wallRows = Object.fromEntries(Object.entries(givenWalls).map(([id, row]) => [id, { label: row.label, blocksMove: row.blocksMove, blocksSight: row.blocksSight, ...ownCopy(row, WALL_KIND_FIELDS) }]));
       return mapMakeOver({
         tiles: freezeRows({ ...tiles, ...tileRows }),
         wallKinds: freezeRows({ ...wallKinds, ...wallRows }),
@@ -1016,6 +1130,7 @@
     return {
       TILES: tiles, WALL_KINDS: wallKinds, LIMITS, FILL_REACHES, doors, light: lightSet, configured, blank, painted, filled, boxed, wallSet, doorAdded, doorRemoved, doorActed,
       lightAdded, lightMoved, lightSwitched, lightRemoved, regionSet, regionRemoved, artPlaced, artRemoved, rooms, roomRegions, boardOf, cleaned, cleanedOrWhy,
+      sceneOf, mapOfView,
     };
   }
 

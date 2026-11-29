@@ -95,6 +95,7 @@ test('doors: the kit ships the states and acts of the contract', () => {
   same(doors.STATES.open, { label: 'Open', blocksMove: false, blocksSight: false }, 'open');
   assert.ok(doors.STATES.shut.blocksMove && doors.STATES.shut.blocksSight, 'shut blocks both');
   assert.ok(doors.STATES.locked.blocksMove && doors.STATES.locked.blocksSight, 'locked blocks both');
+  same(doors.STATES.locked.looksLike, 'shut', 'locked looks shut to a viewer who does not own the door');
   same(Object.keys(doors.ACTS), ['open', 'shut', 'lock', 'unlock'], 'acts in order');
   same([doors.ACTS.lock.needsKey, doors.ACTS.unlock.needsKey, !!doors.ACTS.open.needsKey], [true, true, false], 'which acts need the key');
   assert.throws(() => {
@@ -1072,6 +1073,210 @@ test('cleaned: unusual input of every kind a saved or pasted map could hold', ()
   same(keptPrototype, saved, 'a "__proto__" key in the file is dropped like any unknown field');
   assert.ok(Object.getOwnPropertyDescriptor(keptPrototype, '__proto__') === undefined && keptPrototype.isPolluted === undefined && ({}).isPolluted === undefined, 'and changes no prototype');
   same(mapMake.cleaned(withRow(saved, 'lights', { gives: { bright: 'dim' } })).lights[0].gives, { bright: 'dim' }, 'the levels a light gives are kept');
+});
+
+// ---- a map as a scene, and a view as a map (the contract with Kit.viewerView) --------------------------------------
+
+/**
+ * A view written by hand in the shape Kit.viewerView.of gives (round1 contract): a board 3 by 2 whose unknown cells
+ * are null, walls and doors shown now and last seen, a light, a region, and a kind the map does not hold (pieces).
+ */
+const HAND_VIEW = {
+  viewer: 'ana',
+  board: { w: 3, h: 2, tiles: ['floor', 'floor', null, 'wall', null, null], seen: [1, 1, 0, 1, 0, 0], light: [1, 1, 0, 1, 0, 0] },
+  things: {
+    walls: [{ x: 0, y: 0, side: 'east', kind: 'wall' }],
+    doors: [{ id: 'gate', x: 1, y: 0, side: 'south', state: 'shut', label: 'The gate' }],
+    lights: [{ id: 'lamp', x: 0, y: 0, bright: 1, dim: 2, colour: '#ffcc88', isOn: true }],
+    regions: [{ id: 'hall', label: 'The hall', look: 'first', cells: [{ x: 0, y: 0 }] }],
+    pieces: [{ id: 'hero', x: 0, y: 0 }],
+  },
+  lastSeen: {
+    walls: [{ x: 0, y: 1, side: 'north', kind: 'curtain' }],
+    doors: [{ id: 'hatch', x: 2, y: 1, side: null, state: 'shut' }],
+  },
+};
+const handView = (changes = {}) => deepFreeze({ ...JSON.parse(JSON.stringify(HAND_VIEW)), ...changes });
+const handThings = (changes) => ({ ...JSON.parse(JSON.stringify(HAND_VIEW.things)), ...changes });
+
+test('sceneOf: a made map as board and things, plain copies with nothing added', () => {
+  const map = deepFreeze(fullMap());
+  const scene = mapMake.sceneOf(map);
+  same(scene.board, { w: map.w, h: map.h, tiles: map.tiles }, 'the board: the size and the tiles');
+  same(Object.keys(scene.things), ['walls', 'doors', 'lights', 'regions', 'art'], 'each of the map\'s lists is a kind of thing');
+  ['walls', 'doors', 'lights', 'regions', 'art'].forEach((part) => same(scene.things[part], map[part], part + ': the rows as they are'));
+  scene.things.regions[0].cells.push({ x: 5, y: 5 });
+  scene.board.tiles[0] = 'pit';
+  assert.ok(!Object.isFrozen(scene.things.doors[0]), 'the copies are the caller\'s to change');
+  same(map.regions[0].cells, FULL.region.cells, 'and changing them changes nothing in the map');
+  throwsNaming(() => mapMake.sceneOf({ w: 1, h: 1 }), /^Kit\.mapMake\.sceneOf: /, 'a value that is not a map is refused, naming sceneOf');
+});
+
+test('mapOfView: a view written in the contract\'s shape comes back as a map holding only what the view holds', () => {
+  const map = mapMake.mapOfView(handView());
+  same([map.w, map.h, map.tiles], [HAND_VIEW.board.w, HAND_VIEW.board.h, HAND_VIEW.board.tiles], 'the board, null where the viewer knows nothing');
+  same(map.walls, [...HAND_VIEW.things.walls, ...HAND_VIEW.lastSeen.walls], 'walls shown now, then those last seen');
+  same(map.doors.map((door) => [door.id, door.x, door.y, door.side, door.state]), [['gate', 1, 0, 'south', 'shut'], ['hatch', 2, 1, null, 'shut']], 'doors the same way');
+  same(map.doors[0].label, 'The gate', 'a door keeps its label');
+  same(map.lights, HAND_VIEW.things.lights, 'the lights');
+  same(map.regions, [{ id: 'hall', label: 'The hall', cells: [{ x: 0, y: 0 }], look: 'first' }], 'the regions');
+  same([map.art, map.pieces], [[], undefined], 'no art in the view gives none; a kind the map does not hold is left out');
+  const made = fullMap();
+  const scene = mapMake.sceneOf(made);
+  same(mapMake.mapOfView({ viewer: 'gm', board: scene.board, things: scene.things, lastSeen: {} }), made, 'a view of a whole map is that map again');
+});
+
+test('mapOfView: a view of the wrong shape or with hostile rows is refused, naming the part and the fix', () => {
+  const tooLong = 'x'.repeat(mapMake.LIMITS.LABEL_LENGTH + 1);
+  [
+    ['no view', null, /the view is null; fix: pass what Kit\.viewerView\.of returned/],
+    ['a view with no board', { viewer: 'ana', things: {} }, /the view is an object with viewer, things/],
+    ['a board made by a class', { ...HAND_VIEW, board: new (class Board {})() }, /the view is an object/],
+    ['walls that are not a list', handView({ things: handThings({ walls: 'all' }) }), /the view's walls is not a list/],
+    ['a lastSeen that is a list', handView({ lastSeen: [] }), /the view's lastSeen is /],
+    ['an unknown tile', handView({ board: { ...HAND_VIEW.board, tiles: ['lava', ...HAND_VIEW.board.tiles.slice(1)] } }), /in the view, tiles\[0\]: cell \(0, 0\) holds "lava", which is not a tile in force/],
+    ['too few tiles', handView({ board: { ...HAND_VIEW.board, tiles: HAND_VIEW.board.tiles.slice(1) } }), /in the view, /],
+    ['markup in a door label', handView({ things: handThings({ doors: [{ ...HAND_VIEW.things.doors[0], label: '<b>open</b>' }] }) }), /in the view, doors\[0\]: /],
+    ['a region label too long', handView({ things: handThings({ regions: [{ ...HAND_VIEW.things.regions[0], label: tooLong }] }) }), /in the view, regions\[0\]: /],
+    ['a door shown now and last seen under one id', handView({ lastSeen: { ...HAND_VIEW.lastSeen, doors: [{ ...HAND_VIEW.lastSeen.doors[0], id: 'gate' }] } }), /in the view, /],
+  ].forEach(([what, view, pattern]) => throwsNaming(() => mapMake.mapOfView(view), new RegExp('^Kit\\.mapMake\\.mapOfView: ' + pattern.source), what));
+  assert.doesNotThrow(() => mapMake.mapOfView(handView()), 'the view they were made from is kept');
+  assert.doesNotThrow(() => mapMake.mapOfView(handView({ lastSeen: undefined })), 'a view with nothing last seen is kept');
+  same(mapMake.cleanedOrWhy({ ...fullMap(), tiles: [null, ...fullMap().tiles.slice(1)] }).ok, false, 'a saved map may not hold a null tile: only a view knows nothing of a cell');
+});
+
+test('boardOf: a null tile is a cell with no ground, and a door there costs what blank ground costs', () => {
+  const map = mapMake.mapOfView(handView());
+  const board = mapMake.boardOf(map);
+  assert.ok(board.get(2, 0) === null && board.get(1, 1) === null, 'a cell the viewer knows nothing of holds null, so the Board draws nothing');
+  same(board.get(0, 0), mapMake.TILES.floor, 'a known cell holds its tile\'s row');
+  const hatch = board.get(2, 1);
+  same([hatch.isDoor, hatch.doorId, hatch.moveCost], [true, 'hatch', mapMake.TILES[mapMake.blank(1, 1).tiles[0]].moveCost], 'a door on a cell with no ground still stands, as a door');
+  same(board.edges.rows.map((row) => row.kind || row.id).sort(), ['curtain', 'gate', 'wall'], 'the walls and the sided door are edges');
+  same(mapMake.rooms(map).length > 0, true, 'rooms read the map: no ground is not floor');
+  throwsNaming(() => mapMake.boardOf({ ...map, tiles: ['lava', ...map.tiles.slice(1)] }), /^Kit\.mapMake\.boardOf: cell \(0, 0\) holds unknown tile "lava"/, 'an unknown tile is still refused');
+});
+
+// ---- door looks, a game's words and a game's own fields ----------------------------------------------------------
+
+test('doors: a state may look like another; lookOf says what a viewer who does not own the door is told', () => {
+  same([doors.STATES.locked.looksLike, doors.lookOf('locked'), doors.lookOf('shut'), doors.lookOf('open')], ['shut', 'shut', 'shut', 'open'], 'a locked door looks shut; the others look as they are');
+  const barred = { label: 'Barred', blocksMove: true, blocksSight: true, looksLike: 'shut' };
+  const game = doors.configured({ states: { barred, ajar: { label: 'Ajar', blocksMove: false, blocksSight: false, looksLike: 'ajar' } } });
+  same([game.lookOf('barred'), game.lookOf('ajar'), game.lookOf('locked')], ['shut', 'ajar', 'shut'], 'a game\'s state looks like what it says, or itself');
+  same(mapMake.configured({ doors: { states: { barred } } }).doors.lookOf('barred'), 'shut', 'the same through a configured map maker');
+  throwsNaming(() => doors.lookOf('barred'), /^Kit\.doors\.lookOf: unknown state "barred"; fix: /, 'a state not in force is refused');
+  throwsNaming(() => doors.configured({ states: { veiled: { ...barred, looksLike: 'ghost' } } }), /state "veiled" looks like "ghost", which is not a state in force; fix: /, 'a look that names no state is refused');
+  throwsNaming(() => doors.configured({ states: { veiled: { ...barred, looksLike: 'locked' } } }), /state "veiled" looks like "locked", which looks like "shut" in turn; fix: name the state it is shown as, "shut"/, 'a look that is itself a look is refused, so lookOf is one step');
+  throwsNaming(() => doors.configured({ states: { veiled: { ...barred, looksLike: 'two words' } } }), /state "veiled" is .*looksLike\?: a state id/, 'a look that is not an id is refused');
+  throwsNaming(() => doors.configured({ states: { shut: { label: 'Shut', blocksMove: true, blocksSight: true, looksLike: 'locked' } } }), /state "shut" looks like "locked", which looks like "shut" in turn/, 'replacing a state the kit\'s locked row looks like is checked too');
+});
+
+test('doors: a game gives its own words for a refusal; the kit\'s are the default', () => {
+  same(doors.WORDS, { needsKey: 'Needs the key', noLock: 'This door has no lock', notAllowed: 'Not allowed now', wrongState: 'The door is {state}' }, 'the kit\'s words');
+  same(doors.acted(shutDoor({ state: 'locked' }), 'open').why, 'The door is locked', 'the kit\'s sentence for a door in the wrong state');
+  const words = { needsKey: 'You lack the key', noLock: 'Nothing to lock', notAllowed: 'Not on your turn', wrongState: 'It is {state}, so that cannot be done' };
+  const game = doors.configured({ words, allows: () => false });
+  same(game.choices(shutDoor()).map((choice) => choice.why), ['Not on your turn', 'You lack the key'], 'a refusal in the game\'s words');
+  same(game.choices(shutDoor({ key: null })).map((choice) => choice.why), ['Not on your turn', 'Nothing to lock'], 'no lock in the game\'s words');
+  same(game.acted(shutDoor({ state: 'open' }), 'open').why, 'It is open, so that cannot be done', 'the wrong state in the game\'s words, the state named where it says');
+  same(doors.configured({ words: { needsKey: 'Locked fast' } }).WORDS, { ...doors.WORDS, needsKey: 'Locked fast' }, 'words not given stay the kit\'s');
+  same(mapMake.configured({ doors: { words } }).doors.WORDS, words, 'the same through a configured map maker');
+  [
+    ['not a table', 'Locked', /words is "Locked"; fix: /],
+    ['an unknown word', { locked: 'x' }, /unknown word "locked"; fix: the words are needsKey, noLock, notAllowed, wrongState/],
+    ['markup', { needsKey: '<b>no</b>' }, /word needsKey is .*; fix: plain text of 1 to 120 characters/],
+    ['empty', { noLock: '' }, /word noLock is ""; fix: /],
+    ['too long', { notAllowed: 'x'.repeat(121) }, /word notAllowed is /],
+    ['not text', { wrongState: 7 }, /word wrongState is 7; fix: /],
+    ['a control character', { needsKey: 'No' + String.fromCharCode(BELL_CODE) }, /word needsKey is /],
+  ].forEach(([what, given, pattern]) => throwsNaming(() => doors.configured({ words: given }), new RegExp('^Kit\\.doors\\.configured: ' + pattern.source), what));
+});
+
+/** A game's own fields on a wall kind and a door state (difficulty numbers of some rule system). */
+const GAME_FIELDS = { climbDifficulty: 12, breakDifficulty: 20 };
+/** The size of the strip the own-field test paints: forest, a barred door on a boundary, a barred trap door. */
+const STRIP = { w: 3, h: 1 };
+/** Nesting well under the kit's bound on a game's own fields, and well over it. */
+const SHALLOW_NESTING = 3;
+const DEEP_NESTING = 40;
+/** The room of the wall-face test: four columns, three rows. */
+const FACE_ROOM = { w: 4, h: 3 };
+/** A tile a game adds with fields of its own. */
+const FOREST = { label: 'Forest', blocksMove: false, blocksSight: false, moveCost: 2, cover: 'half', movePoints: { foot: 2, horse: 3 }, tags: ['wood', null, true] };
+
+test('configured: a game\'s own fields on a tile, a wall kind and a door state ride on the rows, the cells and the edges', () => {
+  const given = JSON.parse(JSON.stringify(FOREST));
+  const maker = mapMake.configured({
+    tiles: { forest: given },
+    wallKinds: { hedge: { label: 'Hedge', blocksMove: true, blocksSight: true, climbDifficulty: GAME_FIELDS.climbDifficulty } },
+    doors: { states: { barred: { label: 'Barred', blocksMove: true, blocksSight: true, breakDifficulty: GAME_FIELDS.breakDifficulty } } },
+  });
+  given.movePoints.foot = 99;
+  same(maker.TILES.forest, { id: 'forest', ...FOREST }, 'the tile row keeps the game\'s fields, copied when configured');
+  assert.ok(Object.isFrozen(maker.TILES.forest.movePoints) && Object.isFrozen(maker.TILES.forest.tags), 'and frozen all the way down');
+  let map = maker.painted(maker.blank(STRIP.w, STRIP.h), [{ x: 0, y: 0 }], 'forest');
+  map = maker.wallSet(map, { x: 0, y: 0, side: 'east' }, 'hedge');
+  map = maker.doorAdded(maker.doorAdded(map, { id: 'bar', x: 1, y: 0, side: 'east', state: 'barred' }), { id: 'trap', x: 2, y: 0, side: null, state: 'barred' });
+  const board = maker.boardOf(map);
+  same([board.get(0, 0).cover, board.get(0, 0).movePoints], ['half', { foot: 2, horse: 3 }], 'the board\'s cell carries them');
+  const edgeOf = (id) => board.edges.rows.find((row) => row.id === id);
+  same([edgeOf('hedge').climbDifficulty, edgeOf('bar').breakDifficulty], [GAME_FIELDS.climbDifficulty, GAME_FIELDS.breakDifficulty], 'a wall\'s edge carries its kind\'s fields, a door\'s edge its state\'s');
+  same([board.get(2, 0).breakDifficulty, board.get(2, 0).isDoor], [GAME_FIELDS.breakDifficulty, true], 'a door that fills a cell carries its state\'s fields');
+  same(maker.doors.STATES.barred.breakDifficulty, GAME_FIELDS.breakDifficulty, 'the state row keeps them');
+  same(maker.doors.edgeRows(map.doors)[0].breakDifficulty, GAME_FIELDS.breakDifficulty, 'and so does Kit.doors.edgeRows');
+  same(mapMake.TILES.floor, { id: 'floor', label: 'Floor', blocksMove: false, blocksSight: false, moveCost: 1 }, 'the kit\'s own rows are as they were');
+});
+
+test('configured: a game\'s own field must be plain data under a name the kit does not use', () => {
+  const nested = (depth) => (depth === 0 ? 1 : { deeper: nested(depth - 1) });
+  const refusedFields = [
+    ['a function', { onEnter: () => 1 }, /an own field that is not plain data: onEnter is a function; fix: a game's own fields are plain data/],
+    ['not a number', { cover: Number.NaN }, /an own field that is not plain data: cover is NaN/],
+    ['no end', { cover: Number.POSITIVE_INFINITY }, /an own field that is not plain data: cover is Infinity/],
+    ['a date', { since: new Date(0) }, /an own field that is not plain data: since is an object/],
+    ['a map in a list', { tags: [new Map()] }, /an own field that is not plain data: tags\[0\] is an object/],
+    ['undefined deep down', { movePoints: { foot: undefined } }, /an own field that is not plain data: movePoints\.foot is undefined/],
+    ['nested past the bound', { deep: nested(DEEP_NESTING) }, /an own field that is not plain data: deep(\.deeper)+ is nested more than 16 deep/],
+  ];
+  refusedFields.forEach(([what, fields, pattern]) => {
+    throwsNaming(() => mapMake.configured({ tiles: { forest: { ...FOREST, ...fields } } }), new RegExp('^Kit\\.mapMake\\.configured: tile "forest" has ' + pattern.source), 'tile: ' + what);
+    throwsNaming(() => mapMake.configured({ wallKinds: { hedge: { label: 'Hedge', blocksMove: true, blocksSight: true, ...fields } } }), new RegExp('wall kind "hedge" has ' + pattern.source), 'wall kind: ' + what);
+    throwsNaming(() => doors.configured({ states: { barred: { label: 'Barred', blocksMove: true, blocksSight: true, ...fields } } }), new RegExp('state "barred" has ' + pattern.source), 'door state: ' + what);
+  });
+  throwsNaming(() => mapMake.configured({ tiles: { forest: { ...FOREST, isDoor: false } } }), /tile "forest" has its own field "isDoor", a name the kit uses; fix: /, 'a tile may not take a name the kit puts on a door\'s cell');
+  throwsNaming(() => mapMake.configured({ wallKinds: { hedge: { label: 'Hedge', blocksMove: true, blocksSight: true, side: 'east' } } }), /wall kind "hedge" has its own field "side"/, 'a wall kind may not take a name of its edge row');
+  throwsNaming(() => doors.configured({ states: { barred: { label: 'Barred', blocksMove: true, blocksSight: true, doorId: 'x' } } }), /state "barred" has its own field "doorId"/, 'a state may not take a name of a door\'s cell');
+  assert.doesNotThrow(() => mapMake.configured({ tiles: { forest: { ...FOREST, deep: nested(SHALLOW_NESTING), none: null, list: [[1, 'a'], { b: false }] } } }), 'plain data nested a few deep is kept');
+  assert.doesNotThrow(() => mapMake.configured({ tiles: { forest: { ...FOREST, extra: Object.assign(Object.create(null), { a: 1 }) } } }), 'an object with no prototype is plain data');
+});
+
+test('the kit\'s plain objects are made as {} or Object.create(null): a class instance is refused', () => {
+  class Options {}
+  throwsNaming(() => doors.configured(new Options()), /^Kit\.doors\.configured: options are /, 'doors');
+  throwsNaming(() => mapMake.configured(new Options()), /^Kit\.mapMake\.configured: options are /, 'map make');
+  throwsNaming(() => light.configured(new Options()), /^Kit\.light\.configured: options are /, 'light');
+  throwsNaming(() => doors.choices(Object.assign(new Options(), shutDoor())), /^Kit\.doors\.choices: the door is /, 'a door row');
+  same(mapMake.cleanedOrWhy(Object.assign(new Options(), savedFull())).ok, false, 'a saved map');
+  [doors, mapMake, light].forEach((module) => assert.doesNotThrow(() => module.configured(Object.create(null)), 'an object with no prototype is kept'));
+  same(doors.choices(Object.assign(Object.create(null), shutDoor())).length, 2, 'a door row with no prototype is read');
+  same(mapMake.cleanedOrWhy(JSON.parse(JSON.stringify(savedFull()))).ok, true, 'a saved map parsed from JSON is kept');
+});
+
+// ---- light: the faces of walls ------------------------------------------------------------------------------------
+
+test('light: a wall lit only past a thin wall is not seen, though its centre is in view', () => {
+  // A 4 by 3 room in the dark. A lamp at (3, 1) gives dim light one cell round. The wall cell at (2, 2) has two
+  // fronts toward the eye at (0, 0): (1, 2), which is dark, and (2, 1), which is lit but has a thin wall on its
+  // south side between it and the wall cell. So the lit front is behind an edge and the wall's face is not seen.
+  const room = () => mapMake.lightAdded(mapMake.painted(mapMake.blank(FACE_ROOM.w, FACE_ROOM.h), [{ x: 2, y: 2 }], 'wall'), { id: 'lamp', x: 3, y: 1, bright: 0, dim: 1 });
+  const thinWall = { x: 2, y: 1, side: 'south' };
+  const eye = [{ x: 0, y: 0, senses: EYES }];
+  const behind = sightOn(mapMake.wallSet(room(), thinWall, 'wall'), eye, { ambient: 'dark' });
+  same(maskRows(behind.lit, FACE_ROOM.w), ['0011', '0011', '0011'], 'the lamp lights the two right columns');
+  same(maskRows(behind.seen, FACE_ROOM.w), ['0011', '0011', '0000'], 'the wall at (2, 2) is not seen: its lit front is behind the thin wall');
+  const open = sightOn(room(), eye, { ambient: 'dark' });
+  same(at(open.seen, room(), 2, 2), 1, 'with no thin wall the same wall is seen, from its lit front');
 });
 
 // ---- runner --------------------------------------------------------------------------------------------------------
