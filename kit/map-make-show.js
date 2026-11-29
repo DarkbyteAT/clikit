@@ -1,8 +1,1026 @@
 /**
- * The map maker screen: tiles, rooms, doors and lights.
+ * Kit map make show: the screen where a person makes a map and then plays on it.
  *
- * A stand-in while the file is being written: it defines nothing yet. The page already loads it, so the files that will use it can be written beside it.
+ * Owns:  the `mapmaker` screen (open the page with `?play=mapmaker`). In Make, a palette of the kinds of ground
+ *        (read from Kit.mapMake.TILES) and the things to place (a room, a wall on a cell's side, a door, a light, a
+ *        name for a room, an eraser), painting by a tap or a drag on the board, undo and redo, and the map as text
+ *        to copy out and paste back in. In Play, a switch of who is looking (the maker, who sees everything, and
+ *        two made-up viewers with unlike senses), each handed only what they see and remember by the lights and
+ *        through the doors; doors pressed on the board offer what may be done to them, with why not; lights put
+ *        out, lit and moved. It starts on a small made-up map, and one line of words says what the last action
+ *        did. It plays the part of a product's page: it answers what the board reports by handing in new data.
+ * Does not own: the map and its edits (kit/map-make.js), doors (kit/doors.js), light and sight (kit/light.js), the
+ *        board (kit/ui/board.js) or the palette (kit/ui/tile-palette.js). Play changes nothing that was made:
+ *        going back to Make shows the map as it was left.
  *
  * @layer screens
+ * @needs core space sight map-make doors light board-picture ui/core ui/board ui/tile-palette ui/button ui/field ui/disclosure ui/scroll
  */
-(() => {})();
+(() => {
+  if (!Kit.ui.html) return;
+  const { html, signal, computed, css, ScrollPane, Button, TextArea, TextField, Disclosure, Board, TilePalette } = Kit.ui;
+
+  const BACKDROP_COLOR = 0x0b0d12;
+  /** Below this window width, CSS pixels, the screen is laid out for a phone: the board on top, the palette lying under it. */
+  const PHONE_WIDTH = 760;
+
+  // ---- the made-up map it starts on ----------------------------------------------------------------------------
+
+  /**
+   * The map as it starts, one text row a map row: a hall on the west, a corridor, and a store room on the east.
+   * "#" wall, "." floor, "~" rough ground, "w" water, "o" a pit.
+   */
+  const START_ROWS = [
+    '#################',
+    '#......###......#',
+    '#......###......#',
+    '#...............#',
+    '#......###...w..#',
+    '#o.....###~~....#',
+    '#################',
+  ];
+  /** The tile id each character of START_ROWS stands for. */
+  const TILE_OF_CHARACTER = { '#': 'wall', '.': 'floor', '~': 'rough', w: 'water', o: 'pit' };
+  /** The key that opens the store room door. Any text works: it only has to match what a viewer holds. */
+  const STORE_KEY = 'brass key';
+  /** The doors: an open one between the hall and the corridor, and a locked one into the store room. */
+  const START_DOORS = [
+    { id: 'hall-door', x: 6, y: 3, side: 'east', state: 'open', label: 'the hall door' },
+    { id: 'store-door', x: 9, y: 3, side: 'east', state: 'locked', key: STORE_KEY, label: 'the store room door' },
+  ];
+  /** The lights, reaches in cells: the hall lamp lights the hall and, dimly, the corridor up to the store room door. */
+  const START_LIGHTS = [
+    { id: 'hall-lamp', x: 4, y: 2, bright: 3, dim: 3, colour: '#ffb060' },
+    { id: 'store-lantern', x: 13, y: 2, bright: 2, dim: 3, colour: '#ffd27a' },
+  ];
+  /** The rooms named at the start, each by a cell inside it. */
+  const START_NAMES = [
+    { cell: { x: 2, y: 2 }, label: 'the hall' },
+    { cell: { x: 8, y: 3 }, label: 'the corridor' },
+    { cell: { x: 12, y: 2 }, label: 'the store room' },
+  ];
+
+  // ---- who looks in Play ---------------------------------------------------------------------------------------
+
+  /**
+   * The senses of the made-up viewers, as rows Kit.light reads. Eyes need at least dim light; the second sense
+   * sees in the dark, but only a short way.
+   */
+  const SENSES = {
+    eyes: { id: 'eyes', label: 'Eyes', needs: 'dim', range: null },
+    darkSight: { id: 'dark-sight', label: 'Sees a short way in the dark', needs: 'dark', range: 3 },
+  };
+  /**
+   * The viewers standing on the map, and the maker, who sees everything. A viewer's keys are what Kit.doors
+   * compares with a door's key.
+   */
+  const VIEWERS = [
+    { id: 'scout', name: 'Scout', glyph: 'S', colour: '#7cc4f5', at: { x: 2, y: 3 }, senses: [SENSES.eyes], keys: [STORE_KEY], about: 'Needs light to see. Holds the brass key.' },
+    { id: 'guard', name: 'Guard', glyph: 'G', colour: '#f1a65b', at: { x: 11, y: 3 }, senses: [SENSES.eyes, SENSES.darkSight], keys: [], about: 'Sees 3 cells in the dark. Holds no key.' },
+  ];
+  const MAKER = { id: 'maker', name: 'The maker', glyph: 'M', colour: '#c9b8ff', about: 'Sees everything, holds every key.' };
+
+  // ---- what the palette offers ---------------------------------------------------------------------------------
+
+  /** What each kind of ground looks like in the palette and, where the board has no look of its own, on the board. */
+  const GROUND_LOOKS = {
+    floor: { fill: 'var(--board-floor)', glyph: '·' },
+    wall: { fill: 'var(--board-wall)', glyph: '▦' },
+    rough: { fill: 'var(--board-rough)', glyph: '⁂' },
+    water: { fill: 'var(--board-water)', glyph: '≈' },
+    pit: { fill: '#1b1411', glyph: '○' },
+  };
+  /** A kind of ground the screen has no look for (a product's own row): its swatch's fill, and its glyph is its first letter. */
+  const UNKNOWN_GROUND_FILL = '#5a5a5a';
+  /** The board draws water already; a pit it would draw as plain ground, so the screen hands a look for it. */
+  const TERRAIN_LOOKS = { pit: { fill: GROUND_LOOKS.pit.fill, detail: 'none' } };
+  /** The prefix of a ground row's palette id: the rest is the tile id. */
+  const GROUND_PREFIX = 'ground-';
+
+  /**
+   * The things to place, by palette id: what each row says, how the board is handed taps for it (a brush that
+   * reports every cell dragged over, or a plain tap), and what it does.
+   */
+  const THING_ROWS = [
+    { id: 'room', label: 'Room', glyph: '⬚', fill: 'var(--board-floor)', hint: 'Drag corner to corner, or tap two corners', usesBrush: true },
+    { id: 'wall', label: 'Wall on a side', glyph: '▕', fill: 'var(--board-edge)', hint: 'Tap a cell; tap again to take it away', usesBrush: false },
+    { id: 'door', label: 'Door', glyph: '⌸', fill: 'var(--board-door-leaf)', hint: 'Tap a cell; tap again to take it away', usesBrush: false },
+    { id: 'light', label: 'Light', glyph: '✦', fill: '#ffb060', hint: 'Tap to place or take away; drag one to move it', usesBrush: false },
+    { id: 'name', label: 'Name a room', glyph: '❝', fill: '#5d6f8a', hint: 'Tap the floor of a room', usesBrush: false },
+    { id: 'eraser', label: 'Eraser', glyph: '⌫', fill: '#6b3b3b', hint: 'Takes away lights, doors, walls and names', usesBrush: false },
+  ];
+  /** The sides a wall or a door can stand on, as Kit.doors.SIDES names them, with an arrow each. */
+  const SIDE_ROWS = [
+    { id: 'north', label: 'North', glyph: '↑' },
+    { id: 'east', label: 'East', glyph: '→' },
+    { id: 'south', label: 'South', glyph: '↓' },
+    { id: 'west', label: 'West', glyph: '←' },
+  ];
+  /** The extra place a door can take: filling its cell. */
+  const DOOR_FILLS_CELL = { id: 'cell', label: 'Fills the cell', glyph: '■' };
+  /** How a kind of ground is laid cell by cell under the brush. */
+  const BRUSH_ROW = { id: 'brush', label: 'Brush', glyph: '✎', hint: 'Tap or drag' };
+  /** The start of a fill row's id; the rest is a row of Kit.mapMake.FILL_REACHES, such as "room". */
+  const FILL_PREFIX = 'fill-';
+  /** Each reach of the paint bucket as a person reads it; a reach not named here is shown by its own label. */
+  const FILL_LOOKS = {
+    room: { label: 'Fill a room', glyph: '◧', hint: 'Stops at walls and doors' },
+    tile: { label: 'Fill all joined', glyph: '▩', hint: 'Runs under walls and through doors' },
+  };
+
+  /**
+   * The rows of the "Lay it by" palette: the brush, then one fill row for each reach of the paint bucket.
+   * @param {Object<string, {label: string}>} reaches   Kit.mapMake.FILL_REACHES
+   * @returns {Array<{id: string, label: string, glyph: string, hint: string}>}
+   */
+  const layRows = (reaches) => [
+    BRUSH_ROW,
+    ...Object.keys(reaches).map((reach) => {
+      const look = FILL_LOOKS[reach] || { label: 'Fill: ' + reaches[reach].label, glyph: '◧', hint: reaches[reach].label };
+      return { id: FILL_PREFIX + reach, ...look };
+    }),
+  ];
+
+  /** The reach of a fill row, such as "room", or null for the brush. @returns {string|null} */
+  const fillReachOf = (layBy) => (layBy.startsWith(FILL_PREFIX) ? layBy.slice(FILL_PREFIX.length) : null);
+
+  /** A light placed by a tap, in cells: lit brightly 2 cells out and dimly 3 more, about one room of the start map. */
+  const NEW_LIGHT = { bright: 2, dim: 3, colour: '#ffb060' };
+  /** The smallest room the room tool lays, cells a side: one cell of floor inside walls. */
+  const SMALLEST_ROOM_SIDE = 3;
+  /** The name the name tool gives until the person types another. */
+  const FIRST_ROOM_NAME = 'the cellar';
+  /** The board's looks for a light that is out: drawn faint. */
+  const PIECE_STATES = { unlit: { label: 'out', vars: { '--piece-opacity': '0.5' } } };
+  /** The colour of a light's piece on the board. */
+  const LIGHT_PIECE_COLOUR = '#ffc145';
+  /** The prefix of a light's piece id on the board, so a light and a viewer never share an id. */
+  const LIGHT_PIECE_PREFIX = 'light:';
+
+  css(`
+    .mapmaker-show { align-self: stretch; flex: 1 1 0; min-height: 0; min-width: 0; box-sizing: border-box; display: grid; gap: 10px; padding: 0 12px 12px; pointer-events: auto;
+      grid-template-columns: minmax(380px, 440px) minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); grid-template-areas: "bar stage" "said stage" "controls stage";
+      color: var(--ink); font-family: var(--body); }
+    .mapmaker-bar { grid-area: bar; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+    .mapmaker-group { display: flex; flex-wrap: wrap; gap: 6px; }
+    .mapmaker-said { grid-area: said; margin: 0; min-height: 2.6em; padding: 6px 10px; border-left: 3px solid var(--accent); background: var(--panel); border-radius: var(--radius); font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; }
+    .mapmaker-stage { grid-area: stage; position: relative; min-height: 0; min-width: 0; border-radius: var(--radius-lg); overflow: hidden; border: var(--border) solid var(--line); }
+    .mapmaker-controls { grid-area: controls; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+    .mapmaker-inner { display: flex; flex-direction: column; gap: 12px; padding: 2px 2px 8px; min-width: 0; }
+    .mapmaker-heading { margin: 0; font: 700 11px var(--body); letter-spacing: var(--label-spacing); text-transform: var(--label-case); color: var(--dim); }
+    .mapmaker-note { margin: 0; font-size: 12.5px; line-height: 1.4; color: var(--dim); }
+    .mapmaker-facts { margin: 0; font-size: 13px; line-height: 1.4; }
+    .mapmaker-panel { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: var(--radius-lg); background: var(--panel); border: var(--border) solid var(--line); }
+    .mapmaker-panel h3 { margin: 0; font: 700 15px var(--display); }
+    .mapmaker-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .mapmaker-why { font-size: 13px; color: var(--hot); }
+    .mapmaker-light { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
+    .mapmaker-text textarea { font: 12px/1.35 ui-monospace, Menlo, Consolas, monospace; }
+    .mapmaker-show[data-phone] { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(240px, 1fr) auto; grid-template-areas: "bar" "said" "stage" "controls"; gap: 8px; padding: 0 8px 8px; }
+    .mapmaker-show[data-phone] .mapmaker-scroll { max-height: 44vh; }
+    /* On a desk the palette's two groups stand side by side, so the whole of Make fits beside the board. */
+    .mapmaker-show:not([data-phone]) .mapmaker-palette { flex-direction: row; align-items: flex-start; }
+    .mapmaker-show:not([data-phone]) .mapmaker-palette > .ui-palette-group { flex: 1 1 0; }
+    .mapmaker-show[data-phone] .mapmaker-said { min-height: 0; }
+  `);
+
+  // ---- plain sums over a map ---------------------------------------------------------------------------------
+
+  /** A cell as a person says it. */
+  const cellWords = (cell) => 'column ' + (cell.x + 1) + ', row ' + (cell.y + 1);
+  /** The first letter of a sentence made large. */
+  const capitalised = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+  /** How many cells of a mask are marked. */
+  const countMarked = (mask) => mask.reduce((total, isMarked) => total + (isMarked ? 1 : 0), 0);
+  /** The index of a cell in a map's lists of cells. */
+  const indexOf = (map, cell) => cell.y * map.w + cell.x;
+  /** The words for one or many: "1 cell", "3 cells". */
+  const countWords = (amount, noun) => amount + ' ' + noun + (amount === 1 ? '' : 's');
+
+  /**
+   * A map from text rows, one character a cell.
+   * @param {string[]} rows
+   * @param {Object<string, string>} tileOf   the tile id of each character
+   * @returns {Object} a MapData
+   * @complexity O(cells)
+   */
+  const mapFromRows = (rows, tileOf) => {
+    const blank = Kit.mapMake.blank(rows[0].length, rows.length);
+    const cells = rows.flatMap((row, y) => [...row].map((character, x) => ({ x, y, tileId: tileOf[character] })));
+    const tileIds = [...new Set(cells.map((cell) => cell.tileId))];
+    return tileIds.reduce((map, tileId) => Kit.mapMake.painted(map, cells.filter((cell) => cell.tileId === tileId), tileId), blank);
+  };
+
+  /** The room a cell lies in, or null for a cell in none (a wall, a door that fills its cell). @complexity O(cells) */
+  const roomAt = (map, cell) => Kit.mapMake.rooms(map).find((room) => room.cells.some((inside) => inside.x === cell.x && inside.y === cell.y)) || null;
+
+  /** The id the name of a room is kept under: from the room's first cell, so naming it again replaces the name. */
+  const nameIdOf = (room) => 'name-' + room.cells[0].x + '-' + room.cells[0].y;
+
+  /**
+   * The map with one room named.
+   * @param {Object} map
+   * @param {{x: number, y: number}} cell   a cell inside the room
+   * @param {string} label
+   * @returns {Object|null} the new map, or null when the cell is in no room
+   * @complexity O(cells)
+   */
+  const roomNamed = (map, cell, label) => {
+    const room = roomAt(map, cell);
+    return room ? Kit.mapMake.regionSet(map, { id: nameIdOf(room), label, cells: room.cells }) : null;
+  };
+
+  /** The made-up map the screen starts on: its ground, its doors, its lights and the names of its rooms. @complexity O(cells) */
+  const startMap = () => {
+    const ground = mapFromRows(START_ROWS, TILE_OF_CHARACTER);
+    const withDoors = START_DOORS.reduce(Kit.mapMake.doorAdded, ground);
+    const withLights = START_LIGHTS.reduce(Kit.mapMake.lightAdded, withDoors);
+    return START_NAMES.reduce((map, name) => roomNamed(map, name.cell, name.label), withLights);
+  };
+
+  /** The first id of the form prefix-1, prefix-2, ... that no row of a list holds. */
+  const freeId = (rows, prefix) => {
+    const taken = new Set(rows.map((row) => row.id));
+    const number = Array.from({ length: rows.length + 1 }, (_unused, index) => index + 1).find((candidate) => !taken.has(prefix + '-' + candidate));
+    return prefix + '-' + number;
+  };
+
+  /** What a door is called: its own label, or where it stands. */
+  const doorName = (door) => (typeof door.label === 'string' ? door.label : 'the door at ' + cellWords(door));
+  /** What a light is called: its id in words ("hall-lamp" is "the hall lamp"). */
+  const lightName = (light) => 'the ' + light.id.replace(/[-_]+/g, ' ');
+  const isLightOn = (light) => light.isOn !== false;
+
+  // ---- the palette's rows -------------------------------------------------------------------------------------
+
+  /** A kind of ground in words: what it stops and what it costs to cross, read from its row. */
+  const tileHint = (tile) => {
+    const stops = [tile.blocksMove ? 'walking' : null, tile.blocksSight ? 'sight' : null].filter(Boolean);
+    const stopWords = stops.length ? 'Stops ' + stops.join(' and ') : 'Open';
+    return tile.moveCost === 1 || tile.blocksMove ? stopWords : stopWords + ', costs ' + tile.moveCost + ' to cross';
+  };
+
+  /**
+   * The palette's groups for Make: every kind of ground in the table, then the things to place.
+   * @param {Object<string, Object>} tiles   Kit.mapMake.TILES, or a product's tables laid over it
+   * @returns {Object[]} PaletteGroup rows
+   * @complexity O(tiles + things)
+   */
+  const makeGroups = (tiles) => {
+    const groundRow = (tile) => {
+      const look = GROUND_LOOKS[tile.id] || { fill: UNKNOWN_GROUND_FILL, glyph: tile.label.charAt(0) };
+      return { id: GROUND_PREFIX + tile.id, label: tile.label, swatch: look, hint: tileHint(tile) };
+    };
+    const thingRow = (thing) => ({ id: thing.id, label: thing.label, swatch: { fill: thing.fill, glyph: thing.glyph }, hint: thing.hint });
+    return [
+      { id: 'ground', label: 'Ground', rows: Object.values(tiles).map(groundRow) },
+      { id: 'things', label: 'Place', rows: THING_ROWS.map(thingRow) },
+    ];
+  };
+
+  /** Rows of a small palette from plain rows of { id, label, glyph, hint? }. */
+  const optionGroup = (id, label, rows) => [{ id, label, rows: rows.map((row) => ({ id: row.id, label: row.label, swatch: { glyph: row.glyph }, hint: row.hint })) }];
+
+  /** The wall kinds in force as option rows, read from the table. */
+  const wallKindRows = (wallKinds) => Object.entries(wallKinds).map(([id, kind]) => ({ id, label: kind.label, glyph: kind.blocksSight ? '▮' : '▯', hint: kind.blocksMove ? 'Stops walking' : 'Lets walkers through' }));
+
+  /** The palette rows of who may look in Play. */
+  const lookerGroups = () => [{
+    id: 'lookers',
+    label: 'Who is looking',
+    rows: [MAKER, ...VIEWERS].map((looker) => ({ id: looker.id, label: looker.name, swatch: { fill: looker.colour, glyph: looker.glyph }, hint: looker.about })),
+  }];
+
+  /** The tile id of a ground row's palette id, or null for a row that is not ground. */
+  const tileOfRow = (rowId) => (rowId.startsWith(GROUND_PREFIX) ? rowId.slice(GROUND_PREFIX.length) : null);
+  /** Does this palette row paint with the board's brush (tap or drag), rather than take plain taps? */
+  const usesBrush = (rowId) => tileOfRow(rowId) !== null || THING_ROWS.some((thing) => thing.id === rowId && thing.usesBrush);
+
+  // ---- what a tap or a stroke does in Make --------------------------------------------------------------------
+
+  /**
+   * @typedef {Object} MakeOptions   what the controls beside the palette say
+   * @property {string} side         'north', 'east', 'south', 'west', or 'cell' (a door that fills its cell)
+   * @property {string} wallKind     a key of Kit.mapMake.WALL_KINDS
+   * @property {string} layBy        'brush' or 'fill'
+   * @property {string} name         what the name tool calls a room
+   * @property {{x: number, y: number}|null} corner   the room tool's first corner, when one is waiting
+   */
+  /**
+   * @typedef {Object} MakeResult   what one stroke did
+   * @property {Object} map                 the map after it (the same map when nothing changed)
+   * @property {string} words               what it did, or why it did nothing, in words
+   * @property {{x: number, y: number}|null} [corner]   the room tool's corner left waiting
+   */
+
+  /** Nothing done, with the reason. @returns {MakeResult} */
+  const refused = (map, words) => ({ map, words });
+
+  /** Lay ground under the brush, or pour it into the room of the first cell. @returns {MakeResult} */
+  const laidGround = (map, cells, tileId, options) => {
+    const label = Kit.mapMake.TILES[tileId].label;
+    const reach = fillReachOf(options.layBy);
+    if (reach !== null) {
+      const filled = Kit.mapMake.filled(map, cells[0], tileId, { within: reach });
+      const changed = filled.tiles.filter((tile, index) => tile !== map.tiles[index]).length;
+      return { map: filled, words: changed ? 'Filled ' + countWords(changed, 'cell') + ' from ' + cellWords(cells[0]) + ' with ' + label : 'That ground is ' + label + ' already' };
+    }
+    return { map: Kit.mapMake.painted(map, cells, tileId), words: 'Painted ' + countWords(cells.length, 'cell') + ' with ' + label + ', from ' + cellWords(cells[0]) };
+  };
+
+  /**
+   * A room laid as a box of floor with walls round it, from two opposite corners: a dragged stroke gives both,
+   * a tap gives one and waits for the next.
+   * @returns {MakeResult}
+   */
+  const laidRoom = (map, cells, options) => {
+    const isOneTap = cells.length === 1;
+    if (isOneTap && !options.corner) return { map, words: 'Room: the first corner is at ' + cellWords(cells[0]) + '. Tap the opposite corner.', corner: cells[0] };
+    const from = isOneTap ? options.corner : cells[0];
+    const to = cells[cells.length - 1];
+    const width = Math.abs(to.x - from.x) + 1, height = Math.abs(to.y - from.y) + 1;
+    if (width < SMALLEST_ROOM_SIDE || height < SMALLEST_ROOM_SIDE) return { map, words: 'A room needs at least ' + SMALLEST_ROOM_SIDE + ' cells a side, so there is floor inside its walls. Nothing was laid.', corner: null };
+    const floored = Kit.mapMake.boxed(map, from, to, 'floor');
+    const walled = Kit.mapMake.boxed(floored, from, to, 'wall', { hollow: true });
+    return { map: walled, words: 'Laid a room ' + width + ' by ' + height + ' cells, walls round floor, from ' + cellWords(from) + ' to ' + cellWords(to), corner: null };
+  };
+
+  /** A wall set on one side of a cell, or taken away when one stands there. @returns {MakeResult} */
+  const placedWall = (map, cell, options) => {
+    if (options.side === DOOR_FILLS_CELL.id) return refused(map, 'A wall stands on a side of a cell: choose north, east, south or west');
+    const boundary = { x: cell.x, y: cell.y, side: options.side };
+    const isThere = Kit.edges(map.walls).at(cell.x, cell.y, options.side) !== undefined;
+    const sideWords = ' on the ' + options.side + ' side of ' + cellWords(cell);
+    if (isThere) return { map: Kit.mapMake.wallSet(map, boundary, null), words: 'Took the wall away' + sideWords };
+    return { map: Kit.mapMake.wallSet(map, boundary, options.wallKind), words: 'Put a ' + Kit.mapMake.WALL_KINDS[options.wallKind].label.toLowerCase() + sideWords };
+  };
+
+  /** A shut door put on a side of a cell (or filling it), or taken away when one stands there. @returns {MakeResult} */
+  const placedDoor = (map, cell, options) => {
+    const side = options.side === DOOR_FILLS_CELL.id ? null : options.side;
+    const standing = Kit.doors.at(map.doors, cell.x, cell.y, side);
+    if (standing) return { map: Kit.mapMake.doorRemoved(map, standing.id), words: 'Took away ' + doorName(standing) };
+    const id = freeId(map.doors, 'door');
+    const door = { id, x: cell.x, y: cell.y, side, state: 'shut', label: id.replace('-', ' ') };
+    const place = side === null ? ' filling ' + cellWords(cell) : ' on the ' + side + ' side of ' + cellWords(cell);
+    return { map: Kit.mapMake.doorAdded(map, door), words: 'Put ' + door.label + place + ', shut' };
+  };
+
+  /** The lights standing on a cell. */
+  const lightsAt = (map, cell) => map.lights.filter((light) => light.x === cell.x && light.y === cell.y);
+  /** Can a light stand on this cell? Not inside ground that stops sight, where it would light nothing. */
+  const isLightable = (map, cell) => !Kit.mapMake.TILES[map.tiles[indexOf(map, cell)]].blocksSight;
+
+  /** A light placed on a cell, or the lights there taken away. @returns {MakeResult} */
+  const placedLight = (map, cell) => {
+    const standing = lightsAt(map, cell);
+    if (standing.length) return { map: standing.reduce((after, light) => Kit.mapMake.lightRemoved(after, light.id), map), words: 'Took away ' + standing.map(lightName).join(' and ') };
+    if (!isLightable(map, cell)) return refused(map, 'A light cannot stand inside ' + Kit.mapMake.TILES[map.tiles[indexOf(map, cell)]].label.toLowerCase());
+    const light = { id: freeId(map.lights, 'lamp'), x: cell.x, y: cell.y, ...NEW_LIGHT };
+    return { map: Kit.mapMake.lightAdded(map, light), words: 'Placed ' + lightName(light) + ' at ' + cellWords(cell) + ': bright ' + light.bright + ' cells out, dim ' + light.dim + ' more' };
+  };
+
+  /** The room of a cell named. @returns {MakeResult} */
+  const namedRoom = (map, cell, options) => {
+    const name = options.name.trim();
+    if (!name || !Kit.doors.isPlainText(name, Kit.mapMake.LIMITS.LABEL_LENGTH)) return refused(map, 'A name is 1 to ' + Kit.mapMake.LIMITS.LABEL_LENGTH + ' letters long, with no < or >. Nothing was named.');
+    const named = roomNamed(map, cell, name);
+    if (!named) return refused(map, cellWords(cell) + ' is in no room: tap the floor inside one');
+    return { map: named, words: 'Named the room at ' + cellWords(cell) + ' "' + name + '"' };
+  };
+
+  /** Everything placed on a cell taken away: its lights, its doors, the walls on its sides and the names over it. @returns {MakeResult} */
+  const erased = (map, cell) => {
+    const doorsHere = [null, ...Kit.doors.SIDES].map((side) => Kit.doors.at(map.doors, cell.x, cell.y, side)).filter(Boolean);
+    const namesHere = map.regions.filter((region) => region.cells.some((inside) => inside.x === cell.x && inside.y === cell.y));
+    const lightsHere = lightsAt(map, cell);
+    const withoutLights = lightsHere.reduce((after, light) => Kit.mapMake.lightRemoved(after, light.id), map);
+    const withoutDoors = [...new Set(doorsHere)].reduce((after, door) => Kit.mapMake.doorRemoved(after, door.id), withoutLights);
+    const withoutWalls = Kit.doors.SIDES.reduce((after, side) => Kit.mapMake.wallSet(after, { x: cell.x, y: cell.y, side }, null), withoutDoors);
+    const after = namesHere.reduce((rest, region) => Kit.mapMake.regionRemoved(rest, region.id), withoutWalls);
+    const wallCount = map.walls.length - withoutWalls.walls.length;
+    const parts = [lightsHere.length ? countWords(lightsHere.length, 'light') : null, doorsHere.length ? countWords(new Set(doorsHere).size, 'door') : null, wallCount ? countWords(wallCount, 'wall') : null, namesHere.length ? countWords(namesHere.length, 'name') : null].filter(Boolean);
+    return parts.length ? { map: after, words: 'Took away ' + parts.join(', ') + ' at ' + cellWords(cell) } : refused(map, 'Nothing is placed at ' + cellWords(cell) + ' to take away');
+  };
+
+  /** What each thing to place does with the cells of a stroke, by palette id. */
+  const THING_ACTS = {
+    room: (map, cells, options) => laidRoom(map, cells, options),
+    wall: (map, cells, options) => placedWall(map, cells[0], options),
+    door: (map, cells, options) => placedDoor(map, cells[0], options),
+    light: (map, cells) => placedLight(map, cells[0]),
+    name: (map, cells, options) => namedRoom(map, cells[0], options),
+    eraser: (map, cells) => erased(map, cells[0]),
+  };
+
+  /**
+   * What one stroke of the palette's chosen row does to the map: a tap is a stroke of one cell.
+   * @param {Object} map
+   * @param {string} rowId          the chosen palette row
+   * @param {Array<{x: number, y: number}>} cells   in the order the hand crossed them; at least one
+   * @param {MakeOptions} options
+   * @returns {MakeResult}
+   * @complexity O(cells of the map) for most rows; a fill or a name floods the map once
+   */
+  const strokeResult = (map, rowId, cells, options) => {
+    const tileId = tileOfRow(rowId);
+    if (tileId !== null) return laidGround(map, cells, tileId, options);
+    return THING_ACTS[rowId](map, cells, options);
+  };
+
+  // ---- what each viewer sees in Play --------------------------------------------------------------------------
+
+  /** A cell stops sight when its terrain says so; a cell a door fills says what its state stops. */
+  const blocksSight = (terrain) => terrain.blocksSight;
+
+  /**
+   * The ground of a map and the light on every cell. Walls and shut doors on boundaries are the board's edges,
+   * so they stop light and sight alike.
+   * @param {Object} map
+   * @returns {{board: Object, lit: Uint8Array}} lit: a Kit.light level a cell
+   * @complexity O(cells + lights x reach^2), as Kit.light.levels
+   */
+  const sightOf = (map) => {
+    const board = Kit.mapMake.boardOf(map);
+    const lit = Kit.light.levels(board, map.lights, { blocksSight, edges: board.edges });
+    return { board, lit };
+  };
+
+  /**
+   * The cells one viewer sees now from where they stand, through their senses.
+   * @param {{board: Object, lit: Uint8Array}} sight   from sightOf
+   * @param {Object} viewer   a row of VIEWERS
+   * @param {{x: number, y: number}} at
+   * @returns {Uint8Array} 1 a cell seen
+   * @complexity as Kit.light.seen for one eye
+   */
+  const seenBy = (sight, viewer, at) => Kit.light.seen(sight.board, [{ x: at.x, y: at.y, senses: viewer.senses }], sight.lit, { blocksSight, edges: sight.board.edges });
+
+  /**
+   * @typedef {Object} PlayState   the map being played on, where each viewer stands, and what each sees and remembers
+   * @property {Object} map
+   * @property {Object<string, {x: number, y: number}>} at        by viewer id
+   * @property {Object<string, Uint8Array>} seen                  by viewer id: seen now
+   * @property {Object<string, Uint8Array>} memory                by viewer id: ever seen while playing
+   */
+
+  /**
+   * The play state after the map or a viewer's place changed: what each viewer sees now, added to what they remember.
+   * @param {Object} map
+   * @param {Object<string, {x: number, y: number}>} at
+   * @param {Object<string, Uint8Array>|null} memory   null when play starts
+   * @returns {PlayState}
+   * @complexity O(cells + lights x reach^2 + viewers x their sight), once a change
+   */
+  const playAfter = (map, at, memory) => {
+    const sight = sightOf(map);
+    const seen = Object.fromEntries(VIEWERS.map((viewer) => [viewer.id, seenBy(sight, viewer, at[viewer.id])]));
+    const remembered = Object.fromEntries(VIEWERS.map((viewer) => [viewer.id, Kit.light.remembered(memory ? memory[viewer.id] : null, seen[viewer.id])]));
+    return { map, at, seen, memory: remembered };
+  };
+
+  /** Play from a made map: every viewer where they start, remembering nothing yet. */
+  const playStarted = (map) => playAfter(map, Object.fromEntries(VIEWERS.map((viewer) => [viewer.id, viewer.at])), null);
+
+  /** The pieces the board draws for lights: a light that is out is drawn faint. */
+  const lightPieces = (lights) => lights.map((light) => ({ id: LIGHT_PIECE_PREFIX + light.id, x: light.x, y: light.y, name: capitalised(lightName(light).replace(/^the /, '')), glyph: '✦', colour: LIGHT_PIECE_COLOUR, states: isLightOn(light) ? [] : ['unlit'] }));
+  /** The pieces the board draws for the viewers, where they stand. */
+  const viewerPieces = (at) => VIEWERS.map((viewer) => ({ id: viewer.id, x: at[viewer.id].x, y: at[viewer.id].y, name: viewer.name, glyph: viewer.glyph, colour: viewer.colour }));
+  /** The map's names of rooms as the board's regions. */
+  const regionsOf = (map) => map.regions.map((region) => ({ id: region.id, label: region.label, cells: region.cells }));
+
+  /**
+   * @typedef {Object} BoardView   what the board is handed
+   * @property {Object} board          the ground (Kit.mapMake.boardOf, or a cut of it)
+   * @property {ArrayLike<number>|null} light   one brightness a cell; null: every cell lit
+   * @property {Object[]} pieces
+   * @property {Object[]} glows
+   * @property {Object[]} regions
+   * @property {Object} can
+   */
+
+  /**
+   * What the board is handed in Make: the whole map, every cell lit, with the lights as pieces to drag.
+   * @param {Object} map
+   * @param {boolean} isBrush   the chosen row paints with the board's brush
+   * @returns {BoardView}
+   * @complexity O(cells + lights + regions)
+   */
+  const makeView = (map, isBrush) => {
+    const pieces = lightPieces(map.lights);
+    const can = { paintFog: isBrush, movePieces: pieces.map((piece) => piece.id) };
+    return { board: Kit.mapMake.boardOf(map), light: null, pieces, glows: Kit.light.glows(map.lights), regions: regionsOf(map), can };
+  };
+
+  /**
+   * What the board is handed for the maker in Play: everything, each cell as bright as its light.
+   * @param {PlayState} play
+   * @returns {BoardView}
+   * @complexity O(cells + lights + regions)
+   */
+  const makerView = (play) => {
+    const sight = sightOf(play.map);
+    const everyCell = new Uint8Array(sight.lit.length).fill(1);
+    const pieces = [...lightPieces(play.map.lights), ...viewerPieces(play.at)];
+    const can = { toggleDoors: true, movePieces: pieces.map((piece) => piece.id) };
+    return { board: sight.board, light: Kit.light.boardLight(everyCell, null, sight.lit), pieces, glows: Kit.light.glows(play.map.lights), regions: regionsOf(play.map), can };
+  };
+
+  /**
+   * What the board is handed for one viewer in Play: only the ground they see now or remember (every other cell
+   * is not handed at all, so it is fog), the pieces on ground they see now (and their own), the pools of light
+   * whose lamp they see, and the names of rooms cut to the cells they remember.
+   * @param {PlayState} play
+   * @param {Object} viewer   a row of VIEWERS
+   * @returns {BoardView}
+   * @complexity O(cells + pieces + regions' cells)
+   */
+  const viewerView = (play, viewer) => {
+    const sight = sightOf(play.map);
+    const seenNow = play.seen[viewer.id], memory = play.memory[viewer.id];
+    const brightness = Kit.light.boardLight(seenNow, memory, sight.lit);
+    const scene = { board: sight.board, light: brightness, pieces: [...lightPieces(play.map.lights), ...viewerPieces(play.at)] };
+    // Pieces are kept on ground seen now, dim or dark included (a viewer who sees in the dark sees what stands there).
+    const shown = Kit.boardPicture.cut(scene, { pieceLight: Kit.light.BRIGHTNESS.seenDark, keeps: (piece) => piece.id === viewer.id });
+    const isSeenNow = (cell) => seenNow[indexOf(play.map, cell)] === 1;
+    const isRemembered = (cell) => memory[indexOf(play.map, cell)] === 1;
+    const regions = regionsOf(play.map).map((region) => ({ ...region, cells: region.cells.filter(isRemembered) })).filter((region) => region.cells.length > 0);
+    const glows = Kit.light.glows(play.map.lights.filter(isSeenNow));
+    const can = { toggleDoors: true, movePieces: shown.pieces.map((piece) => piece.id) };
+    return { board: shown.board, light: shown.light, pieces: shown.pieces, glows, regions, can };
+  };
+
+  /** The keys someone holds when they act on a door: a viewer's own, or every key of the map for the maker. */
+  const keysOf = (lookerId, map) => {
+    const viewer = VIEWERS.find((row) => row.id === lookerId);
+    return viewer ? viewer.keys : map.doors.map((door) => door.key).filter((key) => typeof key === 'string');
+  };
+
+  /**
+   * What changed in one viewer's sight, in words: the named rooms that came into or went out of it, else how many
+   * cells more or fewer they see.
+   * @param {Object} viewer
+   * @param {Object} map               the map after the change, for its names of rooms
+   * @param {Uint8Array} before
+   * @param {Uint8Array} after
+   * @returns {string|null} null when nothing changed for them
+   * @complexity O(cells + regions' cells)
+   */
+  const sightChangeWords = (viewer, map, before, after) => {
+    const seesAny = (mask, region) => region.cells.some((cell) => mask[indexOf(map, cell)] === 1);
+    const lost = map.regions.filter((region) => seesAny(before, region) && !seesAny(after, region)).map((region) => region.label);
+    const gained = map.regions.filter((region) => !seesAny(before, region) && seesAny(after, region)).map((region) => region.label);
+    const phrases = [...lost.map((label) => label + ' is out of ' + viewer.name + "'s sight"), ...gained.map((label) => viewer.name + ' now sees ' + label)];
+    if (phrases.length) return phrases.join('; ');
+    const difference = countMarked(after) - countMarked(before);
+    if (difference === 0) return null;
+    return viewer.name + ' sees ' + countWords(Math.abs(difference), 'cell') + (difference > 0 ? ' more' : ' fewer');
+  };
+
+  /** What a change in play did to everyone's sight, in words. @complexity O(viewers x cells) */
+  const playChangeWords = (before, after) => {
+    const words = VIEWERS.map((viewer) => sightChangeWords(viewer, after.map, before.seen[viewer.id], after.seen[viewer.id])).filter(Boolean);
+    return words.length ? words.join('; ') : "nobody's sight changes";
+  };
+
+  // ---- the screen ---------------------------------------------------------------------------------------------
+
+  /**
+   * The state of the screen and everything that changes it. Signals in, a view out; the board is handed plain
+   * values made from them.
+   * @returns {{view: *, tick: function(): void, handle: Object}}
+   */
+  const createShow = () => {
+    const first = startMap();
+    const mode = signal('make');
+    const made = signal(first);
+    const history = Kit.history();
+    history.push(first);
+    /** Bumped after each step of the history, so Undo and Redo show whether they can be pressed. */
+    const historyStep = signal(0);
+    const canUndo = computed(() => historyStep.value >= 0 && history.canUndo());
+    const canRedo = computed(() => historyStep.value >= 0 && history.canRedo());
+    const chosen = signal(GROUND_PREFIX + 'wall');
+    const options = signal({ side: 'east', wallKind: 'wall', layBy: 'brush', name: FIRST_ROOM_NAME, corner: null });
+    const said = signal('A made-up map: a hall, a corridor and a store room behind a locked door. Choose a kind of ground and paint, or press Play.');
+    const mapText = signal(JSON.stringify(first));
+    const play = signal(playStarted(first));
+    const looker = signal(MAKER.id);
+    const doorId = signal(null);
+    const isPhone = signal(window.innerWidth < PHONE_WIDTH);
+    /** @type {{current: Object|null}} */ const boardHandle = { current: null };
+
+    const say = (words) => {
+      said.value = words;
+    };
+    const setOptions = (changes) => {
+      options.value = { ...options.value, ...changes };
+    };
+
+    // ---- Make ----------------------------------------------------------------------------------------------
+
+    /** Keep a new made map: the board, the history and the text all follow it. */
+    const keepMade = (map) => {
+      made.value = map;
+      mapText.value = JSON.stringify(map);
+    };
+
+    /** Do what the chosen row does with the cells of one stroke, and say what it did. */
+    const strokeMade = (cells) => {
+      if (!cells.length) return;
+      const result = strokeResult(made.value, chosen.value, cells, options.value);
+      if (result.corner !== undefined) setOptions({ corner: result.corner });
+      if (result.map !== made.value) {
+        history.push(result.map);
+        historyStep.value += 1;
+        keepMade(result.map);
+      }
+      say(result.words);
+    };
+
+    const stepHistory = (step, words) => {
+      const map = step();
+      if (!map) return;
+      historyStep.value += 1;
+      keepMade(map);
+      say(words);
+    };
+    const undo = () => stepHistory(() => history.undo(), 'Undid the last change');
+    const redo = () => stepHistory(() => history.redo(), 'Did the change again');
+
+    /** The text in the box, read as a map: through Kit.mapMake.cleaned, and refused in words when it is not one. */
+    const usePastedText = () => {
+      let parsed;
+      try {
+        parsed = JSON.parse(mapText.value);
+      } catch (error) {
+        say('That text is not a map: it is not written the way Copy writes a map (' + error.message + '). Nothing was changed.');
+        return;
+      }
+      const clean = Kit.mapMake.cleaned(parsed);
+      if (!clean) {
+        say('That map was refused: a size, a count, an id, a kind of ground or a piece of text in it is out of bounds or unknown. Nothing was changed.');
+        return;
+      }
+      history.push(clean);
+      historyStep.value += 1;
+      keepMade(clean);
+      say('Loaded a map ' + clean.w + ' by ' + clean.h + ' cells from the text');
+    };
+
+    const copyText = () =>
+      navigator.clipboard
+        .writeText(mapText.value)
+        .then(() => say('Copied the map as text: paste it anywhere to keep it'))
+        .catch(() => say('This page may not copy for you: select the text in the box and copy it yourself'));
+
+    // ---- Play ----------------------------------------------------------------------------------------------
+
+    const lookerRow = () => VIEWERS.find((viewer) => viewer.id === looker.value) || MAKER;
+    /** Who is looking, as a sentence names them in its middle. */
+    const lookerWords = () => (lookerRow() === MAKER ? 'the maker' : lookerRow().name);
+
+    /** A change to the map being played on, said with what it did to everyone's sight. */
+    const playChanged = (map, at, doneWords) => {
+      const before = play.value;
+      const after = playAfter(map, at, before.memory);
+      play.value = after;
+      say(doneWords + ': ' + playChangeWords(before, after));
+      fitWhenMoreIsRemembered(before, after);
+    };
+
+    /**
+     * Ask the board to fit again when the one looking now remembers more ground (a door opened, a lamp lit):
+     * the board keeps its first fit until asked, and the new ground can lie outside it.
+     */
+    const fitWhenMoreIsRemembered = (before, after) => {
+      const viewer = VIEWERS.find((row) => row.id === looker.value);
+      if (!viewer || countMarked(after.memory[viewer.id]) <= countMarked(before.memory[viewer.id])) return;
+      // After the next paint, so the board has been handed the new ground before it measures it.
+      requestAnimationFrame(() => boardHandle.current && boardHandle.current.fit());
+    };
+
+    /** Do an act to the open door as whoever is looking. */
+    const actOnDoor = (actId) => {
+      const map = play.value.map;
+      const door = map.doors.find((row) => row.id === doorId.value);
+      const act = Kit.doors.ACTS[actId];
+      const result = Kit.mapMake.doorActed(map, door.id, actId, { keys: keysOf(looker.value, map) });
+      if (!result.ok) {
+        say(lookerRow().name + ' cannot ' + act.label.toLowerCase() + ' ' + doorName(door) + ': ' + result.why);
+        return;
+      }
+      playChanged(result.map, play.value.at, act.label + ' ' + doorName(door));
+    };
+
+    /** Put a light out, or light it again. Kit.mapMake has no edit for that, so the light is taken away and put back changed. */
+    const switchLight = (lightId) => {
+      const map = play.value.map;
+      const light = map.lights.find((row) => row.id === lightId);
+      const switched = Kit.mapMake.lightAdded(Kit.mapMake.lightRemoved(map, lightId), { ...light, isOn: !isLightOn(light) });
+      playChanged(switched, play.value.at, (isLightOn(light) ? 'Put out ' : 'Lit ') + lightName(light));
+    };
+
+    /** A light dragged to another cell. */
+    const lightMoved = (map, lightId, to) => {
+      const light = map.lights.find((row) => row.id === lightId);
+      if (!isLightable(map, to)) return { map, words: 'A light cannot stand inside ' + Kit.mapMake.TILES[map.tiles[indexOf(map, to)]].label.toLowerCase() };
+      return { map: Kit.mapMake.lightMoved(map, lightId, to), words: 'Moved ' + lightName(light) + ' to ' + cellWords(to) };
+    };
+
+    /** A viewer walked: only onto ground they see now, and that a piece can stand on. */
+    const viewerMoved = (viewer, to) => {
+      const now = play.value;
+      const terrain = Kit.mapMake.boardOf(now.map).get(to.x, to.y);
+      if (now.seen[viewer.id][indexOf(now.map, to)] !== 1) return say(viewer.name + ' walks only onto ground they see. They stay where they are.');
+      if (terrain.blocksMove) return say(viewer.name + ' cannot stand on ' + terrain.label.toLowerCase() + '. They stay where they are.');
+      playChanged(now.map, { ...now.at, [viewer.id]: { x: to.x, y: to.y } }, viewer.name + ' walked to ' + cellWords(to));
+    };
+
+    // ---- what the board reports ------------------------------------------------------------------------------
+
+    /** The light a piece of the board stands for, or null. */
+    const lightOfPiece = (map, pieceId) => (pieceId.startsWith(LIGHT_PIECE_PREFIX) ? map.lights.find((light) => LIGHT_PIECE_PREFIX + light.id === pieceId) || null : null);
+
+    /** The page's answer to each thing the board reports in Make, by intent type. */
+    const MAKE_ANSWERS = {
+      fogPainted: (intent) => strokeMade(intent.cells),
+      cellChosen: (intent) => strokeMade([{ x: intent.x, y: intent.y }]),
+      // A tap on a light is a tap on its cell: the light and eraser rows take it away, the others work on the cell.
+      pieceChosen: (intent) => {
+        const light = intent.id ? lightOfPiece(made.value, intent.id) : null;
+        if (light) strokeMade([{ x: light.x, y: light.y }]);
+      },
+      pieceMoved: (intent) => {
+        const light = lightOfPiece(made.value, intent.id);
+        if (!light) return;
+        const result = lightMoved(made.value, light.id, intent.to);
+        if (result.map !== made.value) {
+          history.push(result.map);
+          historyStep.value += 1;
+          keepMade(result.map);
+        }
+        say(result.words);
+      },
+    };
+
+    /** The page's answer to each thing the board reports in Play, by intent type. */
+    const PLAY_ANSWERS = {
+      doorToggled: (intent) => {
+        const door = Kit.doors.at(play.value.map.doors, intent.x, intent.y, intent.side);
+        doorId.value = door ? door.id : null;
+        if (door) say(lookerRow().name + ' is at ' + doorName(door) + ': choose what to do with it');
+      },
+      pieceMoved: (intent) => {
+        const light = lightOfPiece(play.value.map, intent.id);
+        const viewer = VIEWERS.find((row) => row.id === intent.id);
+        if (viewer) return viewerMoved(viewer, intent.to);
+        if (!light) return;
+        const result = lightMoved(play.value.map, light.id, intent.to);
+        if (result.map === play.value.map) return say(result.words);
+        playChanged(result.map, play.value.at, result.words);
+      },
+    };
+
+    const onIntent = (intent) => {
+      const answers = mode.value === 'make' ? MAKE_ANSWERS : PLAY_ANSWERS;
+      if (answers[intent.type]) answers[intent.type](intent);
+    };
+
+    // ---- switches ------------------------------------------------------------------------------------------
+
+    const setMode = (next) => {
+      if (next === mode.value) return;
+      mode.value = next;
+      doorId.value = null;
+      setOptions({ corner: null });
+      if (next === 'play') {
+        play.value = playStarted(made.value);
+        say('Play: what you made, seen by ' + lookerWords() + '. Press a door to work it; put out or move a light. Nothing here changes what you made.');
+      } else say('Make: the map as you left it');
+    };
+    const chooseLooker = (id) => {
+      looker.value = id;
+      doorId.value = null;
+      say('Now looking as ' + lookerRow().name + ': ' + lookerRow().about);
+    };
+    const chooseRow = (id) => {
+      chosen.value = id;
+      setOptions({ corner: null });
+    };
+
+    /** What the board is handed now. */
+    const boardView = computed(() => {
+      if (mode.value === 'make') return makeView(made.value, usesBrush(chosen.value));
+      const viewer = VIEWERS.find((row) => row.id === looker.value);
+      return viewer ? viewerView(play.value, viewer) : makerView(play.value);
+    });
+    /** The tool in the board's hand: the brush for ground and rooms, else plain taps. */
+    const tool = computed(() => (mode.value === 'make' && usesBrush(chosen.value) ? { id: 'fog', size: 0, reveal: true } : { id: 'select' }));
+
+    // ---- the parts of the page -------------------------------------------------------------------------------
+
+    /** The board, handed plain values. Drawn anew for each mode and looker, so it fits what that one sees. */
+    const Stage = () => {
+      const shown = boardView.value;
+      const name = mode.value === 'make' ? 'The map being made' : lookerRow().name + "'s view of the map";
+      return html`<div class="mapmaker-stage">
+        <${Board} key=${mode.value + '-' + looker.value} label=${name} board=${shown.board} light=${shown.light} pieces=${shown.pieces} glows=${shown.glows} regions=${shown.regions}
+          terrainLooks=${TERRAIN_LOOKS} pieceStates=${PIECE_STATES} tool=${tool.value} can=${shown.can} fitTo=${mode.value === 'make' || looker.value === MAKER.id ? 'board' : 'seen'}
+          onIntent=${onIntent} onReady=${(ready) => (boardHandle.current = ready)} />
+      </div>`;
+    };
+
+    const Bar = () => {
+      const isMaking = mode.value === 'make';
+      return html`<header class="mapmaker-bar">
+        <div class="mapmaker-group" role="group" aria-label="Make or play">
+          <${Button} pressed=${isMaking} onClick=${() => setMode('make')}>Make<//>
+          <${Button} pressed=${!isMaking} onClick=${() => setMode('play')}>Play<//>
+        </div>
+        ${isMaking
+          ? html`<div class="mapmaker-group" role="group" aria-label="Undo and redo">
+              <${Button} variant="quiet" disabled=${!canUndo.value} onClick=${undo}>Undo<//>
+              <${Button} variant="quiet" disabled=${!canRedo.value} onClick=${redo}>Redo<//>
+            </div>`
+          : null}
+      </header>`;
+    };
+
+    /** The small palettes beside the main one: what the chosen row needs said before a tap. */
+    const MakeOptions = () => {
+      // The options are a few rows each: lying, they take one line on a desk too.
+      const now = options.value, rowId = chosen.value, lying = true;
+      if (tileOfRow(rowId) !== null)
+        return html`<${TilePalette} label="Lay it by" groups=${optionGroup('lay', 'Lay it by', layRows(Kit.mapMake.FILL_REACHES))} value=${now.layBy} onChoose=${(id) => setOptions({ layBy: id })} lying=${lying} />`;
+      if (rowId === 'wall')
+        return html`<${TilePalette} label="Which side" groups=${optionGroup('side', 'Which side', SIDE_ROWS)} value=${now.side === DOOR_FILLS_CELL.id ? SIDE_ROWS[1].id : now.side} onChoose=${(id) => setOptions({ side: id })} lying=${lying} />
+          <${TilePalette} label="What kind" groups=${optionGroup('kind', 'What kind', wallKindRows(Kit.mapMake.WALL_KINDS))} value=${now.wallKind} onChoose=${(id) => setOptions({ wallKind: id })} lying=${lying} />`;
+      if (rowId === 'door')
+        return html`<${TilePalette} label="Where the door stands" groups=${optionGroup('side', 'Side', [...SIDE_ROWS, DOOR_FILLS_CELL])} value=${now.side} onChoose=${(id) => setOptions({ side: id })} lying=${lying} />`;
+      if (rowId === 'name')
+        return html`<${TextField} label="The room's name" value=${now.name} maxLength=${Kit.mapMake.LIMITS.LABEL_LENGTH} onInput=${(text) => setOptions({ name: text })} hint="Then tap the floor of a room" />`;
+      const thing = THING_ROWS.find((row) => row.id === rowId);
+      return html`<p class="mapmaker-note">${thing.hint}.</p>`;
+    };
+
+    const MapText = () => html`<${Disclosure} summary="The map as text">
+      <div class="mapmaker-inner mapmaker-text">
+        <p class="mapmaker-note">Copy this to keep the map. Paste a map here and use it to load one: it is checked first.</p>
+        <${TextArea} label="The map as text" hideLabel rows=${6} value=${mapText} onInput=${(text) => (mapText.value = text)} />
+        <div class="mapmaker-group">
+          <${Button} onClick=${copyText}>Copy<//>
+          <${Button} onClick=${usePastedText}>Use this text<//>
+        </div>
+      </div>
+    <//>`;
+
+    /** The palette of Make: lying along the bottom on a phone, its two groups side by side on a desk. */
+    const Palette = () => html`<${TilePalette} class="mapmaker-palette" label="Paint with" groups=${makeGroups(Kit.mapMake.TILES)} value=${chosen.value} onChoose=${chooseRow} lying=${isPhone.value} />`;
+
+    /** Make's controls. On a phone the palette comes last, so it lies along the bottom under the board. */
+    const MakeControls = () => html`<div class="mapmaker-inner">
+      ${isPhone.value
+        ? html`<${MapText} /><${MakeOptions} /><${Palette} />`
+        : html`<${Palette} /><${MakeOptions} /><${MapText} />`}
+    </div>`;
+
+    /** What the open door offers whoever is looking: each act, and why not when it cannot be done. */
+    const DoorPanel = () => {
+      const map = play.value.map;
+      const door = map.doors.find((row) => row.id === doorId.value);
+      if (!door) return html`<p class="mapmaker-note">Press a door on the board to open, shut, lock or unlock it.</p>`;
+      const choices = Kit.doors.choices(door, { keys: keysOf(looker.value, map) });
+      const title = capitalised(doorName(door)) + ': ' + Kit.doors.STATES[door.state].label;
+      return html`<section class="mapmaker-panel mapmaker-door" aria-label=${title}>
+        <h3>${title}</h3>
+        ${choices.map((choice) => html`<div class="mapmaker-choice" key=${choice.act}>
+          <${Button} variant=${choice.canDo ? 'primary' : 'default'} disabled=${!choice.canDo} onClick=${() => actOnDoor(choice.act)}>${choice.label}<//>
+          ${choice.canDo ? null : html`<span class="mapmaker-why">${lookerRow().name} cannot ${choice.label.toLowerCase()}: ${choice.why}</span>`}
+        </div>`)}
+        <div class="mapmaker-choice"><${Button} variant="quiet" onClick=${() => (doorId.value = null)}>Done<//></div>
+      </section>`;
+    };
+
+    /** The lights of the map being played on, in the order they were made, so putting one out does not move its row. */
+    const lightsInMadeOrder = () => {
+      const madeOrder = made.value.lights.map((light) => light.id);
+      const rank = (light) => (madeOrder.includes(light.id) ? madeOrder.indexOf(light.id) : madeOrder.length);
+      return [...play.value.map.lights].sort((one, other) => rank(one) - rank(other));
+    };
+
+    const Lights = () => html`<section class="mapmaker-panel" aria-label="The lights">
+      <h3>The lights</h3>
+      ${play.value.map.lights.length === 0 ? html`<p class="mapmaker-note">This map has no lights: place some in Make.</p>` : null}
+      ${lightsInMadeOrder().map((light) => html`<div class="mapmaker-light" key=${light.id}>
+        <span>${capitalised(lightName(light))}: ${isLightOn(light) ? 'on' : 'out'}</span>
+        <${Button} onClick=${() => switchLight(light.id)}>${(isLightOn(light) ? 'Put out ' : 'Light ') + lightName(light)}<//>
+      </div>`)}
+      <p class="mapmaker-note">Drag a light on the board to move it; drag a viewer to walk them onto ground they see.</p>
+    </section>`;
+
+    /** How much the one looking sees, in words. */
+    const Facts = () => {
+      const now = play.value, viewer = VIEWERS.find((row) => row.id === looker.value);
+      if (!viewer) return html`<p class="mapmaker-facts" data-seen=${now.map.w * now.map.h}>The maker sees all ${now.map.w * now.map.h} cells.</p>`;
+      const seenCount = countMarked(now.seen[viewer.id]), rememberedCount = countMarked(now.memory[viewer.id]);
+      return html`<p class="mapmaker-facts" data-seen=${seenCount} data-remembered=${rememberedCount}>${viewer.name} sees ${countWords(seenCount, 'cell')} now and remembers ${rememberedCount}.</p>`;
+    };
+
+    const Lookers = () => html`<${TilePalette} label="Who is looking" groups=${lookerGroups()} value=${looker.value} onChoose=${chooseLooker} lying=${isPhone.value} />`;
+
+    /** Play's controls. On a phone what a press on the board brings (the door's acts) comes first, under the board. */
+    const PlayControls = () => html`<div class="mapmaker-inner">
+      ${isPhone.value
+        ? html`<${Facts} /><${DoorPanel} /><${Lookers} /><${Lights} />`
+        : html`<${Lookers} /><${Facts} /><${DoorPanel} /><${Lights} />`}
+    </div>`;
+
+    const Controls = () => html`<section class="mapmaker-controls" aria-label=${mode.value === 'make' ? 'Make the map' : 'Play on the map'}>
+      <${ScrollPane} fill=${!isPhone.value} class="mapmaker-scroll" label=${mode.value === 'make' ? 'Make the map' : 'Play on the map'}>${mode.value === 'make' ? html`<${MakeControls} />` : html`<${PlayControls} />`}<//>
+    </section>`;
+
+    const Said = () => html`<p class="mapmaker-said" role="status" aria-live="polite">${said.value}</p>`;
+
+    const view = html`<div class="mapmaker-show" data-phone=${computed(() => (isPhone.value ? 'true' : undefined))}>
+      <${Bar} />
+      <${Said} />
+      <${Stage} />
+      <${Controls} />
+    </div>`;
+
+    /** The window may have been narrowed to a phone's width, or widened from one: called once a frame. */
+    const tick = () => {
+      isPhone.value = window.innerWidth < PHONE_WIDTH;
+    };
+
+    /** A small handle for a script that checks the screen: what is shown, and where a cell is in the window. */
+    const handle = {
+      state: () => ({
+        mode: mode.value,
+        looker: looker.value,
+        chosen: chosen.value,
+        said: said.value,
+        made: made.value,
+        played: play.value.map,
+        seen: Object.fromEntries(VIEWERS.map((viewer) => [viewer.id, Array.from(play.value.seen[viewer.id])])),
+        remembered: Object.fromEntries(VIEWERS.map((viewer) => [viewer.id, Array.from(play.value.memory[viewer.id])])),
+        door: doorId.value,
+      }),
+      handed: () => {
+        const shown = boardView.value;
+        const cells = Array.from({ length: shown.board.w * shown.board.h }, (_unused, index) => {
+          const terrain = shown.board.get(index % shown.board.w, Math.floor(index / shown.board.w));
+          return terrain ? terrain.id : null;
+        });
+        return { w: shown.board.w, h: shown.board.h, cells, light: shown.light ? Array.from(shown.light) : null, pieces: shown.pieces.map((piece) => piece.id), glows: shown.glows.map((glow) => glow.id), regions: shown.regions.map((region) => ({ id: region.id, cells: region.cells.length })) };
+      },
+      clientOf: (point) => (boardHandle.current ? boardHandle.current.toClient(point) : null),
+    };
+
+    return { view, tick, handle };
+  };
+
+  /**
+   * The screen that is open, for a page test or a console. Until the screen is opened each call answers null.
+   * @example Kit.mapMakeShow.state().made.tiles[0] // 'wall'
+   */
+  Kit.mapMakeShow = {
+    /**
+     * What the screen shows now.
+     * @returns {Object|null} { mode, looker, chosen, said, made, played, seen, remembered, door }: the made map, the map played on,
+     *   and by viewer id what each sees now and remembers (one 0 or 1 a cell)
+     */
+    state: () => null,
+    /**
+     * What the board is handed now, as plain data: the terrain id of each cell (null where nothing is handed), the light,
+     * and the ids of the pieces, pools of light and regions.
+     * @returns {Object|null}
+     */
+    handed: () => null,
+    /**
+     * Where a point of the board is in the window, CSS pixels.
+     * @param {{x: number, y: number}} _point   in cells; (3.5, 2.5) is the middle of cell (3, 2)
+     * @returns {{x: number, y: number}|null}
+     */
+    clientOf: (_point) => null,
+  };
+
+  Kit.register({
+    id: 'mapmaker',
+    kind: 'workbench',
+    name: 'Map maker',
+    tagline: 'Paint ground, lay rooms, doors and lights, then play: each viewer sees only what their light and the doors let them',
+    hook: 'Make, then play as two viewers',
+    color: 0xc9b8ff,
+    order: 994,
+    theme: { tokens: { '--accent': '#c9b8ff', '--accent-ink': '#150f24', '--panel': 'rgba(18, 16, 26, 0.9)', '--line': 'rgba(201, 184, 255, 0.24)', '--ink': '#ece8f5', '--dim': '#a39cb6', '--radius': '9px', '--radius-lg': '13px' } },
+    create(ctx) {
+      ctx.scene.background = ctx.make.color(BACKDROP_COLOR);
+      const show = createShow();
+      ctx.ui.mount(show.view);
+      Object.assign(Kit.mapMakeShow, { state: show.handle.state, handed: show.handle.handed, clientOf: show.handle.clientOf });
+      return { update: show.tick };
+    },
+  });
+})();
