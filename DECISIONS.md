@@ -2642,3 +2642,16 @@ is handed, and only one of them tested for bytes). **Cost.** A lamp round a corn
 who has not seen the lamp; a game that wants the glow hands in the whole light map and accepts what it tells.
 A wall kind that stops a step but not sight (a window, a rail) is drawn by the full board as one thin line and
 is hard to see on stone; the board's look is approved, so it is reported, not changed here.
+
+## The plan's words are a game's to change, and its limits can be lowered for one panel
+
+**Decision.** Every word the confirm panel, the amount stepper and the confirm flow add is in one table,
+`PLAN_WORDS`, and a game lays its own over it through a `words` option or prop. A word it leaves out keeps the
+kit's. Each word is checked as plain text within `PLAN_WORDS_LONGEST` characters, and a counting word must hold
+`{count}`. An unknown name is refused with the list of names, so a typo is not silently ignored. `PLAN_LIMITS`
+can be lowered, never raised, for one panel or stepper through a `limits` option or prop, each a whole number
+from `PLAN_LIMITS_LOWEST` up to the kit's limit, so the gallery can show the left-out line with five rows.
+There are no words for one line or one reason left out, because a list kept to its limit always reports two or
+more. **Why.** A review found the words fixed in English, and the class of the left-out line could not be
+promised because the gallery could not draw it. **Rejected:** a words function for each message (it cannot be
+checked as text) and raising limits (no use found). **Cost.** A flow's state now carries its words.
