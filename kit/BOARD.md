@@ -183,7 +183,7 @@ type BoardProps = {
   scale?: Scale;
   art?: ArtLayer[];
   showGrid?: boolean;                 // default true
-  gridMajorEvery?: number;            // default 0 (none): a heavier line every this many cells, counted from the board's first column and row, in the palette colour --board-grid-major (the ordinary line is --board-grid; a page sets either through `palette`). Not a whole number, 0 or more: the draw throws naming the fix
+  gridMajorEvery?: number;            // default 0 (none): a heavier line every this many cells, counted from the board's first column and row, the board's edges left out (Kit.tiling.heavierLines, as Kit.ui.GridView draws them), in the palette colour --board-grid-major (the ordinary line is --board-grid; a page sets either through `palette`). Not a whole number, 0 or more: the draw throws naming the fix
   pieces?: Piece[];
   selected?: string | null;           // id of the chosen piece (drawn chosen; arrow keys move it when it may be moved)
   overlays?: Overlays;

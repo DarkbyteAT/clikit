@@ -17,7 +17,7 @@
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
  *
  * @layer models
- * @needs core sight board-geometry
+ * @needs core sight board-geometry tiling walk
  */
 (() => {
   /** @typedef {{x: number, y: number}} Cell */
@@ -507,48 +507,29 @@
 
   /**
    * The grid's lines over the cells in view, split into the ordinary ones and the heavier one every so many
-   * cells. Lines are counted from the board's first column and first row (line 0 is its left or top edge), so the
-   * heavier lines stay on the same boundaries as the view moves.
+   * cells. Which lines are heavier is Kit.tiling.heavierLines over the whole board (counted from its first column
+   * and first row, its edges left out), so they stay on the same boundaries as the view moves and agree with
+   * every other view of a grid.
    * @param {{x0: number, y0: number, x1: number, y1: number}} range   the boundaries in view, whole numbers, both ends in
    * @param {number} [majorEvery=0]   cells between heavier lines; 0 for none
+   * @param {{w: number, h: number}} [size]   the board's size in cells; needed when majorEvery is more than 0
    * @returns {{minor: {xs: number[], ys: number[]}, major: {xs: number[], ys: number[]}}} each boundary once, in order
-   * @throws when majorEvery is not a whole number, 0 or more
-   * @complexity O(columns + rows in view)
-   * @example Kit.boardPicture.gridLines({ x0: 0, y0: 0, x1: 10, y1: 4 }, 5).major // { xs: [0, 5, 10], ys: [0] }
+   * @throws when majorEvery is not a whole number, 0 or more, or is asked for with no board size
+   * @complexity O(columns + rows in view + the board's heavier lines)
+   * @example Kit.boardPicture.gridLines({ x0: 0, y0: 0, x1: 10, y1: 4 }, 5, { w: 10, h: 4 }).major // { xs: [5], ys: [] }
    */
-  const gridLines = (range, majorEvery = 0) => {
+  const gridLines = (range, majorEvery = 0, size) => {
     if (!Number.isInteger(majorEvery) || majorEvery < 0) throw new Error('Kit.boardPicture.gridLines: majorEvery is ' + majorEvery + '; fix: pass a whole number of cells, or 0 for no heavier line');
-    const isMajor = (line) => majorEvery > 0 && line % majorEvery === 0;
+    if (majorEvery > 0 && !size) throw new Error('Kit.boardPicture.gridLines: a heavier line every ' + majorEvery + ' cells was asked for with no board size; fix: pass { w, h } as the third value');
+    const heavierColumns = new Set(majorEvery > 0 ? Kit.tiling.heavierLines(size.w, majorEvery) : []);
+    const heavierRows = new Set(majorEvery > 0 ? Kit.tiling.heavierLines(size.h, majorEvery) : []);
     const linesBetween = (first, last) => Array.from({ length: Math.max(0, last - first + 1) }, (_unused, index) => first + index);
     const columns = linesBetween(range.x0, range.x1);
     const rows = linesBetween(range.y0, range.y1);
     return {
-      minor: { xs: columns.filter((line) => !isMajor(line)), ys: rows.filter((line) => !isMajor(line)) },
-      major: { xs: columns.filter(isMajor), ys: rows.filter(isMajor) },
+      minor: { xs: columns.filter((line) => !heavierColumns.has(line)), ys: rows.filter((line) => !heavierRows.has(line)) },
+      major: { xs: columns.filter((line) => heavierColumns.has(line)), ys: rows.filter((line) => heavierRows.has(line)) },
     };
-  };
-
-  /**
-   * Each step label with the place in the path it belongs to. Labels are read in order, as Kit.walk.labels gives
-   * them: each is matched to the next cell of the path, after the last match, that is the very cell it names (the
-   * same whole numbers; a label with a fraction or a text for a coordinate names no cell). A label that matches
-   * no later cell is left out.
-   * @param {Cell[]} cells   the path, in order
-   * @param {Array<{x: number, y: number, text: string, isOverBudget?: boolean}>|undefined} labels
-   * @returns {Array<{place: number, label: {x: number, y: number, text: string, isOverBudget?: boolean}}>}
-   * @complexity O(cells + labels)
-   */
-  const labelsByPlace = (cells, labels) => {
-    const placed = [];
-    let from = 0;
-    (Array.isArray(labels) ? labels : []).forEach((label) => {
-      const isCell = !!label && Number.isInteger(label.x) && Number.isInteger(label.y);
-      const place = isCell ? cells.findIndex((cell, index) => index >= from && cell.x === label.x && cell.y === label.y) : -1;
-      if (place < 0) return;
-      placed.push({ place, label });
-      from = place + 1;
-    });
-    return placed;
   };
 
   /**
@@ -572,7 +553,7 @@
     const pathCells = hasPath && firstUnseen >= 0 ? overlays.path.cells.slice(0, firstUnseen) : hasPath ? overlays.path.cells : [];
     // A label belongs to a place in the path, not to a cell: a path that goes into the dark and comes back over a
     // seen cell would otherwise keep the label of its second visit, which counts the steps taken in the dark.
-    const keptLabels = () => labelsByPlace(overlays.path.cells, overlays.path.labels).filter((placed) => placed.place < pathCells.length).map((placed) => placed.label);
+    const keptLabels = () => Kit.walk.labelsByPlace(overlays.path.cells, overlays.path.labels).filter((placed) => placed.place < pathCells.length).map((placed) => placed.label);
     const cutPath = () => ({ ...overlays.path, cells: pathCells, ...(hasLabels ? { labels: keptLabels() } : {}) });
     return {
       ...overlays,
@@ -585,20 +566,20 @@
   /**
    * A path as the overlay layer draws it: a point at each cell's centre, each step label at the centre of its
    * cell, and where the path passes its budget.
-   * @param {{cells: Cell[], colour?: string, labels?: Array<{x: number, y: number, text: string, isOverBudget?: boolean}>}} path
+   * @param {{cells: Array<{x: number, y: number, isOverBudget?: boolean}>, colour?: string, labels?: Array<{x: number, y: number, text: string, isOverBudget?: boolean}>}} path
+   *   cells: bare cells, or a plan's steps (Kit.walk.plan(...).steps), each of which says whether it is past the budget;
    *   labels: what Kit.walk.labels gives; a label on a cell that is not in the path is left out
    * @returns {{points: Point[], colour: (string|undefined), labels: Array<{x: number, y: number, text: string, isOverBudget: boolean}>, pastFrom: (number|null)}}
-   *   pastFrom: the place in points of the first cell whose label says the walk is past its budget; null when none does
+   *   pastFrom: the place in points of the first cell past the budget, said by the cell or by its label (Kit.walk.pastFrom); null when none is
    * @complexity O(cells + labels)
    */
   const pathShape = (path) => {
-    const placed = labelsByPlace(path.cells, path.labels);
-    const pastPlaces = placed.filter((entry) => entry.label.isOverBudget).map((entry) => entry.place);
+    const placed = Kit.walk.labelsByPlace(path.cells, path.labels);
     return {
       points: path.cells.map(Kit.boardGeometry.centreOf),
       colour: path.colour,
-      labels: placed.map((entry) => ({ ...Kit.boardGeometry.centreOf(path.cells[entry.place]), text: String(entry.label.text), isOverBudget: !!entry.label.isOverBudget })),
-      pastFrom: pastPlaces.length ? Math.min(...pastPlaces) : null,
+      labels: placed.map((entry) => ({ ...Kit.boardGeometry.centreOf(path.cells[entry.place]), text: String(entry.label.text), isOverBudget: entry.label.isOverBudget === true })),
+      pastFrom: Kit.walk.pastFrom(path.cells, path.labels),
     };
   };
 

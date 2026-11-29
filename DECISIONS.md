@@ -2365,7 +2365,11 @@ assume squares, and its look is approved; a hexagon board is a second component'
 and a multiplier, and the board's own drag preview reads its figures; changing it risks what is approved. Exact
 polygon clipping for a covered share: exact for straight edges only, three times the code, and no rule book's
 answer changes at 1 part in 256. Replacing `Kit.boardGeometry.templateCells`: the board's template tool draws
-with it and its rule (centre inside) is a row of `Kit.area.COUNTS` for a page that wants the same answer.
+with it. Its counting rule (a cell's centre inside) is the `centre` row of `Kit.area.COUNTS`, but its shapes are
+its own and two of the four differ from `Kit.area`'s of the same name: the board's square is never turned (it
+ignores `direction`) and its cone leaves out the cell it starts from. A circle and a line give the same cells in
+both. A page that needs a rule's count and the drawing to agree works the cells out with `Kit.area` and draws
+those.
 
 **Cost.** `Kit.walk` keeps a queue of its own, as `Kit.sight` does (see the friction log in METRICS.md). A
 search with no board edge and no budget stops with an error after 200,000 cells instead of running on.
@@ -2430,7 +2434,9 @@ named and `Kit.edges` says which names are one boundary). Deleting a wall when a
 wins in `boardOf` and the wall comes back when the door goes). One line of sight per sense (twice the cost for
 eyes with two senses; one per eye, each sense cut to its own reach). A yes-or-no flag for the bucket (it does not
 say which way is which and leaves no room for a third reach). **Cost.** `Kit.light` and `rooms` are squares
-only, as `Kit.sight` is; a hexagon map can use `Kit.doors` and the map's data shape, not its light.
+only, as `Kit.sight` is, and so are a made map and its doors: a map stores no grid, and a door's side is one
+of a square's four. A game on hexagons has `Kit.tiling`, `Kit.walk`, `Kit.area` and `Kit.ui.GridView`, not the
+map maker.
 
 ## A grid view apart from the full board, for any tiling
 
@@ -2557,3 +2563,20 @@ row). An option on `cleaned` that changes what it returns (one shape a function;
 are untouched). Printing a refused value whole in the reason (a reason is shown to a person; an odd value is
 described, not quoted). **Cost.** Saved maps with an overhanging picture, an `rgb()` light colour or a doubled
 wall now load as refused, with the reason.
+
+## One sum for a path past its budget and one for the heavier grid lines
+
+**Decision.** `Kit.walk.labelsByPlace` and `Kit.walk.pastFrom` say which step a label belongs to and where a
+path passes its budget (a step that says so, or a label that does); `Kit.tiling.heavierLines` says which grid
+lines are the heavier ones (every so many cells from the first edge, the two edges left out). The full board
+(`Kit.boardPicture`) and `Kit.ui.GridView` both ask them, take a path as `{ cells, labels }`, and name the
+spacing `gridMajorEvery`. `kit/board-picture.js` now needs `tiling` and `walk`, which load before it.
+
+**Why.** A review found each view had its own sum and the two already disagreed: handed one plan with no
+labels, the grid view drew the part past the budget and the board drew none; on a board ten cells wide with a
+line every five, the board drew its two edges heavier and the grid view did not. Each test pinned its own rule,
+so the tests guarded the disagreement. **Rejected:** the grid view needing `board-picture` (it would pull the
+board's sight and geometry into a component kept apart from them on purpose). Keeping both names for the
+spacing (one idea, one name). Edges drawn heavier (an edge is the board's outline; a heavier line there says
+nothing about where cells are). **Cost.** A page that asked the board for a heavier line and liked its edges
+heavier loses that; the option was added this week and is off by default.

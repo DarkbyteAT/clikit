@@ -4,7 +4,9 @@
  *
  * Owns:  Kit.tiling - `square()` and `hex()`, each a Tiling: where a cell's centre and corners are, which cell a
  *        point lies in, which cells are next to a cell, how many steps apart two cells are, and the grid corner
- *        nearest a point. `of(id)` gives a tiling by name, for a map that stores which grid it is on.
+ *        nearest a point. `of(id)` gives a tiling by name, for a page that lets a person choose a grid (the kit's
+ *        made map, Kit.mapMake, is squares only and stores no grid). `heavierLines` says which grid lines of a
+ *        square board are the heavier ones, for every view that draws them.
  * Does not own: what a cell holds (Kit.grid), what a step costs (Kit.walk), area shapes (Kit.area) or drawing
  *        (Kit.ui.GridView). A tiling has no size: a board's width and height are the caller's.
  *
@@ -281,7 +283,27 @@
   };
 
   /**
-   * The tilings by name, for a map that stores which grid it is on. Add a row to add a grid.
+   * Which boundaries along a row of square cells are drawn heavier when a page asks for a heavier grid line every
+   * so many cells: every "every"th boundary, counted from the first edge. The two edges are left out: an edge is
+   * the board's outline, not a line between cells. Every view that draws such lines asks this, so they agree.
+   * @param {number} count   cells along the row (columns for upright lines, rows for level ones), a whole number, 0 or more
+   * @param {number} every   cells between heavier lines, a whole number; 0 for none
+   * @returns {number[]} boundaries in order; boundary n has n cells before it
+   * @throws when count or every is not a whole number, 0 or more, naming the fix
+   * @complexity O(count / every) time and space
+   * @example Kit.tiling.heavierLines(12, 5)   // [5, 10]
+   * @example Kit.tiling.heavierLines(10, 5)   // [5]: boundary 10 is the far edge
+   */
+  const heavierLines = (count, every) => {
+    if (!Number.isInteger(count) || count < 0) throw new Error('Kit.tiling.heavierLines: count is ' + count + '; fix: pass how many cells lie along the row, a whole number, 0 or more');
+    if (!Number.isInteger(every) || every < 0) throw new Error('Kit.tiling.heavierLines: every is ' + every + '; fix: pass a whole number of cells, or 0 for no heavier line');
+    if (every === 0) return [];
+    const linesInside = Math.max(0, Math.ceil(count / every) - 1);
+    return Array.from({ length: linesInside }, (_unused, index) => (index + 1) * every);
+  };
+
+  /**
+   * The tilings by name, for a page that lets a person choose a grid. Add a row to add a grid.
    * @type {Object<string, function(): Tiling>}
    */
   const KINDS = {
@@ -323,5 +345,5 @@
    */
   const isCell = (value) => !!value && Number.isInteger(value.x) && Number.isInteger(value.y);
 
-  Kit.tiling = { KINDS, LABELS, square, hex, of, keyOf, isCell };
+  Kit.tiling = { KINDS, LABELS, square, hex, of, keyOf, isCell, heavierLines };
 })();

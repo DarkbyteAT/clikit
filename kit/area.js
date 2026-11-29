@@ -57,6 +57,7 @@
    * @property {number} width       width of a line
    * @property {number} direction   which way a cone or a line points, and how a square is turned
    * @property {number} angle       opening of a cone
+   *   Every other field of the area is passed on as given, for a shape of the caller's own (a ring's inner size).
    */
   /**
    * @typedef {Object} AreaShape   one row of SHAPES
@@ -217,7 +218,9 @@
     if (!Number.isFinite(area.size) || area.size < 0) fail(caller + ': size is ' + area.size + '; fix: pass 0 or more, in cells (divide a distance by what one cell stands for)');
     const width = area.width === undefined ? 1 : area.width;
     if (!Number.isFinite(width) || width < 0) fail(caller + ': width is ' + area.width + '; fix: pass 0 or more, in cells');
-    return { shape, origin: area.origin, measures: { size: area.size, width, direction: area.direction || 0, angle: area.angle === undefined ? DEFAULT_CONE_ANGLE : area.angle } };
+    // Every other field of the area goes to the shape as it was given, so a shape of the caller's own can have measures of its own (a ring's inner size).
+    const { shape: _shape, origin: _origin, ...ownMeasures } = area;
+    return { shape, origin: area.origin, measures: { ...ownMeasures, size: area.size, width, direction: area.direction || 0, angle: area.angle === undefined ? DEFAULT_CONE_ANGLE : area.angle } };
   };
 
   /**

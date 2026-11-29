@@ -1743,7 +1743,8 @@ test('tabletop.boardEntries: a board made elsewhere goes onto the table through 
 // ---- end of tabletop kit tests ----
 // ---- crowd + craft (kit/crowd.js, kit/craft.js): crowd pathing, grid collision, view sync, build-crafting decisions ----
 // ---- the 2D board: camera, geometry, picture, gestures (kit/board-*.js) ----
-for (const file of ['board-camera', 'board-geometry', 'board-picture', 'board-gestures']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', file + '.js'), 'utf8'), sandbox, { filename: file + '.js' });
+// board-picture asks Kit.tiling which grid lines are heavier and Kit.walk where a path passes its budget, so they load before it.
+for (const file of ['board-camera', 'board-geometry', 'tiling', 'walk', 'board-picture', 'board-gestures']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', file + '.js'), 'utf8'), sandbox, { filename: file + '.js' });
 {
   const { boardCamera, boardGeometry, boardPicture, boardGestures } = Kit;
   /** Objects made in the sandbox are from another realm, so shapes are compared as JSON. */
@@ -1951,6 +1952,10 @@ for (const file of ['board-camera', 'board-geometry', 'board-picture', 'board-ge
     const stepped = boardPicture.overlayShapes({ path: { cells: [{ x: 1, y: 1 }, { x: 2, y: 2 }, { x: 3, y: 2 }, { x: 4, y: 2 }], labels: [{ x: 2, y: 2, text: '5' }, { x: 3, y: 2, text: '15', isOverBudget: true }, { x: 4, y: 2, text: '20 ft', isOverBudget: true }, { x: 9, y: 9, text: 'stray' }] } }).path;
     same(stepped.labels, [{ x: 2.5, y: 2.5, text: '5', isOverBudget: false }, { x: 3.5, y: 2.5, text: '15', isOverBudget: true }, { x: 4.5, y: 2.5, text: '20 ft', isOverBudget: true }], 'each label sits on its own cell of the path; one on a cell that is not in the path is left out');
     same([stepped.pastFrom, stepped.points.length], [2, 4], 'the path is past its budget from its third cell');
+    // A plan's steps say for themselves where they pass the budget, so a path handed with no labels is still drawn past it from there.
+    const steps = [{ x: 1, y: 1, isOverBudget: false }, { x: 2, y: 2, isOverBudget: false }, { x: 3, y: 2, isOverBudget: true }, { x: 4, y: 2, isOverBudget: true }];
+    same(boardPicture.overlayShapes({ path: { cells: steps } }).path.pastFrom, 2, 'a path of a plan\'s steps with no labels is past its budget where its steps say');
+    same(boardPicture.overlayShapes({ path: { cells: steps.map((step) => ({ x: step.x, y: step.y })) } }).path.pastFrom, null, 'control: bare cells say nothing about a budget');
     // Given the ground, no cell its light does not show is in any list: a page that hands them in is not obeyed.
     const ground = { board: boardFrom(['....', '....']), light: [1, 1, 0, 0, 1, 0.45, 0, 1] };
     const handed = {
@@ -1978,8 +1983,10 @@ for (const file of ['board-camera', 'board-geometry', 'board-picture', 'board-ge
     const odd = boardPicture.overlayShapes({ path: { cells: [there, { x: 1, y: 0 }], labels: [{ x: '1', y: 0, text: 'text for a column' }, { x: 0.5, y: 0, text: 'half a cell' }, { x: 1, y: 0, text: '5' }] } }).path;
     same(odd.labels, [{ x: 1.5, y: 0.5, text: '5', isOverBudget: false }], 'a label whose place is a text or a fraction names no cell and is left out');
     // The grid's heavier line every so many cells, counted from the board's first column and row.
-    same(boardPicture.gridLines({ x0: 0, y0: 0, x1: 10, y1: 4 }, 5), { minor: { xs: [1, 2, 3, 4, 6, 7, 8, 9], ys: [1, 2, 3, 4] }, major: { xs: [0, 5, 10], ys: [0] } }, 'every fifth boundary is a heavier line');
-    same(boardPicture.gridLines({ x0: 3, y0: 7, x1: 9, y1: 11 }, 4).major, { xs: [4, 8], ys: [8] }, 'heavier lines stay on the same boundaries when the view starts elsewhere');
+    same(boardPicture.gridLines({ x0: 0, y0: 0, x1: 10, y1: 4 }, 5, { w: 10, h: 4 }), { minor: { xs: [0, 1, 2, 3, 4, 6, 7, 8, 9, 10], ys: [0, 1, 2, 3, 4] }, major: { xs: [5], ys: [] } }, 'every fifth boundary inside the board is a heavier line; the board\'s edges stay ordinary lines');
+    same(boardPicture.gridLines({ x0: 3, y0: 7, x1: 9, y1: 11 }, 4, { w: 12, h: 12 }).major, { xs: [4, 8], ys: [8] }, 'heavier lines stay on the same boundaries when the view starts elsewhere');
+    same(boardPicture.gridLines({ x0: 0, y0: 0, x1: 12, y1: 9 }, 5, { w: 12, h: 9 }).major, { xs: Kit.tiling.heavierLines(12, 5), ys: Kit.tiling.heavierLines(9, 5) }, 'over the whole board they are the lines Kit.tiling.heavierLines names, as in every other view of a grid');
+    assert.throws(() => boardPicture.gridLines({ x0: 0, y0: 0, x1: 3, y1: 2 }, 2), /with no board size; fix: pass \{ w, h \}/);
     same(boardPicture.gridLines({ x0: 0, y0: 0, x1: 3, y1: 2 }), { minor: { xs: [0, 1, 2, 3], ys: [0, 1, 2] }, major: { xs: [], ys: [] } }, 'control: with none asked for, every line is an ordinary one');
     assert.throws(() => boardPicture.gridLines({ x0: 0, y0: 0, x1: 3, y1: 2 }, 2.5), /majorEvery is 2.5; fix: pass a whole number/);
     same([handed.reach.cells.length, handed.path.cells.length, shown.templates], [5, 4, handed.templates], 'what was handed in is not changed, and a template is left to overlayShapes');

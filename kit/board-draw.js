@@ -729,7 +729,7 @@
     const strength = Kit.math.clamp((frame.camera.zoom - GRID_FADE.from) / (GRID_FADE.to - GRID_FADE.from));
     if (!frame.showGrid || strength <= 0) return;
     toBoardSpace(context, frame);
-    const lines = Kit.boardPicture.gridLines(frame.range, frame.gridMajorEvery || 0);
+    const lines = Kit.boardPicture.gridLines(frame.range, frame.gridMajorEvery || 0, { w: frame.board.w, h: frame.board.h });
     const hairline = 1 / frame.camera.zoom;
     context.strokeStyle = frame.palette['--board-grid'];
     context.globalAlpha = GRID_FADE.alpha * strength;

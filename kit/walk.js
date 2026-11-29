@@ -411,5 +411,46 @@
     };
   };
 
-  Kit.walk = { MOST_STATES_SEARCHED, plan, priced, reach, labels, flat, alternating, through };
+  /**
+   * Each step label with the place in a path it belongs to. Labels are read in order, as `labels` gives them: each
+   * is matched to the next cell of the path, after the last match, that is the very cell it names (the same whole
+   * numbers; a label with a fraction or a text for a coordinate names no cell). A label that matches no later cell
+   * is left out. A label belongs to a place, not to a cell, so a walk that crosses one cell twice keeps each label
+   * on its own visit.
+   * @param {Cell[]} cells   the path, in order
+   * @param {Array<{x: number, y: number, text: string, isOverBudget?: boolean}>|undefined} stepLabels
+   * @returns {Array<{place: number, label: {x: number, y: number, text: string, isOverBudget?: boolean}}>}
+   * @complexity O(cells + labels)
+   * @example Kit.walk.labelsByPlace(plan.steps, Kit.walk.labels(plan))[0].place   // 1: the first label is on the second cell
+   */
+  function labelsByPlace(cells, stepLabels) {
+    const placed = [];
+    let from = 0;
+    (Array.isArray(stepLabels) ? stepLabels : []).forEach((label) => {
+      const isCell = !!label && Number.isInteger(label.x) && Number.isInteger(label.y);
+      const place = isCell ? cells.findIndex((cell, index) => index >= from && cell.x === label.x && cell.y === label.y) : -1;
+      if (place < 0) return;
+      placed.push({ place, label });
+      from = place + 1;
+    });
+    return placed;
+  }
+
+  /**
+   * Where a path passes its budget: the place of the first cell that says so itself (a plan's step does) or whose
+   * label says so. Every view that draws a path asks this, so a path is past its budget from the same cell in each.
+   * @param {Array<{x: number, y: number, isOverBudget?: boolean}>} cells   the path, in order (a plan's steps, or bare cells)
+   * @param {Array<{x: number, y: number, text: string, isOverBudget?: boolean}>} [stepLabels]
+   * @returns {number|null} a place in cells; null for a path within its budget
+   * @complexity O(cells + labels)
+   * @example Kit.walk.pastFrom(Kit.walk.plan(tiling, from, to, { budget: 3 }).steps)   // 4 on open ground: the fifth cell costs 4
+   */
+  function pastFrom(cells, stepLabels) {
+    const saidByCell = cells.findIndex((cell) => !!cell && cell.isOverBudget === true);
+    const saidByLabel = labelsByPlace(cells, stepLabels).filter((placed) => placed.label.isOverBudget === true).map((placed) => placed.place);
+    const places = saidByCell >= 0 ? [saidByCell, ...saidByLabel] : saidByLabel;
+    return places.length ? Math.min(...places) : null;
+  }
+
+  Kit.walk = { MOST_STATES_SEARCHED, plan, priced, reach, labels, labelsByPlace, pastFrom, flat, alternating, through };
 })();

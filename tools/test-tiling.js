@@ -37,6 +37,16 @@ const FINE_SAMPLES = 96;
 /** A cell whose finely measured share is this close to one half may fall either side at 16 points a side, so it is not compared. */
 const NEAR_HALF = 0.03;
 
+/** A walk this many cells long against a budget of fewer: it passes its budget part of the way. */
+const PAST_BUDGET_WALK = 6;
+const PAST_BUDGET = 3;
+/** A ring laid on the cell at this column and row, with these outer and inner sizes in cells. */
+const RING_CENTRE = 5;
+const RING_OUTER = 3;
+const RING_INNER = 1.5;
+/** A circle this size, in cells, laid on a cell's centre lies wholly inside that cell. */
+const SMALL_CIRCLE = 0.3;
+
 /** A size in cells far past any board: what a player might type to stall the page. */
 const HUGE_SIZE = 100000;
 /** The board the huge shape is cut to, in cells. */
@@ -551,6 +561,55 @@ test('tiling and area: every grid and every counting rule has its words', () => 
   assert.deepStrictEqual(Object.keys(tiling.LABELS), Object.keys(tiling.KINDS), 'a label for each kind of grid, in the same order');
   assert.deepStrictEqual(Object.keys(area.COUNT_LABELS), Object.keys(area.COUNTS), 'a label for each counting rule, in the same order');
   [...Object.values(tiling.LABELS), ...Object.values(area.COUNT_LABELS)].forEach((label) => assert.ok(typeof label === 'string' && label.trim().length > 0, 'each label is words'));
+});
+
+test('walk: a label keeps its own place on a path, and a path is past its budget where a step or a label says', () => {
+  const squares = tiling.square();
+  const onStrip = (cell) => cell.y === 0 && cell.x >= 0 && cell.x <= PAST_BUDGET_WALK;
+  const planned = walk.plan(squares, { x: 0, y: 0 }, { x: PAST_BUDGET_WALK, y: 0 }, { cost: walk.flat(1), budget: PAST_BUDGET, inside: onStrip });
+  const stepLabels = walk.labels(planned);
+  assert.deepStrictEqual(walk.labelsByPlace(planned.steps, stepLabels).map((placed) => placed.place), planned.steps.slice(1).map((_step, index) => index + 1), 'each label is on the step it was made for');
+  assert.strictEqual(walk.pastFrom(planned.steps), PAST_BUDGET + 1, 'the steps say where the walk passes its budget, with no labels');
+  const bareCells = planned.steps.map((step) => ({ x: step.x, y: step.y }));
+  assert.strictEqual(walk.pastFrom(bareCells, stepLabels), PAST_BUDGET + 1, 'bare cells with labels give the same place');
+  assert.strictEqual(walk.pastFrom(bareCells), null, 'control: bare cells and no labels say nothing about a budget');
+  assert.strictEqual(walk.pastFrom(walk.plan(squares, { x: 0, y: 0 }, { x: PAST_BUDGET, y: 0 }, { cost: walk.flat(1), budget: PAST_BUDGET, inside: onStrip }).steps), null, 'control: a walk that just fits is not past it');
+  // A walk out and back over the same cells: the label of the second visit belongs to the second visit.
+  const outAndBack = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }, { x: 1, y: 0 }];
+  const itsLabels = [{ x: 1, y: 0, text: '1' }, { x: 2, y: 0, text: '2' }, { x: 1, y: 0, text: '3', isOverBudget: true }];
+  assert.deepStrictEqual(walk.labelsByPlace(outAndBack, itsLabels).map((placed) => placed.place), [1, 2, 3], 'a cell crossed twice keeps a label for each visit');
+  assert.strictEqual(walk.pastFrom(outAndBack, itsLabels), 3, 'and the walk is past its budget from the second visit, not the first');
+  assert.deepStrictEqual(walk.labelsByPlace(outAndBack, [{ x: 7, y: 7, text: 'stray' }, { x: 0.5, y: 0, text: 'half' }]), [], 'a label that names no cell of the path is left out');
+});
+
+test('tiling: the heavier grid lines are every so many cells from the first edge, the edges left out', () => {
+  assert.deepStrictEqual(tiling.heavierLines(12, 5), [5, 10], 'every fifth boundary of twelve cells');
+  assert.deepStrictEqual(tiling.heavierLines(10, 5), [5], 'boundary 10 is the far edge of ten cells, so it is not one');
+  assert.deepStrictEqual(tiling.heavierLines(5, 5), [], 'a row no longer than the spacing has none');
+  assert.deepStrictEqual(tiling.heavierLines(4, 1), [1, 2, 3], 'every line inside the board');
+  assert.deepStrictEqual([tiling.heavierLines(12, 0), tiling.heavierLines(0, 5)], [[], []], 'none asked for, and no cells');
+  throwsNaming(() => tiling.heavierLines(12, 2.5), /every is 2.5; fix: pass a whole number/, 'a spacing that is not whole cells');
+  throwsNaming(() => tiling.heavierLines(-1, 5), /count is -1; fix/, 'fewer than no cells');
+});
+
+test('area: a shape of the caller\'s own reads measures of its own, and a least share of nothing still needs some cover', () => {
+  const squares = tiling.square();
+  // A ring: inside the outer size and outside an inner one that only this shape knows.
+  const ring = { label: 'Ring', holds: (offsetX, offsetY, { size, inner }) => Math.hypot(offsetX, offsetY) <= size && Math.hypot(offsetX, offsetY) >= inner, reach: ({ size }) => size, edge: () => [] };
+  const centreOfCell = { x: RING_CENTRE + 0.5, y: RING_CENTRE + 0.5 };
+  const covered = area.cells(squares, { shape: ring, origin: centreOfCell, size: RING_OUTER, inner: RING_INNER }, { counts: 'centre' });
+  const hasCell = (cells, x, y) => cells.some((cell) => cell.x === x && cell.y === y);
+  assert.ok(covered.length > 0, 'the ring covers cells: its inner size reached the shape');
+  assert.ok(!hasCell(covered, RING_CENTRE, RING_CENTRE), 'the cell at the middle is in the hole');
+  assert.ok(hasCell(covered, RING_CENTRE + RING_OUTER, RING_CENTRE), 'a cell at the outer size is covered');
+  assert.ok(hasCell(area.cells(squares, { shape: ring, origin: centreOfCell, size: RING_OUTER, inner: 0 }, { counts: 'centre' }), RING_CENTRE, RING_CENTRE), 'control: with no hole the middle cell is covered');
+  // A least share of 0 means "any cover at all", never "every cell near the shape".
+  // On hexagons more cells are measured than the shape touches, so the two rules can be told apart.
+  const hexagons = tiling.hex();
+  const small = { shape: 'circle', origin: hexagons.centre({ x: RING_CENTRE, y: RING_CENTRE }), size: SMALL_CIRCLE };
+  assert.deepStrictEqual(area.cells(hexagons, small, { counts: 0 }), area.cells(hexagons, small, { counts: 'any' }), 'a least share of 0 counts the cells with any cover');
+  assert.deepStrictEqual(area.cells(hexagons, small, { counts: 0 }).map((cell) => ({ x: cell.x, y: cell.y })), [{ x: RING_CENTRE, y: RING_CENTRE }], 'here that is the one cell the small circle lies in');
+  assert.ok(area.cells(hexagons, small, { counts: () => true }).length > 1, 'control: a rule that takes every cell measured takes its neighbours too');
 });
 
 // ---- runner --------------------------------------------------------------------------------------------------------
