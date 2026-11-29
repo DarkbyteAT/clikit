@@ -1014,6 +1014,8 @@ test('cleaned: unusual input of every kind a saved or pasted map could hold', ()
   const refusals = [
     // odd numbers
     ['w as text', { ...saved, w: '8' }, /^the map is "8" by 6 cells/],
+    ['no size at all', {}, /^the map has no w and no h; fix: give w and h, whole numbers from 1 to 128 \(SIDE_MAX\)$/],
+    ['no height', { ...saved, h: undefined }, /^the map has no h; fix: give w and h/],
     ['w with a fraction', { ...saved, w: 8.5 }, /^the map is 8\.5 by 6 cells/],
     ['w that is not a number', { ...saved, w: Number.NaN }, /^the map is NaN by 6/],
     ['h of infinity', { ...saved, h: Number.POSITIVE_INFINITY }, /^the map is 8 by Infinity/],

@@ -1194,7 +1194,11 @@
     const savedSizeProblem = (untrusted, bounds) => {
       if (!isPlainObject(untrusted)) return 'the map is ' + quoted(untrusted) + '; fix: a saved map is an object { w, h, tiles, walls, doors, lights, regions, art }';
       const isSized = isWholeBetween(untrusted.w, 1, bounds.SIDE_MAX) && isWholeBetween(untrusted.h, 1, bounds.SIDE_MAX);
-      return isSized ? null : 'the map is ' + quoted(untrusted.w) + ' by ' + quoted(untrusted.h) + ' cells; fix: whole numbers from 1 to ' + bounds.SIDE_MAX + ' (SIDE_MAX)';
+      if (isSized) return null;
+      // A map with no size at all is said so: "undefined by undefined cells" tells a person nothing.
+      const missing = ['w', 'h'].filter((side) => untrusted[side] === undefined);
+      if (missing.length) return 'the map has no ' + missing.join(' and no ') + '; fix: give w and h, whole numbers from 1 to ' + bounds.SIDE_MAX + ' (SIDE_MAX)';
+      return 'the map is ' + quoted(untrusted.w) + ' by ' + quoted(untrusted.h) + ' cells; fix: whole numbers from 1 to ' + bounds.SIDE_MAX + ' (SIDE_MAX)';
     };
 
     /** LIMITS with a caller's laid over them, each a whole number above 0. */
