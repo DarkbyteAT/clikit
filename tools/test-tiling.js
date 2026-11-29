@@ -37,6 +37,12 @@ const FINE_SAMPLES = 96;
 /** A cell whose finely measured share is this close to one half may fall either side at 16 points a side, so it is not compared. */
 const NEAR_HALF = 0.03;
 
+/** Board sizes an extent is checked on, with a single row and a single column among them. */
+const BOARD_SHAPES = [{ columns: 5, rows: 4 }, { columns: 5, rows: 1 }, { columns: 1, rows: 5 }, { columns: 1, rows: 1 }];
+/** A line one cell long and this many wide, laid at this column and row: far wider than it is long. */
+const WIDE_LINE_WIDTH = 9;
+const WIDE_LINE_COLUMN = 6;
+const WIDE_LINE_ROW = 6;
 /** A search limit far below a small board's cells, to see the search stop. */
 const FEW_CELLS = 5;
 /** A walk this many cells long against a budget of fewer: it passes its budget part of the way. */
@@ -130,6 +136,19 @@ test('tiling: neighbours are one cell away, each way round, and never listed twi
   assert.ok(tiling.hex().neighbours({ x: 3, y: 3 }).every((neighbour) => !neighbour.isDiagonal), 'a hexagon has no diagonal neighbour');
 });
 
+test('tiling: a cell\'s neighbours come in the same directions whichever cell is asked', () => {
+  TILINGS.forEach((grid) => {
+    const directionsFrom = (cell) => grid.neighbours(cell).map((neighbour) => ({ x: grid.centre(neighbour).x - grid.centre(cell).x, y: grid.centre(neighbour).y - grid.centre(cell).y }));
+    const first = directionsFrom({ x: 2, y: 2 });
+    // Cells on an odd row and an odd column: where offset hexagon coordinates bend.
+    [{ x: 2, y: 3 }, { x: 3, y: 2 }, { x: 3, y: 3 }].forEach((cell) => {
+      directionsFrom(cell).forEach((direction, index) => {
+        assert.ok(Math.hypot(direction.x - first[index].x, direction.y - first[index].y) < TOLERANCE, grid.id + ' neighbour ' + index + ' of ' + keyOf(cell) + ' lies the same way as from 2,2');
+      });
+    });
+  });
+});
+
 test('tiling: steps is the length of the shortest walk a flood over the neighbours finds', () => {
   TILINGS.forEach((grid) => {
     const start = { x: 0, y: 0 };
@@ -173,13 +192,16 @@ test('tiling: cornerNear is the nearest corner of any cell around the point', ()
 
 test('tiling: extent holds every corner of a board, and cellsTouching leaves out no cell a box touches', () => {
   TILINGS.forEach((grid) => {
-    const columns = 5, rows = 4;
-    const size = grid.extent(columns, rows);
-    const corners = [];
-    for (let y = 0; y < rows; y++) for (let x = 0; x < columns; x++) corners.push(...grid.corners({ x, y }));
-    assert.ok(Math.abs(Math.max(...corners.map((corner) => corner.x)) - size.width) < 1e-6, grid.id + ' width');
-    assert.ok(Math.abs(Math.max(...corners.map((corner) => corner.y)) - size.height) < 1e-6, grid.id + ' height');
-    assert.ok(Math.min(...corners.map((corner) => corner.x)) > -1e-6 && Math.min(...corners.map((corner) => corner.y)) > -1e-6, grid.id + ' starts at the origin');
+    // One row and one column too: hexagons shift every second row (or column), so a board of one has no shift to hold.
+    BOARD_SHAPES.forEach(({ columns, rows }) => {
+      const size = grid.extent(columns, rows);
+      const corners = [];
+      for (let y = 0; y < rows; y++) for (let x = 0; x < columns; x++) corners.push(...grid.corners({ x, y }));
+      const named = grid.id + ' ' + columns + ' by ' + rows;
+      assert.ok(Math.abs(Math.max(...corners.map((corner) => corner.x)) - size.width) < 1e-6, named + ' width');
+      assert.ok(Math.abs(Math.max(...corners.map((corner) => corner.y)) - size.height) < 1e-6, named + ' height');
+      assert.ok(Math.min(...corners.map((corner) => corner.x)) > -1e-6 && Math.min(...corners.map((corner) => corner.y)) > -1e-6, named + ' starts at the origin');
+    });
     const box = { x0: 0.3, y0: 0.9, x1: 2.2, y1: 1.4 };
     const listed = new Set(grid.cellsTouching(box).map(keyOf));
     // A cell touches the box when one of a fine spread of the box's points lies in it.
@@ -352,7 +374,9 @@ test('walk: reach lists exactly the cells a plan gets to within the budget', () 
       assert.strictEqual(byKey.has(x + ',' + y), isWithin, grid.id + ' reach of ' + x + ',' + y);
       if (isWithin) assert.strictEqual(byKey.get(x + ',' + y), planned.total);
     }
-    assert.deepStrictEqual(reached.map((cell) => cell.cost), [...reached.map((cell) => cell.cost)].sort((first, second) => first - second), 'nearest first');
+    const inOrder = [...reached].sort((first, second) => first.cost - second.cost || first.y - second.y || first.x - second.x);
+    assert.deepStrictEqual(reached, inOrder, grid.id + ': nearest first, and cells that cost the same row by row, left to right');
+    assert.ok(new Set(reached.map((cell) => cell.cost)).size < reached.length, 'control: some cells do cost the same');
   });
   assert.strictEqual(walk.reach(tiling.hex(), { x: 4, y: 4 }, { cost: walk.flat(1), budget: 3 }).length, 36, 'three rings of hexagons: 6 + 12 + 18');
   throwsNaming(() => walk.reach(tiling.hex(), { x: 4, y: 4 }, { cost: walk.flat(1) }), /reach needs a budget/, 'no budget');
@@ -525,6 +549,10 @@ test('area: an origin is pulled to a corner, to a centre, or left alone; an outl
     const laid = { shape, origin: { x: 5, y: 5 }, size: 3, width: 2, direction: 0.7 };
     const outline = area.edge(laid, { segments: 12 });
     assert.ok(outline.length >= 4, shape + ' has an outline');
+    // The points go round the shape without crossing: a crossed outline (a bow-tie) encloses no area by this sum.
+    const enclosed = Math.abs(outline.reduce((sum, point, index) => sum + point.x * outline[(index + 1) % outline.length].y - outline[(index + 1) % outline.length].x * point.y, 0)) / 2;
+    if (shape === 'line') assert.ok(Math.abs(enclosed - laid.size * laid.width) < 1e-6, 'a line\'s outline encloses its length times its width');
+    else assert.ok(enclosed > 1, shape + ' outline encloses the shape');
     const row = area.SHAPES[shape];
     const measures = { size: 3, width: 2, direction: 0.7, angle: area.DEFAULT_CONE_ANGLE };
     // Every outline point is on the shape's rim: inside it, and no longer inside when pushed a little further out from the middle.
@@ -572,10 +600,24 @@ test('area: a shape too large to measure is refused before any cell is listed, a
   throwsNaming(() => area.share(squares, { x: 0, y: 0 }, { shape: 'circle', origin: { x: 0, y: 0 }, size: 1 }, { samplesPerSide: HUGE_SIZE }), /samplesPerSide is/, 'a measuring far too fine for one cell');
 });
 
+test('area: a short, wide line counts cells out to its full width', () => {
+  // The line runs one cell along from the middle of a column's left side and is nine cells wide: the nine cells of that column.
+  const wide = { shape: 'line', origin: { x: WIDE_LINE_COLUMN, y: WIDE_LINE_ROW + 0.5 }, size: 1, width: WIDE_LINE_WIDTH, direction: 0 };
+  const counted = area.cells(tiling.square(), wide, { counts: 'centre' }).map((cell) => ({ x: cell.x, y: cell.y }));
+  const column = Array.from({ length: WIDE_LINE_WIDTH }, (_unused, index) => ({ x: WIDE_LINE_COLUMN, y: WIDE_LINE_ROW - (WIDE_LINE_WIDTH - 1) / 2 + index }));
+  assert.deepStrictEqual(counted.sort((first, second) => first.y - second.y), column, 'every cell across the width, however short the line');
+});
+
 test('tiling and area: every grid and every counting rule has its words', () => {
   assert.deepStrictEqual(Object.keys(tiling.LABELS), Object.keys(tiling.KINDS), 'a label for each kind of grid, in the same order');
   assert.deepStrictEqual(Object.keys(area.COUNT_LABELS), Object.keys(area.COUNTS), 'a label for each counting rule, in the same order');
   [...Object.values(tiling.LABELS), ...Object.values(area.COUNT_LABELS)].forEach((label) => assert.ok(typeof label === 'string' && label.trim().length > 0, 'each label is words'));
+  // Each counting rule's words say that rule and no other: a switch that swapped two would mislead.
+  Object.keys(area.COUNTS).forEach((rule) => {
+    Object.keys(area.COUNTS).forEach((other) => {
+      assert.strictEqual(area.COUNT_LABELS[rule].includes(other), other === rule, 'the words for "' + rule + '" name ' + (other === rule ? 'it' : 'no other rule ("' + other + '")'));
+    });
+  });
 });
 
 test('walk: a label keeps its own place on a path, and a path is past its budget where a step or a label says', () => {
