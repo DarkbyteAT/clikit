@@ -182,6 +182,9 @@
     .mapmaker-show:not([data-phone]) .mapmaker-palette { flex-direction: row; align-items: flex-start; }
     .mapmaker-show:not([data-phone]) .mapmaker-palette > .ui-palette-group { flex: 1 1 0; }
     .mapmaker-show[data-phone] .mapmaker-said { min-height: 0; }
+    /* On a phone the palette's groups lie one above the other, each a sideways line: the heading and first rows of
+       every group show without a scroll, and the faded right edge says more rows lie beyond. */
+    .mapmaker-show[data-phone] .mapmaker-palette .ui-palette-line { flex-direction: column; gap: 6px; }
   `);
 
   // ---- plain sums over a map ---------------------------------------------------------------------------------
@@ -577,10 +580,21 @@
     return viewer.name + ' sees ' + countWords(Math.abs(difference), 'cell') + (difference > 0 ? ' more' : ' fewer');
   };
 
-  /** What a change in play did to everyone's sight, in words. @complexity O(viewers x cells) */
-  const playChangeWords = (before, after) => {
-    const words = VIEWERS.map((viewer) => sightChangeWords(viewer, after.map, before.seen[viewer.id], after.seen[viewer.id])).filter(Boolean);
-    return words.length ? words.join('; ') : "nobody's sight changes";
+  /**
+   * What a change in play did to sight, in words, for whoever is looking: a viewer is told only what they learn,
+   * the maker what it did to everyone.
+   * @param {PlayState} before
+   * @param {PlayState} after
+   * @param {string} lookerId   a row of VIEWERS, or the maker
+   * @returns {string}
+   * @complexity O(viewers x cells)
+   */
+  const playChangeWords = (before, after, lookerId) => {
+    const viewer = VIEWERS.find((row) => row.id === lookerId);
+    const told = viewer ? [viewer] : VIEWERS;
+    const words = told.map((row) => sightChangeWords(row, after.map, before.seen[row.id], after.seen[row.id])).filter(Boolean);
+    if (words.length) return words.join('; ');
+    return viewer ? viewer.name + "'s sight does not change" : "nobody's sight changes";
   };
 
   // ---- the screen ---------------------------------------------------------------------------------------------
@@ -648,7 +662,7 @@
     const undo = () => stepHistory(() => history.undo(), 'Undid the last change');
     const redo = () => stepHistory(() => history.redo(), 'Did the change again');
 
-    /** The text in the box, read as a map: through Kit.mapMake.cleaned, and refused in words when it is not one. */
+    /** The text in the box, read as a map: through Kit.mapMake.cleanedOrWhy, and refused with its reason when it is not one. */
     const usePastedText = () => {
       let parsed;
       try {
@@ -657,11 +671,13 @@
         say('That text is not a map: it is not written the way Copy writes a map (' + error.message + '). Nothing was changed.');
         return;
       }
-      const clean = Kit.mapMake.cleaned(parsed);
-      if (!clean) {
-        say('That map was refused: a size, a count, an id, a kind of ground or a piece of text in it is out of bounds or unknown. Nothing was changed.');
+      const read = Kit.mapMake.cleanedOrWhy(parsed);
+      if (!read.ok) {
+        // The reason is plain text of a few hundred characters at most, drawn as text.
+        say('That map was refused: ' + read.why.replace(/\.$/, '') + '. Nothing was changed.');
         return;
       }
+      const clean = read.map;
       history.push(clean);
       historyStep.value += 1;
       keepMade(clean);
@@ -685,7 +701,7 @@
       const before = play.value;
       const after = playAfter(map, at, before.memory);
       play.value = after;
-      say(doneWords + ': ' + playChangeWords(before, after));
+      say(doneWords + ': ' + playChangeWords(before, after, looker.value));
       fitWhenMoreIsRemembered(before, after);
     };
 
@@ -713,11 +729,11 @@
       playChanged(result.map, play.value.at, act.label + ' ' + doorName(door));
     };
 
-    /** Put a light out, or light it again. Kit.mapMake has no edit for that, so the light is taken away and put back changed. */
+    /** Put a light out, or light it again, in its place in the list. */
     const switchLight = (lightId) => {
       const map = play.value.map;
       const light = map.lights.find((row) => row.id === lightId);
-      const switched = Kit.mapMake.lightAdded(Kit.mapMake.lightRemoved(map, lightId), { ...light, isOn: !isLightOn(light) });
+      const switched = Kit.mapMake.lightSwitched(map, lightId, !isLightOn(light));
       playChanged(switched, play.value.at, (isLightOn(light) ? 'Put out ' : 'Lit ') + lightName(light));
     };
 
@@ -878,10 +894,10 @@
     /** The palette of Make: lying along the bottom on a phone, its two groups side by side on a desk. */
     const Palette = () => html`<${TilePalette} class="mapmaker-palette" label="Paint with" groups=${makeGroups(Kit.mapMake.TILES)} value=${chosen.value} onChoose=${chooseRow} lying=${isPhone.value} />`;
 
-    /** Make's controls. On a phone the palette comes last, so it lies along the bottom under the board. */
+    /** Make's controls. On a phone the palette comes first under the board, so both of its groups show without a scroll. */
     const MakeControls = () => html`<div class="mapmaker-inner">
       ${isPhone.value
-        ? html`<${MapText} /><${MakeOptions} /><${Palette} />`
+        ? html`<${Palette} /><${MakeOptions} /><${MapText} />`
         : html`<${Palette} /><${MakeOptions} /><${MapText} />`}
     </div>`;
 
@@ -902,17 +918,10 @@
       </section>`;
     };
 
-    /** The lights of the map being played on, in the order they were made, so putting one out does not move its row. */
-    const lightsInMadeOrder = () => {
-      const madeOrder = made.value.lights.map((light) => light.id);
-      const rank = (light) => (madeOrder.includes(light.id) ? madeOrder.indexOf(light.id) : madeOrder.length);
-      return [...play.value.map.lights].sort((one, other) => rank(one) - rank(other));
-    };
-
     const Lights = () => html`<section class="mapmaker-panel" aria-label="The lights">
       <h3>The lights</h3>
       ${play.value.map.lights.length === 0 ? html`<p class="mapmaker-note">This map has no lights: place some in Make.</p>` : null}
-      ${lightsInMadeOrder().map((light) => html`<div class="mapmaker-light" key=${light.id}>
+      ${play.value.map.lights.map((light) => html`<div class="mapmaker-light" key=${light.id}>
         <span>${capitalised(lightName(light))}: ${isLightOn(light) ? 'on' : 'out'}</span>
         <${Button} onClick=${() => switchLight(light.id)}>${(isLightOn(light) ? 'Put out ' : 'Light ') + lightName(light)}<//>
       </div>`)}

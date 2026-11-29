@@ -8,7 +8,10 @@
  *        is handed only the ground that viewer sees or remembers; the viewer without the key is told in words why
  *        they cannot unlock the store room door, and the one with it can; the viewer who needs light sees fewer
  *        cells when the hall lamp is put out and the same again when it is lit; shutting a door cuts what lies
- *        beyond it from that viewer's sight; every button is a finger wide; nothing is wider than the window.
+ *        beyond it from that viewer's sight, and the viewer looking is told only what they learn; a wall of a chosen
+ *        kind is laid on a chosen side; a fill lays one room and a fill of all joined ground the corridor too; the
+ *        first row of every group of the palette shows without a scroll; every button is a finger wide; nothing is
+ *        wider than the window.
  * Does not own: the browser, the window sizes or the counting (tools/test-pages.js), the palette's sums
  *        (tools/test-palette.js) or the models' promises (tools/test-map.js).
  *
@@ -35,6 +38,10 @@ const CELLS = {
   dragTo: { x: 4, y: 1 },
   // Inside the store room, in line with the corridor: Scout sees it only while the store room door is open.
   beyondDoor: { x: 13, y: 3 },
+  // Inside the hall, away from the cells painted before: a wall goes on its south side.
+  wallAt: { x: 2, y: 2 },
+  // Plain floor of the hall, joined to the corridor through the hall door.
+  fillFrom: { x: 5, y: 2 },
 };
 /** The store room door stands on the boundary between the corridor's last cell and the store room's first. */
 const STORE_DOOR_POINT = { x: 10, y: 3.5 };
@@ -47,9 +54,54 @@ const WORDS = {
   guard: 'Guard',
   putOut: 'Put out the hall lamp',
   lightAgain: 'Light the hall lamp',
+  wall: 'Wall on a side',
+  south: 'South',
+  window: 'Window',
+  fillRoom: 'Fill a room',
+  fillJoined: 'Fill all joined',
+  brush: 'Brush',
 };
+/** The names of the rooms the fill checks count in, as the made-up map labels them. */
+const ROOMS = { hall: 'the hall', corridor: 'the corridor' };
 /** The two palettes of the screen, by their names for a screen reader. */
-const PALETTES = { make: 'Paint with', lookers: 'Who is looking' };
+const PALETTES = { make: 'Paint with', lookers: 'Who is looking', side: 'Which side', kind: 'What kind', lay: 'Lay it by' };
+
+/** The cell indexes of a named room of the made map. */
+const roomCells = (state, label) => {
+  const region = state.made.regions.find((row) => row.label === label);
+  return new Set(region ? region.cells.map((cell) => cell.y * state.made.w + cell.x) : []);
+};
+/** The indexes of the cells whose tile differs between two states of the made map. */
+const changedCells = (before, after) => after.made.tiles.map((tile, index) => (tile === before.made.tiles[index] ? -1 : index)).filter((index) => index >= 0);
+
+/**
+ * The headings of the palette's groups whose first row does not show without a scroll: outside the window, or
+ * outside a scrolling pane it sits in.
+ * @param {Object} page
+ * @param {string} paletteName
+ * @returns {Promise<string[]>}
+ */
+const groupsOutOfSight = (page, paletteName) =>
+  page.evaluate(
+    ({ name, rounding }) => {
+      const contains = (outer, inner) => inner.top >= outer.top - rounding && inner.bottom <= outer.bottom + rounding && inner.left >= outer.left - rounding && inner.right <= outer.right + rounding;
+      const windowBox = { top: 0, left: 0, bottom: innerHeight, right: innerWidth };
+      const paneBoxes = (element) => {
+        const boxes = [];
+        for (let at = element.parentElement; at; at = at.parentElement) if (at.classList.contains('ui-scroll')) boxes.push(at.getBoundingClientRect());
+        return boxes;
+      };
+      const palette = document.querySelector('[role="radiogroup"][aria-label="' + name + '"]');
+      const groups = [...palette.querySelectorAll('.ui-palette-group')];
+      const isInSight = (group) => {
+        const row = group.querySelector('.ui-palette-row');
+        const box = row.getBoundingClientRect();
+        return contains(windowBox, box) && paneBoxes(row).every((pane) => contains(pane, box));
+      };
+      return groups.filter((group) => !isInSight(group)).map((group) => group.querySelector('.ui-palette-heading').textContent);
+    },
+    { name: paletteName, rounding: ROUNDING_PX },
+  );
 
 /** What the screen says it shows. */
 const readState = (page) => page.evaluate(() => Kit.mapMakeShow.state());
@@ -171,6 +223,8 @@ const checkMake = async ({ page, check, shot, settle }) => {
   check('the screen opens in Make on its made-up map', start.mode === 'make' && start.made.w === 17 && start.made.lights.length === 2 && start.made.doors.length === 2, [start.mode, start.made.w, start.made.lights.length]);
   check('the maker is handed every cell of the map', startHanded.cells.every((terrain) => terrain !== null), startHanded.cells.filter((terrain) => terrain === null).length);
   check('the line of words says something before the first tap', (await saidLine(page)).length > 0);
+  const outOfSight = await groupsOutOfSight(page, PALETTES.make);
+  check('the first row of every group of the palette shows without a scroll', outOfSight.length === 0, outOfSight);
 
   await choose(page, settle, PALETTES.make, WORDS.water);
   check('choosing Water marks Water, and only Water, as chosen', JSON.stringify(await checkedLabels(page, PALETTES.make)) === JSON.stringify([WORDS.water]), await checkedLabels(page, PALETTES.make));
@@ -218,6 +272,44 @@ const checkMake = async ({ page, check, shot, settle }) => {
   await shot('paste-refused');
   check('a map that fails the checks is refused in words', /refused/.test(badMap.said) && /Nothing was changed/.test(badMap.said), badMap.said);
   check('and the map is as it was', JSON.stringify(badMap.made) === JSON.stringify(dragged.made));
+
+  await checkWallAndFill({ page, check, shot, settle });
+};
+
+/** Make: a wall of a chosen kind on a chosen side, then a fill of one room and a fill of all joined ground. */
+const checkWallAndFill = async ({ page, check, shot, settle }) => {
+  await choose(page, settle, PALETTES.make, WORDS.wall);
+  await choose(page, settle, PALETTES.side, WORDS.south);
+  await choose(page, settle, PALETTES.kind, WORDS.window);
+  const chosenOptions = [await checkedLabels(page, PALETTES.side), await checkedLabels(page, PALETTES.kind)];
+  check('the side and the kind chosen are marked, one each', JSON.stringify(chosenOptions) === JSON.stringify([[WORDS.south], [WORDS.window]]), chosenOptions);
+  const beforeWall = await readState(page);
+  await tapAt(page, settle, middleOf(CELLS.wallAt));
+  const walled = await readState(page);
+  await shot('wall-window');
+  const below = { x: CELLS.wallAt.x, y: CELLS.wallAt.y + 1 };
+  const isTheWall = (wall) => wall.kind === 'window' && ((wall.x === CELLS.wallAt.x && wall.y === CELLS.wallAt.y && wall.side === 'south') || (wall.x === below.x && wall.y === below.y && wall.side === 'north'));
+  check('a tap lays a window on the south side of the cell', walled.made.walls.length === beforeWall.made.walls.length + 1 && walled.made.walls.some(isTheWall), walled.made.walls.slice(-1));
+  await press(page, settle, 'Undo');
+
+  await choose(page, settle, PALETTES.make, WORDS.water);
+  await choose(page, settle, PALETTES.lay, WORDS.fillRoom);
+  const beforeFill = await readState(page);
+  const hall = roomCells(beforeFill, ROOMS.hall), corridor = roomCells(beforeFill, ROOMS.corridor);
+  await tapAt(page, settle, middleOf(CELLS.fillFrom));
+  const roomFilled = changedCells(beforeFill, await readState(page));
+  await shot('fill-room');
+  check('Fill a room lays the hall and nothing beyond it', roomFilled.length > 0 && roomFilled.every((index) => hall.has(index)), { painted: roomFilled.length, outsideTheHall: roomFilled.filter((index) => !hall.has(index)).slice(0, NAMED_IN_A_FAILURE) });
+  await press(page, settle, 'Undo');
+
+  await choose(page, settle, PALETTES.lay, WORDS.fillJoined);
+  await tapAt(page, settle, middleOf(CELLS.fillFrom));
+  const joinedFilled = changedCells(beforeFill, await readState(page));
+  await shot('fill-joined');
+  check('Fill all joined lays the hall and the corridor too', joinedFilled.length > roomFilled.length && [...corridor].every((index) => joinedFilled.includes(index)), { room: roomFilled.length, joined: joinedFilled.length, corridor: corridor.size });
+  await press(page, settle, 'Undo');
+  await choose(page, settle, PALETTES.lay, WORDS.brush);
+  check('the map is back as it was before the wall and the fills', JSON.stringify((await readState(page)).made) === JSON.stringify(beforeWall.made));
 };
 
 /** Play: who sees what, a door that needs a key, a lamp put out and lit, a door opened and shut. */
@@ -265,6 +357,7 @@ const checkPlay = async ({ page, check, shot, settle }) => {
   await shot('door-shut');
   check('shutting the door cuts the store room from Scout\'s sight', shut.seen.scout[beyond] === 0 && countOf(shut.seen.scout) < countOf(open.seen.scout), [shut.seen.scout[beyond], countOf(open.seen.scout), countOf(shut.seen.scout)]);
   check('the line of words says what shutting the door did', /^Shut the store room door: .*Scout/.test(shut.said), shut.said);
+  check('while Scout looks, the line of words says only what Scout learns', !shut.said.includes(WORDS.guard), shut.said);
   check('what Scout saw beyond the door is handed only as remembered ground', shutHanded.cells[beyond] !== null && shutHanded.light[beyond] < SEEN_NOW_BRIGHTNESS, [shutHanded.cells[beyond], shutHanded.light[beyond]]);
 };
 

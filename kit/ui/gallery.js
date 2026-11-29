@@ -10,12 +10,12 @@
  * `bun tools/smoke.js gallery` and the play tools reach it like any other.
  *
  * @layer screens
- * @needs core theme tiling ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover ui/plan ui/grid-view
+ * @needs core theme tiling ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover ui/plan ui/grid-view ui/tile-palette
  */
 (() => {
   if (!Kit.ui.html) return;
   const { html, signal, computed, css } = Kit.ui;
-  const { ScrollPane, Button, Stack, Cluster, Empty, Meter, Progress, Stat, Pips, Tabs, Card, List, Grid, TextField, TextArea, Select, FileField, Toggle, Slider, Banner, Disclosure, Dialog, Sheet, Popover, Tooltip, ConfirmPanel, AmountStepper, GridView } = Kit.ui;
+  const { ScrollPane, Button, Stack, Cluster, Empty, Meter, Progress, Stat, Pips, Tabs, Card, List, Grid, TextField, TextArea, Select, FileField, Toggle, Slider, Banner, Disclosure, Dialog, Sheet, Popover, Tooltip, ConfirmPanel, AmountStepper, GridView, TilePalette } = Kit.ui;
 
   const BACKDROP_COLOR = 0x1b2440;
   const DEMO_ROW_COUNT = 14;
@@ -38,6 +38,31 @@
     { id: 'secret', label: 'Secret roll (the DM only)', disabled: true },
   ];
   const BUSY_DEMO_MS = 1500;
+
+  /**
+   * The tile palette's demo: made-up kinds of ground and tools in two groups. Every row has a swatch with a glyph
+   * and a hint, and one cannot be chosen and says why, so between them the two palettes draw every part.
+   */
+  const DEMO_PALETTE_GROUPS = [
+    {
+      id: 'demo-ground',
+      label: 'Ground',
+      rows: [
+        { id: 'demo-floor', label: 'Floor', hint: 'Open', swatch: { fill: '#8a7a64', glyph: '.' } },
+        { id: 'demo-moss', label: 'Moss', hint: 'Soft underfoot', swatch: { fill: '#4f7a45', glyph: '"' } },
+        { id: 'demo-ice', label: 'Ice', hint: 'Slippery', swatch: { fill: '#9fd3e6', glyph: '*' }, isDisabled: true, why: 'Not in summer' },
+        { id: 'demo-sand', label: 'Sand', hint: 'Costs 2 to cross', swatch: { fill: '#d8bf7a', glyph: ':' } },
+      ],
+    },
+    {
+      id: 'demo-tools',
+      label: 'Tools',
+      rows: [
+        { id: 'demo-door', label: 'Door', hint: 'Tap a side', swatch: { fill: '#a0703a', glyph: '|' } },
+        { id: 'demo-lamp', label: 'Lamp', hint: 'Lights 3 cells', swatch: { fill: '#ffb060', glyph: '+' } },
+      ],
+    },
+  ];
 
   /** The confirm panel's demo: points from a pool of 4, spent 1 to 5 at a time, so 5 cannot be paid. */
   const DEMO_POINT_POOL = 4;
@@ -158,6 +183,8 @@
     const galleryPlan = computed(() => pointPlanAt(planAmount.value));
     const yardCursor = signal({ x: 2, y: 2 });
     const hexCursor = signal({ x: 5, y: 2 });
+    const standingChoice = signal('demo-floor');
+    const lyingChoice = signal('demo-lamp');
     let toastCount = 0;
 
     const wear = (name) => {
@@ -408,6 +435,15 @@
                 cursor=${hexCursor}
                 onCursorMoved=${(cell) => (hexCursor.value = cell)}
               />
+            <//>
+          <//>
+
+          <${Section} title="Tile palette" note="Rows a person chooses one of, in groups: one Tab stop, then arrows, Home and End, passing over a row that cannot be chosen; that row says why. Standing beside a board, or lying in one sideways line along the bottom of a phone.">
+            <${Demo} caption=${computed(() => 'Standing. Chosen: ' + standingChoice.value)}>
+              <${TilePalette} label="Ground and tools" groups=${DEMO_PALETTE_GROUPS} value=${standingChoice} />
+            <//>
+            <${Demo} caption=${computed(() => 'Lying. Chosen: ' + lyingChoice.value)}>
+              <${TilePalette} label="Ground and tools, lying" groups=${DEMO_PALETTE_GROUPS} value=${lyingChoice} lying />
             <//>
           <//>
 
