@@ -2617,3 +2617,14 @@ the next view made with that memory. **Rejected:** a row for art (a picture is o
 cells seen, so the kit fails closed). **Cost.** A region's label and look are sent whenever any of its cells is
 known, so a change made while the viewer is away is told; `differences` matches walls by place in the list,
 not by name. The viewer view's unit file takes about a minute on a loaded machine.
+
+## The grid view: a colour of a row's own, and a cost offered only where it applies
+
+**Decision.** A tint, an outline or a marker of `Kit.ui.GridView` may carry a `fill` of its own, which wins
+over its tone; a tone a page adds to the tones table is drawn in its own property, in a colour the view names
+until the page sets it. The walk screen offers a cost that only applies to diagonal steps only on a grid with
+diagonal steps; the choice is kept and comes back when the grid has them again. **Why.** Four fixed tones could
+not give each player of a co-operative game a colour, and an added tone drew nothing. A cost that cannot apply
+is a choice that does nothing. **Rejected:** the logic file naming the fallback colour itself (it is logic and
+does not need the theme; the tokens gate caught it). **Cost.** The full board's reach overlay still has its own
+single colour.
