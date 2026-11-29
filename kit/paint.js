@@ -143,12 +143,25 @@
         });
         return self;
       },
+      /**
+       * An upright disc on a wall across x, centred on (x, y): `PaintBook.circle`.
+       * @param {{x: number, y: number, z: number, radius: number, ramp: string, tone: number, sides?: number, squash?: number}} circle
+       *   centre and radius in metres, a ramp and a tone, sides round (default 16), height against width (default 1)
+       * @returns {PaintBook}
+       */
       circle({ x, y, z, radius, ramp, tone, sides = CIRCLE_SIDES, squash = 1 }) {
         // A fan of quads from the centre: each pair of rim points and the centre twice, so the book holds quads only.
         const rim = (step) => [x + Math.cos((step / sides) * TURN) * radius, y + Math.sin((step / sides) * TURN) * radius * squash, z];
         for (let side = 0; side < sides; side++) self.quad([[x, y, z], rim(side), rim(side + 1), [x, y, z]], ramp, tone);
         return self;
       },
+      /**
+       * Rays fanning out from (x, y) on a wall across x, the paints taken in turn: `PaintBook.burst`.
+       * @param {{x: number, y: number, z: number, inner: number, outer: number, rays: number, paints: Array<[string, number]>, from?: number, to?: number}} burst
+       *   the hub in metres, the rays' inner and outer radii in metres, how many, the [ramp, tone] of each in turn, and the
+       *   angles they span in radians (0 up, clockwise seen from +z; default the upper half)
+       * @returns {PaintBook}
+       */
       burst({ x, y, z, inner, outer, rays, paints, from = -QUARTER_TURN, to = QUARTER_TURN }) {
         if (!paints || !paints.length) fail('book.burst', 'give at least one [ramp, tone] in paints.');
         // Angle 0 points up; a ray is a quad between two radii, so an inner radius above 0 leaves a hub clear.

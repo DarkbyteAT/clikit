@@ -105,10 +105,22 @@
     mesh.material[0].side = THREE.DoubleSide;
     const matrix = new THREE.Matrix4();
     const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
+    /**
+     * Lays one shadow on the ground.
+     * @param {number} index which shadow, 0..count - 1
+     * @param {number} x @param {number} z its centre, metres
+     * @param {number} across @param {number} deep its half extents, metres; 0 across hides it
+     * @returns {void}
+     */
     const place = (index, x, z, across, deep) => {
       mesh.setMatrixAt(index, across > 0 ? matrix.makeScale(across, 1, deep).setPosition(x, layer, z) : hidden);
       mesh.instanceMatrix.needsUpdate = true;
     };
+    /**
+     * Hides one shadow (a zero-scale matrix: the instance stays, nothing is drawn).
+     * @param {number} index which shadow
+     * @returns {void}
+     */
     const hide = (index) => place(index, 0, 0, 0, 0);
     Array.from({ length: count }, (_unused, index) => hide(index));
     return { mesh, place, hide };

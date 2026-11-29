@@ -2597,3 +2597,47 @@ way. A tap read as a too-slow swipe told a tap player to do something they never
 running into the next ball rolled at once on the next tap, at a pace nobody chose. Rejected: one gauge wording for
 keys and taps (a tap player has no arrows, and hooks only by swiping); a misspelt way to roll falling back to the
 swipe's words (it is an error naming the known ones).
+
+## Lantern Lanes: a bright garden lane at noon replaces the night-lantern look
+
+**Decision.** Lantern Lanes is an open-air lane on a summer lawn at midday. A navy lane house with yellow and white
+sunbursts stands behind the pins, with a dark pit over each deck; two neighbouring lanes on each side carry their own
+racks; lantern festoons hang on sagging cords from posts outside the outer lanes; a banded blue sky with clouds,
+hills, trees and a hedge is beyond. The pins are white with two red neck stripes in the same triangle rack, drawn
+1.15 times taller and 1.1 times wider than the rules' pin; the ball is glossy with a swirl and three finger holes,
+coloured per ball; the lane is pale maple boards with an oil sheen as long as the pattern, arrows, dots and a foul
+line; the gutters are steel half-pipes and orange rails part the lanes. The whole scene, bowler included, is drawn
+in one look view in the kit's `daylight` preset, with contact shadows, as Spot Kick Showdown is. The name stays:
+the lanterns are the festoons and the lantern-shaped Score and Coins badges, and the how-to says "Knock all ten pins
+down". The HUD is the kit's `daylight` skin (white panels, navy ink, hard drops, yellow accents, Bowlby One and
+Baloo 2) with a score sheet in the pin's livery. The aiming seat sits 0.9 m beside the ball's line and holds until
+the ball is 6 m out, then glides to the ride (a cut under reduced motion), which rises to 2.4 m over its last 6 m
+while still looking at the rack.
+
+**Why.** The owner judged the night look unfinished: a flat brown lane, tiny yellow pins, a plain blue ball,
+white-disc lanterns on sticks, an empty navy sky, black gutters and walls, no bowler at the release and a boxed
+HUD. The lane, pins and ball were lit meshes while the team was a toon view laid over them: two shading languages
+in one picture. Rejected: a bright indoor alley (walls and a ceiling, and too close to the reference games' own
+alley); cream panels with a clay accent (a generic default); pixel lettering on the lane house (clashes with soft
+cel shading); real mirror reflections (twice the draw calls; a painted sheen stands in); the art direction's hold
+to 3.5 m and a ride at 1.5 m tilted 22 degrees (measured: from the high seat the bowler's head hides the ball's line
+for about its first five metres, and at the ride's stop a 22 degree tilt put the rack under the HUD). References
+were kept in a board outside the repository; one quality was taken from each and nothing traced or copied. Revisit
+if the phone budget in METRICS.md is exceeded, or if the release has to show the ball sooner than 5 m out (a lower
+seat at the release is the next thing to try).
+
+## Kit: painted solids and contact shadows live in the paint layer
+
+**Decision.** A lit solid painted in several ramps (a pin's stripes, a ball's swirl and holes) is one mesh through
+`Kit.paint.livery`: paint rules (`band`, `spot`, `swirl`, `first`, pure and tested) decide each triangle's
+slot from its centre, written to the look's existing `vertexPaint` attribute. Contact shadows are
+`Kit.paint.shadows` (one instanced painted disc), and Spot Kick Showdown uses it instead of its own copy. Floors
+of boards and a backdrop without a stand are rows of `Kit.stadium` beside the end and the surface, sharing the
+end's sky painter; a festoon is `Kit.stadium.strung` plus any instanced mesh. The daylight look is its own preset.
+
+**Why.** Per-triangle painting needs no texture and no new shader path, and gives a clean edge at the cost of
+un-indexing the solid (three vertices a triangle, no shared ones: a 20-sided pin is 360 triangles either way, with three times the vertices). Rejected: a region
+map texture per prop (a bake step and a texture for two stripes); separate meshes per stripe (a draw call each and
+z-fighting at the joins); per-vertex paint on an indexed solid (a band edge falls across triangles and smears);
+reusing the `soft` preset (five tones; not tried on this scene, as the art direction asked for four tones with softer
+edges, and a preset is one row of data).

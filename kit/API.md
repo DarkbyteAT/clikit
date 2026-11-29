@@ -125,9 +125,9 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [netting.js](#nettingjs) (4) - Kit netting: a sheet of knots joined by cords (a goal net, a hammock, a banner, a trampoline), simulated as points held together by distance
 - [seat.js](#seatjs) (5) - Kit seat: fixed camera seats as rules, and the promises a seat makes about its picture.
 - [pixel-grid.js](#pixel-gridjs) (5) - Kit pixel grid: how fine a pixel-look picture should be, as a rule.
-- [paint.js](#paintjs) (6) - Kit paint: flat scenery painted by hand in the tones of a palette, as data.
-- [paint-mesh.js](#paint-meshjs) (1) - Kit paint-mesh: a painted book as something a renderer can draw.
-- [stadium.js](#stadiumjs) (8) - Kit stadium: a sports ground dressed from data.
+- [paint.js](#paintjs) (10) - Kit paint: flat scenery painted by hand in the tones of a palette, as data.
+- [paint-mesh.js](#paint-meshjs) (3) - Kit paint-mesh: a painted book as something a renderer can draw.
+- [stadium.js](#stadiumjs) (13) - Kit stadium: a sports ground dressed from data.
 - [ui/disclosure.js](#uidisclosurejs) (1) - Kit ui disclosure: one line that opens to show more beneath it, and shuts again.
 - [board-camera.js](#board-camerajs) (18) - Kit board camera: where a flat board sits on a screen, as plain data and the maths over it.
 - [board-geometry.js](#board-geometryjs) (36) - Kit board geometry: the questions a flat tabletop board is asked about points, cells, pieces and ink.
@@ -11544,7 +11544,7 @@ The 4 x 4 ordered-dither matrix (thresholds 0..15), row by row.
 
 ### `Kit.look.PRESETS`
 
-The three looks, as data. `label` and `about` are for an editor; the rest are LookSettings.
+The looks, as data. `label` and `about` are for an editor; the rest are LookSettings.
 
 ### `Kit.look.KNOBS`
 
@@ -17418,8 +17418,9 @@ const [right, up] = Kit.pixelGrid.snapShift(point.copy(root.position).applyMatri
 > recolour is a palette write. With it comes a small pixel face for lettering signs.
 >
 > Owns:  `Kit.paint.TONE` (the tones a painter picks from), `Kit.paint.book` (quads, floors, walls, discs,
->        lettering -> flat arrays), `Kit.paint.GLYPHS` and `Kit.paint.runs` (a word as runs of lit dots),
->        and `Kit.paint.STRIDE` (numbers per vertex in a book's arrays).
+>        circles, sunbursts, lettering -> flat arrays), `Kit.paint.GLYPHS` and `Kit.paint.runs` (a word as runs of lit dots),
+>        `Kit.paint.STRIDE` (numbers per vertex in a book's arrays), and paint rules for a solid's surface
+>        (`band`, `spot`, `swirl`, combined by `first`: which ramp slot a point of a pin, a ball or a lantern takes).
 > Does not own: colour (kit/palette.js: a ramp is a row of an atlas, named here only by its slot), the look
 >        (kit/look-*.js), the mesh (`Kit.paint.geometry` in kit/paint-mesh.js turns a book's arrays into a
 >        geometry), lit or outlined forms (dress an ordinary mesh for those), or what is painted
@@ -17499,6 +17500,22 @@ _Undocumented: add a JSDoc block in the source._
 
 _Undocumented: add a JSDoc block in the source._
 
+#### `Kit.paint.book().circle({ x, y, z, radius, ramp, tone, sides = CIRCLE_SIDES, squash = 1 })`
+
+An upright disc on a wall across x, centred on (x, y): `PaintBook.circle`.
+
+- `circle` *{x: number, y: number, z: number, radius: number, ramp: string, tone: number, sides?: number, squash?: number}* - centre and radius in metres, a ramp and a tone, sides round (default 16), height against width (default 1)
+
+**Returns** *PaintBook*
+
+#### `Kit.paint.book().burst({ x, y, z, inner, outer, rays, paints, from = -QUARTER_TURN, to = QUARTER_TURN })`
+
+Rays fanning out from (x, y) on a wall across x, the paints taken in turn: `PaintBook.burst`.
+
+- `burst` *{x: number, y: number, z: number, inner: number, outer: number, rays: number, paints: Array\<[string, number]\>, from?: number, to?: number}* - the hub in metres, the rays' inner and outer radii in metres, how many, the [ramp, tone] of each in turn, and the angles they span in radians (0 up, clockwise seen from +z; default the upper half)
+
+**Returns** *PaintBook*
+
 #### `Kit.paint.book().word({ text, x, y, z, dot, ramp, tone, reads = 1 })`
 
 _Undocumented: add a JSDoc block in the source._
@@ -17511,6 +17528,59 @@ _Undocumented: add a JSDoc block in the source._
 
 _Undocumented: add a JSDoc block in the source._
 
+### `Kit.paint.band({ axis = 'y', from, to, slot })`
+
+A band across a solid: every point whose coordinate on `axis` lies in [from, to) takes `slot` (a stripe
+round a pin's neck, a belt, a cuff).
+
+- `band` *{axis?: ('x'\|'y'\|'z'), from: number, to: number, slot: number}* - metres in the solid's own space
+
+**Returns** *PaintRule*
+
+**Complexity** O(1) per point
+
+```js
+Kit.paint.band({ from: 0.2, to: 0.22, slot: 1 })
+```
+
+### `Kit.paint.spot({ direction, angle, slot })`
+
+A round spot on a solid about its own centre: every point within `angle` radians of `direction` (seen from
+the centre) takes `slot` (a finger hole, an eye, a rivet).
+
+- `spot` *{direction: number[], angle: number, slot: number}* - `direction`: [x, y, z], need not be unit length
+
+**Returns** *PaintRule*
+
+**Complexity** O(1) per point
+
+### `Kit.paint.swirl({ waves, width, slot })`
+
+A swirl: a wandering ribbon over a solid, where a sum of waves through it crosses zero (the marbling of a
+bowling ball, a planet's cloud band). `waves` are [x, y, z, phase]: each a direction (its length is how
+many ripples per metre) and an offset in radians; the ribbon is where the sum is within `width` of zero.
+
+- `swirl` *{waves: number[][], width: number, slot: number}*
+
+**Returns** *PaintRule*
+
+**Complexity** O(waves) per point
+
+### `Kit.paint.first(rules, base)`
+
+Rules in order: the first that paints a point decides it; where none does, `base` is painted.
+
+- `rules` *PaintRule[]*
+- `base` *number* - the slot of the rest of the surface
+
+**Returns** *function({x: number, y: number, z: number}): number*
+
+**Complexity** O(rules) per point
+
+```js
+const pin = Kit.paint.first([Kit.paint.band({ from: 0.2, to: 0.22, slot: 1 })], 0);
+```
+
 ### Types
 
 - **PaintBook**
@@ -17518,15 +17588,20 @@ _Undocumented: add a JSDoc block in the source._
   - `floor` *function(number, number, number, number, number, string, number): PaintBook* - a level rectangle: fromX, toX, fromZ, toZ, y, ramp, tone
   - `wall` *function(number, number, number, number, number, string, number): PaintBook* - an upright rectangle across x: fromX, toX, fromY, toY, z, ramp, tone
   - `disc` *function(Object): PaintBook* - a level disc of rings: `{ x, y, z, rings: [[radius, ramp, tone]...], sides, squash? }`
+  - `circle` *function(Object): PaintBook* - an upright disc on a wall across x: `{ x, y, z, radius, ramp, tone, sides?, squash? }` (a tree's crown, a lamp, a sun); `squash` scales its height against its width
+  - `burst` *function(Object): PaintBook* - rays fanning out from a point on a wall across x, the paints taken in turn: `{ x, y, z, inner, outer, rays, paints: [[ramp, tone], ...], from?, to? }` (a sunburst); angles in radians, 0 is straight up and they run clockwise as seen from +z; by default the rays fill the half above the point
   - `word` *function(Object): PaintBook* - lettering on a wall: `{ text, x, y, z, dot, ramp, tone, reads? }`, centred on (x, y); `reads` is 1 when a viewer looking along -z reads it (the default) and -1 when the viewer looks along +z
   - `quads` *function(): number* - how many quads the book holds
   - `arrays` *function(): {positions: number[], paints: number[]}* - 3 numbers per vertex, and 4 (slot, tone, 0, 0)
+- **PaintRule** - A point of a solid's surface (in its own space) -> the ramp slot painted there, or null where the rule paints nothing and the next rule decides.
 
 ## paint-mesh.js
 
 > Kit paint-mesh: a painted book as something a renderer can draw.
 >
-> Owns:  Kit.paint.geometry (a book's arrays as a THREE.BufferGeometry ready to dress with `{ stamps: true }`).
+> Owns:  Kit.paint.geometry (a book's arrays as a THREE.BufferGeometry ready to dress with `{ stamps: true }`),
+>        Kit.paint.livery (a lit solid painted by paint rules, for `{ vertexPaint: true }`) and Kit.paint.shadows
+>        (instanced painted contact shadows in a look view).
 > Does not own: the book, its tones or its lettering (Kit.paint in paint.js), the layout of its arrays
 >        (`Kit.paint.STRIDE`, read here), or the look that draws the mesh (kit/look-toon.js `LookPart.stamps`).
 >
@@ -17546,6 +17621,64 @@ one), `stampPaint` and `stampCentre`.
 
 **Complexity** O(vertices)
 
+### `Kit.paint.livery(solid, paintAt, { inkGroup = 1, shiny = false, outlined = true } = {})`
+
+A lit solid painted in several ramps, as one mesh: each triangle takes the slot its centre is painted
+(`Kit.paint.first` of `band`, `spot` and `swirl` rules), so a pin's red neck stripes, a ball's swirl and
+finger holes or a lantern's ribs are one draw call and are shaded with the solid. The look needs no vertex
+shared between two paints, so the result has no index (three vertices a triangle) and keeps the solid's
+smooth normals.
+
+- `solid` *THREE.BufferGeometry* - any geometry with positions and normals; an indexed one is disposed
+- `paintAt` *function({x: number, y: number, z: number}): number* - the slot at a point of the solid's own space (slots are rows from the part's `blockRow`, 0..15)
+- `[options]` *{inkGroup?: number, shiny?: boolean, outlined?: boolean}* - for every vertex: the ink group (default 1), whether it glints (default false), whether it has a hull outline (default true)
+
+**Returns** *THREE.BufferGeometry* dress its mesh with `{ ramp: blockRow, blockRow, vertexPaint: true }`
+
+**Complexity** O(triangles x rules)
+
+```js
+const pin = Kit.paint.livery(new THREE.LatheGeometry(points, 20), Kit.paint.first([Kit.paint.band({ from: 0.2, to: 0.22, slot: 1 })], 0), { shiny: true });
+view.shading.dress(new THREE.Mesh(pin), { ramp: rows.pin, blockRow: rows.pin, vertexPaint: true });
+```
+
+### `Kit.paint.shadows(view, { slotOf, blockRow, ramp, count, sides = SHADOW.sides, core = SHADOW.core, layer = SHADOW.layer })`
+
+Contact shadows: one instanced, painted disc (a dark core in a softer rim) per thing that stands on a
+ground, squashed to its footprint. Never lit, never outlined, one draw call for all of them.
+
+- `view` *Object* - a `Kit.look.view` (the shadows join its scene)
+- `options` *{slotOf: function(string): number, blockRow: number, ramp: string, count: number, sides?: number, core?: number, layer?: number}* - `slotOf` and `blockRow` as for a painted book; `ramp` the shadow's colour (its dark tone in the core, its base round it); `count` the most shadows at once; `core` the core's share of the radius; `layer` the height above the ground, metres
+
+**Returns** *{mesh: THREE.InstancedMesh, place: function(number, number, number, number, number): void, hide: function(number): void}* `place(index, x, z, across, deep)`: a shadow's centre and its half extents, metres
+
+**Complexity** build O(sides); place O(1)
+
+```js
+const shadows = Kit.paint.shadows(view, { slotOf, blockRow: rows.grass, ramp: 'shade', count: 5 });
+shadows.place(0, ball.x, ball.z, 0.12, 0.1);
+```
+
+#### `Kit.paint.shadows().place(index, x, z, across, deep)`
+
+Lays one shadow on the ground.
+
+- `index` *number* - which shadow, 0..count - 1
+- `x` *number*
+- `z` *number* - its centre, metres
+- `across` *number*
+- `deep` *number* - its half extents, metres; 0 across hides it
+
+**Returns** *void*
+
+#### `Kit.paint.shadows().hide(index)`
+
+Hides one shadow (a zero-scale matrix: the instance stays, nothing is drawn).
+
+- `index` *number* - which shadow
+
+**Returns** *void*
+
 ## stadium.js
 
 > Kit stadium: a sports ground dressed from data. One row of numbers describes an end (terraces with aisles
@@ -17555,9 +17688,11 @@ one), `stampPaint` and `stampCentre`.
 > the flat cards each spectator is made of, come as plain data for an instanced mesh.
 >
 > Owns:  `Kit.stadium.RAMPS` (the ramp names a ground's palette must have), `Kit.stadium.END`,
->        `Kit.stadium.SURFACE` and `Kit.stadium.CROWD` (the default rows), `Kit.stadium.end` (paint an end,
->        return its seats), `Kit.stadium.surface` (paint a pitch, court or track), `Kit.stadium.cards` (a
->        spectator as cards) and `Kit.stadium.lift` (how a spectator bobs and jumps).
+>        `Kit.stadium.SURFACE`, `Kit.stadium.CROWD`, `Kit.stadium.FLOOR` and `Kit.stadium.BACKDROP` (the default
+>        rows), `Kit.stadium.end` (paint an end, return its seats), `Kit.stadium.surface` (paint a pitch, court or
+>        track), `Kit.stadium.floor` (paint polished boards with their marks), `Kit.stadium.backdrop` (paint the sky,
+>        hills, trees and lawn beyond a ground with no stand), `Kit.stadium.strung` (where things hang on a sagging
+>        cord), `Kit.stadium.cards` (a spectator as cards) and `Kit.stadium.lift` (how a spectator bobs and jumps).
 > Does not own: paint itself (kit/paint.js), colour (a game's palette, under the names of `RAMPS`), the meshes
 >        (the caller makes one from each book with `Kit.paint.geometry`, and an instanced quad for the crowd),
 >        lit things that stand on the ground (goals, balls, people), or the rules of any sport.
@@ -17592,6 +17727,20 @@ A spectator is a few flat cards: `[width, height, lift above the seat, how far t
 differ in size (`vary`), a share wear a scarf, a share have no hair card, and a share are `lively`: they
 bob in two-frame steps of `bob` metres (about a texel at a stand's distance), the way a sprite crowd moves.
 
+### `Kit.stadium.FLOOR`
+
+A polished floor of boards: a bowling lane, a court, a deck, a shuffleboard table. Boards run along z and
+take the ramps of `planks.pattern` in turn; a `sheen` is a lighter streak of the wood where it mirrors the
+light (painted, not reflected); `marks` are painted on top: an `arrow` (a narrow triangle whose tip points
+along `points`, -1 for -z), a `dot`, or a `rect` (a line). Heights are layers above the boards, metres.
+
+### `Kit.stadium.BACKDROP`
+
+A backdrop: what is seen beyond a ground that has no stand. A sky (the row of `END.sky`), a band of distant
+hills at the horizon, a hedge of round tops, trees each a trunk and a crown with a lit side, and the lawn
+from the horizon to `ground.to` metres in front of the edge, mown in stripes. `behind` distances are from
+the edge, away from the surface; a tree is `[x, behind, trunk height, crown radius]`.
+
 ### `Kit.stadium.end(book, place, spec = END)`
 
 Paints an end into a book, farthest things first, and says who could sit in it.
@@ -17623,6 +17772,52 @@ Paints a playing surface into a book.
 
 ```js
 Kit.stadium.surface(book, { ...Kit.stadium.SURFACE, worn: [{ x: 0, z: 0.2, across: 0.5, deep: 0.3 }], lines: [{ rect: [-26, 26, -11.05, -10.95] }] });
+```
+
+### `Kit.stadium.floor(book, spec = FLOOR)`
+
+Paints a polished floor into a book.
+
+- `book` *Object* - a `Kit.paint.book`
+- `[spec=FLOOR]` *Object* - a row shaped like `FLOOR` (spread `FLOOR` and state what differs)
+
+**Returns** *Object* the book
+
+**Complexity** O(planks + sheen streaks + marks x sides)
+
+```js
+Kit.stadium.floor(book, { ...Kit.stadium.FLOOR, marks: [{ rect: [-0.525, 0.525, -0.01, 0.01] }, { arrow: { x: 0, z: -4.6, width: 0.07, length: 0.2 } }] });
+```
+
+### `Kit.stadium.backdrop(book, place, spec = BACKDROP)`
+
+Paints a backdrop into a book, farthest things first: the sky, the hills, the trees, the hedge and the lawn.
+
+- `book` *Object* - a `Kit.paint.book`
+- `place` *{edge: number, toward: number}* - as for `end`: `edge` is the z the backdrop stands behind, `toward` 1 when the surface lies towards +z of it, -1 for -z
+- `[spec=BACKDROP]` *Object* - a row shaped like `BACKDROP`
+
+**Returns** *Object* the book
+
+**Complexity** O(sky blocks + bumps + hedge crowns + trees + lawn stripes); about 650 quads for `BACKDROP`
+
+```js
+Kit.stadium.backdrop(book, { edge: -20, toward: 1 });
+```
+
+### `Kit.stadium.strung({ from, to, count, sag, ends = false })`
+
+Points along a cord hung between two posts, sagging under its own weight (a parabola, close to the true
+catenary at these sags): where to place lanterns, bunting or fairy lights, or the joints of the cord itself.
+
+- `cord` *{from: number[], to: number[], count: number, sag: number, ends?: boolean}* - `from` and `to`: [x, y, z] of the tie points, metres; `count` points; `sag`: metres the middle hangs below the straight line; `ends`: true to include both tie points (for the cord's joints), false to space them inside it (for things hung from it)
+
+**Returns** *Array\<{x: number, y: number, z: number}\>*
+
+**Complexity** O(count)
+
+```js
+Kit.stadium.strung({ from: [-4, 2.8, 0], to: [-4, 2.8, -6], count: 5, sag: 0.4 })
 ```
 
 ### `Kit.stadium.cards(member)`
