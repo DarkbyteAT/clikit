@@ -353,6 +353,9 @@
   /** The HUD's own colours that the skin's tokens do not carry: the pin's red stripe and the strike mark. */
   const HUD_COLORS = Object.freeze({ stripe: '#e8394b', strike: '#c8243a', haze: '#cdeefb', outline: '#ffffff' });
 
+  /** The how-to sheet's rows: the label's share of a row (percent) and least width (em), and the gap to the value (CSS pixels). */
+  const HOWTO_ROW = Object.freeze({ labelShare: 38, labelMinEm: 6, gapPx: 12 });
+
   const THEME = {
     // White panels, navy ink and borders, hard drop shadows, sun-yellow accents, Bowlby One and Baloo 2 (kit/theme.js).
     skin: 'daylight',
@@ -408,8 +411,13 @@
       & :focus-visible { outline: 3px solid var(--accent); outline-offset: 0; box-shadow: 0 0 0 5px var(--ink); }
       /* A toast sits on the picture, so it carries a white outline and a yellow drop to read on sky and maple. */
       & .toast { top: ${HUD_PLACE.toastTop}px; font: 400 22px var(--display); color: var(--ink); background: none; border: 0; box-shadow: none; text-shadow: -2px -2px 0 ${HUD_COLORS.outline}, 2px -2px 0 ${HUD_COLORS.outline}, -2px 2px 0 ${HUD_COLORS.outline}, 2px 2px 0 ${HUD_COLORS.outline}, 0 5px 0 var(--accent); }
-      & .modal-card .rows span { color: var(--dim); }
-      & .modal-card .rows b { text-align: right; }
+      /* A sheet is a solid white card in the pin's livery, so its heading and intro read on white, never on the blurred game. */
+      & .modal-card { box-sizing: border-box; padding: 14px; border: 3px solid var(--line); border-radius: 18px; background: var(--panel); box-shadow: 0 4px 0 var(--line); }
+      & .modal-card h2, & .modal-card p { color: var(--ink); }
+      /* A row keeps its label and value apart: the label takes a fixed share of the row (never narrower than a minimum) and wraps, the value takes the rest and wraps too. */
+      & .modal-card .rows div { gap: ${HOWTO_ROW.gapPx}px; align-items: baseline; }
+      & .modal-card .rows span { flex: 0 0 ${HOWTO_ROW.labelShare}%; min-width: ${HOWTO_ROW.labelMinEm}em; color: var(--ink); }
+      & .modal-card .rows b { flex: 1 1 0; min-width: 0; text-align: right; overflow-wrap: anywhere; }
       & .primary, & .choice { min-height: 48px; }
       /* A phone on its side: the scorecard moves up into the top bar's row, between the buttons and the stats, the
          keys readout narrows to stay beside the centred hint, and the hint keeps to one line, so the lane keeps the
@@ -1316,6 +1324,14 @@
     /** Lets the pins that are falling fall a little further. */
     const ageFallen = (dt) => Object.keys(roll.fallen).forEach((id) => (fallAges[id] = (fallAges[id] || 0) + dt));
 
+    /** The limb that carries the ball at the address, before any performance names one. */
+    const bowlingHandLimb = (up) => (up.row.hand === 'left' ? 'handLeft' : 'handRight');
+    /** Metres between the ball and the bowling hand's bone: 0 while the ball is carried; null once it rolls on the lane. */
+    const ballFromHand = () => {
+      if (ballPlace !== 'hand') return null;
+      const up = bowler();
+      return ball.position.distanceTo(Kit.figure.boneAt(up.figure, bowlingHandLimb(up), new THREE.Vector3()));
+    };
     /**
      * Puts the ball in the bowler's hand while their performance holds it, ready to roll from where the hand lets go.
      * @returns {boolean} is the ball in a hand?
@@ -1323,8 +1339,7 @@
     const holdBallAtHand = () => {
       const up = bowler();
       const held = Kit.act.holding(up.motion).find((hold) => hold.prop === 'ball');
-      const limb = held ? held.limb : up.row.hand === 'left' ? 'handLeft' : 'handRight';
-      Kit.figure.boneAt(up.figure, limb, handPoint);
+      Kit.figure.boneAt(up.figure, held ? held.limb : bowlingHandLimb(up), handPoint);
       ball.position.copy(handPoint);
       shadows.place(SHADOW_SLOTS.ball, handPoint.x, handPoint.z, ...LOOK.shadows.ball);
       return Boolean(held);
@@ -1603,6 +1618,8 @@
         lastKnocked: lastKnocked.length,
         lastKind: game.lastRoll ? game.lastRoll.kind : null,
         ballZ: roll ? roll.ball.z : LANE.releaseZ,
+        /** Metres from the ball to the bowling hand while it is carried (null once rolling): a playtest checks it sits in the hand. */
+        ballFromHand: ballFromHand(),
         pattern: pattern.id,
         ball: ballRow.id,
         bowler: bowler().row.id,

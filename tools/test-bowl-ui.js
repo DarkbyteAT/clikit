@@ -38,6 +38,15 @@ const SERVER_START_MS = 15000;
 /** "Â": what the first byte of a UTF-8 "·" reads as when a page decodes it as Latin-1 (any garbled text shows "Â" or "â"). */
 const MISREAD_CHAR_CODE = 0xc2;
 
+/** Phones and a desktop window, CSS pixels: the how-to sheet is checked at each. */
+const HOWTO_SCREENS = Object.freeze([{ width: 390, height: 844 }, { width: 360, height: 640 }, { width: 1440, height: 900 }]);
+/** WCAG AA contrast ratio for body text (and, here, for the sheet's heading too, which is large text needing only 3). */
+const MIN_TEXT_CONTRAST = 4.5;
+/** Metres the carried ball may be from the bowling hand's bone: the ball is drawn at the bone, so any real gap is a defect. */
+const BALL_AT_HAND_M = 0.05;
+/** CSS pixels a label and its value must stay apart in a row of the how-to sheet. */
+const MIN_LABEL_VALUE_GAP_PX = 4;
+
 /** Real milliseconds for an input's effects to land on a loaded machine running software GL. */
 const SETTLE_MS = 450;
 /** How often a waited-for state is read, milliseconds. */
@@ -180,10 +189,70 @@ async function main() {
 
   await session.launchGame('bowl');
   await until((now) => now.phase === 'howto' || now.howtoOpen, PHASE_MS);
+  // ---- the how-to sheet: readable, and no label touching its value ----
+  for (const screen of HOWTO_SCREENS) {
+    await page.setViewportSize(screen);
+    await settle();
+    const sheet = await page.evaluate((minGap) => {
+      const toRgba = (color) => {
+        const context = document.createElement('canvas').getContext('2d');
+        context.clearRect(0, 0, 1, 1);
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+        const [red, green, blue, alpha] = context.getImageData(0, 0, 1, 1).data;
+        return { red, green, blue, alpha: alpha / 255 };
+      };
+      const over = (top, under) => ({
+        red: top.red * top.alpha + under.red * (1 - top.alpha),
+        green: top.green * top.alpha + under.green * (1 - top.alpha),
+        blue: top.blue * top.alpha + under.blue * (1 - top.alpha),
+        alpha: 1,
+      });
+      const luminance = ({ red, green, blue }) => {
+        const [r, g, b] = [red, green, blue].map((channel) => {
+          const share = channel / 255;
+          return share <= 0.03928 ? share / 12.92 : ((share + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      /** The ratio of an element's text colour to what is really behind it: null when the backdrop is not solid (the blurred game shows through). */
+      const contrastOf = (element) => {
+        const layers = [];
+        for (let node = element; node; node = node.parentElement) {
+          const style = getComputedStyle(node);
+          if (style.backgroundImage !== 'none') return null;
+          const colour = toRgba(style.backgroundColor);
+          if (colour.alpha > 0) layers.push(colour);
+          if (colour.alpha === 1) break;
+        }
+        if (!layers.length || layers[layers.length - 1].alpha < 1) return null;
+        const backdrop = layers.reduceRight((under, top) => over(top, under));
+        const ink = toRgba(getComputedStyle(element).color);
+        const [light, dark] = [luminance(over(ink, backdrop)), luminance(backdrop)].sort((a, b) => b - a);
+        return (light + 0.05) / (dark + 0.05);
+      };
+      const card = document.querySelector('#modal .modal-card');
+      const heading = card.querySelector('h2'), intro = card.querySelector('p');
+      const rows = [...card.querySelectorAll('.rows > div')].map((row) => {
+        const [label, value] = [row.children[0].getBoundingClientRect(), row.children[1].getBoundingClientRect()];
+        const isApart = label.right + minGap <= value.left || value.right + minGap <= label.left || label.bottom <= value.top || value.bottom <= label.top;
+        return { label: row.children[0].textContent, isApart };
+      });
+      return { headingContrast: contrastOf(heading), introContrast: contrastOf(intro), rows };
+    }, MIN_LABEL_VALUE_GAP_PX);
+    const at = `at ${screen.width} x ${screen.height}`;
+    check(`bowl: ${at} the how-to heading has a solid backdrop and AA contrast (>= ${MIN_TEXT_CONTRAST})`, sheet.headingContrast !== null && sheet.headingContrast >= MIN_TEXT_CONTRAST, sheet.headingContrast);
+    check(`bowl: ${at} the how-to intro line has a solid backdrop and AA contrast (>= ${MIN_TEXT_CONTRAST})`, sheet.introContrast !== null && sheet.introContrast >= MIN_TEXT_CONTRAST, sheet.introContrast);
+    check(`bowl: ${at} no label of the how-to touches its value`, sheet.rows.length > 0 && sheet.rows.every((row) => row.isApart), sheet.rows.filter((row) => !row.isApart).map((row) => row.label));
+  }
+  await page.setViewportSize(size);
+  await settle();
   // Through the DOM, as a person's tap on the how-to's button would close it; layout cannot block a test.
   await page.evaluate(() => [...document.querySelectorAll('#modal button')].find((button) => button.textContent.trim() === 'Play').click());
   const aiming = await until((now) => now.phase === 'aiming', PHASE_MS);
   check('bowl: after the how-to, the bowler is aiming', aiming.phase === 'aiming', aiming.phase);
+  const carried = await state();
+  check('bowl: at the address the ball is in the bowling hand, not above the bowler', carried.ballFromHand !== null && carried.ballFromHand <= BALL_AT_HAND_M, carried.ballFromHand);
   await settle();
   const firstSaid = await page.evaluate(() => document.querySelector('#hud-layer .ui-said').textContent);
   check('bowl: the first bowler of the game is said aloud as they step up', / is up\.$/.test(firstSaid), firstSaid);
