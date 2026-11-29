@@ -4,7 +4,8 @@
  * Owns:  the `viewers` screen (open the page with `?play=viewers`): a small made-up cellar on a square board, drawn
  *        once for the referee with everything on it and once for the viewer chosen with a switch, from that
  *        viewer's view alone; beside each board the size of the bytes sent, their digest and the doors as each is
- *        sent them; four buttons that change the cellar (move the hidden piece, move a seen piece, open or shut the
+ *        sent them, and the lights (a hall lamp in sight, a lantern behind a curtain across the store room, a thin wall
+ *        that stops sight); four buttons that change the cellar (move the hidden piece, move a seen piece, open or shut the
  *        door, and the referee's lock on the vault door, which a player is sent as shut either way) and say in
  *        words whether the viewer's bytes stayed equal; and the screen's own rule for which cells a viewer sees now
  *        (Kit.sight.fov from the pieces the viewer owns, walls and a shut door stopping sight). That rule is the
@@ -43,6 +44,19 @@
   ];
   /** The map character of a wall tile (Kit.mapMake's 'wall'); every other cell is the blank map's floor. */
   const WALL_CHARACTER = '#';
+  /**
+   * A curtain hung across the store room, on the south side of these cells: a thin wall that stops sight and not a
+   * step (Kit.mapMake's 'curtain'), so what lies behind it is hidden even with the door open.
+   */
+  const CURTAIN = { kind: 'curtain', side: 'south', y: 6, columns: [1, 2, 3, 4] };
+  /**
+   * The cellar's lights as Kit.light rows: a lamp in the hall, in everyone's sight, and a lantern behind the curtain,
+   * in no player's. Each is named for the page.
+   */
+  const LIGHTS = [
+    { id: 'hall-lamp', x: 1, y: 1, bright: 2, dim: 2, name: 'Hall lamp' },
+    { id: 'store-lantern', x: 3, y: 8, bright: 1, dim: 1, name: 'Store lantern' },
+  ];
   /** How far a piece sees, in cells: across the whole cellar, so only walls and the shut door hide anything. */
   const SIGHT_CELLS = 12;
   /**
@@ -118,14 +132,16 @@
   // ---- the cellar and what changes it ------------------------------------------------------------------------------
 
   /**
-   * The cellar as a made map: a blank map of floor, its walls painted, and its two doors added.
+   * The cellar as a made map: a blank map of floor, its walls painted, the curtain hung, and its doors and lights added.
    * @returns {Object} Kit.mapMake MapData
    */
   const cellarMap = () => {
     const columns = MAP_ROWS[0].length;
     const wallCells = MAP_ROWS.flatMap((row, y) => row.split('').flatMap((character, x) => (character === WALL_CHARACTER ? [{ x, y }] : [])));
     const walled = Kit.mapMake.painted(Kit.mapMake.blank(columns, MAP_ROWS.length), wallCells, 'wall');
-    return DOORS.reduce((map, door) => Kit.mapMake.doorAdded(map, door), walled);
+    const curtained = CURTAIN.columns.reduce((map, x) => Kit.mapMake.wallSet(map, { x, y: CURTAIN.y, side: CURTAIN.side }, CURTAIN.kind), walled);
+    const doored = DOORS.reduce((map, door) => Kit.mapMake.doorAdded(map, door), curtained);
+    return LIGHTS.reduce((map, { name: _name, ...light }) => Kit.mapMake.lightAdded(map, light), doored);
   };
 
   /**
@@ -196,8 +212,9 @@
   const groundOfView = (view) => Kit.mapMake.boardOf(Kit.mapMake.mapOfView(view));
 
   /**
-   * The screen's rule for what a viewer sees now: every cell in sight of a piece it owns, with walls and a shut door
-   * stopping sight.
+   * The screen's rule for what a viewer sees now: every cell in sight of a piece it owns, with walls, a shut door and
+   * the thin walls on cell boundaries (the ground's edges: the curtain) stopping sight. A game that copies this hands
+   * Kit.sight.fov the edges too, or its players see through thin walls.
    * @param {Object} scene
    * @param {{owns: string[]}} row  a row of VIEWERS
    * @param {Object} ground  the whole cellar's ground, from the referee's view (which holds every tile and door)
@@ -208,7 +225,7 @@
     const eyes = scene.things.pieces.filter((piece) => row.owns.includes(piece.owner));
     const blocks = (terrain) => !terrain || terrain.blocksSight;
     const nothingSeen = new Uint8Array(scene.board.w * scene.board.h);
-    return eyes.reduce((mask, eye) => Kit.sight.fov(ground, eye.x, eye.y, { radius: SIGHT_CELLS, blocks, into: mask }), nothingSeen);
+    return eyes.reduce((mask, eye) => Kit.sight.fov(ground, eye.x, eye.y, { radius: SIGHT_CELLS, blocks, into: mask, edges: ground.edges }), nothingSeen);
   };
 
   /**
@@ -309,6 +326,8 @@
 
   /** Each door of a list with the state it was sent, sorted by label, in words: "Cellar door: shut; Vault door: locked". */
   const doorWords = (doors) => doors.map((door) => (door.label || door.id) + ': ' + door.state).sort().join('; ') || 'none';
+  /** The names of the lights in a list (by the screen's own names), sorted, in words. */
+  const lightNames = (lights) => lights.map((light) => (LIGHTS.find((row) => row.id === light.id) || { name: light.id }).name).sort().join(', ') || 'none';
   /** The names of the pieces in a list, sorted, in words. */
   const pieceNames = (pieces) => pieces.map((piece) => piece.name).sort().join(', ') || 'none';
   const countSeen = (view) => view.board.seen.filter((isSeen) => isSeen === 1).length;
@@ -359,6 +378,7 @@
           <dt>Bytes sent</dt><dd>${now.referee.bytes.length} bytes</dd>
           <dt>Digest</dt><dd class="viewers-digest">${now.referee.digest}</dd>
           <dt>Doors</dt><dd class="viewers-doors">${doorWords(now.referee.view.things.doors)}</dd>
+          <dt>Lights</dt><dd class="viewers-lights">${lightNames(now.referee.view.things.lights)}</dd>
           <dt>Not sent to ${chosen.name}</dt><dd>pieces: ${hiddenPieces}; ${hidden.cells.length} cells as they are now</dd>
         </dl>
       </section>`;
@@ -379,6 +399,7 @@
           <dt>Cells seen now</dt><dd class="viewers-seen">${countSeen(sent.view)}</dd>
           <dt>Pieces sent</dt><dd>${pieceNames(sent.view.things.pieces)}</dd>
           <dt>Doors sent</dt><dd class="viewers-doors">${doorWords(sent.view.things.doors)}</dd>
+          <dt>Lights sent</dt><dd class="viewers-lights">${lightNames(sent.view.things.lights)}</dd>
           <dt>Remembered</dt><dd>${pieceNames(sent.view.lastSeen.pieces)}</dd>
         </dl>
       </section>`;

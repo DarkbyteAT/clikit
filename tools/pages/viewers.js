@@ -7,7 +7,8 @@
  *        referee's board, leaves the viewer's digest as it was and says "Equal"; moving a seen piece changes the
  *        digest and says so; switching viewer shows the other viewer's view (its own piece's bar figures, and not
  *        the first viewer's); opening the door lets the viewer see more cells, and shutting it again leaves what
- *        it saw there remembered; the referee locking the vault door leaves the viewer's bytes as they were, the
+ *        it saw there remembered, and the lantern behind the store room's curtain is not sent to her (sight stops at a
+ *        thin wall) while the hall lamp is; the referee locking the vault door leaves the viewer's bytes as they were, the
  *        viewer is sent that door as shut while the referee's part says locked, and unlocking it leaves the bytes
  *        as they were too; every button is a finger wide; nothing is wider than the window.
  * Does not own: the browser, the window sizes or the counting (tools/test-pages.js), or the model's promise
@@ -30,6 +31,8 @@ const VIEWERS = {
   ann: { name: 'Ann', button: 'Ann (Scout)', pieceId: 'scout', barLabel: '8/10' },
   bo: { name: 'Bo', button: 'Bo (Guard)', pieceId: 'guard', barLabel: '5/10' },
 };
+/** The lights of the cellar as the page names them: the hall lamp in Ann's sight, the lantern behind the curtain in no player's. */
+const LIGHTS = { seen: 'Hall lamp', behindCurtain: 'Store lantern' };
 /** The door only the referee locks, as both parts of the page name it with its state. */
 const VAULT = { label: 'Vault door', lock: 'Lock the vault door', unlock: 'Unlock the vault door', looksTo: 'Vault door: shut', is: 'Vault door: locked' };
 /** The two parts of the page: the referee's board and the chosen viewer's. */
@@ -64,6 +67,8 @@ const readScreen = (page) =>
         refereeChange: words(referee.querySelector('.viewers-change')),
         viewerDoors: words(viewer.querySelector('.viewers-doors')),
         refereeDoors: words(referee.querySelector('.viewers-doors')),
+        viewerLights: words(viewer.querySelector('.viewers-lights')),
+        refereeLights: words(referee.querySelector('.viewers-lights')),
         hiddenAt: hiddenBox ? { x: Math.round(hiddenBox.left - refereeBoard.left), y: Math.round(hiddenBox.top - refereeBoard.top) } : null,
       };
     },
@@ -128,6 +133,49 @@ const showViewerPart = async (page, size) => {
   if (size.width < size.height) await page.locator(PARTS.viewer).scrollIntoViewIfNeeded();
 };
 
+/**
+ * The checks of the doors and the lights, from Ann's view after the pieces moved: the cellar door opened and shut,
+ * the curtain stopping sight, and the vault door locked and unlocked by the referee.
+ * @param {Object} run          what test-pages hands the checks: page, check, shot, settle, size
+ * @param {Object} seenMoved    the screen as read after the seen piece moved
+ * @returns {Promise<void>}
+ */
+const doorChecks = async ({ page, check, shot, settle, size }, seenMoved) => {
+    await pressButton(page, settle, VIEWERS.ann.button);
+    const backToAnn = await readScreen(page);
+    await pressButton(page, settle, 'Open the door');
+    const doorOpen = await readScreen(page);
+    await showViewerPart(page, size);
+    await shot('door-open');
+    check('switching back shows the same bytes Ann was sent', backToAnn.digest === seenMoved.digest, [seenMoved.digest, backToAnn.digest]);
+    check('opening the door lets Ann see more cells, and changes her digest', doorOpen.seen > backToAnn.seen && doorOpen.digest !== backToAnn.digest, [backToAnn.seen, doorOpen.seen]);
+    check("with the door open, still nothing of the hidden piece is in Ann's part", hiddenTraces(doorOpen).length === 0, hiddenTraces(doorOpen));
+    // The curtain is a thin wall on cell boundaries: sight stops at it, so the lantern behind it is not sent, while the lamp she sees is.
+    check('with the door open, Ann is sent the hall lamp and not the lantern behind the curtain', (doorOpen.viewerLights || '').includes(LIGHTS.seen) && !(doorOpen.viewerLights || '').includes(LIGHTS.behindCurtain), doorOpen.viewerLights);
+    check("the referee's part names the lantern behind the curtain", (doorOpen.refereeLights || '').includes(LIGHTS.behindCurtain), doorOpen.refereeLights);
+
+    // Shut again, Ann sees what she saw before the door opened, and is sent the store room as she remembers it.
+    await pressButton(page, settle, 'Shut the door');
+    const doorShut = await readScreen(page);
+    await showViewerPart(page, size);
+    await shot('door-shut');
+    check('shutting the door takes Ann back to the cells she saw before', doorShut.seen === backToAnn.seen, [backToAnn.seen, doorShut.seen]);
+    check('what Ann remembers of the store room is still sent once the door is shut', doorShut.digest !== backToAnn.digest && doorShut.digest !== doorOpen.digest, [backToAnn.digest, doorOpen.digest, doorShut.digest]);
+
+    // The referee locks the vault door: a player is sent it as shut, so Ann's bytes do not change; the referee is sent locked.
+    await pressButton(page, settle, VAULT.lock);
+    const locked = await readScreen(page);
+    await showViewerPart(page, size);
+    await shot('vault-locked');
+    check("locking the vault door leaves Ann's digest and size as they were", locked.digest === doorShut.digest && locked.size === doorShut.size && (locked.verdict || '').startsWith('Equal'), [doorShut.digest, locked.digest, locked.verdict]);
+    check('Ann is sent the vault door as shut while it is locked', (locked.viewerDoors || '').includes(VAULT.looksTo), locked.viewerDoors);
+    check("the referee's part says the vault door is locked", (locked.refereeDoors || '').includes(VAULT.is), locked.refereeDoors);
+    await pressButton(page, settle, VAULT.unlock);
+    const unlocked = await readScreen(page);
+    check("unlocking the vault door leaves Ann's digest as it was, and the referee's part says shut", unlocked.digest === doorShut.digest && (unlocked.refereeDoors || '').includes(VAULT.looksTo), [unlocked.digest, unlocked.refereeDoors]);
+
+};
+
 module.exports = {
   screen: 'viewers',
   checks: async ({ page, check, shot, settle, size }) => {
@@ -165,35 +213,7 @@ module.exports = {
     check("Bo's board holds his own piece's bar figures and not Ann's", (labelOf(asBo, VIEWERS.bo.pieceId) || '').includes(VIEWERS.bo.barLabel) && !(labelOf(asBo, VIEWERS.ann.pieceId) || VIEWERS.ann.barLabel).includes(VIEWERS.ann.barLabel), [labelOf(asBo, VIEWERS.bo.pieceId), labelOf(asBo, VIEWERS.ann.pieceId)]);
     check("nothing of the hidden piece is in Bo's part", hiddenTraces(asBo).length === 0, hiddenTraces(asBo));
 
-    await pressButton(page, settle, VIEWERS.ann.button);
-    const backToAnn = await readScreen(page);
-    await pressButton(page, settle, 'Open the door');
-    const doorOpen = await readScreen(page);
-    await showViewerPart(page, size);
-    await shot('door-open');
-    check('switching back shows the same bytes Ann was sent', backToAnn.digest === seenMoved.digest, [seenMoved.digest, backToAnn.digest]);
-    check('opening the door lets Ann see more cells, and changes her digest', doorOpen.seen > backToAnn.seen && doorOpen.digest !== backToAnn.digest, [backToAnn.seen, doorOpen.seen]);
-    check("with the door open, still nothing of the hidden piece is in Ann's part", hiddenTraces(doorOpen).length === 0, hiddenTraces(doorOpen));
-
-    // Shut again, Ann sees what she saw before the door opened, and is sent the store room as she remembers it.
-    await pressButton(page, settle, 'Shut the door');
-    const doorShut = await readScreen(page);
-    await showViewerPart(page, size);
-    await shot('door-shut');
-    check('shutting the door takes Ann back to the cells she saw before', doorShut.seen === backToAnn.seen, [backToAnn.seen, doorShut.seen]);
-    check('what Ann remembers of the store room is still sent once the door is shut', doorShut.digest !== backToAnn.digest && doorShut.digest !== doorOpen.digest, [backToAnn.digest, doorOpen.digest, doorShut.digest]);
-
-    // The referee locks the vault door: a player is sent it as shut, so Ann's bytes do not change; the referee is sent locked.
-    await pressButton(page, settle, VAULT.lock);
-    const locked = await readScreen(page);
-    await showViewerPart(page, size);
-    await shot('vault-locked');
-    check("locking the vault door leaves Ann's digest and size as they were", locked.digest === doorShut.digest && locked.size === doorShut.size && (locked.verdict || '').startsWith('Equal'), [doorShut.digest, locked.digest, locked.verdict]);
-    check('Ann is sent the vault door as shut while it is locked', (locked.viewerDoors || '').includes(VAULT.looksTo), locked.viewerDoors);
-    check("the referee's part says the vault door is locked", (locked.refereeDoors || '').includes(VAULT.is), locked.refereeDoors);
-    await pressButton(page, settle, VAULT.unlock);
-    const unlocked = await readScreen(page);
-    check("unlocking the vault door leaves Ann's digest as it was, and the referee's part says shut", unlocked.digest === doorShut.digest && (unlocked.refereeDoors || '').includes(VAULT.looksTo), [unlocked.digest, unlocked.refereeDoors]);
+    await doorChecks({ page, check, shot, settle, size }, seenMoved);
 
     const sizes = await readSizes(page);
     check('every button is a finger wide', sizes.small.length === 0, sizes.small);

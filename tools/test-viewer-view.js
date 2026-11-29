@@ -143,7 +143,7 @@ const MAKERS = {
     place: (piece, cell) => ({ ...piece, x: cell.x, y: cell.y }),
   },
   doors: {
-    make: (rng, id, cell) => withoutAbsent({ id, x: cell.x, y: cell.y, side: rng.pick(['north', 'south', 'east', 'west', undefined]), state: rng.pick(Object.keys(NEXT_DOOR_STATE)), label: 'Door', key: rng.chance(0.5) ? 'key ' + rng.int(0, 9) : undefined }),
+    make: (rng, id, cell) => withoutAbsent({ id, x: cell.x, y: cell.y, side: rng.pick(['north', 'south', 'east', 'west', undefined]), state: rng.pick(Object.keys(NEXT_DOOR_STATE)), label: 'Door', key: rng.chance(0.5) ? 'key ' + rng.int(0, 9) : undefined, owner: rng.chance(0.3) ? ownerOrAbsent(rng) : undefined }),
     place: (door, cell) => ({ ...door, x: cell.x, y: cell.y }),
   },
   walls: {
@@ -191,11 +191,6 @@ const seenTestOf = (viewer, width, height) => (x, y) => {
   return viewer.seesAll === true || (viewer.sees !== undefined && viewer.sees[y * width + x] === 1);
 };
 /** Is (x, y) a cell this viewer knows: seen now, or a cell its memory holds a tile for (sent before)? */
-const knownTestOf = (viewer, board, memory) => {
-  const isSeen = seenTestOf(viewer, board.w, board.h);
-  const isOnBoard = (x, y) => Number.isInteger(x) && Number.isInteger(y) && x >= 0 && y >= 0 && x < board.w && y < board.h;
-  return (x, y) => isSeen(x, y) || (Boolean(memory) && isOnBoard(x, y) && memory.tiles[y * board.w + x] !== null);
-};
 /** The owner names a viewer speaks for: its `owns`, and never its id. */
 const ownersOf = (viewer) => new Set(viewer.owns || []);
 const isOwnedBy = (rule, thing, viewer) => {
@@ -205,22 +200,20 @@ const isOwnedBy = (rule, thing, viewer) => {
 /** The named shown rules as this file reads the contract. */
 const WITNESS_SHOWN = {
   inSight: (asked) => asked.isInSight,
-  known: (asked) => asked.isKnown,
   owned: (asked) => asked.isOwned,
   ownedOrInSight: (asked) => asked.isOwned || asked.isInSight,
   always: () => true,
   never: () => false,
 };
 /** Does this viewer get this thing, by the witness? */
-const oracleShown = (rule, thing, viewer, scene, memory = null) => {
+// What a viewer is sent of the present is decided by what it sees now: the memory never makes a thing shown. The
+// memory is taken (and not read) so every call names the context it was asked for.
+const oracleShown = (rule, thing, viewer, scene, _memory = null) => {
   if (viewer.seesAll === true) return true;
   const isCellSeen = seenTestOf(viewer, scene.board.w, scene.board.h);
-  const isCellKnown = knownTestOf(viewer, scene.board, memory);
-  if (typeof rule.shown === 'function') return rule.shown(thing, viewer, isCellSeen, isCellKnown) === true;
-  const cells = rule.cellsOf(thing, scene.board);
-  const isInSight = cells.some((cell) => isCellSeen(cell.x, cell.y));
-  const isKnown = cells.some((cell) => isCellKnown(cell.x, cell.y));
-  return WITNESS_SHOWN[rule.shown]({ isOwned: isOwnedBy(rule, thing, viewer), isInSight, isKnown });
+  if (typeof rule.shown === 'function') return rule.shown(thing, viewer, isCellSeen) === true;
+  const isInSight = rule.cellsOf(thing, scene.board).some((cell) => isCellSeen(cell.x, cell.y));
+  return WITNESS_SHOWN[rule.shown]({ isOwned: isOwnedBy(rule, thing, viewer), isInSight });
 };
 /** A rule's field names for one thing and one viewer: its list, or what its function gives. */
 const namesFrom = (given, thing, viewer) => (typeof given === 'function' ? given(thing, viewer) : given);
@@ -243,13 +236,13 @@ const isAccepted = (kind, thing, board) => {
 };
 /**
  * What the witness says a shown thing is sent: its sent names from its source, and the lists of cells its row names in
- * cutCells cut to the cells the viewer knows, each once, by row then column.
+ * cutCells cut to the cells the viewer sees now, each once, by row then column.
  */
-const witnessSent = (rule, thing, viewer, scene, memory = null) => {
+const witnessSent = (rule, thing, viewer, scene) => {
   const source = sentSource(rule, thing, viewer);
-  const isCellKnown = knownTestOf(viewer, scene.board, memory);
+  const isCellSeen = seenTestOf(viewer, scene.board.w, scene.board.h);
   const cut = (name) => {
-    const known = source[name].filter((cell) => isCellKnown(cell.x, cell.y)).map((cell) => cell.y * scene.board.w + cell.x);
+    const known = source[name].filter((cell) => isCellSeen(cell.x, cell.y)).map((cell) => cell.y * scene.board.w + cell.x);
     return [...new Set(known)].sort((first, second) => first - second);
   };
   const names = [...sentNames(rule, thing, viewer)].filter((name) => name in source).sort();
@@ -493,6 +486,8 @@ test('hidden: changing a field the viewer is not sent, on a thing it is sent, le
         if (!isAccepted(kind, changed, context.scene.board) || !oracleShown(RULES[kind], changed, context.viewer, context.scene, context.options.memory)) return;
         // A change that alters which fields are sent (a new holder, who is then sent the owner's fields) is one the viewer sees.
         if (!sameNames(sentNames(RULES[kind], changed, context.viewer), sent)) return;
+        // So is a change of whether this viewer owns it: an owner is sent a door's real state, anyone else its look.
+        if (isOwnedBy(RULES[kind], changed, context.viewer) !== isOwnedBy(RULES[kind], thing, context.viewer)) return;
         made(withThings(context.scene, kind, replaced(context.scene.things[kind], thing, changed)), kind, 'changing the unsent ' + name + ' of ' + kind + ' "' + thing.id + '"');
       });
     });
@@ -566,7 +561,7 @@ test('seen: moving a thing the viewer is sent changes the bytes', () => {
       const moved = MAKERS[kind].place(thing, anyCell(context.rng, context.scene.board));
       if (JSON.stringify(moved) === JSON.stringify(thing)) return;
       // A region moved onto cells it already showed (its unknown cells dropped) is sent as before.
-      const isSentAsBefore = oracleShown(RULES[kind], moved, context.viewer, context.scene, context.options.memory) && witnessSent(RULES[kind], moved, context.viewer, context.scene, context.options.memory) === witnessSent(RULES[kind], thing, context.viewer, context.scene, context.options.memory);
+      const isSentAsBefore = oracleShown(RULES[kind], moved, context.viewer, context.scene, context.options.memory) && witnessSent(RULES[kind], moved, context.viewer, context.scene) === witnessSent(RULES[kind], thing, context.viewer, context.scene);
       if (isSentAsBefore) return;
       made(withThings(context.scene, kind, replaced(context.scene.things[kind], thing, moved)), kind, 'moving ' + kind + ' "' + thing.id + '"');
     });
@@ -721,7 +716,7 @@ test('entry checks name the fault and the fix', () => {
   assert.throws(() => viewerView.of({ board: { w: 0, h: 2, tiles: [] }, things: {} }, ANN), /the board is 0 by 2; fix: give w and h as whole numbers from 1/);
   assert.throws(() => viewerView.of(withThings(scene, 'pieces', [{ id: 'p', x: 0, y: 0, owner: 'ann', name: Number.NaN }]), ANN), /things\.pieces\["p"\]\.name is NaN; fix: send finite numbers only/);
   assert.throws(() => viewerView.of(withThings(scene, 'pieces', [{ id: 'p', x: 0, y: 0, owner: 'ann', name: () => 'x' }]), ANN), /\.name is a function/);
-  assert.throws(() => viewerView.rulesFor({ cards: { cellsOf: () => [], shown: 'sometimes', fields: ['id'] } }), /the rule for "cards" has shown "sometimes"; fix: use inSight, known, owned, ownedOrInSight, always, never or a function/);
+  assert.throws(() => viewerView.rulesFor({ cards: { cellsOf: () => [], shown: 'sometimes', fields: ['id'] } }), /the rule for "cards" has shown "sometimes"; fix: use inSight, owned, ownedOrInSight, always, never or a function/);
   assert.throws(() => viewerView.rulesFor({ cards: { shown: 'owned', fields: ['id'] } }), /the rule for "cards" has no cellsOf function/);
   // Accept arm: the same scene and viewer, well formed, make a view.
   assert.ok(viewerView.of(scene, ANN).things.pieces.length > 0);
@@ -954,12 +949,33 @@ test('hidden: kinds named after built-in keys, with no rule, leave the bytes equ
 
 test('hidden: turning a seen door between shut and locked leaves the bytes equal: both look shut', () => {
   const counts = overEveryContext((context, made) => {
-    shownThings(context).filter(({ kind, thing }) => kind === 'doors' && thing.state !== 'open').forEach(({ thing }) => {
+    // A door the viewer owns is sent its real state, so only the doors it does not own look shut either way.
+    shownThings(context).filter(({ kind, thing }) => kind === 'doors' && thing.state !== 'open' && !isOwnedBy(RULES.doors, thing, context.viewer)).forEach(({ thing }) => {
       const turned = { ...thing, state: thing.state === 'shut' ? 'locked' : 'shut' };
       made(withThings(context.scene, 'doors', replaced(context.scene.things.doors, thing, turned)), 'doors', 'turning seen door "' + thing.id + '" from ' + thing.state);
     });
   }, assertEqualBytes);
   assertMade(counts, ['doors']);
+});
+
+test('hidden: a region added, removed or changed only on cells the viewer does not see now leaves the bytes equal', () => {
+  const counts = overEveryContext((context, made) => {
+    const isSeen = seenTestOf(context.viewer, context.scene.board.w, context.scene.board.h);
+    const unseen = unseenCells(context);
+    if (!unseen.length) return;
+    const regions = context.scene.things.regions;
+    regions.forEach((region) => {
+      const extra = context.rng.pick(unseen);
+      const isThere = region.cells.some((cell) => cell.x === extra.x && cell.y === extra.y);
+      if (!isThere) made(withThings(context.scene, 'regions', replaced(regions, region, { ...region, cells: [...region.cells, extra] })), 'unseen cell added', 'adding an unseen cell to region "' + region.id + '"');
+      const kept = region.cells.filter((cell) => isSeen(cell.x, cell.y));
+      if (kept.length !== region.cells.length) made(withThings(context.scene, 'regions', replaced(regions, region, { ...region, cells: kept })), 'unseen cells removed', 'removing the unseen cells of region "' + region.id + '"');
+      if (!kept.length) made(withThings(context.scene, 'regions', regions.filter((other) => other !== region)), 'unseen region removed', 'removing region "' + region.id + '", which has no cell seen now');
+    });
+    const added = { id: 'unseen-room', label: 'Unseen room', look: 'cave', cells: context.rng.shuffle(unseen).slice(0, 2) };
+    made(withThings(context.scene, 'regions', [...regions, added]), 'unseen region added', 'adding a region on unseen cells only');
+  }, assertEqualBytes);
+  assertMade(counts, ['unseen cell added', 'unseen cells removed', 'unseen region removed', 'unseen region added']);
 });
 
 // ---- owner names, sizes, one check for all, built-in names, the viewer read once -----------------------------------
@@ -1115,10 +1131,13 @@ test('lights: the row sends what Kit.light reads (bright, dim, gives, colour, is
   const torch = scene.things.lights[0];
   assert.ok(sameBytes(bytesWith([torch]), bytesWith([{ ...torch, gives }])), 'a hidden light\'s gives reached the bytes');
   assert.ok(sameBytes(bytesWith([torch]), bytesWith([{ ...torch, gives: { dim: 'bright' } }])), 'a hidden light\'s gives reached the bytes');
-  // A gives that is not { bright?, dim? } of level ids is refused for every viewer alike.
-  const odd = withThings(scene, 'lights', [{ ...torch, gives: { far: 'dim' } }]);
+  // Which ranges a light has is Kit.light's to say: a range the view does not name is sent as it is, so a range
+  // added to Kit.light needs no change here.
+  assert.deepStrictEqual(viewerView.of(withThings(scene, 'lights', [{ ...lamp, gives: { faint: 'dim' } }]), ANN).things.lights[0].gives, { faint: 'dim' });
+  // A gives that is not plain texts is refused for every viewer alike.
+  const odd = withThings(scene, 'lights', [{ ...torch, gives: { bright: 3 } }]);
   const words = [ANN, { id: 'ref', seesAll: true }].map((viewer) => errorOf(() => viewerView.of(odd, viewer)));
-  assert.match(words[0], /things\.lights\["torch"\] has gives \{"far":"dim"\}; fix: give \{ bright\?: a level id, dim\?: a level id \}/);
+  assert.match(words[0], /things\.lights\["torch"\] has gives \{"bright":3\}; fix: give \{ range: a level id/);
   assert.strictEqual(words[1], words[0]);
 });
 
@@ -1250,28 +1269,44 @@ test('walls: a wall with no id is named by its boundary, shown when a cell eithe
   assert.ok(words.every((text) => text === words[0]), words.join(' | '));
 });
 
-test('regions: shown when a cell is seen now or was sent before, its cells cut to those, so the unseen shape of a room is not told', () => {
+test('regions: in things only on cells seen now; the cells sent before and not seen now are in lastSeen as last sent; remembered joins the two', () => {
   const board = { w: 4, h: 1, tiles: ['.', '.', '.', '.'] };
   const hall = { id: 'hall', label: 'Hall', look: 'stone', cells: [{ x: 3, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }], lore: 'built by giants' };
-  const sceneWith = (region) => ({ board, things: { regions: [region] } });
-  const scene = sceneWith(hall);
-  // Only the cells seen are sent, once each, by row then column; lore never.
-  assert.deepStrictEqual(viewerView.of(scene, annSeeing([1, 1, 0, 0])).things.regions, [{ id: 'hall', label: 'Hall', look: 'stone', cells: [{ x: 0, y: 0 }, { x: 1, y: 0 }] }]);
-  // The shape of the room past what is seen changes no byte.
-  const reshaped = sceneWith({ ...hall, cells: [{ x: 0, y: 0 }, { x: 2, y: 0 }] });
-  assert.ok(sameBytes(bytesOfView(scene, annSeeing([1, 0, 0, 0])), bytesOfView(reshaped, annSeeing([1, 0, 0, 0]))), 'the unseen shape of a room reached the bytes');
-  // A room none of whose cells is known is not sent at all.
-  assert.deepStrictEqual(viewerView.of(scene, annSeeing([0, 0, 1, 0])).things.regions, []);
-  // Sent before: seen at (1, 0) earlier, now only (2, 0) is seen; the room is sent with the cell sent before.
-  const memory = viewerView.remembered(null, viewerView.of(scene, annSeeing([0, 1, 0, 0])));
-  assert.deepStrictEqual(viewerView.of(scene, annSeeing([0, 0, 1, 0]), { memory }).things.regions, [{ id: 'hall', label: 'Hall', look: 'stone', cells: [{ x: 1, y: 0 }] }]);
-  // Accept arm: a cell the viewer sees, added to the room, changes the bytes.
-  const grown = sceneWith({ ...hall, cells: [...hall.cells, { x: 2, y: 0 }] });
-  assert.ok(!sameBytes(bytesOfView(scene, annSeeing([0, 0, 1, 0])), bytesOfView(grown, annSeeing([0, 0, 1, 0]))), 'a seen cell added to a room did not reach the bytes');
-  // A referee is sent the room whole.
+  const sceneWith = (regions) => ({ board, things: { regions } });
+  const scene = sceneWith([hall]);
+  const sent = (atScene, sees, memory = null) => viewerView.of(atScene, annSeeing(sees), { memory });
+  // Only the cells seen now are sent, once each, by row then column; lore never.
+  assert.deepStrictEqual(sent(scene, [1, 1, 0, 0]).things.regions, [{ id: 'hall', label: 'Hall', look: 'stone', cells: [{ x: 0, y: 0 }, { x: 1, y: 0 }] }]);
+  // The shape of the room past what is seen changes no byte, and a room with no cell seen now is not sent.
+  assert.ok(sameBytes(bytesOfView(scene, annSeeing([1, 0, 0, 0])), bytesOfView(sceneWith([{ ...hall, cells: [{ x: 0, y: 0 }, { x: 2, y: 0 }] }]), annSeeing([1, 0, 0, 0]))), 'the unseen shape of a room reached the bytes');
+  assert.deepStrictEqual(sent(scene, [0, 0, 1, 0]).things.regions, []);
+  // Sent before: seen at (1, 0) earlier, now only (2, 0) is seen. It is not in things; lastSeen holds the cell last sent.
+  const memory = viewerView.remembered(null, sent(scene, [0, 1, 0, 0]));
+  const later = sent(scene, [0, 0, 1, 0], memory);
+  assert.deepStrictEqual(later.things.regions, []);
+  assert.deepStrictEqual(later.lastSeen.regions, [{ id: 'hall', label: 'Hall', look: 'stone', cells: [{ x: 1, y: 0 }] }]);
+  // The present changes nothing the viewer is told about a cell it does not see now: the room relabelled, reshaped
+  // on unseen cells, removed, or another room laid on the remembered cell.
+  const presents = [
+    sceneWith([{ ...hall, label: 'Great hall', look: 'gold' }]),
+    sceneWith([{ ...hall, cells: [{ x: 1, y: 0 }] }]),
+    sceneWith([]),
+    sceneWith([hall, { id: 'den', label: 'Den', cells: [{ x: 1, y: 0 }] }]),
+  ];
+  presents.forEach((present, index) => assert.ok(sameBytes(viewerView.bytes(later), bytesOfView(present, annSeeing([0, 0, 1, 0]), { memory })), 'present ' + index + ' reached the bytes of a remembered cell'));
+  // Accept arm: a cell seen now, added to the room, changes the bytes; and the room seen again is sent as it is now.
+  const grown = sceneWith([{ ...hall, cells: [...hall.cells, { x: 2, y: 0 }] }]);
+  assert.ok(!sameBytes(viewerView.bytes(later), bytesOfView(grown, annSeeing([0, 0, 1, 0]), { memory })), 'a seen cell added to a room did not reach the bytes');
+  const relabelled = sceneWith([{ ...hall, label: 'Great hall' }]);
+  const again = sent(relabelled, [0, 1, 0, 0], memory);
+  assert.deepStrictEqual([again.things.regions, again.lastSeen.regions], [[{ id: 'hall', label: 'Great hall', look: 'stone', cells: [{ x: 1, y: 0 }] }], []]);
+  // remembered joins the part sent now and the part last seen: the cells of both, the label as sent now.
+  const joined = viewerView.remembered(memory, sent(relabelled, [1, 0, 0, 0], memory));
+  assert.deepStrictEqual(joined.things.regions, [{ id: 'hall', label: 'Great hall', look: 'stone', cells: [{ x: 0, y: 0 }, { x: 1, y: 0 }] }]);
+  assert.deepStrictEqual(sent(scene, [0, 0, 0, 1], joined).lastSeen.regions, [{ id: 'hall', label: 'Great hall', look: 'stone', cells: [{ x: 0, y: 0 }, { x: 1, y: 0 }] }]);
+  // A referee is sent the room whole; cells off the board are refused for every viewer alike.
   assert.deepStrictEqual(viewerView.of(scene, { id: 'ref', seesAll: true }).things.regions, [hall]);
-  // Cells off the board are refused for every viewer alike.
-  const off = sceneWith({ ...hall, cells: [{ x: 9, y: 0 }] });
+  const off = sceneWith([{ ...hall, cells: [{ x: 9, y: 0 }] }]);
   const words = [annSeeing([1, 0, 0, 0]), { id: 'ref', seesAll: true }].map((viewer) => errorOf(() => viewerView.of(off, viewer)));
   assert.match(words[0], /things\.regions\["hall"\] has cells that are not a list of \{ x, y \} on the board/);
   assert.strictEqual(words[1], words[0]);
@@ -1314,8 +1349,9 @@ test('doorsRule: a door is sent as the states in force say it looks, so a state 
 });
 
 test('no board: a game with no map makes a view whose board is null, drops the kit\'s map rows, and keeps its promise', () => {
-  const NO_MAP_ROWS = { pieces: null, doors: null, walls: null, regions: null, lights: null, marks: null };
-  const rules = { ...NO_MAP_ROWS, cards: CALLER_RULES.cards };
+  // The one documented way: lay NO_MAP_RULES under the game's own rows.
+  assert.deepStrictEqual(viewerView.NO_MAP_RULES, { pieces: null, doors: null, walls: null, regions: null, lights: null, marks: null });
+  const rules = { ...viewerView.NO_MAP_RULES, cards: CALLER_RULES.cards };
   const notes = [{ id: 'n-ann', owner: 'ann', text: 'mine' }, { id: 'n-bo', owner: 'bo', text: 'his' }];
   const cards = [{ id: 'c1', at: 'hand', faceUp: false, holder: 'bo', face: 'ace', back: 'red' }, { id: 'c2', at: 'pile', faceUp: false, face: 'king', back: 'red' }];
   const scene = { things: { notes, cards } };
@@ -1373,6 +1409,79 @@ test('a thing whose cells are all off the board is refused for every viewer, as 
   const view = viewerView.of(on, annSeeing([0, 0]));
   assert.deepStrictEqual(idsOf(view.things.marks), ['m']);
   assert.doesNotThrow(() => viewerView.of(on, annSeeing([0, 0]), { memory: viewerView.remembered(null, view) }));
+});
+
+test("doorsRule: a door's owner is its owner field by default, or what ownerOf gives; the owner is sent the real state, anyone else its look", () => {
+  const board = { w: 2, h: 1, tiles: ['.', '.'] };
+  const door = { id: 'd', x: 0, y: 0, side: 'east', state: 'locked', owner: 'p1', key: 'brass' };
+  const sceneOf = (doors) => ({ board, things: { doors } });
+  const holder = { id: 'ann', owns: ['p1'], sees: [1, 0] };
+  const other = { id: 'bo', owns: ['p2'], sees: [1, 0] };
+  const stateFor = (scene, viewer, options = {}) => viewerView.of(scene, viewer, options).things.doors[0].state;
+  // The kit's row: the owner field names the owner.
+  assert.strictEqual(stateFor(sceneOf([door]), holder), 'locked');
+  assert.strictEqual(stateFor(sceneOf([door]), other), 'shut');
+  assert.strictEqual(stateFor(sceneOf([door]), { id: 'ref', seesAll: true }), 'locked');
+  const { owner: _owner, ...unowned } = door;
+  assert.strictEqual(stateFor(sceneOf([unowned]), holder), 'shut');
+  // Hidden from anyone else: locking a shut door that is not theirs changes no byte. Accept arm: for its owner it does.
+  const shut = { ...door, state: 'shut' };
+  assert.ok(sameBytes(bytesOfView(sceneOf([door]), other), bytesOfView(sceneOf([shut]), other)), 'another\'s locked door was told from a shut one');
+  assert.ok(!sameBytes(bytesOfView(sceneOf([door]), holder), bytesOfView(sceneOf([shut]), holder)), 'the owner was not told the door is locked');
+  // A game's own ownerOf: a key's holder owns the door, and the owner field no longer counts.
+  const byKey = { doors: viewerView.doorsRule(Kit.doors, { ownerOf: (row) => (typeof row.key === 'string' ? 'key:' + row.key : null) }) };
+  assert.strictEqual(stateFor(sceneOf([door]), { id: 'cy', owns: ['key:brass'], sees: [1, 0] }, { rules: byKey }), 'locked');
+  assert.strictEqual(stateFor(sceneOf([door]), holder, { rules: byKey }), 'shut');
+  // The options are checked; the key is never sent to anyone but a referee.
+  assert.throws(() => viewerView.doorsRule(Kit.doors, { owner: 'p1' }), /Kit\.viewerView\.doorsRule: unknown option "owner"; fix: the options are ownerOf/);
+  assert.throws(() => viewerView.doorsRule(Kit.doors, { ownerOf: 'p1' }), /ownerOf is string; fix: give ownerOf\(door\)/);
+  assert.ok(!new TextDecoder().decode(bytesOfView(sceneOf([door]), holder)).includes('brass'), 'the key was sent');
+});
+
+test('a hole in a scene list is refused, naming the list and the place, for every viewer alike', () => {
+  const scene = handScene();
+  const holed = scene.things.pieces.slice();
+  // Setting the length past the end leaves a hole: map and forEach would skip it without a word.
+  holed.length += 1;
+  const words = [ANN, { id: 'bo', owns: ['bo'] }, { id: 'ref', seesAll: true }].map((viewer) => errorOf(() => viewerView.of(withThings(scene, 'pieces', holed), viewer)));
+  assert.match(words[0], /Kit\.viewerView\.of: things\.pieces\[4\] is missing, a hole in the list; fix:/);
+  assert.ok(words.every((text) => text === words[0]), words.join(' | '));
+  // A kind with no rule is held to the same.
+  const secrets = [{ id: 's1' }];
+  secrets.length = 2;
+  assert.throws(() => viewerView.of(withThings(scene, UNRULED_KIND, secrets), ANN), /things\.secrets\[1\] is missing, a hole in the list/);
+  // A null in its place is refused too, as before.
+  assert.throws(() => viewerView.of(withThings(scene, 'pieces', [null]), ANN), /things\.pieces\[0\] is null/);
+  // Accept arm: the same list with no hole makes a view.
+  assert.deepStrictEqual(idsOf(viewerView.of(withThings(scene, 'pieces', scene.things.pieces.slice()), ANN).things.pieces), idsOf(viewerView.of(scene, ANN).things.pieces));
+});
+
+test('marks: the kit row finds a point in its cell on squares; marksRule(Kit.tiling.hex()) finds it on hexagons', () => {
+  const hexes = Kit.tiling.hex();
+  const board = { w: 3, h: 3, tiles: Array.from({ length: 9 }, () => '.') };
+  const target = { x: 1, y: 1 };
+  const middle = hexes.centre(target);
+  const mark = { id: 'm', kind: 'line', layer: 'shared', points: [middle] };
+  const scene = { board, things: { marks: [mark] } };
+  const seesTarget = annSeeing(Array.from({ length: 9 }, (_unused, index) => (index === target.y * board.w + target.x ? 1 : 0)));
+  // On squares the middle of hexagon (1, 1) lies in another cell, so the kit's row does not send it to this viewer.
+  const squareCell = Kit.tiling.square().cellAt(middle);
+  assert.notDeepStrictEqual(squareCell, target, 'the test needs a point whose square cell differs');
+  assert.deepStrictEqual(idsOf(viewerView.of(scene, seesTarget).things.marks), []);
+  // Over hexagons, the mark is in the cell the viewer sees, and is sent.
+  const rules = { marks: viewerView.marksRule(hexes) };
+  assert.deepStrictEqual(idsOf(viewerView.of(scene, seesTarget, { rules }).things.marks), ['m']);
+  // Accept arm on squares: a mark in the middle of square (1, 1) is sent by the kit's row.
+  assert.deepStrictEqual(idsOf(viewerView.of({ board, things: { marks: [{ ...mark, points: [{ x: 1.5, y: 1.5 }] }] } }, seesTarget).things.marks), ['m']);
+  assert.throws(() => viewerView.marksRule({}), /Kit\.viewerView\.marksRule: needs a tiling with cellAt/);
+});
+
+test('NO_MAP_RULES: without it a game with no map is sent an empty list of every map kind; with it, only its own kinds', () => {
+  const scene = { things: { notes: [{ id: 'n', owner: 'ann', text: 'mine' }] } };
+  const ann = { id: 'ann', owns: ['ann'] };
+  assert.deepStrictEqual(Object.keys(viewerView.of(scene, ann).things).sort(), ['doors', 'lights', 'marks', 'notes', 'pieces', 'regions', 'walls']);
+  assert.deepStrictEqual(Object.keys(viewerView.of(scene, ann, { rules: viewerView.NO_MAP_RULES }).things), ['notes']);
+  assert.ok(Object.isFrozen(viewerView.NO_MAP_RULES), 'NO_MAP_RULES can be changed by a caller');
 });
 
 // ---- runner --------------------------------------------------------------------------------------------------------
