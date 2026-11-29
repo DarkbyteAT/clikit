@@ -5336,12 +5336,16 @@ loadKitFile('kit/fling.js');
 // ---- input (kit/input.js): keys a focused control uses are not also game input ----
 {
   /** A fresh page for one input layer: the listeners it adds are kept by event type, so a test can fire them. */
-  const inputPage = () => {
+  /**
+   * A page with Kit.input on a stand-in canvas. `clock`, when given, is the page's `performance.now()` (its `now`
+   * field, milliseconds), so a test can make the page late to handle an event.
+   */
+  const inputPage = ({ clock } = {}) => {
     const listeners = {};
     const target = { addEventListener: (type, handler) => (listeners[type] = handler), removeEventListener: () => {}, setPointerCapture: () => {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 390, height: 844 }) };
     // Picking needs THREE; these keys never pick, so the stand-ins only have to construct.
     const THREE = { Raycaster: function Raycaster() {}, Plane: function Plane() {}, Vector3: function Vector3() {}, Vector2: function Vector2() {} };
-    const page = { ...target, console, performance, THREE, document: { getElementById: () => null } };
+    const page = { ...target, console, performance: clock ? { now: () => clock.now } : performance, THREE, document: { getElementById: () => null } };
     page.window = page;
     vm.createContext(page);
     ['core', 'input'].forEach((name) => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', `${name}.js`), 'utf8'), page, { filename: `${name}.js` }));
@@ -5388,6 +5392,21 @@ loadKitFile('kit/fling.js');
     finger('pointerup', 2, 100, 200);
     assert.deepStrictEqual(taps.map((info) => info.isFromKey), [true, false], 'Space taps from a key, a finger taps from the screen');
     assert.deepStrictEqual(dragEnds.map((info) => info.isTap), [true, false], 'a press and lift in place is a tap; a long drag is not');
+  });
+  test("input: a tap is timed by its events' own times, so a slow frame between press and lift does not make it a held press", () => {
+    const clock = { now: 0 };
+    const { listeners, taps } = inputPage({ clock });
+    /** A finger event the browser saw at `timeStamp` and the page handled at `handledAt`, milliseconds. */
+    const finger = (type, pointerId, timeStamp, handledAt) => {
+      clock.now = handledAt;
+      listeners[type]({ pointerId, clientX: 100, clientY: 400, timeStamp, preventDefault: () => {} });
+    };
+    finger('pointerdown', 1, 10, 10);
+    finger('pointerup', 1, 100, 600);
+    assert.strictEqual(taps.length, 1, 'lifted 90 ms after the press, handled 590 ms after it: a tap');
+    finger('pointerdown', 2, 1000, 1000);
+    finger('pointerup', 2, 1500, 1500);
+    assert.strictEqual(taps.length, 1, 'lifted 500 ms after the press: held, not a tap');
   });
 }
 // ---- Lantern Lanes rules (games/bowl-rules.js) ----

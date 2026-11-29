@@ -87,7 +87,7 @@
    * @property {number} ny y in normalised device coordinates, -1 (bottom) .. 1 (top)
    * @property {number} sx where the current gesture started, pixels
    * @property {number} sy where the current gesture started, pixels
-   * @property {number} t0 when the current gesture started, `performance.now()` milliseconds
+   * @property {number} t0 when the browser saw the current gesture start, `performance.now()` milliseconds (the press event's own time)
    * @property {?number} id pointerId of the gesture (other fingers are ignored until it ends)
    * @property {boolean} swiped has this gesture already fired its swipe?
    * @property {number} moved farthest the gesture has strayed from its start, pixels
@@ -179,7 +179,7 @@
       stickElement.hidden = !(isStickShown && pointer.down);
       if (stickElement.hidden) return;
       stickElement.style.transform = `translate(${pointer.sx}px, ${pointer.sy}px)`;
-      stickElement.firstElementChild.style.transform = `translate(${stick.x * STICK_RADIUS_PX}px, ${stick.y * STICK_RADIUS_PX}px)`;
+      /** @type {HTMLElement} */ (stickElement.firstElementChild).style.transform = `translate(${stick.x * STICK_RADIUS_PX}px, ${stick.y * STICK_RADIUS_PX}px)`;
     };
 
     /** Does a key at this element belong to a control the page draws (a button, a link, a tab)? */
@@ -187,7 +187,9 @@
     /** Is this element a field being typed in, which keeps every key? */
     const isTypingAt = (target) => Boolean(target && typeof target.closest === 'function' && target.closest(TYPING_CONTROLS));
 
-    const isTap = () => pointer.moved < TAP_MAX_TRAVEL_PX && performance.now() - pointer.t0 < TAP_MAX_DURATION_MS;
+    // Timed by the events' own times, not by when the page got round to them: a slow frame between the press and
+    // the lift must not turn a quick tap into a held press.
+    const isTap = () => pointer.moved < TAP_MAX_TRAVEL_PX && pointer.time - pointer.t0 < TAP_MAX_DURATION_MS;
 
     // ---- pointer events ----
 
@@ -201,7 +203,7 @@
         // Capture can be refused (synthetic events, a pointer that is already gone); the gesture still works without it.
       }
       trackPosition(event);
-      Object.assign(pointer, { down: true, id: event.pointerId, sx: pointer.x, sy: pointer.y, t0: performance.now(), swiped: false, moved: 0 });
+      Object.assign(pointer, { down: true, id: event.pointerId, sx: pointer.x, sy: pointer.y, t0: pointer.time, swiped: false, moved: 0 });
       setStick({ x: 0, y: 0 }, true);
       drawStick();
       bus.emit('drag', describePointer('start'));

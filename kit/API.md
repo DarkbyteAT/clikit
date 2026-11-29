@@ -4817,7 +4817,7 @@ _Undocumented: add a JSDoc block in the source._
   - `ny` *number* - y in normalised device coordinates, -1 (bottom) .. 1 (top)
   - `sx` *number* - where the current gesture started, pixels
   - `sy` *number* - where the current gesture started, pixels
-  - `t0` *number* - when the current gesture started, `performance.now()` milliseconds
+  - `t0` *number* - when the browser saw the current gesture start, `performance.now()` milliseconds (the press event's own time)
   - `id` *?number* - pointerId of the gesture (other fingers are ignored until it ends)
   - `swiped` *boolean* - has this gesture already fired its swipe?
   - `moved` *number* - farthest the gesture has strayed from its start, pixels

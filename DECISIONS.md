@@ -2517,6 +2517,16 @@ one task, is often not read at all. Rejected: each game blurring its own opener 
 copy it); moving focus onto the canvas (a canvas that takes focus shows a ring over the game and joins the tab
 order); Escape on every banner (a result card must be answered).
 
+## A tap is timed by its events' own times: `Kit.input`
+
+**Decision.** Whether a press and lift is a tap is decided from the times the browser gave the two events, not from
+when the page got round to handling them.
+
+**Why.** On a slow frame (a busy phone, or software GL in a test) the lift could be handled more than the tap's
+280 ms after the press even when the finger was down for 90 ms, so a quick tap read as a held press and a game
+told the player to swipe harder. The kit already read the events' own times for a fling's speed. Rejected: a
+longer tap time (it would make a short, deliberate hold a tap too).
+
 ## A hidden hint leaves the reading order: `Kit.ui`
 
 **Decision.** `ui.hint(...).hide()` sets `aria-hidden` on the hint as well as fading it, and `show()` takes it off.
