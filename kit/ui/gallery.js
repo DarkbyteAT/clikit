@@ -10,12 +10,12 @@
  * `bun tools/smoke.js gallery` and the play tools reach it like any other.
  *
  * @layer screens
- * @needs core theme ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover
+ * @needs core theme ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover ui/plan
  */
 (() => {
   if (!Kit.ui.html) return;
   const { html, signal, computed, css } = Kit.ui;
-  const { ScrollPane, Button, Stack, Cluster, Empty, Meter, Progress, Stat, Pips, Tabs, Card, List, Grid, TextField, TextArea, Select, FileField, Toggle, Slider, Banner, Disclosure, Dialog, Sheet, Popover, Tooltip } = Kit.ui;
+  const { ScrollPane, Button, Stack, Cluster, Empty, Meter, Progress, Stat, Pips, Tabs, Card, List, Grid, TextField, TextArea, Select, FileField, Toggle, Slider, Banner, Disclosure, Dialog, Sheet, Popover, Tooltip, ConfirmPanel, AmountStepper } = Kit.ui;
 
   const BACKDROP_COLOR = 0x1b2440;
   const DEMO_ROW_COUNT = 14;
@@ -38,6 +38,39 @@
     { id: 'secret', label: 'Secret roll (the DM only)', disabled: true },
   ];
   const BUSY_DEMO_MS = 1500;
+
+  /** The confirm panel's demo: points from a pool of 4, spent 1 to 5 at a time, so 5 cannot be paid. */
+  const DEMO_POINT_POOL = 4;
+  const DEMO_POINT_START = 2;
+  /** @type {Array<{amount: number, label: string, canChoose: boolean, cost?: string, why?: string}>} */
+  const DEMO_POINT_ROWS = [1, 2, 3, 4, 5].map((points) => ({
+    amount: points,
+    label: points + (points === 1 ? ' point' : ' points'),
+    canChoose: points <= DEMO_POINT_POOL,
+    ...(points <= DEMO_POINT_POOL ? { cost: points + ' of ' + DEMO_POINT_POOL + ' points, ' + (DEMO_POINT_POOL - points) + ' left' } : { why: 'only ' + DEMO_POINT_POOL + ' left' }),
+  }));
+  /** The plan the first demo panel shows at an amount of points. */
+  const pointPlanAt = (points) => ({
+    title: 'Lift',
+    lines: [
+      { label: 'Does', value: 'Lifts ' + points + (points === 1 ? ' stone' : ' stones') },
+      { label: 'Leaves', value: DEMO_POINT_POOL - points + ' of ' + DEMO_POINT_POOL + ' points', tone: points === DEMO_POINT_POOL ? 'warn' : 'plain' },
+      { label: 'Footing', value: 'Firm', tone: 'good' },
+    ],
+    cost: DEMO_POINT_ROWS[points - 1].cost,
+  });
+  /** Levels for the blocked demo: level 1 is left, level 2 is spent, so the stepper has one row to show. */
+  const DEMO_LEVEL_ROWS = [
+    { amount: 1, label: 'Level 1', cost: '1 of 1 level 1 charge, 0 left', canChoose: true },
+    { amount: 2, label: 'Level 2', canChoose: false, why: 'none left' },
+  ];
+  /** A plan that cannot be confirmed: its reasons are words, never colour alone. */
+  const DEMO_BLOCKED_PLAN = {
+    title: 'Signal',
+    lines: [{ label: 'Reach', value: 'Out of sight', tone: 'bad' }],
+    cost: '1 of 1 level 1 charge, 0 left',
+    blockers: ['The hill is not in sight.', 'It is not your turn.'],
+  };
 
   const ORES = [
     { id: 'copper', name: 'Copper', note: 'Soft, common' },
@@ -89,6 +122,9 @@
     const lastFile = signal('No file read yet');
     const isBannerShown = signal(true);
     const isDisclosureOpen = signal(false);
+    const planAmount = signal(DEMO_POINT_START);
+    const planAnswer = signal('nothing yet');
+    const galleryPlan = computed(() => pointPlanAt(planAmount.value));
     let toastCount = 0;
 
     const wear = (name) => {
@@ -292,6 +328,19 @@
             <${Demo} caption="Drag, wheel or arrow keys">
               <${ScrollPane} id="gallery-map-pane" class="gallery-pane" axis="both" label="Demo map">
                 <div class="gallery-map" style=${`width: ${DEMO_MAP_PX.width}px; height: ${DEMO_MAP_PX.height}px`}><b>Top left</b><b>Bottom right</b></div>
+              <//>
+            <//>
+          <//>
+
+          <${Section} title="Confirm panel and amount stepper" note="What an act will do and cost before it happens. The stepper reads rows it is handed and passes over those that cannot be chosen; the reason is said in words.">
+            <${Demo} caption=${computed(() => `Can be confirmed, the stepper mid-range. Last answer: ${planAnswer.value}`)}>
+              <${ConfirmPanel} id="gallery-plan" plan=${galleryPlan} onConfirm=${() => (planAnswer.value = `confirmed at ${planAmount.value}`)} onCancel=${() => (planAnswer.value = 'cancelled')}>
+                <${AmountStepper} label="Points" rows=${DEMO_POINT_ROWS} amount=${planAmount} onAmount=${(next) => (planAmount.value = next)} />
+              <//>
+            <//>
+            <${Demo} caption="Blocked, with a stepper of one choosable row">
+              <${ConfirmPanel} plan=${DEMO_BLOCKED_PLAN} onConfirm=${() => (planAnswer.value = 'confirmed a blocked plan')} onCancel=${() => (planAnswer.value = 'cancelled')}>
+                <${AmountStepper} label="Level" rows=${DEMO_LEVEL_ROWS} amount=${DEMO_LEVEL_ROWS[0].amount} onAmount=${() => {}} />
               <//>
             <//>
           <//>
