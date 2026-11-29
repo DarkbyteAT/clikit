@@ -2580,3 +2580,23 @@ board's sight and geometry into a component kept apart from them on purpose). Ke
 spacing (one idea, one name). Edges drawn heavier (an edge is the board's outline; a heavier line there says
 nothing about where cells are). **Cost.** A page that asked the board for a heavier line and liked its edges
 heavier loses that; the option was added this week and is off by default.
+
+## A made map goes through a viewer's view and back onto the board
+
+**Decision.** `Kit.mapMake.sceneOf(map)` gives the scene `Kit.viewerView.of` reads, and
+`Kit.mapMake.mapOfView(view)` gives map data back from a view, holding only what the view holds: a cell the viewer
+knows nothing of is a null tile, and `boardOf` gives null there, which is how the board already reads a cell it
+was not handed. `mapOfView` reads a view by the rules of `cleaned` and throws naming the part; a saved map still
+may not hold a null tile. A door state row may say `looksLike`, and `Kit.doors.lookOf` is what a viewer who does
+not own the door is told. A game's own fields on a tile, a wall kind or a door state are kept (plain data, at
+most 16 deep, under names the kit does not use, stored as frozen copies). The door words are an option. There
+is one `isPlainObject` for these files, the prototype check `Kit.viewerView` uses.
+
+**Why.** A review found the two halves did not meet: a made map's walls had no id, so the viewer view refused
+them; each screen kept its own terrain table to draw a view; and the look of a door state lived in the viewer
+view, so a game's own state was sent as "shut" whatever it blocked. The row that owns a state now says how it
+looks. **Rejected:** ids on walls in saved maps (every saved map would change; the viewer view takes an id
+from a row instead). A look that points to a state that itself looks like another (so `lookOf` is one step
+and never loops). Splitting `mapMakeOver` now: it is a module's closure of small functions, as `doorsOver`
+is; the saved-data part could later move to a builder of its own with no change a caller sees. **Cost.** An
+object made in another window is refused by the stricter check; `Kit.doors.WORDS` is frozen.
