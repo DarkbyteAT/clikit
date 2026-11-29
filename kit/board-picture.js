@@ -506,6 +506,52 @@
   };
 
   /**
+   * The grid's lines over the cells in view, split into the ordinary ones and the heavier one every so many
+   * cells. Lines are counted from the board's first column and first row (line 0 is its left or top edge), so the
+   * heavier lines stay on the same boundaries as the view moves.
+   * @param {{x0: number, y0: number, x1: number, y1: number}} range   the boundaries in view, whole numbers, both ends in
+   * @param {number} [majorEvery=0]   cells between heavier lines; 0 for none
+   * @returns {{minor: {xs: number[], ys: number[]}, major: {xs: number[], ys: number[]}}} each boundary once, in order
+   * @throws when majorEvery is not a whole number, 0 or more
+   * @complexity O(columns + rows in view)
+   * @example Kit.boardPicture.gridLines({ x0: 0, y0: 0, x1: 10, y1: 4 }, 5).major // { xs: [0, 5, 10], ys: [0] }
+   */
+  const gridLines = (range, majorEvery = 0) => {
+    if (!Number.isInteger(majorEvery) || majorEvery < 0) throw new Error('Kit.boardPicture.gridLines: majorEvery is ' + majorEvery + '; fix: pass a whole number of cells, or 0 for no heavier line');
+    const isMajor = (line) => majorEvery > 0 && line % majorEvery === 0;
+    const linesBetween = (first, last) => Array.from({ length: Math.max(0, last - first + 1) }, (_unused, index) => first + index);
+    const columns = linesBetween(range.x0, range.x1);
+    const rows = linesBetween(range.y0, range.y1);
+    return {
+      minor: { xs: columns.filter((line) => !isMajor(line)), ys: rows.filter((line) => !isMajor(line)) },
+      major: { xs: columns.filter(isMajor), ys: rows.filter(isMajor) },
+    };
+  };
+
+  /**
+   * Each step label with the place in the path it belongs to. Labels are read in order, as Kit.walk.labels gives
+   * them: each is matched to the next cell of the path, after the last match, that is the very cell it names (the
+   * same whole numbers; a label with a fraction or a text for a coordinate names no cell). A label that matches
+   * no later cell is left out.
+   * @param {Cell[]} cells   the path, in order
+   * @param {Array<{x: number, y: number, text: string, isOverBudget?: boolean}>|undefined} labels
+   * @returns {Array<{place: number, label: {x: number, y: number, text: string, isOverBudget?: boolean}}>}
+   * @complexity O(cells + labels)
+   */
+  const labelsByPlace = (cells, labels) => {
+    const placed = [];
+    let from = 0;
+    (Array.isArray(labels) ? labels : []).forEach((label) => {
+      const isCell = !!label && Number.isInteger(label.x) && Number.isInteger(label.y);
+      const place = isCell ? cells.findIndex((cell, index) => index >= from && cell.x === label.x && cell.y === label.y) : -1;
+      if (place < 0) return;
+      placed.push({ place, label });
+      from = place + 1;
+    });
+    return placed;
+  };
+
+  /**
    * Overlays less every cell a light map does not show: a reach without its cells in the fog, a path as far as
    * the first cell not seen (with only the step labels on the cells it keeps), and only the targets on seen ground. A page should not hand a viewer such cells at
    * all; this is the board refusing to draw or word them if one does. Templates are left as they are: a template
@@ -524,9 +570,10 @@
     const firstUnseen = hasPath ? overlays.path.cells.findIndex((cell) => !shows(cell)) : -1;
     const hasLabels = hasPath && Array.isArray(overlays.path.labels);
     const pathCells = hasPath && firstUnseen >= 0 ? overlays.path.cells.slice(0, firstUnseen) : hasPath ? overlays.path.cells : [];
-    // A label is kept only on a cell of the path that is still drawn, so a label never words a step into the dark.
-    const keptCells = new Set(pathCells.map((cell) => cell.x + ',' + cell.y));
-    const cutPath = () => ({ ...overlays.path, cells: pathCells, ...(hasLabels ? { labels: overlays.path.labels.filter((label) => keptCells.has(label.x + ',' + label.y)) } : {}) });
+    // A label belongs to a place in the path, not to a cell: a path that goes into the dark and comes back over a
+    // seen cell would otherwise keep the label of its second visit, which counts the steps taken in the dark.
+    const keptLabels = () => labelsByPlace(overlays.path.cells, overlays.path.labels).filter((placed) => placed.place < pathCells.length).map((placed) => placed.label);
+    const cutPath = () => ({ ...overlays.path, cells: pathCells, ...(hasLabels ? { labels: keptLabels() } : {}) });
     return {
       ...overlays,
       reach: hasReach ? { ...overlays.reach, cells: overlays.reach.cells.filter(shows) } : overlays.reach,
@@ -545,13 +592,12 @@
    * @complexity O(cells + labels)
    */
   const pathShape = (path) => {
-    const placeOf = new Map(path.cells.map((cell, index) => [cell.x + ',' + cell.y, index]));
-    const labels = (Array.isArray(path.labels) ? path.labels : []).filter((label) => placeOf.has(label.x + ',' + label.y));
-    const pastPlaces = labels.filter((label) => label.isOverBudget).map((label) => placeOf.get(label.x + ',' + label.y));
+    const placed = labelsByPlace(path.cells, path.labels);
+    const pastPlaces = placed.filter((entry) => entry.label.isOverBudget).map((entry) => entry.place);
     return {
       points: path.cells.map(Kit.boardGeometry.centreOf),
       colour: path.colour,
-      labels: labels.map((label) => ({ ...Kit.boardGeometry.centreOf(label), text: String(label.text), isOverBudget: !!label.isOverBudget })),
+      labels: placed.map((entry) => ({ ...Kit.boardGeometry.centreOf(path.cells[entry.place]), text: String(entry.label.text), isOverBudget: !!entry.label.isOverBudget })),
       pastFrom: pastPlaces.length ? Math.min(...pastPlaces) : null,
     };
   };
@@ -980,6 +1026,6 @@
 
   Kit.boardPicture = {
     LAYERS, LIGHT, TERRAIN_LOOKS, PIECE_STATES, PIECE_EFFECTS, PIECE_EFFECT, REGION_LOOKS, TARGET_LOOKS, FIGURES, DETAIL_BANDS, PING, TABLES, tablesFor,
-    lightAt, isSeen, lookOf, lookGlows, detailFor, ground, walls, fog, veil, rimOf, seenRuns, seenOverlays, overlayShapes, rulerShape, pingRings, effectRows, pieceRows, regionRows, regionWords, edgePlaces, labelPlaces, isInside, cellLabel, seenRange, cut,
+    lightAt, isSeen, lookOf, lookGlows, detailFor, ground, walls, fog, veil, rimOf, seenRuns, seenOverlays, overlayShapes, gridLines, rulerShape, pingRings, effectRows, pieceRows, regionRows, regionWords, edgePlaces, labelPlaces, isInside, cellLabel, seenRange, cut,
   };
 })();

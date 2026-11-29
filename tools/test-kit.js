@@ -1966,6 +1966,22 @@ for (const file of ['board-camera', 'board-geometry', 'board-picture', 'board-ge
     const labelled = { path: { ...handed.path, labels: [{ x: 1, y: 1, text: '5' }, { x: 2, y: 1, text: '10' }, { x: 3, y: 1, text: '15' }] } };
     same(boardPicture.seenOverlays(labelled, ground.board, ground.light).path.labels, [{ x: 1, y: 1, text: '5' }], 'a step label is kept only on a cell of the path that is still drawn: none words a step into the dark, nor one beyond it');
     same(boardPicture.seenOverlays(labelled, ground.board, null).path.labels.length, 3, 'control: with every cell seen, every label is kept');
+    // A label belongs to a place in the path, not to a cell. This path goes into the dark and comes back over a seen cell:
+    // the label of the second visit counts the steps taken in the dark, so it is not kept, and nothing past the budget is drawn.
+    const there = { x: 0, y: 0 };
+    const back = { path: { cells: [there, { x: 1, y: 0 }, { x: 2, y: 0 }, { x: 3, y: 0 }, { x: 2, y: 0 }, { x: 1, y: 0 }], labels: [{ x: 1, y: 0, text: '5' }, { x: 2, y: 0, text: '10' }, { x: 3, y: 0, text: '15' }, { x: 2, y: 0, text: '20', isOverBudget: true }, { x: 1, y: 0, text: '25', isOverBudget: true }] } };
+    const backSeen = boardPicture.seenOverlays(back, ground.board, ground.light).path;
+    same([backSeen.cells, backSeen.labels], [[there, { x: 1, y: 0 }], [{ x: 1, y: 0, text: '5' }]], 'a walk into the dark and back keeps only the labels of the steps before the dark');
+    same(boardPicture.overlayShapes(back, undefined, ground).path.pastFrom, null, 'and no seen part of it is drawn as past its budget');
+    const backLit = boardPicture.overlayShapes(back).path;
+    same([backLit.labels.map((label) => label.text), backLit.pastFrom], [['5', '10', '15', '20', '25'], 4], 'control: with no ground to cut by, every label is drawn on its own step, the second visit too');
+    const odd = boardPicture.overlayShapes({ path: { cells: [there, { x: 1, y: 0 }], labels: [{ x: '1', y: 0, text: 'text for a column' }, { x: 0.5, y: 0, text: 'half a cell' }, { x: 1, y: 0, text: '5' }] } }).path;
+    same(odd.labels, [{ x: 1.5, y: 0.5, text: '5', isOverBudget: false }], 'a label whose place is a text or a fraction names no cell and is left out');
+    // The grid's heavier line every so many cells, counted from the board's first column and row.
+    same(boardPicture.gridLines({ x0: 0, y0: 0, x1: 10, y1: 4 }, 5), { minor: { xs: [1, 2, 3, 4, 6, 7, 8, 9], ys: [1, 2, 3, 4] }, major: { xs: [0, 5, 10], ys: [0] } }, 'every fifth boundary is a heavier line');
+    same(boardPicture.gridLines({ x0: 3, y0: 7, x1: 9, y1: 11 }, 4).major, { xs: [4, 8], ys: [8] }, 'heavier lines stay on the same boundaries when the view starts elsewhere');
+    same(boardPicture.gridLines({ x0: 0, y0: 0, x1: 3, y1: 2 }), { minor: { xs: [0, 1, 2, 3], ys: [0, 1, 2] }, major: { xs: [], ys: [] } }, 'control: with none asked for, every line is an ordinary one');
+    assert.throws(() => boardPicture.gridLines({ x0: 0, y0: 0, x1: 3, y1: 2 }, 2.5), /majorEvery is 2.5; fix: pass a whole number/);
     same([handed.reach.cells.length, handed.path.cells.length, shown.templates], [5, 4, handed.templates], 'what was handed in is not changed, and a template is left to overlayShapes');
     const cutShapes = boardPicture.overlayShapes(handed, undefined, ground);
     same([cutShapes.reach.cells.length, cutShapes.reach.rim.length, cutShapes.path.points.length, cutShapes.targets.length], [2, 6, 2, 1]);

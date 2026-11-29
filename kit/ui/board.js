@@ -33,7 +33,7 @@
   const KIT_TABLES = { ...TABLES, objectPainters: PROPS };
 
   /** The props that are data (each may be a signal). The `on...` props are callbacks and are passed as they are. */
-  const DATA_PROPS = ['board', 'light', 'scale', 'art', 'showGrid', 'pieces', 'selected', 'overlays', 'marks', 'rulers', 'pings', 'cursors', 'glows', 'effects', 'effectLooks', 'regions', 'regionLooks', 'ambient', 'palette', 'figures', 'fitTo', 'namePlaces', 'tool', 'can', 'viewer', 'camera', 'insets', 'label', 'terrainLooks', 'pieceStates', 'objectPainters', 'showFiguresFrom', 'layers', 'zoomLimits', 'class'];
+  const DATA_PROPS = ['board', 'light', 'scale', 'art', 'showGrid', 'gridMajorEvery', 'pieces', 'selected', 'overlays', 'marks', 'rulers', 'pings', 'cursors', 'glows', 'effects', 'effectLooks', 'regions', 'regionLooks', 'ambient', 'palette', 'figures', 'fitTo', 'namePlaces', 'tool', 'can', 'viewer', 'camera', 'insets', 'label', 'terrainLooks', 'pieceStates', 'objectPainters', 'showFiguresFrom', 'layers', 'zoomLimits', 'class'];
   /** The callback each intent of Kit.boardGestures is delivered to, beside `onIntent` which gets them all. */
   const INTENT_HANDLERS = {
     pieceMoved: 'onPieceMoved', pieceChosen: 'onPieceChosen', pieceHovered: 'onPieceHovered', cellChosen: 'onCellChosen', cellFocused: 'onCellFocused',
@@ -52,7 +52,7 @@
    * @type {Object<string, string[]>}
    */
   const PROP_CANVASES = {
-    board: EVERY_CANVAS, light: EVERY_CANVAS, layers: EVERY_CANVAS, palette: EVERY_CANVAS, terrainLooks: ['under', 'light'], objectPainters: ['under'], art: ['under'], showGrid: ['under'], overlays: ['under'], marks: ['under'],
+    board: EVERY_CANVAS, light: EVERY_CANVAS, layers: EVERY_CANVAS, palette: EVERY_CANVAS, terrainLooks: ['under', 'light'], objectPainters: ['under'], art: ['under'], showGrid: ['under'], gridMajorEvery: ['under'], overlays: ['under'], marks: ['under'],
     // A piece's aura is painted under it; the dark between pools of light is part of the fog, which also trims the pools.
     // A region's fill is cleared round each piece, and its label chip keeps clear of the pieces (drawn on 'over', above them): both follow a move.
     pieces: ['under', REGIONS_CANVAS, 'over'], pieceStates: ['under'], glows: ['under', 'light'], ambient: ['under', 'light'], regions: [REGIONS_CANVAS, 'over'], regionLooks: [REGIONS_CANVAS, 'over'],
@@ -804,6 +804,7 @@
         fogChannels: local.fogChannels,
         fontFamily: local.fontFamily,
         showGrid: local.props.showGrid !== false,
+        gridMajorEvery: local.props.gridMajorEvery || 0,
         art: artOf(),
         scale: local.props.scale,
         auras: rows().filter((row) => row.auraCells > 0).map((row) => ({ x: row.x, y: row.y, radius: row.auraCells, colour: row.auraColour || row.piece.colour })),

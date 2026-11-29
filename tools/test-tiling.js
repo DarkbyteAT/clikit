@@ -37,6 +37,15 @@ const FINE_SAMPLES = 96;
 /** A cell whose finely measured share is this close to one half may fall either side at 16 points a side, so it is not compared. */
 const NEAR_HALF = 0.03;
 
+/** A size in cells far past any board: what a player might type to stall the page. */
+const HUGE_SIZE = 100000;
+/** The board the huge shape is cut to, in cells. */
+const SMALL_BOARD = { w: 12, h: 10 };
+/** The longest a refused or board-cut call may take, in milliseconds: a slow machine's worst, far under the seconds an unbounded call took. */
+const QUICK_MS = 1000;
+/** The largest circle radius the default limit measures with no board: its box is 100 cells a side, 10,000 cells at 16 points a side. */
+const LARGEST_FREE_RADIUS = 49;
+
 const TILINGS = [tiling.square(), tiling.square({ diagonals: false }), tiling.hex({ top: 'pointy' }), tiling.hex({ top: 'flat' })];
 const cellsAround = () => {
   const list = [];
@@ -512,6 +521,36 @@ test('area: a mistake at the entry is refused with its fix', () => {
   throwsNaming(() => area.share(squares, { x: 0.5, y: 0 }, { shape: 'circle', origin: { x: 0, y: 0 }, size: 1 }), /cell is/, 'a fractional cell');
   throwsNaming(() => area.cells(squares), /needs an area/, 'no area');
   assert.deepStrictEqual(area.cells(squares, { shape: 'circle', origin: { x: 0, y: 0 }, size: 0 }), [], 'a circle of no size covers nothing');
+});
+
+test('area: a shape too large to measure is refused before any cell is listed, and a board cuts the work to its cells', () => {
+  const squares = tiling.square();
+  const huge = { shape: 'circle', origin: { x: 6, y: 5 }, size: HUGE_SIZE };
+  const started = Date.now();
+  throwsNaming(() => area.cells(squares, huge), /sample points, and the most is 2560000; fix: pass \{ board/, 'a huge size with no board');
+  const onBoard = area.cells(squares, huge, { board: SMALL_BOARD });
+  assert.ok(Date.now() - started < QUICK_MS, 'neither call takes long: the size is never walked');
+  assert.strictEqual(onBoard.length, SMALL_BOARD.w * SMALL_BOARD.h, 'on a board, a shape far larger than it covers every cell of the board and no other');
+  // Accept arm: the largest circle the default allows is measured, and one cell more of radius is not.
+  assert.ok(area.cells(squares, { shape: 'circle', origin: { x: 0, y: 0 }, size: LARGEST_FREE_RADIUS }).length > 0, 'the largest radius the default allows');
+  throwsNaming(() => area.cells(squares, { shape: 'circle', origin: { x: 0, y: 0 }, size: LARGEST_FREE_RADIUS + 1 }), /the most is 2560000/, 'one cell more');
+  assert.ok(area.cells(squares, { shape: 'circle', origin: { x: 0, y: 0 }, size: LARGEST_FREE_RADIUS + 1 }, { mostPoints: 2 * area.MOST_POINTS_MEASURED }).length > 0, 'a caller may raise the limit');
+  // A board cuts exactly as a rule that asks whether a cell is on it, for every tiling.
+  TILINGS.forEach((grid) => {
+    const laid = { shape: 'circle', origin: { x: 1, y: 1 }, size: SPAN };
+    const isOn = (cell) => cell.x >= 0 && cell.y >= 0 && cell.x < SMALL_BOARD.w && cell.y < SMALL_BOARD.h;
+    assert.deepStrictEqual(area.cells(grid, laid, { board: SMALL_BOARD }), area.cells(grid, laid, { inside: isOn }), grid.id + ': the board option and an inside rule agree');
+  });
+  assert.deepStrictEqual(area.cells(squares, { shape: 'circle', origin: { x: -HUGE_SIZE, y: 0 }, size: 1 }, { board: SMALL_BOARD }), [], 'a shape wholly off the board covers nothing');
+  throwsNaming(() => area.cells(squares, huge, { board: { w: 2.5, h: 3 } }), /board is .*fix: pass \{ w, h \}/, 'a board that is not whole cells');
+  throwsNaming(() => area.cells(squares, { shape: 'circle', origin: { x: 0, y: 0 }, size: 1 }, { samplesPerSide: 0 }), /samplesPerSide is 0/, 'no sample points');
+  throwsNaming(() => area.share(squares, { x: 0, y: 0 }, { shape: 'circle', origin: { x: 0, y: 0 }, size: 1 }, { samplesPerSide: HUGE_SIZE }), /samplesPerSide is/, 'a measuring far too fine for one cell');
+});
+
+test('tiling and area: every grid and every counting rule has its words', () => {
+  assert.deepStrictEqual(Object.keys(tiling.LABELS), Object.keys(tiling.KINDS), 'a label for each kind of grid, in the same order');
+  assert.deepStrictEqual(Object.keys(area.COUNT_LABELS), Object.keys(area.COUNTS), 'a label for each counting rule, in the same order');
+  [...Object.values(tiling.LABELS), ...Object.values(area.COUNT_LABELS)].forEach((label) => assert.ok(typeof label === 'string' && label.trim().length > 0, 'each label is words'));
 });
 
 // ---- runner --------------------------------------------------------------------------------------------------------

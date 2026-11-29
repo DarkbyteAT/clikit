@@ -40,6 +40,7 @@
     '--board-straw': '#84703a', // a bale of hay: dry straw, no lighter than the lit top of a wall, so a bale in the dark does not glow among the stones
     '--board-grass': '#3b4d2c',
     '--board-grid': '#fff0d0', // the lines between cells, drawn faint
+    '--board-grid-major': '#0f0b08', // the heavier line every so many cells, when a page asks for one (gridMajorEvery): darker than the ground, so it reads beside the pale lines
     '--board-edge': '#8a7b68', // the lit top of a wall on a cell boundary
     '--board-edge-shade': '#0f0b08', // its foot, and the outline of anything raised
     '--board-door-leaf': '#9a7146', // a door
@@ -705,25 +706,41 @@
 
   /** How the grid fades as cells shrink: gone at `from` pixels a cell, at full strength from `to`. */
   const GRID_FADE = { from: 8, to: 26, alpha: 0.13 };
-  /** The grid: one line along each boundary in view, fainter as the cells get small. */
+  /** The heavier line every so many cells (frame.gridMajorEvery): its strength at full zoom, and its width in ordinary lines. */
+  const GRID_MAJOR = { alpha: 0.5, widths: 2 };
+  /** Stroke one set of grid lines across the cells in view. */
+  const strokeGridLines = (context, range, lines) => {
+    context.beginPath();
+    lines.xs.forEach((x) => {
+      context.moveTo(x, range.y0);
+      context.lineTo(x, range.y1);
+    });
+    lines.ys.forEach((y) => {
+      context.moveTo(range.x0, y);
+      context.lineTo(range.x1, y);
+    });
+    context.stroke();
+  };
+  /**
+   * The grid: one line along each boundary in view, fainter as the cells get small, and a heavier line in its own
+   * colour every frame.gridMajorEvery cells when a page asks for one. Which lines are which is Kit.boardPicture.gridLines.
+   */
   const paintGrid = (context, frame) => {
     const strength = Kit.math.clamp((frame.camera.zoom - GRID_FADE.from) / (GRID_FADE.to - GRID_FADE.from));
     if (!frame.showGrid || strength <= 0) return;
     toBoardSpace(context, frame);
-    const { x0, y0, x1, y1 } = frame.range;
+    const lines = Kit.boardPicture.gridLines(frame.range, frame.gridMajorEvery || 0);
+    const hairline = 1 / frame.camera.zoom;
     context.strokeStyle = frame.palette['--board-grid'];
     context.globalAlpha = GRID_FADE.alpha * strength;
-    context.lineWidth = 1 / frame.camera.zoom;
-    context.beginPath();
-    for (let x = x0; x <= x1; x++) {
-      context.moveTo(x, y0);
-      context.lineTo(x, y1);
+    context.lineWidth = hairline;
+    strokeGridLines(context, frame.range, lines.minor);
+    if (lines.major.xs.length + lines.major.ys.length > 0) {
+      context.strokeStyle = frame.palette['--board-grid-major'];
+      context.globalAlpha = GRID_MAJOR.alpha * strength;
+      context.lineWidth = GRID_MAJOR.widths * hairline;
+      strokeGridLines(context, frame.range, lines.major);
     }
-    for (let y = y0; y <= y1; y++) {
-      context.moveTo(x0, y);
-      context.lineTo(x1, y);
-    }
-    context.stroke();
     context.globalAlpha = 1;
   };
 

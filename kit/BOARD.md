@@ -108,7 +108,7 @@ type Piece = {
 
 type Reach = { pieceId?: string; budget?: number; cells: Array<Cell & { cost: number }>; strength?: number };   // cost and budget in distance units; strength multiplies how strongly it is drawn (default 1). Its colour is the token --board-accent
 type PathPreview = { cells: Cell[]; colour?: string; cost?: number; labels?: StepLabel[] };
-type StepLabel = Cell & { text: string; isOverBudget?: boolean };   // what Kit.walk.labels gives: text drawn above the step on that cell of the path (a running total, a step's own cost: the page's words). From the first cell marked isOverBudget the path is drawn dashed in --board-danger. A label on a cell that is not in the path, or that this viewer has not seen, is not drawn
+type StepLabel = Cell & { text: string; isOverBudget?: boolean };   // what Kit.walk.labels gives: text drawn above the step on that cell of the path (a running total, a step's own cost: the page's words). From the first cell marked isOverBudget the path is drawn dashed in --board-danger. Labels are read in order and each belongs to a place in the path (the next cell after the last match that it names), so a label is drawn only on a step that is itself drawn: a path that goes into the dark and comes back over a seen cell keeps no label from after the dark
 type Target = Cell & { kind?: string; label?: string };          // kind: a row of Kit.boardPicture.TARGET_LOOKS ('target', 'danger', 'ally')
 type Template = {
   id: string; owner?: string;
@@ -183,6 +183,7 @@ type BoardProps = {
   scale?: Scale;
   art?: ArtLayer[];
   showGrid?: boolean;                 // default true
+  gridMajorEvery?: number;            // default 0 (none): a heavier line every this many cells, counted from the board's first column and row, in the palette colour --board-grid-major (the ordinary line is --board-grid; a page sets either through `palette`). Not a whole number, 0 or more: the draw throws naming the fix
   pieces?: Piece[];
   selected?: string | null;           // id of the chosen piece (drawn chosen; arrow keys move it when it may be moved)
   overlays?: Overlays;

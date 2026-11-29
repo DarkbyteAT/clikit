@@ -291,6 +291,14 @@
     'hex-flat': () => hex({ top: 'flat' }),
   };
 
+  /** What each row of KINDS is called, in words for a switch. A grid a game adds brings its own words. */
+  const LABELS = {
+    square: 'Squares',
+    'square-sides': 'Squares, sides only',
+    'hex-pointy': 'Hexagons, points up',
+    'hex-flat': 'Hexagons, flat up',
+  };
+
   /**
    * A tiling by name.
    * @param {string} id  a key of Kit.tiling.KINDS
@@ -315,5 +323,5 @@
    */
   const isCell = (value) => !!value && Number.isInteger(value.x) && Number.isInteger(value.y);
 
-  Kit.tiling = { KINDS, square, hex, of, keyOf, isCell };
+  Kit.tiling = { KINDS, LABELS, square, hex, of, keyOf, isCell };
 })();

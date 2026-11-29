@@ -21,6 +21,16 @@
    * and an even number so that a straight edge through a square's middle covers exactly half of its points.
    */
   const SAMPLES_PER_SIDE = 16;
+  /**
+   * The most sample points one call to `cells` measures before it refuses with an error. A shape's size may come
+   * from another player, and the work grows with its square. 2,560,000 points is 10,000 cells at 16 points a side
+   * (a circle of radius 49 with no board given) and takes about a quarter of a second.
+   */
+  const MOST_POINTS_MEASURED = 2560000;
+  /** The finest measuring `share` takes for one cell, in points a side: 1,600 squared is MOST_POINTS_MEASURED. */
+  const MOST_SAMPLES_PER_SIDE = 1600;
+  /** Cells added to each side of a shape's box when its cells are counted: a box touches the cells on both of its edges. */
+  const BOX_RIM_CELLS = 2;
   /** The share of a cell that must be covered for the cell to count under the usual rule: half. */
   const HALF_SHARE = 0.5;
   /** A share this close to 1 counts as the whole cell: room for the rounding of a shape's edge that runs along a cell's side. */
@@ -161,6 +171,14 @@
     whole: (share) => share >= 1 - WHOLE_SLACK,
   };
 
+  /** What each row of COUNTS asks of a cell, in words for a switch or a status line. A game's own rule brings its own words. */
+  const COUNT_LABELS = {
+    half: 'at least half of a cell covered',
+    centre: "a cell's centre covered",
+    any: 'any part of a cell covered',
+    whole: 'the whole cell covered',
+  };
+
   /**
    * A caller's counting rule as a function: a key of COUNTS, a least share from 0 to 1, or a function of its own.
    * @param {string|number|CountRule} counts
@@ -214,6 +232,45 @@
   };
 
   /**
+   * The box round a read area, in cells, cut to a board when one is given.
+   * @param {Object} tiling
+   * @param {{shape: AreaShape, origin: Point, measures: Measures}} read
+   * @param {{w: number, h: number}|null} board
+   * @returns {{x0: number, y0: number, x1: number, y1: number}|null} null when no part of the box is on the board
+   */
+  const boxOf = (tiling, read, board) => {
+    const reach = read.shape.reach(read.measures);
+    if (!Number.isFinite(reach) || reach < 0) fail('cells: the shape reaches ' + reach + ' cells; fix: its reach(measures) gives 0 or more, and never Infinity');
+    const box = { x0: read.origin.x - reach, y0: read.origin.y - reach, x1: read.origin.x + reach, y1: read.origin.y + reach };
+    if (board === null) return box;
+    const isBoard = !!board && Number.isInteger(board.w) && Number.isInteger(board.h) && board.w >= 0 && board.h >= 0;
+    if (!isBoard) fail('cells: board is ' + JSON.stringify(board) + '; fix: pass { w, h } in whole cells, or leave it out');
+    const size = tiling.extent(board.w, board.h);
+    const cut = { x0: Math.max(box.x0, 0), y0: Math.max(box.y0, 0), x1: Math.min(box.x1, size.width), y1: Math.min(box.y1, size.height) };
+    return cut.x1 < cut.x0 || cut.y1 < cut.y0 ? null : cut;
+  };
+
+  /**
+   * Refuse a measuring that is not one, or that would take more sample points than the caller allows. The count
+   * is worked out from the box before any cell is listed, so a huge size costs nothing.
+   * @param {Object} tiling
+   * @param {{x0: number, y0: number, x1: number, y1: number}} box
+   * @param {number} samplesPerSide
+   * @param {number} mostPoints
+   * @param {string} caller  the function asked, for the error
+   */
+  const checkWork = (tiling, box, samplesPerSide, mostPoints, caller) => {
+    if (!Number.isInteger(samplesPerSide) || samplesPerSide < 1) fail(caller + ': samplesPerSide is ' + samplesPerSide + '; fix: pass a whole number, 1 or more (the default is ' + SAMPLES_PER_SIDE + ')');
+    if (!Number.isFinite(mostPoints) || mostPoints < 1) fail(caller + ': mostPoints is ' + mostPoints + '; fix: pass a number, 1 or more (the default is ' + MOST_POINTS_MEASURED + ')');
+    // A box touches every cell it overlaps, so each side counts one cell more than its length.
+    const boxCells = ((box.x1 - box.x0 + BOX_RIM_CELLS) * (box.y1 - box.y0 + BOX_RIM_CELLS)) / tiling.cellArea;
+    const points = boxCells * samplesPerSide * samplesPerSide;
+    if (points > mostPoints) {
+      fail(caller + ': the box round this shape holds about ' + Math.round(boxCells) + ' cells, ' + Math.round(points) + ' sample points, and the most is ' + mostPoints + '; fix: pass { board: { w, h } } so only cells on the board are measured, lay a smaller shape, or raise mostPoints');
+    }
+  };
+
+  /**
    * How much of one cell an area covers.
    * @param {Object} tiling   a Kit.tiling
    * @param {Cell} cell
@@ -225,6 +282,7 @@
    */
   const share = (tiling, cell, area, { samplesPerSide = SAMPLES_PER_SIDE } = {}) => {
     if (!Kit.tiling.isCell(cell)) fail('share: cell is ' + JSON.stringify(cell) + '; fix: pass { x, y } with whole numbers');
+    if (!Number.isInteger(samplesPerSide) || samplesPerSide < 1 || samplesPerSide > MOST_SAMPLES_PER_SIDE) fail('share: samplesPerSide is ' + samplesPerSide + '; fix: pass a whole number from 1 to ' + MOST_SAMPLES_PER_SIDE);
     return shareOf(tiling, cell, readArea(area, 'share'), samplesPerSide);
   };
 
@@ -238,21 +296,26 @@
    * @param {string|number|CountRule} [options.counts='half']  a key of COUNTS, a least share (0.25: a quarter covered is enough), or the caller's own rule
    * @param {function(Cell): boolean} [options.inside]   true for cells that may be in the area (on the board, not solid rock)
    * @param {number} [options.samplesPerSide=16]         how finely each cell is measured
+   * @param {{w: number, h: number}|null} [options.board]  a board this many cells across and down: cells off it are left out, and are never measured
+   * @param {number} [options.mostPoints=2560000]        the most sample points this call may measure (see MOST_POINTS_MEASURED)
    * @returns {Array<{x: number, y: number, share: number}>} row by row, each with the share of it that is covered
-   * @throws when the shape, the origin, a size or the counting rule is not one this can read, naming the fix
+   * @throws when the shape, the origin, a size or the counting rule is not one this can read, or the shape's box
+   *   holds more cells than mostPoints allows (a size typed by another player must not stall the page), naming the fix
    * @complexity O(c x samplesPerSide^2) time and O(c) space, c = cells in the box round the shape, about (2 x reach + 2)^2
    * @example
    * // A circle of radius 4 cells laid from a grid corner covers 52 squares when half a square is enough.
    * Kit.area.cells(Kit.tiling.square(), { shape: 'circle', origin: { x: 6, y: 6 }, size: 4 }).length
    */
-  const cells = (tiling, area, { counts = 'half', inside = () => true, samplesPerSide = SAMPLES_PER_SIDE } = {}) => {
+  const cells = (tiling, area, { counts = 'half', inside = () => true, samplesPerSide = SAMPLES_PER_SIDE, board = null, mostPoints = MOST_POINTS_MEASURED } = {}) => {
     const read = readArea(area, 'cells');
     const isCounted = countRuleOf(counts);
-    const reach = read.shape.reach(read.measures);
-    const box = { x0: read.origin.x - reach, y0: read.origin.y - reach, x1: read.origin.x + reach, y1: read.origin.y + reach };
+    const box = boxOf(tiling, read, board);
+    if (box === null) return [];
+    checkWork(tiling, box, samplesPerSide, mostPoints, 'cells');
+    const isOnBoard = board ? (cell) => cell.x >= 0 && cell.y >= 0 && cell.x < board.w && cell.y < board.h : () => true;
     return tiling
       .cellsTouching(box)
-      .filter(inside)
+      .filter((cell) => isOnBoard(cell) && inside(cell))
       .map((cell) => {
         const centre = tiling.centre(cell);
         const covered = shareOf(tiling, cell, read, samplesPerSide);
@@ -300,5 +363,5 @@
     return read.shape.edge(read.measures, segments).map((offset) => ({ x: read.origin.x + offset.x, y: read.origin.y + offset.y }));
   };
 
-  Kit.area = { SHAPES, COUNTS, SNAPS, SAMPLES_PER_SIDE, DEFAULT_CONE_ANGLE, cells, share, origin, edge };
+  Kit.area = { SHAPES, COUNTS, COUNT_LABELS, SNAPS, SAMPLES_PER_SIDE, MOST_POINTS_MEASURED, DEFAULT_CONE_ANGLE, cells, share, origin, edge };
 })();
