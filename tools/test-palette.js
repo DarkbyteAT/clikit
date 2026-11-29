@@ -203,6 +203,17 @@ test('paletteChecked: a swatch fill is held to the plain forms: each hostile fil
   });
 });
 
+
+test('paletteChecked: a swatch glyph that is not text is refused, and one that is text is accepted', () => {
+  const withGlyph = (glyph) => [{ id: 'ground', label: 'Ground', rows: [{ id: 'floor', label: 'Floor', swatch: { fill: '#75634f', glyph } }] }];
+  throwsNaming(() => paletteChecked(withGlyph(3)), /row 1 \("floor"\) has swatch .*; fix: give \{ fill\?: .*glyph\?: one or two characters/, 'a number');
+  throwsNaming(() => paletteChecked(withGlyph({ text: '.' })), /row 1 \("floor"\) has swatch .*; fix:/, 'an object');
+  const groups = withGlyph('.');
+  assert.strictEqual(paletteChecked(groups), groups, 'a glyph as text is accepted');
+  const noGlyph = withGlyph(undefined);
+  assert.strictEqual(paletteChecked(noGlyph), noGlyph, 'and a swatch with no glyph');
+});
+
 // ---- runner -----------------------------------------------------------------------------------------------------
 
 let failed = 0;

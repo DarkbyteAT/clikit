@@ -14,7 +14,16 @@
  *        that stops a step and not sight; in Play the bytes Scout is sent stay equal through an edit where Scout has
  *        never seen and change with one in sight, the line under the board says how many and stays wholly in view,
  *        and Guard is shown the locked door as shut and told it is locked when he tries it; the screen reads its map
- *        maker from one place; every button is a finger wide; nothing is wider than the window.
+ *        maker from one place; the eraser takes a room's name away; a room smaller than 3 cells a side and a light
+ *        inside a wall are refused; a ground's hint says what it costs to cross; Scout is sent the real light of
+ *        each cell he sees and none elsewhere, and a lamp that lights nothing he sees is put out without one byte of
+ *        his changing; the maker, who holds every key, may unlock the store room door; Guard's door panel says
+ *        nothing of a lock and gives each refusal inside its button; switching who looks says the door panel closed;
+ *        a door only remembered offers no act; a viewer is listed only the lights they see, may not drag a light, and
+ *        is not moved onto ground they do not see, told the same words whatever is there; a pasted map smaller than
+ *        the viewers' start cells is played, a map with no ground is refused for Play in words and stays in Make;
+ *        a door whose key is named like a viewer's id is sent to that viewer as shut; every button is a finger wide;
+ *        nothing is wider than the window.
  * Does not own: the browser, the window sizes or the counting (tools/test-pages.js), the palette's sums
  *        (tools/test-palette.js) or the models' promises (tools/test-map.js).
  *
@@ -48,7 +57,27 @@ const CELLS = {
   wallAt: { x: 2, y: 2 },
   // Plain floor of the hall, joined to the corridor through the hall door.
   fillFrom: { x: 5, y: 2 },
+  // Floor of the hall, inside the room named "the hall".
+  erased: { x: 3, y: 2 },
+  // A cell of the outer wall.
+  inWall: { x: 0, y: 3 },
+  // Two corners of a room 2 by 2, one cell too small, in the store room.
+  smallRoomFrom: { x: 12, y: 1 },
+  smallRoomTo: { x: 13, y: 2 },
+  // Where the store lantern starts, and the far corner of the store room, from where it lights nothing Scout sees.
+  lanternHome: { x: 13, y: 2 },
+  lanternFar: { x: 15, y: 5 },
+  // The hall lamp, and the cell beside it.
+  hallLamp: { x: 4, y: 2 },
+  besideHallLamp: { x: 3, y: 2 },
+  // Where Scout starts, and a wall behind the corridor's north wall that Scout never sees.
+  scoutStart: { x: 2, y: 3 },
+  unseenWall: { x: 8, y: 1 },
 };
+/** The hall door stands on the boundary between the hall's last cell and the corridor's first. */
+const HALL_DOOR_POINT = { x: 7, y: 3.5 };
+/** The sizes of the blank maps pasted to start Play on, cells a side: both smaller than the made-up map. */
+const PASTED_SIDES = [3, 8];
 /** The store room door stands on the boundary between the corridor's last cell and the store room's first. */
 const STORE_DOOR_POINT = { x: 10, y: 3.5 };
 /** The palette rows and buttons the checks press, by the words a person reads on them. */
@@ -63,6 +92,11 @@ const WORDS = {
   putOutStore: 'Put out the store lantern',
   lightStore: 'Light the store lantern',
   open: 'Open',
+  eraser: 'Eraser',
+  light: 'Light',
+  room: 'Room',
+  maker: 'The maker',
+  done: 'Done',
   wall: 'Wall on a side',
   south: 'South',
   window: 'Window',
@@ -150,6 +184,64 @@ const factsInView = (page) =>
     return { inView: inWindow && !inScroller, box: { top: Math.round(box.top), bottom: Math.round(box.bottom) }, inScroller };
   }, ROUNDING_PX);
 
+/** What a looker was sent, read back from its bytes: canonical JSON in UTF-8. */
+const sentView = (page, lookerId) => page.evaluate((id) => JSON.parse(new TextDecoder().decode(Uint8Array.from(Kit.mapMakeShow.sentBytes(id)))), lookerId);
+
+/**
+ * One act's button of the door panel, found by the act's own words whatever else is written inside it.
+ * @returns {Promise<{enabled: boolean, words: string}|null>} null when the panel offers no such act
+ */
+const doorAct = (page, label) =>
+  page.evaluate((wanted) => {
+    const button = [...document.querySelectorAll('.mapmaker-door .ui-button')].find((element) => element.querySelector('.ui-button-text').textContent.trim() === wanted);
+    return button ? { enabled: !button.disabled, words: button.textContent.replace(/\s+/g, ' ').trim() } : null;
+  }, label);
+
+/** The acts the door panel offers, by their own words, Done left out. */
+const doorActs = (page) =>
+  page.evaluate(() => [...document.querySelectorAll('.mapmaker-door .ui-button .ui-button-text')].map((text) => text.textContent.trim()).filter((words) => words !== 'Done'));
+
+/** The names of the lights the Lights panel lists. */
+const listedLights = (page) => page.evaluate(() => [...document.querySelectorAll('.mapmaker-light > span')].map((line) => line.textContent.split(':')[0].trim()));
+
+/** The hint a row of the Make palette gives, by the row's words. */
+const paletteHint = (page, label) =>
+  page.evaluate((wanted) => {
+    const row = [...document.querySelectorAll('.ui-palette-row')].find((element) => element.querySelector('.ui-palette-label').textContent === wanted);
+    const hint = row ? row.querySelector('.ui-palette-hint') : null;
+    return hint ? hint.textContent : null;
+  }, label);
+
+/**
+ * How many cells a viewer sees now that one light of the map being played on lights, worked out on its own, lit.
+ * @returns {Promise<number>}
+ */
+const cellsLitFor = (page, lightId, viewerId) =>
+  page.evaluate(
+    ({ id, viewer }) => {
+      const state = Kit.mapMakeShow.state();
+      const maker = Kit.mapMake;
+      const board = maker.boardOf(state.played);
+      const light = state.played.lights.find((row) => row.id === id);
+      const levels = maker.light.levels(board, [{ ...light, isOn: true }], { blocksSight: (terrain) => terrain.blocksSight, edges: board.edges });
+      return Array.from(levels).filter((level, index) => level > 0 && state.seen[viewer][index] === 1).length;
+    },
+    { id: lightId, viewer: viewerId },
+  );
+
+/** The store room door as the map being played on holds it. */
+const storeDoorOf = (state) => state.played.doors.find((door) => door.id === 'store-door');
+
+/** Open the box that holds the map as text, when it is shut. */
+const openMapText = async (page, settle) => {
+  const textBox = page.getByRole('textbox', { name: 'The map as text' });
+  if (!(await textBox.isVisible())) {
+    await page.getByRole('button', { name: 'The map as text' }).click();
+    await settle();
+  }
+  return textBox;
+};
+
 /** What the screen says it shows. */
 const readState = (page) => page.evaluate(() => Kit.mapMakeShow.state());
 /** What the board is handed now. */
@@ -160,6 +252,7 @@ const tileAt = (state, cell) => state.made.tiles[cell.y * state.made.w + cell.x]
 const clientOf = (page, point) => page.evaluate((asked) => Kit.mapMakeShow.clientOf(asked), point);
 const middleOf = (cell) => ({ x: cell.x + 0.5, y: cell.y + 0.5 });
 const countOf = (mask) => mask.filter((value) => value === 1).length;
+const isSameCell = (first, second) => first.x === second.x && first.y === second.y;
 
 /** Tap the board at a point, as a person would with a mouse. */
 const tapAt = async (page, settle, point) => {
@@ -360,6 +453,32 @@ const checkWallAndFill = async ({ page, check, shot, settle }) => {
   await press(page, settle, 'Undo');
   await choose(page, settle, PALETTES.lay, WORDS.brush);
   check('the map is back as it was before the wall and the fills', JSON.stringify((await readState(page)).made) === JSON.stringify(beforeWall.made));
+  await checkRefusals({ page, check, settle });
+};
+
+/** Make: the eraser takes a name away; a light inside a wall and a room too small are refused; a hint gives the cost. */
+const checkRefusals = async ({ page, check, settle }) => {
+  const before = await readState(page);
+  await choose(page, settle, PALETTES.make, WORDS.eraser);
+  await tapAt(page, settle, middleOf(CELLS.erased));
+  const erased = await readState(page);
+  check('the eraser on a named room takes the name away', before.made.regions.some((region) => region.label === ROOMS.hall) && !erased.made.regions.some((region) => region.label === ROOMS.hall), [erased.said, erased.made.regions.map((region) => region.label)]);
+  await press(page, settle, 'Undo');
+
+  await choose(page, settle, PALETTES.make, WORDS.light);
+  await tapAt(page, settle, middleOf(CELLS.inWall));
+  const walledLight = await readState(page);
+  check('a light is refused inside a wall, in words', walledLight.made.lights.length === before.made.lights.length && /cannot stand inside/.test(walledLight.said), [walledLight.made.lights.length, walledLight.said]);
+
+  await choose(page, settle, PALETTES.make, WORDS.room);
+  await dragAcross(page, settle, CELLS.smallRoomFrom, CELLS.smallRoomTo);
+  const smallRoom = await readState(page);
+  check('a room 2 cells a side is refused in words, and nothing is laid', JSON.stringify(smallRoom.made) === JSON.stringify(before.made) && /at least 3 cells a side/.test(smallRoom.said), smallRoom.said);
+
+  const cost = await page.evaluate(() => Kit.mapMake.TILES.rough.moveCost);
+  const roughHint = await paletteHint(page, WORDS.rough);
+  check("rough ground's hint says what it costs to cross", cost > 1 && roughHint !== null && roughHint.includes('costs ' + cost + ' to cross'), [cost, roughHint]);
+  check('the map is as it was after the refusals', JSON.stringify((await readState(page)).made) === JSON.stringify(before.made));
 };
 
 /** Play: who sees what, a door that needs a key, a lamp put out and lit, a door opened and shut. */
@@ -371,16 +490,37 @@ const checkPlay = async ({ page, check, shot, settle }) => {
   const makerFacts = await factsInView(page);
   check('the line under the board says how many bytes were sent, and is wholly in view', makerFacts.inView && /Sent [\d,]+ bytes/.test(await page.evaluate(() => document.querySelector('.mapmaker-facts').textContent)), makerFacts);
 
-  // The store room is behind a locked door and Scout has never seen it: what the maker does there reaches Scout not at all.
+  // The light sent is the sum sight was worked out with, on the cells seen now only.
+  const scoutSent = await sentView(page, 'scout');
+  const makerSent = await sentView(page, 'maker');
+  const wrongLight = scoutSent.board.light.map((level, index) => ((scoutSent.board.seen[index] === 1 ? level !== makerSent.board.light[index] : level !== null) ? index : -1)).filter((index) => index >= 0);
+  check('Scout is sent the real light of each cell Scout sees now, and no light elsewhere', scoutSent.board.seen.includes(1) && wrongLight.length === 0, wrongLight.slice(0, NAMED_IN_A_FAILURE));
+
+  // The maker holds every key.
+  await tapAt(page, settle, STORE_DOOR_POINT);
+  const makerUnlock = await doorAct(page, 'Unlock');
+  check('the maker, who holds every key, may unlock the store room door', makerUnlock !== null && makerUnlock.enabled, [makerUnlock, await doorPanelWords(page)]);
+  await press(page, settle, 'Unlock');
+  const makerUnlocked = storeDoorOf(await readState(page)).state;
+  await press(page, settle, 'Lock');
+  check('and unlocking it and locking it again leaves it as it was', makerUnlocked === 'shut' && storeDoorOf(await readState(page)).state === 'locked', makerUnlocked);
+  await press(page, settle, WORDS.done);
+
+  // A lamp that lights no cell Scout sees: what the maker does with it reaches Scout not at all.
+  await dragAcross(page, settle, CELLS.lanternHome, CELLS.lanternFar);
+  const lantern = (await readState(page)).played.lights.find((light) => light.id === 'store-lantern');
+  const litForScout = await cellsLitFor(page, 'store-lantern', 'scout');
+  check('the maker drags the store lantern to the far corner, from where it lights no cell Scout sees', lantern.x === CELLS.lanternFar.x && lantern.y === CELLS.lanternFar.y && litForScout === 0, [lantern, litForScout]);
   const scoutFirst = await sentBytes(page, 'scout');
   await press(page, settle, WORDS.putOutStore);
   const scoutAfterUnseen = await sentBytes(page, 'scout');
-  check('an edit by the maker where Scout has never seen leaves the bytes Scout is sent equal', isSameBytes(scoutFirst, scoutAfterUnseen), [scoutFirst.length, scoutAfterUnseen.length]);
+  check('a lamp that lights no cell Scout sees is put out without one byte Scout is sent changing', isSameBytes(scoutFirst, scoutAfterUnseen), [scoutFirst.length, scoutAfterUnseen.length]);
   await press(page, settle, WORDS.lightStore);
   await press(page, settle, WORDS.putOut);
   const scoutAfterSeen = await sentBytes(page, 'scout');
   check('an edit by the maker in Scout\'s sight changes the bytes Scout is sent', !isSameBytes(scoutFirst, scoutAfterSeen), [scoutFirst.length, scoutAfterSeen.length]);
   await press(page, settle, WORDS.lightAgain);
+  await dragAcross(page, settle, CELLS.lanternFar, CELLS.lanternHome);
 
   await choose(page, settle, PALETTES.lookers, WORDS.guard);
   const guardState = await readState(page);
@@ -390,23 +530,45 @@ const checkPlay = async ({ page, check, shot, settle }) => {
   const guardDoor = await doorPanelWords(page);
   await shot('guard-no-key');
   check('pressing the store room door shows Guard the door as he was sent it: shut, not locked', guardDoor !== null && guardDoor.includes('Shut') && !guardDoor.includes('Locked'), guardDoor);
+  check('the door panel tells Guard nothing of whether the door has a lock or a key', guardDoor !== null && !/Needs the key|has no lock/.test(guardDoor), guardDoor);
+  const guardLock = await doorAct(page, 'Lock');
+  check("a refused act gives its reason inside its own button, so it is read with it", guardLock !== null && !guardLock.enabled && /Guard cannot lock: holds no key/.test(guardLock.words), guardLock);
   await press(page, settle, WORDS.open);
   const guardTried = await readState(page);
-  const storeDoorNow = guardTried.played.doors.find((door) => door.id === 'store-door');
-  check('Guard, who holds no key, tries the door and is told in words that it is locked', /Guard cannot open .*locked/.test(guardTried.said) && storeDoorNow.state === 'locked', [guardTried.said, storeDoorNow.state]);
+  check('Guard, who holds no key, tries the door and is told in words that it is locked', /Guard cannot open .*locked/.test(guardTried.said) && storeDoorOf(guardTried).state === 'locked', [guardTried.said, storeDoorOf(guardTried).state]);
 
   await choose(page, settle, PALETTES.lookers, WORDS.scout);
   const scoutLit = await readState(page);
   const scoutHanded = await readHanded(page);
   await shot('scout');
+  check('switching who looks while the door panel is open says it was closed', /door panel was closed/.test(scoutLit.said) && (await doorPanelWords(page)) === null, scoutLit.said);
   check("Scout's board is handed only what Scout sees or remembers", leaksFor(scoutHanded, scoutLit, 'scout').length === 0, leaksFor(scoutHanded, scoutLit, 'scout'));
+  const scoutLights = await listedLights(page);
+  check('Scout is listed only the lights Scout sees: the hall lamp, not the store lantern', JSON.stringify(scoutLights) === JSON.stringify(['The hall lamp']), scoutLights);
+
+  await dragAcross(page, settle, CELLS.hallLamp, CELLS.besideHallLamp);
+  const hallLamp = (await readState(page)).played.lights.find((light) => light.id === 'hall-lamp');
+  check('Scout may not drag a light', hallLamp.x === CELLS.hallLamp.x && hallLamp.y === CELLS.hallLamp.y, hallLamp);
+  await dragAcross(page, settle, CELLS.scoutStart, CELLS.unseenWall);
+  const walked = await readState(page);
+  check('Scout dropped on ground he does not see stays where he is, told nothing of what is there', isSameCell(walked.at.scout, CELLS.scoutStart) && walked.said === 'Scout walks only onto ground they see. They stay where they are.', [walked.at.scout, walked.said]);
+
   const litCount = countOf(scoutLit.seen.scout);
   await press(page, settle, WORDS.putOut);
   const dark = await readState(page);
   await shot('lamp-out');
   check('with the hall lamp out, Scout, who needs light, sees fewer cells', countOf(dark.seen.scout) < litCount, [litCount, countOf(dark.seen.scout)]);
   check("Scout's board is still handed only what Scout sees or remembers", leaksFor(await readHanded(page), dark, 'scout').length === 0);
+  await tapAt(page, settle, HALL_DOOR_POINT);
+  const rememberedDoor = await doorPanelWords(page);
+  const rememberedActs = await doorActs(page);
+  await shot('door-remembered');
+  check('a door Scout only remembers offers no act, and says how it was last seen', rememberedDoor !== null && /last seen open/.test(rememberedDoor) && rememberedActs.length === 0, [rememberedDoor, rememberedActs]);
+  await press(page, settle, WORDS.done);
+  // Scout sees no lamp in the dark, so the maker lights it again.
+  await choose(page, settle, PALETTES.lookers, WORDS.maker);
   await press(page, settle, WORDS.lightAgain);
+  await choose(page, settle, PALETTES.lookers, WORDS.scout);
   check('lit again, Scout sees the same cells as before', countOf((await readState(page)).seen.scout) === litCount, [litCount, countOf((await readState(page)).seen.scout)]);
 
   await tapAt(page, settle, STORE_DOOR_POINT);
@@ -416,7 +578,7 @@ const checkPlay = async ({ page, check, shot, settle }) => {
   const open = await readState(page);
   const beyond = CELLS.beyondDoor.y * open.played.w + CELLS.beyondDoor.x;
   await shot('door-open');
-  check('with the door open, Scout sees into the store room', open.seen.scout[beyond] === 1 && open.played.doors.find((door) => door.id === 'store-door').state === 'open', [open.seen.scout[beyond], open.said]);
+  check('with the door open, Scout sees into the store room', open.seen.scout[beyond] === 1 && storeDoorOf(open).state === 'open', [open.seen.scout[beyond], open.said]);
   await press(page, settle, 'Shut');
   const shut = await readState(page);
   const shutHanded = await readHanded(page);
@@ -427,6 +589,48 @@ const checkPlay = async ({ page, check, shot, settle }) => {
   const shutFacts = await factsInView(page);
   check('after the door panel is used, the line of facts is still wholly in view', shutFacts.inView, shutFacts);
   check('what Scout saw beyond the door is handed only as remembered ground', shutHanded.cells[beyond] !== null && shutHanded.light[beyond] < SEEN_NOW_BRIGHTNESS, [shutHanded.cells[beyond], shutHanded.light[beyond]]);
+};
+
+/** The JSON of a map made in the page by Kit.mapMake, from a plain description. */
+const mapJson = (page, made) =>
+  page.evaluate(({ w, h, tile, door }) => {
+    const maker = Kit.mapMake;
+    const blank = maker.blank(w, h, tile);
+    return JSON.stringify(door ? maker.doorAdded(blank, door) : blank);
+  }, made);
+
+/** Paste a map's text, use it, and press Play. @returns {Promise<Object>} the state after */
+const pasteAndPlay = async (page, settle, text) => {
+  const textBox = await openMapText(page, settle);
+  await textBox.fill(text);
+  await press(page, settle, 'Use this text');
+  await press(page, settle, 'Play');
+  return readState(page);
+};
+
+/** Pasted maps: smaller than the start cells, with no ground at all, and with a door whose key is named like a viewer. */
+const checkPastedMaps = async ({ page, check, shot, settle }) => {
+  for (const side of PASTED_SIDES) {
+    await press(page, settle, 'Make');
+    const played = await pasteAndPlay(page, settle, await mapJson(page, { w: side, h: side }));
+    const handed = await readHanded(page);
+    await shot('pasted-' + side);
+    check('a pasted map ' + side + ' by ' + side + ', smaller than the start cells, is played on a board of its size', played.mode === 'play' && handed.w === side && handed.h === side && /^Play/.test(played.said), [played.mode, handed.w, handed.h, played.said]);
+  }
+
+  await press(page, settle, 'Make');
+  const walled = await pasteAndPlay(page, settle, await mapJson(page, { w: 4, h: 4, tile: 'wall' }));
+  const walledHanded = await readHanded(page);
+  const playPressed = await page.getByRole('button', { name: 'Play', exact: true }).getAttribute('aria-pressed');
+  await shot('pasted-no-ground');
+  check('a map with no ground is refused for Play in words, and the screen stays in Make', walled.mode === 'make' && playPressed === 'false' && walledHanded.w === 4 && /no ground a viewer can stand on/.test(walled.said), [walled.mode, playPressed, walledHanded.w, walled.said]);
+
+  // A door whose key is named "guard", like the Guard's id: holding no such key, he is sent it as shut.
+  const door = { id: 'cell-door', x: 1, y: 1, side: 'east', state: 'locked', key: 'guard', label: 'the cell door' };
+  const keyed = await pasteAndPlay(page, settle, await mapJson(page, { w: 5, h: 3, door }));
+  const sentToGuard = await sentView(page, 'guard');
+  const guardSees = sentToGuard.things.doors.find((row) => row.id === door.id);
+  check('a door whose key is named like the Guard is sent to the Guard as shut', keyed.mode === 'play' && guardSees !== undefined && guardSees.state === 'shut', [keyed.mode, guardSees]);
 };
 
 module.exports = {
@@ -441,5 +645,6 @@ module.exports = {
     const sizes = await readSizes(page);
     check('every button and palette row is a finger wide', sizes.small.length === 0, sizes.small);
     check('nothing is wider than the window', sizes.outside.length === 0 && sizes.pageWidth <= sizes.windowWidth, { outside: sizes.outside.slice(0, NAMED_IN_A_FAILURE), pageWidth: sizes.pageWidth, windowWidth: sizes.windowWidth });
+    await checkPastedMaps(context);
   },
 };

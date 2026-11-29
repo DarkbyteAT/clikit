@@ -361,7 +361,7 @@
     const fill = gridFillOf(row.fill);
     if (fill !== null) return { [GRID_TONE_PROPERTY]: fill };
     if (row.tone === undefined || tonesInSheet.includes(row.tone)) return null;
-    if (!Object.keys(tones).includes(row.tone)) fail('gridToneStyle', 'the tone "' + row.tone + '" is not in the tones table; fix: use one of ' + Object.keys(tones).join(', ') + ', or add a row to Kit.ui.GRID_TONES');
+    if (!Object.keys(tones).includes(row.tone)) fail('gridToneStyle', 'the tone "' + row.tone + '" is not in the tones table; fix: use one of ' + Object.keys(tones).join(', ') + ', or lay a row of your own over them with the tones prop of the grid view');
     const toneToken = tokenNameOf(tones[row.tone], 'the tone "' + row.tone + '" is drawn in');
     const untilToken = tokenNameOf(untilSet, 'the colour until the tone is set is');
     return { [GRID_TONE_PROPERTY]: 'var(' + toneToken + ', var(' + untilToken + '))' };

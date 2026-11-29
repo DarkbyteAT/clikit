@@ -4,7 +4,8 @@
  * Owns:  `Kit.ui.Board`: the element (two canvases for ground and fog, a third for pools of light, a fourth for
  *        regions that has no pixels while no region is handed in, and the pieces above them as real buttons a
  *        keyboard and a screen reader reach), its size and pixel density,
- *        the camera it shows, turning pointer, wheel and key events into rows for Kit.boardGestures, the short
+ *        the camera it shows, turning pointer, wheel and key events into rows for Kit.boardGestures (a tap beside a
+ *        piece drawn smaller than pieceLeastPress, 44 px by default, chooses it, while no piece is chosen), the short
  *        local previews (a dragged piece, a mark or a move until the page answers), following a ping that pulls
  *        views, and when to repaint.
  * Does not own: any rule (who may do what arrives as `can`; what is seen arrives as `light`), what the picture
@@ -33,7 +34,7 @@
   const KIT_TABLES = { ...TABLES, objectPainters: PROPS };
 
   /** The props that are data (each may be a signal). The `on...` props are callbacks and are passed as they are. */
-  const DATA_PROPS = ['board', 'light', 'scale', 'art', 'showGrid', 'gridMajorEvery', 'pieces', 'selected', 'overlays', 'marks', 'rulers', 'pings', 'cursors', 'glows', 'effects', 'effectLooks', 'regions', 'regionLooks', 'ambient', 'palette', 'figures', 'fitTo', 'namePlaces', 'tool', 'can', 'viewer', 'camera', 'insets', 'label', 'terrainLooks', 'pieceStates', 'objectPainters', 'showFiguresFrom', 'layers', 'zoomLimits', 'class'];
+  const DATA_PROPS = ['board', 'light', 'scale', 'art', 'showGrid', 'gridMajorEvery', 'pieces', 'selected', 'overlays', 'marks', 'rulers', 'pings', 'cursors', 'glows', 'effects', 'effectLooks', 'regions', 'regionLooks', 'ambient', 'palette', 'figures', 'fitTo', 'namePlaces', 'tool', 'can', 'viewer', 'camera', 'insets', 'label', 'terrainLooks', 'pieceStates', 'objectPainters', 'showFiguresFrom', 'layers', 'zoomLimits', 'pieceLeastPress', 'class'];
   /** The callback each intent of Kit.boardGestures is delivered to, beside `onIntent` which gets them all. */
   const INTENT_HANDLERS = {
     pieceMoved: 'onPieceMoved', pieceChosen: 'onPieceChosen', pieceHovered: 'onPieceHovered', cellChosen: 'onCellChosen', cellFocused: 'onCellFocused',
@@ -423,6 +424,7 @@
       names: namesOf(),
       isUnder,
       zoomLimits: local.props.zoomLimits,
+      pieceLeastPress: local.props.pieceLeastPress,
       seen: seenOf(),
     });
 
@@ -500,11 +502,13 @@
       // The view is no longer the fit from the moment another place is asked for: new panels arriving before the
       // glide ends must not fit the board again over what the page asked.
       local.isFitted = reason === 'fit';
-      if (local.isStill || !local.camera) {
-        moveCamera(camera, reason);
+      const next = held(camera, boardOf(), local.props.zoomLimits);
+      if (local.isStill || !local.camera || isSame(next, local.camera)) {
+        local.glide = null;
+        moveCamera(next, reason);
         return;
       }
-      local.glide = { from: local.camera, to: held(camera, boardOf(), local.props.zoomLimits), start: performance.now(), reason };
+      local.glide = { from: local.camera, to: next, start: performance.now(), reason };
       invalidate('over');
     };
 
@@ -852,6 +856,7 @@
         if (progress >= 1) local.glide = null;
         // Ease out: fast away, slow to rest.
         moveCamera(between(glide.from, glide.to, 1 - (1 - progress) ** 3), glide.reason);
+        if (!local.glide) settleNameOpening();
       }
       const drawing = frameOf();
       Object.keys(CANVAS_LAYERS).forEach((name) => {
@@ -1104,6 +1109,11 @@
    *   rows laid over Kit.boardDraw.PROPS. Each paints one cell at (x, y) on a context whose unit is one cell; `frame.palette` holds the board's tokens and the page's colours as colours a canvas takes
    * @param {number} [props.showFiguresFrom=28]  the cell size, in CSS pixels, from which every name carries its piece's figures (`barLabel`, `elevation`); below it only the piece pointed at, chosen or focused shows them. The default is where a name of 12 letters with figures, at the least type, spans three cells: below that names crowd. A desk's fitted zoom (about 33) is above it.
    *   0 shows them always (a game master reading hit points at a glance on a board fitted small); names with figures are longer, so fewer fit beside their pieces
+   * @param {number} [props.pieceLeastPress=44]  CSS pixels: the least size a piece can be pressed at. A tap (a pointer's, with
+   *   a choosing tool, while no piece is chosen) off every piece's disc but within half of this of one or more piece
+   *   centres chooses the nearest of them; the drawn piece does not grow. Discs, names and doors are asked first, and
+   *   drags, hover, long presses and the keyboard are as they were. 0 switches the wider area off, for a screen where a
+   *   press beside a piece means its cell (painting ground beside a lamp). Default Kit.boardGestures.TUNING.pieceLeastPress
    * @param {{min?: number, max?: number, fitMax?: number}} [props.zoomLimits]  pixels a cell: the least, the most, and the most "fit" may choose (default 6, 160, 72)
    * @param {Object} [props.tool]             { id: 'select' | 'pan' | 'ruler' | 'ping' | 'draw' | 'erase' | 'template' | 'fog', ...options }.
    *   `picksNames: true` (with 'select') says the page is asking for a creature: a press on a name label then chooses its piece; otherwise a label is ground and the press goes to the cell beneath it

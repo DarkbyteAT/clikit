@@ -2,7 +2,8 @@
  * Kit board geometry: the questions a flat tabletop board is asked about points, cells, pieces and ink.
  *
  * Owns:  the cell under a point and snapping a point to the grid; where pieces are drawn (large ones, and several
- *        on one cell) and which piece is under a point; distance along a ruler or a walked path in a table's own
+ *        on one cell), which piece is under a point and which a press means (the nearest within reach of a piece drawn
+ *        smaller than a fingertip); distance along a ruler or a walked path in a table's own
  *        units and rule; the cells an area template covers (cone, circle, line, square); which marks a point
  *        touches and which of them a person may erase; the door under a point; which pieces a person may move;
  *        the outline of any set of cells (closed loops along its outer edge and round its holes), a loop moved
@@ -335,6 +336,31 @@
     const holds = (row) => Math.hypot(point.x - row.x, point.y - row.y) <= (row.span * PIECE_FILL) / 2;
     const hit = placedPieces(pieces, isUnder).filter(holds).pop();
     return hit ? hit.piece : null;
+  };
+
+  /**
+   * The piece a press means: the one whose disc holds it (pieceAt), else, within reach, the piece whose centre is
+   * nearest, so a piece drawn smaller than a fingertip can still be pressed beside its disc without the disc
+   * growing. Where two centres are equally near, the piece drawn last (on top) wins, as it does where discs overlap:
+   * one fixed answer.
+   * @param {PieceLike[]} pieces
+   * @param {Point} point
+   * @param {function(PieceLike): boolean} [isUnder]  as for placedPieces
+   * @param {number} [reach=0]  cells from a piece's centre within which a press off every disc is still that piece's; 0: discs only
+   * @returns {PieceLike|null}
+   * @complexity O(n log n), n = pieces (it places them first)
+   * @example Kit.boardGeometry.pieceNear([{ id: 'scout', x: 2, y: 3 }], { x: 3.05, y: 3.5 }, undefined, 0.85)   // the scout: off its disc, 0.55 cells from its centre
+   */
+  const pieceNear = (pieces, point, isUnder, reach = 0) => {
+    const onDisc = pieceAt(pieces, point, isUnder);
+    if (onDisc || !(reach > 0)) return onDisc;
+    const distanceOf = (row) => Math.hypot(point.x - row.x, point.y - row.y);
+    // Later rows are drawn later, so "<=" lets the one on top win a tie.
+    const nearest = placedPieces(pieces, isUnder).reduce((best, row) => {
+      const isWithin = distanceOf(row) <= reach;
+      return isWithin && (best === null || distanceOf(row) <= distanceOf(best)) ? row : best;
+    }, null);
+    return nearest ? nearest.piece : null;
   };
 
   /**
@@ -722,7 +748,7 @@
 
   Kit.boardGeometry = {
     DEFAULT_SCALE, DEFAULT_CELL_PIXELS, SNAPS, STACK_SLOTS, PIECE_FILL, NAME_PLACES, NAME_BOX, CONE_OPENING, TEMPLATE_SHAPES,
-    isRow, cellAt, centreOf, snap, sizeOf, footprint, stackSlots, placedPieces, nameBox, namePlaces, nameAt, pieceAt, mayMove, scaleOf, rulerDistance, pathDistance, pathExtended,
+    isRow, cellAt, centreOf, snap, sizeOf, footprint, stackSlots, placedPieces, nameBox, namePlaces, nameAt, pieceAt, pieceNear, mayMove, scaleOf, rulerDistance, pathDistance, pathExtended,
     templateCells, markDistance, marksAt, erasable, isOpenDoor, doorAt, brushCells, rounded, outline, inset, chipPlaces,
   };
 })();

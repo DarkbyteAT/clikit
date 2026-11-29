@@ -1832,6 +1832,28 @@ for (const file of ['board-camera', 'board-geometry', 'tiling', 'walk', 'board-p
     assert.strictEqual(boardGeometry.pieceAt(pieces, { x: 3.05, y: 0.05 }), null, 'the corner of its cells is outside its disc');
     assert.strictEqual(boardGeometry.pieceAt([{ id: 'under', x: 2, y: 2, states: ['down'] }, { id: 'over', x: 2, y: 2 }], { x: 2.5, y: 2.5 }, () => false), null, 'between two sharers is ground');
   });
+  test('board geometry: a press off every disc is the piece whose centre is nearest within reach; on a disc, the disc\'s piece; a tie has one answer', () => {
+    // Two pieces two cells apart along a row: a at (1, 1) and c at (3, 1), centres (1.5, 1.5) and (3.5, 1.5), discs of radius 0.42.
+    const row = [{ id: 'a', x: 1, y: 1 }, { id: 'c', x: 3, y: 1 }];
+    const WIDE_REACH = 1.2;
+    const SHORT_REACH = 0.9;
+    const middle = { x: 2.5, y: 1.5 };
+    const nearerA = { x: 2.3, y: 1.5 };
+    const nearerC = { x: 2.7, y: 1.5 };
+    const onDiscA = { x: 1.8, y: 1.5 };
+    assert.strictEqual(boardGeometry.pieceNear(row, nearerA, undefined, WIDE_REACH).id, 'a', 'the nearest centre wins: 0.8 cells from a, 1.2 from c');
+    assert.strictEqual(boardGeometry.pieceNear(row, nearerC, undefined, WIDE_REACH).id, 'c', 'and the other way: 0.8 from c');
+    assert.strictEqual(boardGeometry.pieceNear(row, middle, undefined, WIDE_REACH).id, 'c', 'a tie (1 cell from each) goes to the piece drawn last, on top');
+    assert.strictEqual(boardGeometry.pieceNear([row[1], row[0]], middle, undefined, WIDE_REACH).id, 'a', 'drawn last means last in drawing order: the caller\'s order on one row');
+    assert.strictEqual(boardGeometry.pieceNear(row, middle, undefined, SHORT_REACH), null, 'outside the reach of every centre: nothing');
+    assert.strictEqual(boardGeometry.pieceNear(row, nearerA), null, 'no reach: discs only, as pieceAt');
+    assert.strictEqual(boardGeometry.pieceNear(row, onDiscA, undefined, 0).id, 'a', 'on a disc with no reach: its piece');
+    // A large piece's disc holds the press although a small piece's centre is nearer: the disc wins.
+    const overlapping = [{ id: 'big', x: 0, y: 0, size: 3 }, { id: 'small', x: 2, y: 2 }];
+    const onBigNearSmall = { x: 2.2, y: 2 };
+    assert.strictEqual(boardGeometry.pieceNear(overlapping, onBigNearSmall, undefined, 1).id, 'big', 'on the big disc (0.86 from its centre) though 0.58 from the small one');
+    assert.strictEqual(boardGeometry.pieceAt(overlapping, onBigNearSmall).id, 'big', 'control: pieceAt agrees it is on the big disc');
+  });
   test('board geometry: a ruler counts as the table\'s rule counts, run by run, in the table\'s units', () => {
     same(boardGeometry.rulerDistance([{ x: 0.5, y: 0.5 }, { x: 3.5, y: 4.5 }]), { cells: 5, distance: 25, label: '25 ft' });
     assert.strictEqual(boardGeometry.rulerDistance([{ x: 0.5, y: 0.5 }, { x: 3.5, y: 4.5 }], { rule: 'equal' }).distance, 20);
@@ -2118,6 +2140,30 @@ for (const file of ['board-camera', 'board-geometry', 'tiling', 'walk', 'board-p
     same(play([press(6.5, 6.1), lift(6.5, 6.1)]).intents, [{ type: 'doorToggled', x: 6, y: 6, side: 'north', isOpen: false }]);
     same(play([press(6.5, 6.1), lift(6.5, 6.1)], table({ can: {} })).intents, [{ type: 'cellChosen', x: 6, y: 6 }], 'without the capability the door is ground');
     assert.strictEqual(play([press(-2, -2), lift(-2, -2)]).intents.length, 0, 'off the board is nothing');
+  });
+  test('board gestures: a tap beside a piece drawn smaller than the least press size chooses it, until a piece is chosen', () => {
+    // At 40 pixels a cell a disc is 33.6 pixels across, under the 44 a fingertip needs: a tap within 22 pixels
+    // (0.55 cells) of wren's centre (2.5, 2.5) is wren's; its disc ends at 0.42 cells.
+    const besideX = 3;
+    const outsideX = 3.1;
+    const onDiscX = 2.8;
+    const centreRow = 2.5;
+    const WIDE_LEAST_PRESS = 100;
+    const tapAt = (x, y, context) => play([press(x, y), lift(x, y)], context).intents;
+    same(tapAt(besideX, centreRow), [{ type: 'pieceChosen', id: 'wren' }], 'half a cell (20 px) from its centre, off its disc, chooses it');
+    same(tapAt(outsideX, centreRow), [{ type: 'cellChosen', x: 3, y: 2 }], '24 px from its centre, outside the wider area, is the cell, as before');
+    same(tapAt(besideX, centreRow, table({ pieceLeastPress: 0 })), [{ type: 'cellChosen', x: 3, y: 2 }], 'a board with the wider area off: the cell');
+    same(tapAt(besideX, centreRow, table({ selected: 'wren' })), [{ type: 'cellChosen', x: 3, y: 2 }, { type: 'pieceChosen', id: null }], 'with wren chosen, the cell beside it is the cell, so wren can be moved there');
+    same(tapAt(besideX, centreRow, table({ selected: 'gnawer' })), [{ type: 'cellChosen', x: 3, y: 2 }, { type: 'pieceChosen', id: null }], 'with another piece chosen, a cell beside wren is the cell too');
+    same(tapAt(onDiscX, centreRow, table({ selected: 'gnawer' })), [{ type: 'pieceChosen', id: 'wren' }], 'and a press on wren\'s disc still chooses wren');
+    // Drags, hover and the keyboard read discs only, as before.
+    assert.strictEqual(types(play([press(besideX, centreRow), drag(5, centreRow), lift(5, centreRow)]).intents), 'cameraChanged', 'a drag that starts beside a disc pans');
+    assert.ok(!types(play([{ type: 'move', pointerId: 1, time: 0, ...at(besideX, centreRow) }]).intents).includes('pieceHovered'), 'a pointer beside a disc hovers no piece');
+    const nearCursor = table({ pieces: [{ id: 'wren', x: 4, y: 4, name: 'Wren' }], pieceLeastPress: WIDE_LEAST_PRESS });
+    same(play([{ type: 'key', key: 'Enter' }], nearCursor).intents, [{ type: 'cellChosen', x: 5, y: 4 }], 'Enter at the cell cursor (5, 4), a cell from wren and within 50 px of it, is the cell');
+    same(tapAt(5.5, 4.5, nearCursor), [{ type: 'pieceChosen', id: 'wren' }], 'control: a pointer\'s tap at the same place is wren\'s');
+    assert.throws(() => tapAt(besideX, centreRow, table({ pieceLeastPress: -1 })), /pieceLeastPress is -1; fix: CSS pixels, 0 or more/, 'a size below 0 is refused');
+    assert.throws(() => tapAt(besideX, centreRow, table({ pieceLeastPress: '44' })), /pieceLeastPress is "44"; fix/, 'and a text');
   });
   test('board gestures: a long press pings for someone who may ping, and stays a press for someone who may not', () => {
     const held = [press(4.5, 5.5), { type: 'tick', time: 600 }, lift(4.5, 5.5, 700)];

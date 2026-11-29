@@ -3,7 +3,9 @@
  *
  * Owns:  reading pointer, wheel and key input (as plain rows) against a board's plain data and the tool in hand,
  *        and answering with intents (chose a cell, asked to move a piece, measured, pinged, drew, erased, placed
- *        a template, painted fog, moved the camera) and a local preview of what the hand is doing. The table of
+ *        a template, painted fog, moved the camera) and a local preview of what the hand is doing. A pointer's tap
+ *        off every disc chooses a piece whose centre is within half of TUNING.pieceLeastPress (or the board's
+ *        pieceLeastPress) while no piece is chosen; drags, hover, long presses and keys read discs only. The table of
  *        what each tool does (TOOLS), the tuning of the hand (TUNING), and the keys (KEYS).
  * Does not own: what is allowed. Capabilities arrive as plain data (`context.can`) and only decide which
  *        intents are offered; nothing here changes a board, a piece or a mark. It reads no DOM event: the view
@@ -51,6 +53,7 @@
    * @property {function(Object): boolean} [isUnder]  true for a piece drawn beneath the others
    * @property {{min: number, max: number}} [zoomLimits]
    * @property {{x0: number, y0: number, x1: number, y1: number}} [seen]  the cells "fit" shows; default: the whole board
+   * @property {number} [pieceLeastPress]  CSS pixels; default TUNING.pieceLeastPress: a tap off a piece's disc within half of this of its centre chooses it, while no piece is chosen; 0: never
    */
   /** @typedef {{type: string} & Object<string, *>} Intent  one thing the person asked for; see kit/ui/board.js for each shape */
 
@@ -83,6 +86,13 @@
     strokePoints: 1500,
     /** A template turns to follow the hand once the hand is this far, in cells, from its origin. */
     aimFrom: 0.2,
+    /**
+     * The least size, in CSS pixels, a piece can be pressed at: a press off a smaller piece's disc but within half
+     * of this of its centre is that piece's (Kit.boardGeometry.pieceNear). 44 is the least target a fingertip hits
+     * reliably (the size WCAG 2.5.5 and the platforms' guidelines name). The drawn piece does not grow. A board
+     * takes its own as the pieceLeastPress prop; 0 switches the wider area off.
+     */
+    pieceLeastPress: 44,
   };
 
   /**
@@ -120,7 +130,7 @@
     0: { act: 'fit' },
   };
 
-  const { isRow, cellAt, centreOf, snap, pieceAt, nameAt, mayMove, sizeOf, rulerDistance, pathDistance, pathExtended, marksAt, erasable, doorAt, brushCells, templateCells, scaleOf } = Kit.boardGeometry;
+  const { isRow, cellAt, centreOf, snap, pieceAt, pieceNear, nameAt, mayMove, sizeOf, rulerDistance, pathDistance, pathExtended, marksAt, erasable, doorAt, brushCells, templateCells, scaleOf } = Kit.boardGeometry;
 
   /**
    * A machine at rest.
@@ -167,9 +177,11 @@
 
   /**
    * What a tap means, by the tool in hand.
+   * @param {boolean} [isPointer]  a pointer's tap, which may choose a piece beside its disc; the keyboard's tap at
+   *   the cell cursor is the cell's, as it always was
    * @returns {{state: Object, intents: Intent[]}}
    */
-  const tapped = (state, point, modifiers, context) => {
+  const tapped = (state, point, modifiers, context, isPointer = false) => {
     const tool = toolOf(context), cell = cellAt(point);
     const settled = { ...state, cursor: isOnBoard(cell, context.board) ? cell : state.cursor };
     if (modifiers.alt) return done(settled, pingIntents(point, modifiers.shift, context));
@@ -179,21 +191,45 @@
       const isNote = tool.shape === 'text' && typeof tool.text === 'string' && tool.text.length > 0;
       return done(settled, isNote ? [{ type: 'markAdded', mark: { kind: 'text', colour: tool.colour, layer: tool.layer, text: tool.text, points: [point] } }] : []);
     }
-    return done(settled, chosenAt(point, context));
+    return done(settled, chosenAt(point, context, isPointer ? pressReachOf(context) : 0));
   };
 
   /**
-   * What a tap with the choosing tools picks: the piece under it, else a door the person may work, else the
-   * cell. A name label is ground (a press on it goes to the cell beneath) unless the tool says names are being
-   * picked (`tool.picksNames`: the page is asking for a creature), when it picks its piece.
+   * How far, in cells, from a piece's centre a tap off its disc still chooses it: half the least press size at the
+   * zoom the board is drawn at. While a piece is chosen it is 0, for every piece: the next press is then most often
+   * where the chosen piece goes, and a cell beside it, or beside any other piece, must stay a cell (on a phone a
+   * one-cell move would otherwise be impossible). A piece is still chosen instead by a press on its disc.
+   * @param {GestureContext} context
+   * @returns {number} cells, 0 or more
+   * @throws when the board's pieceLeastPress is not a number of pixels 0 or more, naming the fix
    */
-  const chosenAt = (point, context) => {
+  const pressReachOf = (context) => {
+    const least = context.pieceLeastPress === undefined ? TUNING.pieceLeastPress : context.pieceLeastPress;
+    if (typeof least !== 'number' || !Number.isFinite(least) || least < 0) {
+      throw new Error('Kit.boardGestures.step: pieceLeastPress is ' + JSON.stringify(least) + '; fix: CSS pixels, 0 or more (0: only a press on a piece\'s disc chooses it)');
+    }
+    if (context.selected) return 0;
+    return least / 2 / context.camera.zoom;
+  };
+
+  /**
+   * What a tap with the choosing tools picks: the piece under it, else a door the person may work, else a piece
+   * whose centre is within reach (the nearest: a small piece pressed beside its disc), else the cell. A name
+   * label is ground (a press on it goes to the cell beneath) unless the tool says names are being picked
+   * (`tool.picksNames`: the page is asking for a creature), when it picks its piece.
+   * @param {Point} point
+   * @param {GestureContext} context
+   * @param {number} reach  cells (pressReachOf); 0: only a disc chooses a piece
+   */
+  const chosenAt = (point, context, reach) => {
     const piece = pieceAt(context.pieces || [], point, context.isUnder);
     if (piece) return [{ type: 'pieceChosen', id: piece.id }];
     const named = toolOf(context).picksNames === true ? nameAt(context.names || [], point) : null;
     if (named !== null) return [{ type: 'pieceChosen', id: named }];
     const door = (context.can || {}).toggleDoors === true ? doorAt(context.board, point, TUNING.doorReach) : null;
     if (door) return [{ type: 'doorToggled', ...door }];
+    const near = pieceNear(context.pieces || [], point, context.isUnder, reach);
+    if (near) return [{ type: 'pieceChosen', id: near.id }];
     const cell = cellAt(point);
     if (!isOnBoard(cell, context.board)) return [];
     return [{ type: 'cellChosen', x: cell.x, y: cell.y }, ...(context.selected ? [{ type: 'pieceChosen', id: null }] : [])];
@@ -313,7 +349,7 @@
 
   /** What a gesture asks for when the hand lifts, by kind. Each returns { state, intents }; the gesture is over either way. */
   const ENDS = {
-    press: (state, _input, context) => tapped(state, Kit.boardCamera.toBoard(context.camera, context.viewport, state.gesture.start), state.gesture, context),
+    press: (state, _input, context) => tapped(state, Kit.boardCamera.toBoard(context.camera, context.viewport, state.gesture.start), state.gesture, context, true),
     spent: (state) => done(state),
     pan: (state) => done(state),
     piece: (state, _input, context) => {

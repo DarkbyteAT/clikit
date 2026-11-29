@@ -2701,14 +2701,21 @@ test's own witness counted remembered cells as seen, so it stayed green; an arch
 header promised door owners the row did not have. **Cost.** A game whose own rows cut cells passes its
 rules to `remembered`, or the two parts of such a row are not joined.
 
-## A piece on the full board is as large as its cell
+## A piece on the full board and the shell chips keep their drawn size with a 44 px press area
 
-**Pushed back (QA round 1, finding 4).** Piece buttons on the full board measure 13 to 43 px by screen and
-size, under the 44 px a finger wants. The full board (older than this branch, its look approved) sizes a
-piece to its cell, and a wider unseen press area would take the presses meant for the cells beside it. The
-board's own answer is its zoom (pinch, wheel, fit). The new `GridView` screens are not affected: there a
-press lands on a cell. Reported to the director for the board's owner, with the Back and Restart chips of
-the play shell (38 px, also older than this branch).
+**Decision (superseding the QA round 1 pushback).** Piece buttons on the full board and the Back and Restart
+chips in `index.html` keep their approved drawn size (pieces as large as their cell; chips 38 px tall with an
+8 px gap), while taking presses across at least 44 CSS px (`Kit.boardGestures.TUNING.pieceLeastPress` and
+`Board` prop `pieceLeastPress`, defaulting to `44`). On the board, a pointer tap off every disc, name and door
+within half of `pieceLeastPress` of a piece's centre chooses the nearest such piece (`Kit.boardGeometry.pieceNear`)
+while no piece is chosen; once a piece is chosen (`selected`), the wider reach is `0` so a tap beside any piece
+still means its cell for a one-cell move, while a tap on the disc still chooses the piece. Drags, hover, long
+presses and keyboard keys still read discs and cells only, and `pieceLeastPress={0}` turns the wider area off.
+In `index.html`, `.chip::before` widens each chip's hit box by `calc(-3px - var(--border))` on every side without
+drawing anything or reaching the neighbouring chip. **Why.** On a 390x844 phone a Scout disc can measure 13 px
+across; widening the invisible hit target lets a fingertip select it reliably without changing the visual design
+or blocking adjacent cells once selected. **Verified.** Unit tests in `tools/test-kit.js` (`pieceNear`,
+`pieceLeastPress`) and phone page tests in `tools/pages/walk.js` (15 px beside Scout's disc, chip hit bounds).
 
 ## A made map keeps a game's own fields, removes rows by null, and bounds a pasted map by its work
 

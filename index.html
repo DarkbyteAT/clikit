@@ -61,7 +61,15 @@
     pointer-events: auto; background: var(--panel); border: var(--border) solid var(--line); border-radius: var(--radius);
     height: 38px; min-width: 38px; padding: 0 10px; font: 700 14px var(--display); backdrop-filter: blur(var(--blur));
    box-shadow: var(--shadow);
+    position: relative;
   }
+  /*
+   * A chip is drawn 38px tall, and a fingertip needs 44 (the least target WCAG 2.5.5 names, and the board's
+   * Kit.boardGestures.TUNING.pieceLeastPress): so each chip takes presses 3px past its drawn edge on every side,
+   * through a pseudo-element that draws nothing. The chips stand 8px apart, more than twice that, so no chip's press
+   * area reaches a neighbour's. Nothing drawn moves or grows.
+   */
+  .chip::before { content: ''; position: absolute; inset: calc(-3px - var(--border)); }
   #game-name { font: 700 12px var(--display); letter-spacing: .12em; text-transform: uppercase; color: var(--dim); align-self: center; }
   @media (max-width: 560px) { #game-name { display: none; } }
   #stats { margin-left: auto; display: flex; flex-wrap: nowrap; justify-content: flex-end; gap: 6px; min-width: 0; }

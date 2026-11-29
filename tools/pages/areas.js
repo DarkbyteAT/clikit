@@ -122,6 +122,39 @@ async function checkFirstShape({ check, shot, read }, presses) {
   await presses.choose('area-grid-square');
 }
 
+/** The board's size on the areas screen, in cells (kit/area-show.js). */
+const BOARD = { columns: 12, rows: 10 };
+/** How far inside a board corner, as a share of a cell along each side, the corner presses land: from a hair to a tenth. */
+const CORNER_SHARES = [0.01, 0.02, 0.05, 0.1];
+
+/** Where a point of the board is in the window by the grid's own sum (gridPointOf), against the browser's (getScreenCTM). */
+const MAPPED_BOTH_WAYS = `((point) => {
+  const board = document.querySelector('.area-show .ui-grid-board');
+  const client = new DOMPoint(point.x, point.y).matrixTransform(board.getScreenCTM());
+  const back = Kit.uiLogic.gridPointOf(board.getBoundingClientRect(), board.viewBox.baseVal, client.x, client.y);
+  const hit = document.elementFromPoint(client.x, client.y);
+  return { client: { x: client.x, y: client.y }, back, hit: hit ? (hit.getAttribute('class') || hit.tagName) : null };
+})`;
+
+/**
+ * A press just inside each of the board's four corners, from a hair to a tenth of a cell in, lays the area on
+ * that corner. Each press is made after one near the middle, so a press that does nothing shows.
+ */
+async function checkCorners({ check, read }, presses) {
+  const corners = [{ x: 0, y: 0 }, { x: BOARD.columns, y: 0 }, { x: 0, y: BOARD.rows }, { x: BOARD.columns, y: BOARD.rows }];
+  const missed = [];
+  for (const corner of corners) {
+    for (const share of CORNER_SHARES) {
+      const inward = { x: corner.x === 0 ? share : corner.x - share, y: corner.y === 0 ? share : corner.y - share };
+      await presses.pressAt(PRESS_NEAR_CORNER);
+      await presses.pressAt(inward);
+      const landed = (await presses.facts()).origin;
+      if (JSON.stringify(landed) !== JSON.stringify([corner.x, corner.y])) missed.push({ corner, share, landed, mapped: await read(MAPPED_BOTH_WAYS + '(' + JSON.stringify(inward) + ')') });
+    }
+  }
+  check('a press from a hair to a tenth of a cell inside each of the four board corners lays the area on that corner', missed.length === 0, missed.slice(0, 4));
+}
+
 /** The circle on squares under each rule, laid by a press near a corner. */
 async function checkCounting({ check, shot }, presses) {
   const { facts, pressAt, chooseOption } = presses;
@@ -194,6 +227,7 @@ module.exports = {
     const presses = pressesFor(harness);
     // Each section starts where the one before left the screen, so they run in this order.
     await checkFirstShape(harness, presses);
+    await checkCorners(harness, presses);
     await checkCounting(harness, presses);
     await checkOtherShapes(harness, presses);
     await checkEdges(harness);

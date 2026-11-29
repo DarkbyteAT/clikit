@@ -334,6 +334,86 @@ async function checkEdges({ check, read }, presses) {
   check('the board and the switches do not overlap', !edges.isOverlapping, edges.isOverlapping);
 }
 
+/** The least size a fingertip presses, in CSS pixels: the board's Kit.boardGestures.TUNING.pieceLeastPress, and the shell's chips. */
+const LEAST_PRESS_PX = 44;
+/** How far from a small piece's centre the press beside it lands, in CSS pixels: off its disc, inside half the least press size. */
+const PRESS_BESIDE_PX = 15;
+/** How far past half the least press size the press that must be the cell's lands, in CSS pixels. */
+const PRESS_OUTSIDE_SLACK_PX = 4;
+/** How tall the shell's chips are drawn, in CSS pixels (index.html): their press area must not change it. */
+const CHIP_DRAWN_PX = 38;
+/** The widest window, in CSS pixels, the shell lays out as a phone (index.html's narrow rule). */
+const PHONE_MOST_WIDTH_PX = 560;
+/** The step, in CSS pixels, a press area is measured in, walking out from a chip's centre. */
+const PRESS_PROBE_STEP_PX = 0.25;
+
+/** The Scout's piece on the full board: its disc's centre and radius in the window, and whether it is drawn chosen. */
+const SCOUT_ON_BOARD = `(() => {
+  const button = document.querySelector('.walk-show-full [data-piece="scout"]');
+  if (!button) return null;
+  const disc = button.querySelector('.ui-board-piece-disc').getBoundingClientRect();
+  return { x: disc.left + disc.width / 2, y: disc.top + disc.height / 2, radius: disc.width / 2, isChosen: button.getAttribute('aria-pressed') === 'true' };
+})()`;
+
+/**
+ * The shell's chips: the size each is drawn at, and the size it takes presses at, measured by walking out from its
+ * centre in each direction until a point is no longer the chip's.
+ */
+const CHIP_PRESS_AREAS = `((step) => ['back', 'restart'].map((id) => {
+  const chip = document.getElementById(id);
+  const box = chip.getBoundingClientRect();
+  const centre = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+  const reach = (dx, dy) => {
+    let distance = 0;
+    const isChip = (far) => { const hit = document.elementFromPoint(centre.x + dx * far, centre.y + dy * far); return Boolean(hit && hit.closest('#' + id)); };
+    while (distance < 100 && isChip(distance + step)) distance += step;
+    return distance;
+  };
+  const left = reach(-1, 0), right = reach(1, 0), up = reach(0, -1), down = reach(0, 1);
+  const before = getComputedStyle(chip, '::before');
+  return {
+    id,
+    drawn: { width: box.width, height: box.height },
+    press: { width: left + right + step, height: up + down + step, left: centre.x - left, right: centre.x + right },
+    drawsNothing: before.backgroundColor === 'rgba(0, 0, 0, 0)' && before.borderTopWidth === '0px' && before.boxShadow === 'none',
+  };
+}))(${PRESS_PROBE_STEP_PX})`;
+
+/**
+ * Pressing beside a small piece on the full board: a press off its disc within half the least press size chooses
+ * it, one further out is the cell's, and with the piece chosen the press beside it is the cell's (a move there).
+ * Then the shell's chips: drawn as before, pressed at 44 pixels or more, and no press area reaching the other's.
+ */
+async function checkPressBeside({ page, check, settle, read, shot }) {
+  const before = await read(SCOUT_ON_BOARD);
+  const isSmall = Boolean(before) && before.radius * 2 < LEAST_PRESS_PX && before.radius < PRESS_BESIDE_PX;
+  const isPhone = (await page.evaluate(() => innerWidth)) <= PHONE_MOST_WIDTH_PX;
+  if (isPhone) check('at a phone\'s size the Scout on the full board is drawn smaller than a fingertip, so a press 15 px from its centre is off its disc', isSmall, before);
+  if (isSmall) {
+    const outside = LEAST_PRESS_PX / 2 + PRESS_OUTSIDE_SLACK_PX;
+    await page.mouse.click(before.x + outside, before.y);
+    await settle();
+    const afterOutside = await read(SCOUT_ON_BOARD);
+    check('a press off the Scout\'s disc and outside half the least press size of its centre is the cell\'s, as before', !afterOutside.isChosen, { at: outside, scout: afterOutside });
+    await page.mouse.click(before.x + PRESS_BESIDE_PX, before.y);
+    await settle();
+    const beside = await read(SCOUT_ON_BOARD);
+    check('a press 15 px from the Scout\'s centre, off its disc, chooses the Scout', beside.isChosen, { radius: before.radius, scout: beside });
+    await shot('pressed-beside');
+    await page.mouse.click(before.x + PRESS_BESIDE_PX, before.y);
+    await settle();
+    const moving = await read(SCOUT_ON_BOARD);
+    check('with the Scout chosen, the same press beside it is the cell\'s, so a one-cell move can be asked for', !moving.isChosen, moving);
+  }
+  const chips = await read(CHIP_PRESS_AREAS);
+  const shortOf = chips.filter((chip) => chip.press.width < LEAST_PRESS_PX - PRESS_PROBE_STEP_PX || chip.press.height < LEAST_PRESS_PX - PRESS_PROBE_STEP_PX);
+  check('the shell\'s Back and Restart chips take presses over 44 px or more each way', shortOf.length === 0, chips.map((chip) => ({ id: chip.id, press: chip.press })));
+  const redrawn = chips.filter((chip) => chip.drawn.height !== CHIP_DRAWN_PX || !chip.drawsNothing);
+  check('and are drawn as before: 38 px tall, the press area drawing nothing', redrawn.length === 0, chips.map((chip) => ({ id: chip.id, drawn: chip.drawn, drawsNothing: chip.drawsNothing })));
+  const [back, restart] = chips;
+  check('Back\'s press area does not reach Restart\'s', back.press.right < restart.press.left, { back: back.press, restart: restart.press });
+}
+
 /** Fills a page might be handed from outside (a colour a player chose): each would add a declaration or load an address. */
 const HOSTILE_FILLS = [
   'red; transform: scale(9)',
@@ -376,9 +456,33 @@ async function checkFills({ page, check }) {
     };
     const refused = hostile.flatMap((fill) => places.map((place) => ({ fill, place, ...drawn(fill, place) })));
     const accepted = places.map((place) => ({ place, ...drawn('#7fc8a9', place) }));
+    // A grid's own tones, laid over the kit's table: one grid's rows reach no other grid, and the table stays as it is.
+    const toneStyle = (tones, tone) => {
+      try {
+        const shown = mount(html`<${GridView} label="Tones" tiling=${Kit.tiling.square()} columns=${2} rows=${2} kindOf=${() => 'open'} kinds=${{ open: { label: 'Open' } }}
+          tones=${tones} tints=${[{ id: 'mine', cells: [{ x: 0, y: 0 }], tone, label: 'Mine' }]} />`, parent);
+        const properties = propertiesOf(shown.el.querySelector('.ui-grid-tint'));
+        shown.dispose();
+        return properties;
+      } catch (error) {
+        return 'threw: ' + error.message;
+      }
+    };
+    const tones = {
+      own: toneStyle({ ally: '--x-ally' }, 'ally'),
+      otherGrid: toneStyle(undefined, 'ally'),
+      kitLaidOver: toneStyle({ reach: '--x-reach' }, 'reach'),
+      kitAsShipped: toneStyle(undefined, 'reach'),
+      hostile: toneStyle({ ally: '--x), url(https://example.com/a.svg#p' }, 'ally'),
+      isTableFrozen: Object.isFrozen(Kit.ui.GRID_TONES),
+    };
     parent.remove();
-    return { refused, accepted };
+    return { refused, accepted, tones };
   }, [HOSTILE_FILLS, FILL_PLACES]);
+  const { tones } = seen;
+  check('a grid\'s own tone (the tones prop) is drawn in its property, and another grid on the page does not know it', JSON.stringify(tones.own) === JSON.stringify(['--ui-grid-tone: var(--x-ally, var(--accent))']) && /has tone "ally"; fix/.test(String(tones.otherGrid)), { own: tones.own, otherGrid: tones.otherGrid });
+  check('a kit tone laid over with another property is drawn in it, and as shipped is left to the style sheet', JSON.stringify(tones.kitLaidOver) === JSON.stringify(['--ui-grid-tone: var(--x-reach, var(--accent))']) && JSON.stringify(tones.kitAsShipped) === '[]', { laidOver: tones.kitLaidOver, asShipped: tones.kitAsShipped });
+  check('the kit\'s tones table is frozen, and a tone drawn in a property that is not a token name is refused', tones.isTableFrozen && /tones has "ally" drawn in .*; fix: a token name/.test(String(tones.hostile)), { frozen: tones.isTableFrozen, hostile: tones.hostile });
   const notRefused = seen.refused.filter((row) => !/has fill .*; fix: a token name/.test(row.threw || ''));
   check('a hostile fill handed to the grid view is refused, naming the fix, in a kind, a tint, an outline and a marker', notRefused.length === 0 && seen.refused.length === HOSTILE_FILLS.length * FILL_PLACES.length, notRefused.slice(0, FAULTS_SHOWN));
   const property = { kind: 'fill', tint: '--ui-grid-tone', outline: '--ui-grid-tone', marker: '--ui-grid-tone' };
@@ -397,6 +501,7 @@ module.exports = {
     await checkMajorLines(harness, presses);
     await checkHexagons(harness, presses);
     await checkFullBoard(harness, presses);
+    await checkPressBeside(harness);
     await checkFills(harness);
     await checkEdges(harness, presses);
   },

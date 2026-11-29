@@ -203,6 +203,7 @@ type BoardProps = {
   figures?: Record<string, string | { picture: string }>;   // what a piece is drawn as by its figure: rows laid over Kit.boardPicture.FIGURES
   showFiguresFrom?: number;           // pixels a cell from which every name carries its piece's barLabel and elevation; default 28 (where a name of 12 letters with its figures spans three cells: below it names crowd; a desk's fitted zoom is about 33); 0: always
   zoomLimits?: { min?: number; max?: number; fitMax?: number };   // pixels a cell; defaults 6, 160, 72
+  pieceLeastPress?: number;           // CSS pixels, default 44 (the pieceLeastPress row of the gestures' tuning: the least target a fingertip hits): a pointer's tap with a choosing tool, while no piece is chosen, off every disc, name and door but within half of this of one or more piece centres chooses the nearest (a tie: the one drawn on top). Nothing drawn grows. Drags, hover, long presses and keys read discs only. 0: off, for a screen where a press beside a piece means its cell
   tool?: Tool;                        // default { id: 'select' }
   can?: Capabilities;
   viewer?: string | null;             // this person's id, compared with a mark's owner for erase 'own'
@@ -344,7 +345,7 @@ Every button is 40 CSS pixels a side, 44 where the pointer is a finger, and none
 | Input | With tool | Result |
 |---|---|---|
 | Drag a piece | select | local preview with the cells crossed and the distance (used and left when `overlays.reach` has a budget); on release `pieceMoved`. Only pieces in `can.movePieces` |
-| Tap a piece / a cell | select | `pieceChosen` / `cellChosen` |
+| Tap a piece / a cell | select | `pieceChosen` / `cellChosen`. A tap off every disc within half of `pieceLeastPress` (44 px) of a piece's centre chooses the nearest such piece, while no piece is chosen; with one chosen, a tap beside any piece is its cell, so the chosen piece can be moved one cell |
 | Tap a door | select, with `can.toggleDoors` | `doorToggled` |
 | Drag empty ground; drag with the middle or right button; two-finger drag; drag with the pan tool | any | pan |
 | Wheel; pinch; + and - | any | zoom about the pointer or the pinch |
@@ -370,6 +371,7 @@ switched off by a rule of the same weight that comes later, and every moving thi
 Kit.boardGeometry.cellAt(point: Point): Cell
 Kit.boardGeometry.snap(point: Point, mode: 'centre' | 'corner' | 'none'): Point
 Kit.boardGeometry.pieceAt(pieces: Piece[], point: Point): Piece | null            // the topmost piece under a point; stacks and large pieces counted
+Kit.boardGeometry.pieceNear(pieces: Piece[], point: Point, isUnder?, reach?: number): Piece | null   // pieceAt, else the nearest piece whose centre is within reach (cells); a tie: the one drawn on top
 Kit.boardGeometry.footprint(piece: Piece): Cell[]
 Kit.boardGeometry.stackSlots(count: number): Array<{ dx: number; dy: number; scale: number; name: 'below' | 'above' | 'held' }>   // where several pieces on one cell are drawn, and where each one's name starts
 Kit.boardGeometry.rulerDistance(points: Point[], scale?: Scale): { cells: number; distance: number; label: string }
@@ -421,7 +423,7 @@ module exports a name this table does not hold, or the table holds one that is n
 
 | Module | A page may rely on | The kit's own |
 |---|---|---|
-| `Kit.boardGeometry` | `DEFAULT_SCALE` `DEFAULT_CELL_PIXELS` `PIECE_FILL` `NAME_PLACES` `cellAt` `snap` `footprint` `stackSlots` `pieceAt` `rulerDistance` `pathDistance` `templateCells` `marksAt` `erasable` `doorAt` `outline` `inset` `chipPlaces` | `SNAPS` `STACK_SLOTS` `NAME_BOX` `CONE_OPENING` `TEMPLATE_SHAPES` `isRow` `centreOf` `sizeOf` `placedPieces` `nameBox` `namePlaces` `nameAt` `mayMove` `scaleOf` `pathExtended` `markDistance` `isOpenDoor` `brushCells` `rounded` |
+| `Kit.boardGeometry` | `DEFAULT_SCALE` `DEFAULT_CELL_PIXELS` `PIECE_FILL` `NAME_PLACES` `cellAt` `snap` `footprint` `stackSlots` `pieceAt` `pieceNear` `rulerDistance` `pathDistance` `templateCells` `marksAt` `erasable` `doorAt` `outline` `inset` `chipPlaces` | `SNAPS` `STACK_SLOTS` `NAME_BOX` `CONE_OPENING` `TEMPLATE_SHAPES` `isRow` `centreOf` `sizeOf` `placedPieces` `nameBox` `namePlaces` `nameAt` `mayMove` `scaleOf` `pathExtended` `markDistance` `isOpenDoor` `brushCells` `rounded` |
 | `Kit.boardCamera` | `ZOOM_LIMITS` `limitsOf` `toScreen` `toBoard` `panned` `zoomedAt` `fit` `cellsInView` `insetsClearOf` | `opening` `keptInOpening` `focusOf` `pinched` `centredOn` `held` `revealed` `between` `isSame` |
 | `Kit.boardPicture` | `LAYERS` `LIGHT` `TERRAIN_LOOKS` `PIECE_STATES` `PIECE_EFFECTS` `REGION_LOOKS` `TARGET_LOOKS` `FIGURES` `TABLES` `tablesFor` `regionRows` `regionWords` `edgePlaces` `labelPlaces` `cut` | `PIECE_EFFECT` `DETAIL_BANDS` `PING` `lightAt` `isSeen` `lookOf` `lookGlows` `detailFor` `ground` `walls` `fog` `veil` `rimOf` `seenRuns` `seenOverlays` `overlayShapes` `gridLines` `rulerShape` `pingRings` `effectRows` `pieceRows` `cellLabel` `seenRange` `isInside` |
 | `Kit.boardGestures` | none: the tools and what a hand does are typed above, as the tool prop and the events | `TUNING` `TOOLS` `KEYS` `initial` `step` `preview` `isPressing` `holds` `toolOf` |

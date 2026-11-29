@@ -185,6 +185,8 @@
     const piece = signal(SCOUT.start);
     const target = signal(null);
     const cursor = signal(null);
+    // The piece the kit's full board says the person chose: drawn chosen until a cell is pressed.
+    const chosenId = signal(null);
     // The status tells the last act, and only while the board still shows what that act left: it is kept with the
     // state it was said about, and is not shown once the plan, the piece, the grid, the cost or the budget changes.
     const status = signal({ text: '', about: null });
@@ -270,6 +272,7 @@
 
     /** What the kit's full board reports, answered the way the grid view's reports are. */
     const onBoardIntent = (intent) => {
+      if (intent.type === 'pieceChosen') chosenId.value = intent.id;
       if (intent.type === 'cellChosen') pressAt({ x: intent.x, y: intent.y }, { by: 'board' });
       if (intent.type === 'cellFocused') moveCursor({ x: intent.x, y: intent.y });
       if (intent.type === 'pointerMoved' && intent.point) {
@@ -304,6 +307,7 @@
         board=${BOARD_GROUND}
         scale=${{ unitsPerCell: 1, unitName: UNIT.many, rule: gridId.value === 'square-sides' ? 'manhattan' : 'equal' }}
         pieces=${[{ id: SCOUT.id, x: piece.value.x, y: piece.value.y, name: SCOUT.name, glyph: SCOUT.name[0] }]}
+        selected=${chosenId.value}
         gridMajorEvery=${isMajorShown.value ? MAJOR_EVERY : 0}
         overlays=${{ reach: { pieceId: SCOUT.id, budget: budget.value, cells: reach.value }, path: pathShown.value }}
         onIntent=${onBoardIntent}
