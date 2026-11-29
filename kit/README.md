@@ -532,8 +532,8 @@ body-proof  creator-rows  creator-session  creator-slots  creator-camera  creato
 creator-controls  creator-stage  creator-panels  creator-theme  creator  flight  slingshot  netting  seat
 pixel-grid  paint  paint-mesh  stadium  ui/disclosure  board-camera  board-geometry  board-gestures
 board-picture  board-draw  board-sample  ui/board  ui/board-tools  board-show  tiling  walk  area  doors
-light  viewer-view  map-make  ui/plan-logic  ui/plan  ui/grid-view  ui/tile-palette  plan-show  walk-show
-area-show  map-make-show  viewer-show
+light  viewer-view  map-make  ui/plan-logic  ui/plan  ui/grid-logic  ui/grid-view  ui/tile-palette  plan-show
+walk-show  area-show  map-make-show  viewer-show
 games/*.js
 ui/gallery
 games/*.js
