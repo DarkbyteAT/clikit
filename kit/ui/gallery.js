@@ -74,6 +74,8 @@
     canChoose: points <= DEMO_POINT_POOL,
     ...(points <= DEMO_POINT_POOL ? { cost: points + ' of ' + DEMO_POINT_POOL + ' points, ' + (DEMO_POINT_POOL - points) + ' left' } : { why: 'only ' + DEMO_POINT_POOL + ' left' }),
   }));
+  /** A row limit below the demo's 5 rows, so a stepper shows the line that says how many rows it left out. */
+  const DEMO_ROW_LIMITS = Object.freeze({ mostRows: 3 });
   /** The plan the first demo panel shows at an amount of points. */
   const pointPlanAt = (points) => ({
     title: 'Lift',
@@ -412,6 +414,9 @@
               <${ConfirmPanel} plan=${DEMO_BLOCKED_PLAN} onConfirm=${() => (planAnswer.value = 'confirmed a blocked plan')} onCancel=${() => (planAnswer.value = 'cancelled')}>
                 <${AmountStepper} label="Level" rows=${DEMO_LEVEL_ROWS} amount=${DEMO_LEVEL_ROWS[0].amount} onAmount=${() => {}} />
               <//>
+            <//>
+            <${Demo} caption=${'A stepper kept to its lowest ' + DEMO_ROW_LIMITS.mostRows + ' rows of ' + DEMO_POINT_ROWS.length + ': the rest are counted, not drawn'}>
+              <${AmountStepper} label="Points" rows=${DEMO_POINT_ROWS} amount=${DEMO_POINT_START} limits=${DEMO_ROW_LIMITS} onAmount=${() => {}} />
             <//>
           <//>
 

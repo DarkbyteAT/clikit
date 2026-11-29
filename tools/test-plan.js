@@ -259,7 +259,7 @@ test('CONFIRM_GUARD_MS: the double-tap time is a named number of milliseconds, 5
 });
 
 test('planFlowStart: nothing is planned', () => {
-  same(logic.planFlowStart(), { phase: 'idle', plan: null, shownAt: null, lastPressAt: null, guardMs: GUARD, refusal: null });
+  same(logic.planFlowStart(), { phase: 'idle', plan: null, shownAt: null, lastPressAt: null, guardMs: GUARD, refusal: null, words: logic.PLAN_WORDS });
   assert.strictEqual(logic.planFlowStart({ confirmGuardMs: 0 }).guardMs, 0, 'a guard of 0 turns it off');
   throwsNaming(() => logic.planFlowStart({ confirmGuardMs: -1 }), /planFlowStart: .*confirmGuardMs.*-1/, 'a guard below 0');
   throwsNaming(() => logic.planFlowStart({ guard: LONG_GUARD_MS }), /planFlowStart: unknown option "guard".*confirmGuardMs/, 'a misspelt option');
@@ -549,6 +549,103 @@ test('planFlowStart: an option name only an object inherits is refused like any 
   ['toString', 'constructor', 'hasOwnProperty'].forEach((name) => {
     throwsNaming(() => logic.planFlowStart({ [name]: 1 }), new RegExp('planFlowStart: unknown option "' + name + '"\\. The options are: confirmGuardMs'), name);
   });
+});
+
+// ---- a game's own words and lower limits ----------------------------------------------------------------------
+
+/** A low limit a caller sets for one stepper or panel, and a count of rows left out, as used below. */
+const LOW_LIMIT = 3;
+const MANY_LEFT_OUT = 3;
+/** A plan that can be confirmed, with more lines than a low limit keeps. */
+const FOUR_LINES = { title: 'Lift', lines: ['One', 'Two', 'Three', 'Four'].map((label) => ({ label, value: 'v' })), cost: '2 points' };
+
+test('planWords: with nothing handed in, the kit\'s words, frozen', () => {
+  same(logic.planWords(), logic.PLAN_WORDS, 'the kit\'s words');
+  assert.ok(Object.isFrozen(logic.PLAN_WORDS) && Object.isFrozen(logic.planWords({ spokenReady: 'all set' })), 'neither can be changed');
+});
+
+test('planWords: a caller\'s words are used, and a word it leaves out keeps the kit\'s', () => {
+  const words = logic.planWords({ spokenReady: 'all set' });
+  assert.strictEqual(words.spokenReady, 'all set', 'the caller\'s word');
+  assert.strictEqual(words.costLabel, logic.PLAN_WORDS.costLabel, 'a word left out keeps the kit\'s');
+});
+
+test('the caller\'s words reach what is said, what is drawn and what the flow refuses with', () => {
+  assert.ok(logic.planSpoken(FOUR_LINES, { words: { spokenReady: 'all set', spokenCost: 'price' } }).endsWith('; price, 2 points; all set.'), 'planSpoken');
+  assert.ok(logic.planSpoken(FOUR_LINES).endsWith('; cost, 2 points; ready to confirm.'), 'and the kit\'s words when none are handed in');
+  const drawn = logic.planDrawn(FOUR_LINES, { limits: { mostLines: 2 }, words: { moreLinesLabel: 'Also', moreLines: '{count} lines hidden' } });
+  same(drawn.lines[1], { label: 'Also', value: '3 lines hidden', tone: 'plain' }, 'planDrawn, many left out');
+  const blocked = logic.planDrawn({ ...FOUR_LINES, blockers: ['a', 'b', 'c'] }, { limits: { mostBlockers: 2 }, words: { moreReasons: 'Plus {count} reasons.' } });
+  assert.strictEqual(blocked.blockers[1], 'Plus 2 reasons.', 'planDrawn, reasons left out');
+  const flow = logic.planFlowStart({ words: { refusedTooSoon: 'Slow down.', refusedBlocked: 'Not yet' } });
+  const shown = logic.planFlowStep(flow, { type: 'propose', plan: READY }, SHOWN_AT);
+  assert.strictEqual(logic.planFlowStep(shown, { type: 'confirm' }, SHOWN_AT).refusal.words, 'Slow down.', 'a refusal too soon');
+  const shownBlocked = logic.planFlowStep(flow, { type: 'propose', plan: { title: 'Heave', lines: [], blockers: ['It needs 6 points.'] } }, SHOWN_AT);
+  assert.strictEqual(logic.planFlowStep(shownBlocked, { type: 'confirm' }, LONG_AFTER_MS).refusal.words, 'Not yet: It needs 6 points.', 'a refusal while blocked');
+});
+
+test('amountsLeftOut: the words for rows left out, one or many, the caller\'s or the kit\'s', () => {
+  assert.strictEqual(logic.amountsLeftOut(1, logic.planWords({ oneMoreAmount: 'one hidden' })), 'one hidden', 'the caller\'s word for one');
+  assert.strictEqual(logic.amountsLeftOut(MANY_LEFT_OUT, logic.planWords({ moreAmounts: '{count} hidden' })), '3 hidden', 'the caller\'s word for many');
+  assert.strictEqual(logic.amountsLeftOut(1), '1 more amount is not shown.', 'the kit\'s for one');
+  assert.strictEqual(logic.amountsLeftOut(MANY_LEFT_OUT), '3 more amounts are not shown.', 'the kit\'s for many');
+});
+
+/** Words planWords refuses: [the words, the error, what]. */
+const WORD_REFUSALS = [
+  [{ readyy: 'x' }, /planWords: unknown word "readyy"\. The words are: costLabel, /, 'an unknown name'],
+  [{ toString: 'x' }, /planWords: unknown word "toString"/, 'a name only an object inherits'],
+  [{ spokenReady: 5 }, /planWords: `spokenReady` is 5\. Give plain text of 1 to \d+ characters/, 'not text'],
+  [{ spokenReady: '  ' }, /planWords: `spokenReady` is " {2}"/, 'blank'],
+  [{ moreLines: 'some lines hidden' }, /planWords: `moreLines` is "some lines hidden"\. It must hold \{count\} where the number goes/, 'a count with nowhere to go'],
+  ['words', /planWords: the words must be a table of names and text but got "words"/, 'not a table'],
+];
+
+test('planWords: an unknown name, a word that is not plain text, or a count with nowhere to go is refused, naming the fix', () => {
+  WORD_REFUSALS.forEach(([words, refusal, what]) => throwsNaming(() => logic.planWords(words), refusal, what));
+});
+
+test('planWords: a word at the longest allowed passes, and one character over is refused', () => {
+  const longest = logic.PLAN_WORDS_LONGEST;
+  assert.strictEqual(logic.planWords({ spokenReady: textOf(longest) }).spokenReady.length, longest, 'at the longest');
+  throwsNaming(() => logic.planWords({ spokenReady: textOf(longest + 1) }), /planWords: `spokenReady` is "w+"\. Give plain text of 1 to \d+ characters/, 'one over');
+});
+
+test('planLimits: with nothing handed in, the kit\'s limits; a caller lowers one and keeps the rest', () => {
+  same(logic.planLimits(), logic.PLAN_LIMITS, 'the kit\'s limits');
+  const limits = logic.planLimits({ mostRows: LOW_LIMIT });
+  assert.strictEqual(limits.mostRows, LOW_LIMIT, 'lowered');
+  assert.strictEqual(limits.mostLines, logic.PLAN_LIMITS.mostLines, 'the rest kept');
+});
+
+test('a lower limit reaches the rows a stepper draws and the texts a plan keeps', () => {
+  const drawn = logic.amountRowsDrawn(POOL, { limits: { mostRows: LOW_LIMIT } });
+  assert.strictEqual(drawn.rows.length, LOW_LIMIT, 'three rows drawn');
+  assert.strictEqual(drawn.leftOut, POOL.length - LOW_LIMIT, 'the rest counted as left out');
+  const cutRow = logic.amountRowsDrawn([row(1, true)], { limits: { longestLabel: 4 } }).rows[0].label;
+  assert.ok(cutRow.length === 4 && cutRow.endsWith(logic.CUT_MARK), 'a row label cut to a lower limit');
+  const title = logic.planChecked({ title: textOf(20), lines: [] }, { limits: { longestTitle: 10 } }).title;
+  assert.ok(title.length === 10 && title.endsWith(logic.CUT_MARK), 'a title cut to a lower limit');
+  throwsNaming(() => logic.planChecked(FOUR_LINES, { limits: { mostLines: LOW_LIMIT } }), /planChecked: `lines` holds 4, more than the most of 3 \(limits\.mostLines\)/, 'planChecked refuses past a lowered limit');
+});
+
+test('planLimits: each limit from the lowest to the kit\'s passes, and one past either end is refused', () => {
+  Object.keys(logic.PLAN_LIMITS).forEach((name) => {
+    const lowest = logic.PLAN_LIMITS_LOWEST[name];
+    const highest = logic.PLAN_LIMITS[name];
+    assert.strictEqual(logic.planLimits({ [name]: lowest })[name], lowest, name + ' at its lowest');
+    assert.strictEqual(logic.planLimits({ [name]: highest })[name], highest, name + ' at the kit\'s');
+    const refusal = new RegExp('planLimits: `' + name + '` is \\S+\\. Give a whole number from ' + lowest + ' to ' + highest);
+    throwsNaming(() => logic.planLimits({ [name]: lowest - 1 }), refusal, name + ' one under');
+    throwsNaming(() => logic.planLimits({ [name]: highest + 1 }), refusal, name + ' one over: a limit can be lowered, not raised');
+  });
+});
+
+test('planLimits and the drawing options: a fraction, an unknown name or an unknown option is refused', () => {
+  throwsNaming(() => logic.planLimits({ mostRows: 2.5 }), /planLimits: `mostRows` is 2\.5\. Give a whole number/, 'a fraction');
+  throwsNaming(() => logic.planLimits({ toString: 1 }), /planLimits: unknown limit "toString"\. The limits are: mostLines, /, 'an inherited name');
+  throwsNaming(() => logic.planDrawn(FOUR_LINES, { colour: 'red' }), /planDrawn: unknown option "colour"\. The options are: words, limits/, 'an unknown option');
+  throwsNaming(() => logic.planFlowStart({ words: { readyy: 'x' } }), /planWords: unknown word "readyy"/, 'the flow checks its words');
 });
 
 // ---- runner --------------------------------------------------------------------------------------------------------

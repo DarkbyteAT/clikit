@@ -146,6 +146,44 @@ const drawOversize = async (sizes) => {
   return { error, drawMs, drawn, blockersAfter: texts('.ui-plan-blockers li') };
 };
 
+/** A game's own words for a panel and a stepper, and the lower limits it draws them within. */
+const OWN_WORDS = {
+  panel: { costLabel: 'Price', blockedHeading: 'Not yet', spokenReady: 'all set' },
+  stepper: { stepUp: 'more', stepDown: 'fewer', moreAmounts: '{count} hidden' },
+  stepperLimits: { mostRows: 2 },
+  stepperRows: 5,
+  panelLimits: { mostBlockers: 2 },
+};
+
+/**
+ * Draws a ConfirmPanel and an AmountStepper with a game's own words and lower limits, reads back what they show, and
+ * takes them away again. It runs in the page (page.evaluate).
+ * @param {typeof OWN_WORDS} own
+ */
+const drawOwnWords = async (own) => {
+  const { html, mount, ConfirmPanel, AmountStepper } = Kit.ui;
+  const plan = { title: 'Lift', lines: [], cost: '2 points', blockers: ['First.', 'Second.', 'Third.'] };
+  const rows = Array.from({ length: own.stepperRows }, (_, index) => ({ amount: index + 1, label: index + 1 + ' points', canChoose: true }));
+  const box = document.createElement('div');
+  document.body.appendChild(box);
+  const view = mount(
+    html`<${ConfirmPanel} plan=${plan} words=${own.panel} limits=${own.panelLimits}><${AmountStepper} label="Points" rows=${rows} amount=${2} words=${own.stepper} limits=${own.stepperLimits} /><//>`,
+    box,
+  );
+  await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+  const texts = (selector) => [...box.querySelectorAll(selector)].map((each) => each.textContent.trim());
+  const read = {
+    labels: texts('.ui-plan .ui-label'),
+    blockers: texts('.ui-plan-blockers li'),
+    buttons: [...box.querySelectorAll('.ui-stepper .ui-button')].map((each) => each.getAttribute('aria-label')),
+    leftOut: texts('.ui-stepper-left-out')[0] || null,
+    bounds: (box.querySelector('[role="spinbutton"]') || { getAttribute: () => null }).getAttribute('aria-valuemax'),
+  };
+  view.dispose();
+  box.remove();
+  return read;
+};
+
 /** Takes away what drawOversize drew, and says whether it is gone. It runs in the page (page.evaluate). */
 const removeOversize = () => {
   if (window.planOversizeView) window.planOversizeView.dispose();
@@ -348,6 +386,12 @@ async function checkOversize({ page, check, shot, read }) {
   check('and when a third is added all three are drawn, in order', JSON.stringify(blockersAfter) === JSON.stringify(['The same reason.', 'The same reason.', 'Another reason.']), blockersAfter);
   await shot('oversize');
   check('the oversize panel is taken away again', await page.evaluate(removeOversize), null);
+
+  const own = await page.evaluate(drawOwnWords, OWN_WORDS);
+  check('a panel handed a game\'s words labels its cost and its reasons in them', own.labels.includes('Price') && own.labels.includes('Not yet') && own.labels.includes('Points'), own.labels);
+  check('a panel handed a lower limit keeps 2 reasons, the last saying how many more', JSON.stringify(own.blockers) === JSON.stringify(['First.', 'And 2 more reasons.']), own.blockers);
+  check('a stepper handed a game\'s words names its buttons in them', JSON.stringify(own.buttons) === JSON.stringify(['Points: fewer', 'Points: more']), own.buttons);
+  check('a stepper handed a lower row limit draws 2 rows and says the rest in the game\'s words', own.leftOut === OWN_WORDS.stepperRows - OWN_WORDS.stepperLimits.mostRows + ' hidden' && own.bounds === String(OWN_WORDS.stepperLimits.mostRows), own);
 }
 
 module.exports = {

@@ -14,6 +14,9 @@
  * blockers or rows are kept to the limit with a note of how many were left out, so what another player typed never
  * makes them throw. A page that wants too many refused calls Kit.uiLogic.planChecked when it builds the plan.
  *
+ * Every word they add of their own (Cost, step up, the left-out notes and the rest) is a game's to change through a
+ * `words` prop, laid over Kit.uiLogic.PLAN_WORDS; a `limits` prop lowers Kit.uiLogic.PLAN_LIMITS for one of them.
+ *
  * Any prop may be a plain value or a signal. Both components draw from the theme tokens and Button, so a page
  * restyles them the way it restyles every component (see "Restyling a component" in kit/README.md).
  *
@@ -24,18 +27,9 @@
   if (!Kit.ui.html) return;
   const { html, read, classes, css, uid, useRef, useEffect, useSignal } = Kit.ui;
   const { Button } = Kit.ui;
-  const { planDrawn, planSpoken, amountRowsDrawn, amountStart, amountLast, amountStepped, amountForKey, amountEnds, amountRowOf, amountReasons } = Kit.uiLogic;
+  const { planDrawn, planSpoken, planWords, amountsLeftOut, amountRowsDrawn, amountStart, amountLast, amountStepped, amountForKey, amountEnds, amountRowOf, amountReasons } = Kit.uiLogic;
 
-  /** The words the panel itself adds: the cost's label and the heading of the reasons it cannot be confirmed. */
-  const PANEL_WORDS = Object.freeze({ cost: 'Cost', blocked: 'Cannot confirm yet' });
-
-  /** The words the stepper itself adds: its two buttons' names and the reason shown for a row whose own is missing. */
-  const STEPPER_WORDS = Object.freeze({
-    down: 'step down', up: 'step up', noWhy: 'cannot be chosen now', nothing: 'Nothing can be chosen.',
-    leftOut: (count) => (count === 1 ? '1 more amount is not shown.' : count + ' more amounts are not shown.'),
-  });
-
-  /**
+    /**
    * Elements that do their own thing with Enter, so the panel leaves it to them: a button presses itself (Confirm
    * confirms, Cancel cancels), a link follows, a field types a line.
    */
@@ -62,9 +56,9 @@
    * The reasons a plan cannot be confirmed, each in words, under a heading that says so. Each is keyed by its place:
    * two players can give the same reason, and words are not a key.
    */
-  const Blockers = ({ blockers }) =>
+  const Blockers = ({ blockers, heading }) =>
     html`<div class="ui-plan-blockers">
-      <span class="ui-label">${PANEL_WORDS.blocked}</span>
+      <span class="ui-label">${heading}</span>
       <ul>${blockers.map((blocker, index) => html`<li key=${index}>${blocker}</li>`)}</ul>
     </div>`;
 
@@ -92,17 +86,22 @@
    * @param {function(): void} [props.onCancel] called on Cancel or Escape
    * @param {boolean} [props.busy] the confirm is under way: Confirm shows it and ignores presses
    * @param {boolean} [props.autoFocus] put the focus in the panel when it appears
+   * @param {Object<string, string>} [props.words] a game's own words for what the panel adds (costLabel, blockedHeading,
+   *   spokenCost, spokenReady, spokenBlocked, moreLinesLabel, moreLines, moreReasons), laid over Kit.uiLogic.PLAN_WORDS
+   * @param {Object<string, number>} [props.limits] lower limits for this panel, laid over Kit.uiLogic.PLAN_LIMITS
    * @param {string} [props.class] extra CSS classes
    * @param {*} [props.children] drawn between the lines and the buttons: an AmountStepper goes here
    * @throws as Kit.uiLogic.planDrawn does, naming the field of a malformed plan (no title, a line with no words) and
-   *   the fix; never for a text that is too long or a list that is too long
+   *   the fix, or for bad `words` or `limits` (the page's own); never for a text that is too long or a list that is too long
    * @example
    * html`<${ConfirmPanel} plan=${plan} onConfirm=${confirm} onCancel=${cancel}>
    *   <${AmountStepper} label="Points" rows=${rows} amount=${amount} onAmount=${(next) => (amount.value = next)} />
    * <//>`
    */
-  const ConfirmPanel = ({ plan, onConfirm, onCancel, busy, autoFocus, class: className, children }) => {
-    const checked = planDrawn(read(plan));
+  const ConfirmPanel = ({ plan, onConfirm, onCancel, busy, autoFocus, words: ownWords, limits, class: className, children }) => {
+    const drawing = { words: read(ownWords), limits: read(limits) };
+    const words = planWords(drawing.words);
+    const checked = planDrawn(read(plan), drawing);
     const isBusy = Boolean(read(busy));
     const canConfirm = checked.blockers.length === 0;
     const titleId = useRef(uid('ui-plan')).current;
@@ -110,7 +109,7 @@
     // The live region starts empty and is filled after the panel is drawn, so the first plan is read out too:
     // a region that arrives already holding its words is not announced by every screen reader.
     const spoken = useSignal('');
-    const spokenNow = planSpoken(checked);
+    const spokenNow = planSpoken(checked, drawing);
     useEffect(() => {
       spoken.value = spokenNow;
     }, [spokenNow]);
@@ -151,8 +150,8 @@
     >
       <b class="ui-plan-title" id=${titleId}>${checked.title}</b>
       ${checked.lines.length ? html`<dl class="ui-plan-lines">${checked.lines.map((line, index) => html`<${PlanLineView} key=${index} line=${line} />`)}</dl>` : null}
-      ${checked.cost ? html`<p class="ui-plan-cost"><span class="ui-label">${PANEL_WORDS.cost}</span> <span>${checked.cost}</span></p>` : null}
-      ${canConfirm ? null : html`<${Blockers} blockers=${checked.blockers} />`}
+      ${checked.cost ? html`<p class="ui-plan-cost"><span class="ui-label">${words.costLabel}</span> <span>${checked.cost}</span></p>` : null}
+      ${canConfirm ? null : html`<${Blockers} blockers=${checked.blockers} heading=${words.blockedHeading} />`}
       ${children}
       <div class="ui-plan-buttons">
         <${Button} variant="primary" class="ui-plan-confirm" disabled=${!canConfirm} busy=${isBusy} onClick=${confirm}>${checked.confirmLabel}<//>
@@ -165,15 +164,15 @@
   // ---- AmountStepper --------------------------------------------------------------------------------------------
 
   /** What a screen reader says for the amount shown: its label, its cost, and why not when it cannot be chosen. */
-  const valueTextOf = (row) => {
-    const reason = row.canChoose ? [] : ['cannot be chosen: ' + (row.why || STEPPER_WORDS.noWhy)];
+  const valueTextOf = (row, words) => {
+    const reason = row.canChoose ? [] : [words.cannotBeChosen + ': ' + (row.why || words.noWhy)];
     return [row.label, row.cost, ...reason].filter(Boolean).join(', ');
   };
 
   /** The reasons beside the stepper: each nearby row that cannot be chosen, by its label, with why. */
-  const Reasons = ({ id, reasons }) =>
+  const Reasons = ({ id, reasons, words }) =>
     reasons.length
-      ? html`<ul class="ui-stepper-why" id=${id}>${reasons.map((row) => html`<li key=${row.amount}>${row.label}: ${row.why || STEPPER_WORDS.noWhy}</li>`)}</ul>`
+      ? html`<ul class="ui-stepper-why" id=${id}>${reasons.map((row) => html`<li key=${row.amount}>${row.label}: ${row.why || words.noWhy}</li>`)}</ul>`
       : null;
 
   /**
@@ -190,16 +189,16 @@
   };
 
   /** The amount shown: its label and cost, or that nothing can be chosen when there is no row for it. */
-  const AmountShown = ({ row }) =>
+  const AmountShown = ({ row, words }) =>
     row
       ? html`<b class="ui-stepper-amount">${row.label}</b>${row.cost ? html`<span class="ui-stepper-cost">${row.cost}</span>` : null}`
-      : html`<b class="ui-stepper-amount">${STEPPER_WORDS.nothing}</b>`;
+      : html`<b class="ui-stepper-amount">${words.nothingToChoose}</b>`;
 
   /**
    * The middle of the stepper: a spinbutton a person focuses and steps with keys. The bounds it reports are the
    * lowest and highest amounts that can be chosen, widened to hold the amount shown when that one cannot.
    */
-  const SpinValue = ({ box, rows, current, row, ids, describedBy, onKeyDown }) => {
+  const SpinValue = ({ box, rows, current, row, ids, describedBy, words, onKeyDown }) => {
     const lowest = amountStart(rows);
     const highest = amountLast(rows);
     return html`<div
@@ -210,12 +209,12 @@
       aria-labelledby=${ids.label}
       aria-describedby=${describedBy}
       aria-valuenow=${current}
-      aria-valuetext=${row ? valueTextOf(row) : STEPPER_WORDS.nothing}
+      aria-valuetext=${row ? valueTextOf(row, words) : words.nothingToChoose}
       aria-valuemin=${lowest === null ? current : Math.min(lowest, current)}
       aria-valuemax=${highest === null ? current : Math.max(highest, current)}
       aria-invalid=${row && !row.canChoose ? 'true' : undefined}
       onKeyDown=${onKeyDown}
-    ><${AmountShown} row=${row} /></div>`;
+    ><${AmountShown} row=${row} words=${words} /></div>`;
   };
 
   /** Is there exactly one amount that can be chosen, and is it the one shown? Then there is nothing to step. */
@@ -231,19 +230,26 @@
    * go to the lowest and highest that can be chosen. A button with nothing choosable beyond it is disabled, and the
    * reason the next row cannot be chosen is shown in words. It is a spinbutton (aria-valuenow, aria-valuetext,
    * aria-valuemin, aria-valuemax) named by its label. With one choosable row it shows that row and no buttons.
+   * Rows past the row limit (Kit.uiLogic.PLAN_LIMITS.mostRows, or a lower one) are left out with a note saying how
+   * many, and long texts are cut.
    * @param {Object} props
    * @param {Object[]} props.rows AmountRow[] (kit/ui/plan-logic.js), lowest amount first: { amount, label, cost?, canChoose, why? }
    * @param {number} props.amount the amount shown now
    * @param {function(number): void} props.onAmount called with the amount a press or a key asks for; the caller sets `amount`
    * @param {string} props.label what the amount is, for the stepper's name: "Points", "Level"
+   * @param {Object<string, string>} [props.words] a game's own words for what the stepper adds (stepDown, stepUp, noWhy,
+   *   cannotBeChosen, nothingToChoose, oneMoreAmount, moreAmounts), laid over Kit.uiLogic.PLAN_WORDS
+   * @param {Object<string, number>} [props.limits] lower limits for this stepper (mostRows and the row texts), laid
+   *   over Kit.uiLogic.PLAN_LIMITS
    * @param {string} [props.class] extra CSS classes
-   * Rows past Kit.uiLogic.PLAN_LIMITS.mostRows are left out with a note saying how many, and long texts are cut.
-   * @throws as the amount rules of Kit.uiLogic do, naming a malformed row and the fix; never for too many rows
+   * @throws as the amount rules of Kit.uiLogic do, naming a malformed row and the fix, or for bad `words` or `limits`
+   *   (the page's own); never for too many rows
    * @complexity O(rows) per render
    * @example html`<${AmountStepper} label="Points" rows=${rows} amount=${amount} onAmount=${(next) => (amount.value = next)} />`
    */
-  const AmountStepper = ({ rows, amount, onAmount, label, class: className }) => {
-    const drawn = amountRowsDrawn(read(rows));
+  const AmountStepper = ({ rows, amount, onAmount, label, words: ownWords, limits, class: className }) => {
+    const words = planWords(read(ownWords));
+    const drawn = amountRowsDrawn(read(rows), { limits: read(limits) });
     const rowList = drawn.rows;
     const current = read(amount);
     const name = read(label);
@@ -279,12 +285,12 @@
       choose(next);
     };
 
-    const single = html`<div class="ui-stepper-value" role="group" aria-labelledby=${ids.label} aria-describedby=${describedBy}><${AmountShown} row=${row} /></div>`;
-    const spin = html`<${SpinValue} box=${valueBox} rows=${rowList} current=${current} row=${row} ids=${ids} describedBy=${describedBy} onKeyDown=${onKeyDown} />`;
+    const single = html`<div class="ui-stepper-value" role="group" aria-labelledby=${ids.label} aria-describedby=${describedBy}><${AmountShown} row=${row} words=${words} /></div>`;
+    const spin = html`<${SpinValue} box=${valueBox} rows=${rowList} current=${current} row=${row} ids=${ids} describedBy=${describedBy} words=${words} onKeyDown=${onKeyDown} />`;
     const stepButton = (direction, isOpen) =>
       html`<${Button}
         class=${direction > 0 ? 'ui-stepper-up' : 'ui-stepper-down'}
-        label=${name + ': ' + (direction > 0 ? STEPPER_WORDS.up : STEPPER_WORDS.down)}
+        label=${name + ': ' + (direction > 0 ? words.stepUp : words.stepDown)}
         disabled=${!isOpen}
         onClick=${() => pressStep(direction)}
       >${direction > 0 ? '+' : '−'}<//>`;
@@ -294,8 +300,8 @@
       <div class="ui-stepper-row">
         ${isSingle ? single : [stepButton(-1, ends.canStepDown), spin, stepButton(1, ends.canStepUp)]}
       </div>
-      <${Reasons} id=${ids.why} reasons=${reasons} />
-      ${drawn.leftOut ? html`<p class="ui-stepper-left-out">${STEPPER_WORDS.leftOut(drawn.leftOut)}</p>` : null}
+      <${Reasons} id=${ids.why} reasons=${reasons} words=${words} />
+      ${drawn.leftOut ? html`<p class="ui-stepper-left-out">${amountsLeftOut(drawn.leftOut, words)}</p>` : null}
     </div>`;
   };
 
