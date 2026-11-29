@@ -21,7 +21,7 @@
 (() => {
   if (!Kit.ui.html) return;
   const { html, read, css, uid, useRef, useSignal, useEffect, ScrollPane } = Kit.ui;
-  const { gridViewBox, gridViewBoxArea, gridCells, gridPolygon, gridPathPoints, gridOutlinePoints, gridCursorMoved, gridPointOf, gridCellUnder, gridIsOnBoard, gridPathParts, gridFillOf, gridCellWords, gridMajorLines } = Kit.uiLogic;
+  const { gridViewBox, gridViewBoxArea, gridCells, gridPolygon, gridPathPoints, gridOutlinePoints, gridCursorMoved, gridPointOf, gridCellUnder, gridIsOnBoard, gridPathParts, gridFillOf, gridCellWords, gridMajorLines, gridToneStyle } = Kit.uiLogic;
 
   /** Room round the board inside the picture, in cells: enough that the cursor's thick outline on an edge cell is not cut off. */
   const GRID_MARGIN = 0.12;
@@ -39,6 +39,8 @@
   const LABEL_DROP = 0.02;
   /** A space or the Enter key presses the cursor's cell. */
   const PRESS_KEYS = ['Enter', ' '];
+  /** What a screen reader says the keys do when the page gives no words of its own (the keysHint prop). */
+  const GRID_KEYS_HINT = 'Arrow keys move the cursor. Enter or Space presses the cell under it.';
   /**
    * Room round the board, in cells, kept by a grid that is handed outlines (the prop given, even empty). An outline
    * such as an area's true edge may reach past the cells; a shape that is cut reads as another shape, so it is shown
@@ -64,7 +66,9 @@
 
   /**
    * The tones a tint, an outline or a marker may take, each the CSS custom property it is drawn in. A page restyles
-   * a tone by setting the property; its default is the kit token named in the style sheet below.
+   * a tone by setting the property; its default is the kit token named in the style sheet below. A page may add a
+   * row (a tone of its own); that tone is drawn in its property, in the accent until the page sets it. A row may
+   * instead carry its own fill, for a colour no table names (one for each player).
    * @type {Object<string, string>}
    */
   const GRID_TONES = {
@@ -102,12 +106,14 @@
    * @typedef {Object} Tint   a named set of cells drawn tinted
    * @property {string} id
    * @property {Array<{x: number, y: number, share?: number}>} cells   share 0 to 1: how strongly (default 1)
-   * @property {string} tone    a key of GRID_TONES
+   * @property {string} [tone]  a key of GRID_TONES (default 'area')
+   * @property {string} [fill]  its own colour instead of a tone's: a token name ("--player-2") or a CSS colour, such
+   *   as one colour for each player of a co-operative game
    * @property {string} label   what the set is, in words
    */
   /**
-   * @typedef {Object} GridPath   a walk drawn as a line through the cells' centres
-   * @property {Array<{x: number, y: number, isOverBudget?: boolean}>} steps   Kit.walk.plan(...).steps
+   * @typedef {Object} GridPath   a walk drawn as a line through the cells' centres: the shape the kit's full board takes
+   * @property {Array<{x: number, y: number, isOverBudget?: boolean}>} cells   in order; Kit.walk.plan(...).steps may be handed as they are
    * @property {Array<{x: number, y: number, text: string, isOverBudget?: boolean}>} [labels]   Kit.walk.labels(...)
    */
   /**
@@ -115,6 +121,7 @@
    * @property {string} id
    * @property {Point[]} points   in cells (Kit.area.edge gives these)
    * @property {string} [tone]    a key of GRID_TONES (default 'area')
+   * @property {string} [fill]    its own colour instead of a tone's, as a tint's
    */
   /**
    * @typedef {Object} Marker   a thing on the grid
@@ -123,6 +130,7 @@
    * @property {number} y
    * @property {string} label      its name; the first letter is drawn on a cell marker
    * @property {string} [tone]     a key of GRID_TONES; a marker without one is drawn in the accent
+   * @property {string} [fill]     its own colour instead of a tone's, as a tint's
    * @property {string} [at]       'cell' (default): a disc on cell (x, y); 'point': a dot at the point (x, y)
    */
 
@@ -143,6 +151,25 @@
   const toneOf = (tone, what) => {
     if (tone === undefined || isKeyOf(GRID_TONES, tone)) return tone;
     return fail(what + ' has tone "' + tone + '"; fix: use one of ' + Object.keys(GRID_TONES).join(', '));
+  };
+
+  /** The tones the style sheet below has a rule for, as the kit ships them; a tone a page adds is drawn inline. */
+  const TONES_IN_SHEET = Object.freeze(Object.keys(GRID_TONES));
+  /** The colour a tone a page added is drawn in until the page sets that tone's property. */
+  const TONE_UNTIL_SET = 'var(--accent)';
+
+  /**
+   * The inline style that colours a tint, an outline or a marker, or undefined when the style sheet does: its own
+   * fill, checked the way a kind's fill is (a token name, or a colour the browser reads), or a tone a page added.
+   * @param {{fill?: string, tone?: string}} row
+   * @param {string} what  the row it came from, for the error
+   * @returns {string|undefined}
+   */
+  const colourStyleOf = (row, what) => {
+    if (row.fill !== undefined && !(typeof row.fill === 'string' && (row.fill.startsWith('--') || CSS.supports('color', row.fill)))) {
+      fail(what + ' has fill "' + row.fill + '"; fix: a token name such as "--panel" or a CSS colour');
+    }
+    return gridToneStyle(row, GRID_TONES, TONES_IN_SHEET, TONE_UNTIL_SET) || undefined;
   };
 
   /**
@@ -246,26 +273,35 @@
   /** The tinted sets of cells. @complexity O(cells in every tint) elements */
   const TintsLayer = ({ tiling, columns, rows, tints }) => {
     const list = read(tints) || [];
-    const tintView = (tint) => html`<g key=${tint.id} class="ui-grid-tint" data-tint=${tint.id} data-tone=${toneOf(tint.tone, 'the tint "' + tint.id + '"')}>
+    const tintView = (tint) => {
+      // A tint with no tone is the area's, as an outline's is: with none at all it would draw nothing.
+      const tone = toneOf(tint.tone || 'area', 'the tint "' + tint.id + '"');
+      return html`<g key=${tint.id} class="ui-grid-tint" data-tint=${tint.id} data-tone=${tone} style=${colourStyleOf({ fill: tint.fill, tone }, 'the tint "' + tint.id + '"')}>
       <title>${tint.label}</title>
       ${tint.cells
         .filter((cell) => gridIsOnBoard(columns, rows, cell))
         .map((cell) => html`<polygon key=${cell.x + ',' + cell.y} data-cell=${cell.x + ',' + cell.y} points=${gridPolygon(tiling, cell)} style=${'--ui-grid-share: ' + shareOf(cell)} />`)}
     </g>`;
+    };
     return html`<g class="ui-grid-tints">${list.map(tintView)}</g>`;
   };
 
   /** The closed outlines. @complexity O(points in every outline) */
   const OutlinesLayer = ({ outlines }) => {
     const list = read(outlines) || [];
-    const outlineView = (outline) => html`<polygon key=${outline.id} class="ui-grid-outline" data-outline=${outline.id} data-tone=${toneOf(outline.tone || 'area', 'the outline "' + outline.id + '"')} points=${gridOutlinePoints(outline.points)} />`;
+    const outlineView = (outline) => {
+      const tone = toneOf(outline.tone || 'area', 'the outline "' + outline.id + '"');
+      return html`<polygon key=${outline.id} class="ui-grid-outline" data-outline=${outline.id} data-tone=${tone} style=${colourStyleOf({ fill: outline.fill, tone }, 'the outline "' + outline.id + '"')} points=${gridOutlinePoints(outline.points)} />`;
+    };
     return html`<g class="ui-grid-outlines">${list.map(outlineView)}</g>`;
   };
 
-  /** The walk's line: solid while within the budget, dashed past it. @complexity O(steps + labels) */
+  /** The walk's line: solid while within the budget, dashed past it. @complexity O(cells + labels) */
   const PathLayer = ({ tiling, path }) => {
     const shown = read(path);
-    if (!shown || !Array.isArray(shown.steps) || shown.steps.length < 2) return null;
+    if (!shown) return null;
+    if (!Array.isArray(shown.cells)) fail('path has no cells; fix: pass { cells, labels } (a plan\'s steps may be the cells), the shape the kit\'s full board takes');
+    if (shown.cells.length < 2) return null;
     const parts = gridPathParts(shown);
     return html`<g class="ui-grid-walk">
       ${parts.within.length > 1 ? html`<polyline class="ui-grid-path" points=${gridPathPoints(tiling, parts.within)} />` : null}
@@ -292,11 +328,12 @@
     const list = read(markers) || [];
     const markerView = (marker) => {
       const tone = toneOf(marker.tone, 'the marker "' + marker.id + '"');
+      const colour = colourStyleOf({ fill: marker.fill, tone }, 'the marker "' + marker.id + '"');
       if (marker.at === 'point') {
-        return html`<circle key=${marker.id} class="ui-grid-marker" data-marker=${marker.id} data-at="point" data-tone=${tone} cx=${marker.x} cy=${marker.y} r=${POINT_MARKER_RADIUS}><title>${marker.label}</title></circle>`;
+        return html`<circle key=${marker.id} class="ui-grid-marker" data-marker=${marker.id} data-at="point" data-tone=${tone} style=${colour} cx=${marker.x} cy=${marker.y} r=${POINT_MARKER_RADIUS}><title>${marker.label}</title></circle>`;
       }
       const centre = tiling.centre(marker);
-      return html`<g key=${marker.id} class="ui-grid-marker" data-marker=${marker.id} data-at="cell" data-cell=${marker.x + ',' + marker.y} data-tone=${tone}>
+      return html`<g key=${marker.id} class="ui-grid-marker" data-marker=${marker.id} data-at="cell" data-cell=${marker.x + ',' + marker.y} data-tone=${tone} style=${colour}>
         <title>${marker.label}</title>
         <circle cx=${centre.x} cy=${centre.y} r=${CELL_MARKER_RADIUS} />
         <text x=${centre.x} y=${centre.y + LABEL_DROP}>${initialOf(marker.label)}</text>
@@ -387,8 +424,11 @@
    * @param {function(Point|null, HowPointed): void} [props.onPointPointed]
    * @param {function(Cell): string} [props.describeCell]   what a screen reader says for a cell; default its row, column and kind
    * @param {string} [props.chooses]           'cell' (default) or 'point': whether a press means the cell or a place on the board
-   * @param {number} [props.majorEvery]        a heavier line every this many cells, counted from the first column and
-   *   row, in --ui-grid-edge-major (the ordinary line stays --ui-grid-edge); 0 or left out: none. On hexagons it is
+   * @param {string} [props.keysHint]          what a screen reader says the keys do, in the game's words; default
+   *   GRID_KEYS_HINT, the kit's words
+   * @param {number} [props.gridMajorEvery]    a heavier line every this many cells, counted from the first column and
+   *   row, in --ui-grid-edge-major (the ordinary line stays --ui-grid-edge); 0 or left out: none. The kit's full board
+   *   takes the same option by the same name, and both ask Kit.tiling.heavierLines which lines. On hexagons it is
    *   taken and draws nothing extra, because no straight line runs between their rows or down their columns: a
    *   heavier line there would zigzag round cells, which is an outline, not a grid line. A page may so pass the same
    *   option on every grid.
@@ -397,13 +437,13 @@
    * @throws when the tiling, the size or the label is missing, a cell's kind has no row, or a tone, a pattern or a fill is not one it can draw, naming the fix
    * @complexity what a change of each prop costs. tiling, columns, rows, kinds or a cell's kind: every cell is drawn
    *   again, O(cells). Every new render of the grid also asks kindOf for each cell, to see whether one changed:
-   *   O(cells) time and no drawing. tints: O(cells in the tints). path: O(steps + labels). outlines: O(points).
-   *   markers: O(markers). cursor: O(1) and one describeCell. chooses: O(1). majorEvery: O(columns + rows). None of
+   *   O(cells) time and no drawing. tints: O(cells in the tints). path: O(cells + labels). outlines: O(points).
+   *   markers: O(markers). cursor: O(1) and one describeCell. chooses: O(1). keysHint: O(1). gridMajorEvery: O(columns + rows). None of
    *   these draws the cells again.
    * @example
    * html`<${GridView} label="The yard" tiling=${Kit.tiling.hex()} columns=${12} rows=${9}
    *   kindOf=${(cell) => ground[cell.y][cell.x]} kinds=${{ open: { label: 'Open ground' }, wall: { label: 'Wall', fill: '--line', pattern: 'hatch' } }}
-   *   path=${plan && { steps: plan.steps, labels: Kit.walk.labels(plan) }} onCellPressed=${walkTo} />`
+   *   path=${plan && { cells: plan.steps, labels: Kit.walk.labels(plan) }} onCellPressed=${walkTo} />`
    */
   const GridView = (props) => {
     const { tints, path, outlines, markers, cursor, describeCell, class: className } = props;
@@ -418,8 +458,10 @@
     const chooses = read(props.chooses) === undefined ? GRID_CHOICES[0] : read(props.chooses);
     if (!GRID_CHOICES.includes(chooses)) fail('chooses is "' + chooses + '"; fix: use one of ' + GRID_CHOICES.join(', '));
     const margin = props.outlines === undefined ? GRID_MARGIN : GRID_OUTLINE_ROOM;
-    const majorEvery = read(props.majorEvery) === undefined ? 0 : read(props.majorEvery);
-    if (!Number.isInteger(majorEvery) || majorEvery < 0) fail('majorEvery is ' + JSON.stringify(majorEvery) + '; fix: pass a whole number of cells, 0 or more (0 or left out for no heavier line)');
+    const majorEvery = read(props.gridMajorEvery) === undefined ? 0 : read(props.gridMajorEvery);
+    if (!Number.isInteger(majorEvery) || majorEvery < 0) fail('gridMajorEvery is ' + JSON.stringify(majorEvery) + '; fix: pass a whole number of cells, 0 or more (0 or left out for no heavier line)');
+    const keysHint = read(props.keysHint) === undefined ? GRID_KEYS_HINT : read(props.keysHint);
+    if (typeof keysHint !== 'string' || !keysHint.trim()) fail('keysHint is ' + JSON.stringify(keysHint) + '; fix: pass the words a screen reader says the keys do, or leave it out for the kit\'s');
     const area = gridViewBoxArea(tiling, columns, rows, margin);
     checkKinds(kinds);
 
@@ -547,7 +589,7 @@
           </g>
         </svg>
       <//>
-      <p id=${ids.current.hint} class="ui-visually-hidden">Arrow keys move the cursor. Enter or Space presses the cell under it.</p>
+      <p id=${ids.current.hint} class="ui-visually-hidden">${keysHint}</p>
       <${SaidLine} cursor=${cursor} describe=${describe} />
     </div>`;
   };
@@ -580,5 +622,5 @@
     .ui-grid-cursor { fill: none; stroke: var(--ui-grid-cursor, var(--accent)); stroke-width: 3.5px; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
   `, { lowSpecificity: true });
 
-  Object.assign(Kit.ui, { GridView, GRID_TONES, GRID_PATTERNS, GRID_LEAST_CELL_PX });
+  Object.assign(Kit.ui, { GridView, GRID_TONES, GRID_PATTERNS, GRID_LEAST_CELL_PX, GRID_KEYS_HINT });
 })();

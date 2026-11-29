@@ -24,6 +24,8 @@ const LEAST_TINT_RATIO = 1 / 3;
 /** Room for rounding when one drawn box is held inside another, in cells. */
 const BOX_SLACK = 0.01;
 const GRID_IDS = ['square', 'square-sides', 'hex-pointy', 'hex-flat'];
+/** The areas screen's own words for the keys, handed to the grid view in place of the kit's. */
+const AREA_KEYS_HINT = "Arrow keys move the cursor. Enter or Space starts the area at the cursor's cell.";
 
 /** Everything the checks read from the screen, as plain data. */
 const FACTS = `(() => {
@@ -41,6 +43,7 @@ const FACTS = `(() => {
     tintStrengths: [...root.querySelectorAll('.ui-grid-tint[data-tint="area"] polygon')].map((polygon) => Number(getComputedStyle(polygon).fillOpacity)),
     rings: root.querySelectorAll('.ui-grid-pointed, polygon.ui-grid-cursor').length,
     pointMarkers: [...root.querySelectorAll('.ui-grid-marker[data-at="point"]')].map((marker) => marker.getAttribute('data-marker') + '@' + marker.getAttribute('cx') + ',' + marker.getAttribute('cy')),
+    keysHint: one('.ui-grid-board') ? document.getElementById(one('.ui-grid-board').getAttribute('aria-describedby')).textContent : null,
     lastMarker: root.querySelector('.ui-grid-markers') && root.querySelector('.ui-grid-markers').lastElementChild ? root.querySelector('.ui-grid-markers').lastElementChild.getAttribute('data-marker') : null,
   };
 })()`;
@@ -125,6 +128,7 @@ async function checkCounting({ check, shot }, presses) {
   await pressAt(PRESS_NEAR_CORNER);
   const half = await facts();
   check('a press near a corner places the area on that corner', JSON.stringify(half.origin) === '[6,5]', half.origin);
+  check('the screen reader is told what the keys do in the screen\'s own words', half.keysHint === AREA_KEYS_HINT, half.keysHint);
   check('the origin is one clear mark drawn over everything else, and no cell is ringed when a press chose a point', half.rings === 0 && half.pointMarkers.length === 1 && half.lastMarker === 'origin', { rings: half.rings, markers: half.pointMarkers, last: half.lastMarker });
   check('a circle of size 4 from a corner on squares counts 52 cells under the half rule', half.count === SQUARE_COUNTS.half + ' cells: at least half of a cell covered' && half.tinted === SQUARE_COUNTS.half, half);
   await shot('half');

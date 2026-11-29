@@ -110,8 +110,18 @@
   /** A walk along the fifth row of 4 paces, so its fifth step is past the budget. */
   const DEMO_WALK_BUDGET = 4;
   const DEMO_WALK = [0, 1, 2, 3, 4, 5].map((x) => ({ x, y: 4, isOverBudget: x > DEMO_WALK_BUDGET }));
+  /** Two players' colours, each tint and piece drawn in its own: a co-operative game's table. */
+  const DEMO_PLAYER_COLOURS = { wren: '#7fc8a9', bram: '#b794f4' };
+  const DEMO_BRAM = { x: 8, y: 1 };
+  const DEMO_BRAM_REACH = [
+    { x: 8, y: 0 },
+    { x: 9, y: 0 },
+    { x: 9, y: 1 },
+    { x: 8, y: 2 },
+    { x: 9, y: 2 },
+  ];
   const DEMO_WALK_LABELS = DEMO_WALK.slice(1).map((step) => ({ x: step.x, y: step.y, text: String(step.x), isOverBudget: step.isOverBudget }));
-  const DEMO_REACH = [
+  const DEMO_WREN_REACH = [
     { x: 0, y: 3 },
     { x: 0, y: 5 },
     { x: 1, y: 5 },
@@ -405,8 +415,8 @@
             <//>
           <//>
 
-          <${Section} title="Grid view" note="One drawing for any tiling: kinds told apart by a pattern as well as a colour, a tinted reach, a walk whose part past the budget is dashed, an area's cells tinted by how much each is covered, its outline, markers on cells and at points, a heavier line every five cells on squares, and the keyboard cursor. Point at a cell with a mouse to ring it.">
-            <${Demo} caption="Squares: a yard with a walk past its budget, the cursor on a cell">
+          <${Section} title="Grid view" note="One drawing for any tiling: kinds told apart by a pattern as well as a colour, a tinted reach, a walk whose part past the budget is dashed, an area's cells tinted by how much each is covered, its outline, markers on cells and at points, a heavier line every five cells on squares, a tint and a piece in a player's own colour, and the keyboard cursor. Point at a cell with a mouse to ring it.">
+            <${Demo} caption="Squares: two players, each reach and piece in the player's own colour; a walk past its budget; the cursor on a cell">
               <${GridView}
                 label="A small yard"
                 tiling=${Kit.tiling.of('square')}
@@ -414,10 +424,16 @@
                 rows=${DEMO_YARD.length}
                 kindOf=${(cell) => DEMO_YARD_GROUND[DEMO_YARD[cell.y][cell.x]]}
                 kinds=${DEMO_YARD_KINDS}
-                majorEvery=${DEMO_MAJOR_EVERY}
-                tints=${[{ id: 'reach', cells: DEMO_REACH, tone: 'reach', label: 'Within reach' }]}
-                path=${{ steps: DEMO_WALK, labels: DEMO_WALK_LABELS }}
-                markers=${[{ id: 'scout', x: 0, y: 4, label: 'Scout' }]}
+                gridMajorEvery=${DEMO_MAJOR_EVERY}
+                tints=${[
+                  { id: 'wren', cells: DEMO_WREN_REACH, fill: DEMO_PLAYER_COLOURS.wren, label: "Within Wren's reach" },
+                  { id: 'bram', cells: DEMO_BRAM_REACH, fill: DEMO_PLAYER_COLOURS.bram, label: "Within Bram's reach" },
+                ]}
+                path=${{ cells: DEMO_WALK, labels: DEMO_WALK_LABELS }}
+                markers=${[
+                  { id: 'wren', x: 0, y: 4, label: 'Wren', fill: DEMO_PLAYER_COLOURS.wren },
+                  { id: 'bram', x: DEMO_BRAM.x, y: DEMO_BRAM.y, label: 'Bram', fill: DEMO_PLAYER_COLOURS.bram },
+                ]}
                 cursor=${yardCursor}
                 onCursorMoved=${(cell) => (yardCursor.value = cell)}
               />
@@ -429,6 +445,7 @@
                 columns=${DEMO_HEX_SIZE.columns}
                 rows=${DEMO_HEX_SIZE.rows}
                 chooses="point"
+                keysHint="Arrow keys move the cursor. Enter or Space starts the area at the cursor."
                 tints=${[{ id: 'area', cells: DEMO_AREA_CELLS, tone: 'area', label: 'Cells the area counts' }]}
                 outlines=${[{ id: 'edge', points: DEMO_AREA_EDGE, tone: 'area' }]}
                 markers=${[{ id: 'origin', x: DEMO_AREA_ORIGIN.x, y: DEMO_AREA_ORIGIN.y, label: 'Where the area starts', tone: 'warn', at: 'point' }]}

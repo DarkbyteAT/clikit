@@ -52,7 +52,7 @@
   };
 
   /** The piece: where it starts and its name. */
-  const SCOUT = { id: 'scout', name: 'Scout', start: { x: 1, y: 4 } };
+  const SCOUT = { id: 'scout', name: 'Scout', start: { x: 1, y: 4 }, colour: '#7fc8a9' };
   /** What a cost is counted in, in this screen's words. */
   const UNIT = { one: 'pace', many: 'paces' };
   /** How much the Scout has to spend: at the start, and the range the slider gives, in paces. */
@@ -64,6 +64,8 @@
 
   /** Every grid Kit.tiling has, in its order, named in its own words; a grid with no words is named by its key. */
   const GRIDS = Object.keys(Kit.tiling.KINDS).map((id) => ({ id, label: Kit.tiling.LABELS[id] || id }));
+  /** What the screen reader says the keys do on this screen, in its own words (GridView's keysHint). */
+  const WALK_KEYS_HINT = 'Arrow keys move the cursor and plan a walk to its cell. Enter or Space walks there.';
   /** A heavier grid line every this many cells, when the person asks for one: a common map scale. */
   const MAJOR_EVERY = 5;
   /** The grids the kit's full board can draw: it is a board of squares. */
@@ -80,8 +82,9 @@
   /**
    * The costs the switch offers: what a step over open ground costs, as a row handed to Kit.walk. The third is
    * written here as a function, to show that the cost is the caller's. Each note has words for a grid with
-   * diagonal steps and for one without, so the words always fit the grid chosen.
-   * @type {Array<{id: string, label: string, notes: {diagonals: string, none: string}, openGround: function(Object): Object}>}
+   * diagonal steps and for one without, so the words always fit the grid chosen. A cost that is only about
+   * diagonal steps (needsDiagonals) is offered only on a grid that has them.
+   * @type {Array<{id: string, label: string, needsDiagonals?: boolean, notes: {diagonals: string, none?: string}, openGround: function(Object): Object}>}
    */
   const COSTS = [
     {
@@ -93,10 +96,8 @@
     {
       id: 'alternating',
       label: 'Diagonals 1, then 2',
-      notes: {
-        diagonals: 'The first diagonal step costs one pace, the second two, and so on; a step along a side costs one.',
-        none: 'This grid has no diagonal steps, so every step costs one pace.',
-      },
+      needsDiagonals: true,
+      notes: { diagonals: 'The first diagonal step costs one pace, the second two, and so on; a step along a side costs one.' },
       openGround: () => Kit.walk.alternating(1),
     },
     {
@@ -192,7 +193,11 @@
     let boardHandle = null;
 
     const tiling = computed(() => Kit.tiling.of(gridId.value));
-    const costRow = computed(() => COSTS.find((row) => row.id === costId.value));
+    // The costs this grid can have. A cost the person chose that this grid cannot have (diagonals on hexagons) is
+    // kept as their choice, and the first cost is used and shown pressed meanwhile; back on squares the choice returns.
+    const costsOffered = computed(() => COSTS.filter((row) => !row.needsDiagonals || hasDiagonals(tiling.value)));
+    const costShownId = computed(() => (costsOffered.value.some((row) => row.id === costId.value) ? costId.value : costsOffered.value[0].id));
+    const costRow = computed(() => COSTS.find((row) => row.id === costShownId.value));
     const cost = computed(() => costFor(tiling.value, costRow.value));
     const isSquares = computed(() => SQUARE_GRIDS.includes(gridId.value));
     const usesBoard = computed(() => isSquares.value && drawnWith.value === 'board');
@@ -201,8 +206,10 @@
     const reach = computed(() => Kit.walk.reach(tiling.value, piece.value, options()));
     const plan = computed(() => (target.value ? planTo(target.value) : null));
     const labels = computed(() => (plan.value ? Kit.walk.labels(plan.value) : []));
+    // One path, in the shape both drawings take: the grid view and the kit's full board are handed the same object.
+    const pathShown = computed(() => (plan.value ? { cells: plan.value.steps, labels: labels.value } : null));
     /** What the board shows now, as one text: a status said about anything else is no longer shown. */
-    const shownState = computed(() => [gridId.value, costId.value, budget.value, Kit.tiling.keyOf(piece.value), target.value ? Kit.tiling.keyOf(target.value) : ''].join('|'));
+    const shownState = computed(() => [gridId.value, costShownId.value, budget.value, Kit.tiling.keyOf(piece.value), target.value ? Kit.tiling.keyOf(target.value) : ''].join('|'));
     const say = (text) => {
       status.value = { text, about: shownState.value };
     };
@@ -279,10 +286,11 @@
       rows=${ROWS}
       kindOf=${kindOf}
       kinds=${KINDS}
-      tints=${[{ id: 'reach', cells: reach.value, tone: 'reach', label: 'Within reach of the ' + SCOUT.name }]}
-      path=${plan.value ? { steps: plan.value.steps, labels: labels.value } : null}
-      markers=${[{ id: SCOUT.id, x: piece.value.x, y: piece.value.y, label: SCOUT.name }]}
-      majorEvery=${isMajorShown.value ? MAJOR_EVERY : 0}
+      tints=${[{ id: 'reach', cells: reach.value, fill: SCOUT.colour, label: 'Within reach of the ' + SCOUT.name }]}
+      path=${pathShown.value}
+      markers=${[{ id: SCOUT.id, x: piece.value.x, y: piece.value.y, label: SCOUT.name, fill: SCOUT.colour }]}
+      gridMajorEvery=${isMajorShown.value ? MAJOR_EVERY : 0}
+      keysHint=${WALK_KEYS_HINT}
       cursor=${cursor.value}
       onCursorMoved=${moveCursor}
       onCellPointed=${pointAt}
@@ -296,7 +304,8 @@
         board=${BOARD_GROUND}
         scale=${{ unitsPerCell: 1, unitName: UNIT.many, rule: gridId.value === 'square-sides' ? 'manhattan' : 'equal' }}
         pieces=${[{ id: SCOUT.id, x: piece.value.x, y: piece.value.y, name: SCOUT.name, glyph: SCOUT.name[0] }]}
-        overlays=${{ reach: { pieceId: SCOUT.id, budget: budget.value, cells: reach.value }, path: plan.value ? { cells: plan.value.steps, labels: labels.value } : null }}
+        gridMajorEvery=${isMajorShown.value ? MAJOR_EVERY : 0}
+        overlays=${{ reach: { pieceId: SCOUT.id, budget: budget.value, cells: reach.value }, path: pathShown.value }}
         onIntent=${onBoardIntent}
         onReady=${(handle) => {
           boardHandle = handle;
@@ -324,11 +333,11 @@
             <section class="walk-show-box" aria-label="Grid">
               <h3>Grid</h3>
               ${switchView(GRIDS, gridId.value, 'walk-grid-', (id) => set({ gridId: id }))}
-              ${isSquares.value && !usesBoard.value ? html`<${Toggle} id="walk-major" label=${'A heavier line every ' + MAJOR_EVERY + ' cells'} checked=${isMajorShown} />` : null}
+              ${isSquares.value ? html`<${Toggle} id="walk-major" label=${'A heavier line every ' + MAJOR_EVERY + ' cells'} checked=${isMajorShown} />` : null}
             </section>
             <section class="walk-show-box" aria-label="Cost">
               <h3>What a step costs</h3>
-              ${switchView(COSTS, costId.value, 'walk-cost-', (id) => set({ costId: id }))}
+              ${switchView(costsOffered.value, costShownId.value, 'walk-cost-', (id) => set({ costId: id }))}
               <p class="walk-show-note">${costNote.value}</p>
             </section>
             <section class="walk-show-box" aria-label="Budget">

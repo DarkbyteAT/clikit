@@ -57,6 +57,10 @@ const FACTS = `(() => {
     said: words('.ui-grid-said'),
     note: words('.walk-show-note'),
     majors: [...root.querySelectorAll('.ui-grid-major')].map((line) => line.getAttribute('data-line')),
+    costs: [...root.querySelectorAll('[id^="walk-cost-"]')].map((button) => button.id.slice('walk-cost-'.length) + (button.getAttribute('aria-pressed') === 'true' ? ' (chosen)' : '')),
+    reachFill: one('.ui-grid-tint[data-tint="reach"] polygon') ? getComputedStyle(one('.ui-grid-tint[data-tint="reach"] polygon')).fill : null,
+    scoutFill: one('.ui-grid-marker[data-marker="scout"] circle') ? getComputedStyle(one('.ui-grid-marker[data-marker="scout"] circle')).fill : null,
+    keysHint: one('.ui-grid-board') ? document.getElementById(one('.ui-grid-board').getAttribute('aria-describedby')).textContent : null,
     hasBoard: Boolean(one('.ui-board')),
   };
 })()`;
@@ -101,7 +105,10 @@ const YARD_ROWS = 9;
 const YARD_MAJORS = ['column 5', 'column 10', 'row 5'];
 /** Words that say a diagonal step costs something: on a grid without diagonals no note may say them. */
 const DIAGONAL_COST_WORDS = /diagonal one too|diagonal step costs/;
-const COST_IDS = ['even', 'alternating', 'uphill'];
+/** The Scout's own colour, as the browser gives a computed fill: the screen hands it to the reach tint and the marker. */
+const SCOUT_FILL = 'rgb(127, 200, 169)';
+/** The walk screen's own words for the keys, handed to the grid view in place of the kit's. */
+const WALK_KEYS_HINT = 'Arrow keys move the cursor and plan a walk to its cell. Enter or Space walks there.';
 
 /** The figure the line of words gives as the walk's total ("6 steps, 35 of 30 paces: ..."), or null. */
 const totalInWords = (plan) => {
@@ -150,15 +157,16 @@ const pressesFor = ({ page, settle, read }) => {
       await page.locator('#' + id).click();
       await settle();
     },
-    /** The note under the costs, for each cost in turn, on the grid now chosen. */
+    /** The note under the costs, for each cost the grid now chosen offers, in turn; the first cost is chosen after. */
     notesOfCosts: async () => {
       const notes = {};
-      for (const id of COST_IDS) {
+      const offered = (await read(FACTS)).costs.map((cost) => cost.split(' ')[0]);
+      for (const id of offered) {
         await page.locator('#walk-cost-' + id).click();
         await settle();
         notes[id] = (await read(FACTS)).note;
       }
-      await page.locator('#walk-cost-' + COST_IDS[0]).click();
+      await page.locator('#walk-cost-' + offered[0]).click();
       await settle();
       return notes;
     },
@@ -174,6 +182,8 @@ async function checkPointing({ page, check, shot, read }, presses) {
   const { facts, point, click } = presses;
   const atStart = await facts();
   check('at the start nothing is planned, the Scout is on its cell and the cells within reach are tinted', /^Point at a cell/.test(atStart.plan || '') && atStart.scout === CELLS.start && atStart.reach > 0, atStart);
+  check('the reach and the Scout are drawn in the colour the screen hands in for the Scout, not a tone\'s', atStart.reachFill === SCOUT_FILL && atStart.scoutFill === SCOUT_FILL, { reach: atStart.reachFill, scout: atStart.scoutFill });
+  check('the screen reader is told what the keys do in the screen\'s own words', atStart.keysHint === WALK_KEYS_HINT, atStart.keysHint);
   await shot('start');
 
   check('a cell of the grid can be marked to see whether it is drawn again', await read(MARK_A_CELL));
@@ -260,7 +270,19 @@ async function checkHexagons({ check, shot }, presses) {
   const onHexes = await presses.notesOfCosts();
   const saysNoDiagonalCost = (notes) => Object.values(notes).every((note) => note && !DIAGONAL_COST_WORDS.test(note));
   check('on squares the costs say what a diagonal step costs', DIAGONAL_COST_WORDS.test(onSquares.even || '') && DIAGONAL_COST_WORDS.test(onSquares.alternating || ''), onSquares);
-  check('on squares by sides and on hexagons no cost says a diagonal step costs anything, and the diagonal cost says the grid has none', saysNoDiagonalCost(onSides) && saysNoDiagonalCost(onHexes) && /no diagonal/.test(onHexes.alternating || ''), { onSides, onHexes });
+  check('on squares by sides and on hexagons no cost says a diagonal step costs anything', saysNoDiagonalCost(onSides) && saysNoDiagonalCost(onHexes), { onSides, onHexes });
+
+  // A cost about diagonal steps is offered only where there are some; a choice of it waits while the grid has none.
+  await choose('walk-grid-square');
+  await choose('walk-cost-alternating');
+  await choose('walk-grid-hex-pointy');
+  const whileHexes = await facts();
+  await choose('walk-grid-square');
+  const backOnSquares = await facts();
+  check('on hexagons the diagonal cost is not offered, and a choice of it uses "every step costs 1" meanwhile', JSON.stringify(whileHexes.costs) === JSON.stringify(['even (chosen)', 'uphill']), whileHexes.costs);
+  check('back on squares the diagonal cost the person chose is chosen again', backOnSquares.costs.includes('alternating (chosen)'), backOnSquares.costs);
+  await choose('walk-cost-even');
+  await choose('walk-grid-hex-pointy');
   await point(CELLS.hexagon);
   const hexes = await facts();
   check('on hexagons a walk is still planned, and its labels end on the figure in the words', hexes.tiling === 'hex-pointy' && hexes.labels.length > 0 && isSameFigure(hexes), hexes);

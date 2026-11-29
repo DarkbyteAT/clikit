@@ -137,6 +137,7 @@
       outlines=${[{ id: 'edge', points: outline.value, tone: 'area' }]}
       markers=${markers()}
       chooses="point"
+      keysHint="Arrow keys move the cursor. Enter or Space starts the area at the cursor's cell."
       cursor=${cursor.value}
       onCursorMoved=${(cell) => {
         // The keyboard aims as a mouse does: where Enter would start the area is shown before it is pressed.
