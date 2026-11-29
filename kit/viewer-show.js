@@ -7,7 +7,8 @@
  *        change the cellar (move the hidden piece, move a seen piece, open or shut the door) and say in words
  *        whether the viewer's bytes stayed equal; and the screen's own rule for which cells a viewer sees now
  *        (Kit.sight.fov from the pieces the viewer owns, walls and a shut door stopping sight). That rule is the
- *        screen's: a product writes its own and hands the model the result.
+ *        screen's: a product writes its own and hands the model the result. Each viewer's owner names are the
+ *        screen's own record of who plays what (`owns»), never taken from the viewer.
  * Does not own: what a viewer is sent (kit/viewer-view.js), the board (kit/ui/board.js) or sight (kit/sight.js).
  *
  * @layer screens
@@ -46,10 +47,13 @@
   };
   /** How far a piece sees, in cells: across the whole cellar, so only walls and the shut door hide anything. */
   const SIGHT_CELLS = 12;
-  /** The two viewers the switch offers. Each sees from the pieces it owns. */
+  /**
+   * The two viewers the switch offers. Each owns what its `owns» names (here only its own seat) and sees from the
+   * pieces it owns. The screen holds this list; a viewer never sets its own.
+   */
   const VIEWERS = [
-    { id: 'ann', name: 'Ann', plays: 'Scout' },
-    { id: 'bo', name: 'Bo', plays: 'Guard' },
+    { id: 'ann', name: 'Ann', plays: 'Scout', owns: ['ann'] },
+    { id: 'bo', name: 'Bo', plays: 'Guard', owns: ['bo'] },
   ];
   /** The referee is sent everything. */
   const REFEREE = { id: 'referee', seesAll: true };
@@ -64,8 +68,8 @@
     { id: 'rat', name: 'Rat', x: 4, y: 1, owner: 'referee', glyph: 'r', colour: '#b9b2a6', states: ['foe'] },
     { id: 'sentry', name: 'Sentry', x: 6, y: 6, owner: 'referee', glyph: 'X', colour: '#d779b0', states: ['foe'] },
   ];
-  /** The door between the hall and the store room. */
-  const DOORS = [{ id: 'cellar-door', x: 2, y: 4, isOpen: false, label: 'Door' }];
+  /** The door between the hall and the store room, a Kit.doors row: it fills its cell (no side) and starts shut. */
+  const DOORS = [{ id: 'cellar-door', x: 2, y: 4, side: null, state: 'shut', label: 'Door' }];
   /** Where a button walks its piece: to the next cell of the list on each press, round and round. */
   const WALKS = {
     hidden: { pieceId: 'sentry', cells: [{ x: 7, y: 7 }, { x: 8, y: 6 }, { x: 7, y: 5 }, { x: 6, y: 6 }] },
@@ -135,8 +139,8 @@
   };
 
   /** The scene with every door turned: shut ones open, open ones shut. */
-  const doorsTurned = (scene) => ({ ...scene, things: { ...scene.things, doors: scene.things.doors.map((door) => ({ ...door, isOpen: !door.isOpen })) } });
-  const isDoorOpen = (scene) => scene.things.doors.some((door) => door.isOpen);
+  const doorsTurned = (scene) => ({ ...scene, things: { ...scene.things, doors: scene.things.doors.map((door) => ({ ...door, state: door.state === 'open' ? 'shut' : 'open' })) } });
+  const isDoorOpen = (scene) => scene.things.doors.some((door) => door.state === 'open');
   /** Where a walk's piece stands now, in words. */
   const walkWords = (scene, walk, where) => 'The ' + pieceOf(scene, walk.pieceId).name + ' moved to ' + cellWords(pieceOf(scene, walk.pieceId)) + ', ' + where + '.';
 
@@ -153,7 +157,7 @@
    * Ground to draw and to look across: a Kit.grid of Terrain made from tiles and doors. A null tile is ground that
    * was not sent; the board draws it as fog.
    * @param {{w: number, h: number, tiles: Array<string|null>}} board
-   * @param {Array<{x: number, y: number, isOpen: boolean}>} doors
+   * @param {Array<{x: number, y: number, state: string}>} doors  Kit.doors rows; any state but open stops sight
    * @returns {Object} a Kit.grid whose cells hold Terrain or null
    * @complexity O(cells + doors)
    */
@@ -164,7 +168,7 @@
       const tile = board.tiles[index];
       if (tile === null) return null;
       const door = doorAt.get(index);
-      if (door) return door.isOpen ? DOOR_TERRAIN.open : DOOR_TERRAIN.shut;
+      if (door) return door.state === 'open' ? DOOR_TERRAIN.open : DOOR_TERRAIN.shut;
       return TERRAIN[tile] || null;
     };
     return Kit.grid(board.w, board.h, { fill: terrainAt });
@@ -174,13 +178,13 @@
    * The screen's rule for what a viewer sees now: every cell in sight of a piece it owns, with walls and a shut door
    * stopping sight.
    * @param {Object} scene
-   * @param {string} viewerId
+   * @param {{owns: string[]}} row  a row of VIEWERS
    * @returns {Uint8Array} 1 for each cell seen, index y * w + x
    * @complexity O(pieces owned x SIGHT_CELLS^2)
    */
-  const seenBy = (scene, viewerId) => {
+  const seenBy = (scene, row) => {
     const ground = groundOf(scene.board, scene.things.doors);
-    const eyes = scene.things.pieces.filter((piece) => piece.owner === viewerId);
+    const eyes = scene.things.pieces.filter((piece) => row.owns.includes(piece.owner));
     const blocks = (terrain) => !terrain || terrain.blocksSight;
     const nothingSeen = new Uint8Array(scene.board.w * scene.board.h);
     return eyes.reduce((mask, eye) => Kit.sight.fov(ground, eye.x, eye.y, { radius: SIGHT_CELLS, blocks, into: mask }), nothingSeen);
@@ -198,13 +202,13 @@
   /**
    * What one viewer is sent of a scene, using the memory it was sent before.
    * @param {Object} scene
-   * @param {string} viewerId
+   * @param {{id: string, owns: string[]}} row  a row of VIEWERS
    * @param {Sent|null} earlier
    * @returns {Sent}
    */
-  const sentTo = (scene, viewerId, earlier) => {
+  const sentTo = (scene, row, earlier) => {
     const memory = earlier ? earlier.memory : null;
-    const view = Kit.viewerView.of(scene, { id: viewerId, sees: seenBy(scene, viewerId) }, { memory });
+    const view = Kit.viewerView.of(scene, { id: row.id, owns: row.owns, sees: seenBy(scene, row) }, { memory });
     const bytes = Kit.viewerView.bytes(view);
     const before = earlier ? { view: earlier.view, bytes: earlier.bytes } : null;
     return { view, bytes, digest: Kit.viewerView.digest(bytes), memory: Kit.viewerView.remembered(memory, view), before };
@@ -218,7 +222,7 @@
    * @returns {{scene: Object, change: string, sent: Object<string, Sent>, referee: {view: Object, bytes: Uint8Array, digest: string}}}
    */
   const stateAfter = (previous, scene, change) => {
-    const sent = Object.fromEntries(VIEWERS.map((row) => [row.id, sentTo(scene, row.id, previous ? previous.sent[row.id] : null)]));
+    const sent = Object.fromEntries(VIEWERS.map((row) => [row.id, sentTo(scene, row, previous ? previous.sent[row.id] : null)]));
     const refereeView = Kit.viewerView.of(scene, REFEREE);
     const refereeBytes = Kit.viewerView.bytes(refereeView);
     return { scene, change, sent, referee: { view: refereeView, bytes: refereeBytes, digest: Kit.viewerView.digest(refereeBytes) } };
@@ -318,7 +322,7 @@
       const now = state.value;
       const chosen = chosenRow();
       const chosenView = now.sent[chosen.id].view;
-      const hidden = Kit.viewerView.hiddenFrom(now.scene, { id: chosen.id, sees: chosenView.board.seen });
+      const hidden = Kit.viewerView.hiddenFrom(now.scene, { id: chosen.id, owns: chosen.owns, sees: chosenView.board.seen });
       const hiddenPieces = (hidden.things.pieces || []).join(', ') || 'none';
       return html`<section class="viewers-part" data-part="referee" aria-label="The referee's board">
         <h3>The referee's board: everything</h3>
