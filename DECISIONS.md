@@ -2670,3 +2670,42 @@ branch; changing what they count changes where pieces may move on screens this b
 name with two answers until the board's owner moves `Kit.measure` onto `Kit.walk`'s price on squares; it is
 reported to the director for that owner. Also: a search's limit of cells is now an option (`mostCells`), and
 its error names the fix that is left when the board already has an edge.
+
+## A colour from outside is checked by its form, and set as one property
+
+**Decision.** Every colour a page hands to `GridView` or `TilePalette` (a kind's, a tint's, an outline's, a
+marker's, a swatch's) goes through one checker, `Kit.uiLogic.plainColourOf`: a token name (two dashes, a
+letter, then letters, digits, dashes and underscores), `#` and 3, 4, 6 or 8 hex digits, a colour name of
+letters, or `rgb()` / `hsl()` holding only numbers, percent signs, commas, spaces and one slash; 64
+characters at most. The view also asks `CSS.supports`, and sets the value as one property through a style
+object, never by joining text. **Why.** A security review found that a fill beginning with two dashes was
+written whole into a style, so text after it could add declarations (a transform, a `url()` of an outside
+address) on every other player's page, and that a palette swatch could itself be a `url()`. No accepted
+fill can hold a semicolon, a brace, a quote, a backslash, `url(` or a `var(` of its own. **Where.**
+`kit/ui/logic.js`, which both `grid-logic` and `palette-logic` already need, so neither loads the other.
+`Kit.mapMake`'s own colour forms stay in `map-make.js`: asking that file would pull map code into the UI
+layer. **Rejected:** trusting the style object alone (it does drop a hostile value, but silently, and the
+logic would then accept in node what the browser drops).
+
+## What a viewer remembers never changes with the present; a door may have an owner
+
+**Decision.** `shown: 'known'` is gone from the viewer view: a memory never makes a present thing shown.
+A region is sent now only on cells seen now; its remembered cells live in `lastSeen.regions` and come from
+the viewer's own memory. `doorsRule(doors, { ownerOf })` gives a door an owner (by default its `owner`
+field): the owner and a referee are sent the real state, anyone else its look. Marks take the grid
+(`marksRule(tiling)`), because `Kit.tiling` already finds the cell under a point; pieces, doors and walls
+are documented as squares only. The view no longer keeps its own list of light ranges (they are
+`Kit.light`'s to check) and takes side names and the plain-object test from `Kit.doors`. **Why.** A
+security review showed that a region added on ground a viewer only remembered was sent, and that the bytes
+test's own witness counted remembered cells as seen, so it stayed green; an architecture review showed the
+header promised door owners the row did not have. **Cost.** A game whose own rows cut cells passes its
+rules to `remembered`, or the two parts of such a row are not joined.
+
+## A piece on the full board is as large as its cell
+
+**Pushed back (QA round 1, finding 4).** Piece buttons on the full board measure 13 to 43 px by screen and
+size, under the 44 px a finger wants. The full board (older than this branch, its look approved) sizes a
+piece to its cell, and a wider unseen press area would take the presses meant for the cells beside it. The
+board's own answer is its zoom (pinch, wheel, fit). The new `GridView` screens are not affected: there a
+press lands on a cell. Reported to the director for the board's owner, with the Back and Restart chips of
+the play shell (38 px, also older than this branch).
