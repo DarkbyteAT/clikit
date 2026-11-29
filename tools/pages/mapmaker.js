@@ -10,14 +10,20 @@
  *        cells when the hall lamp is put out and the same again when it is lit; shutting a door cuts what lies
  *        beyond it from that viewer's sight, and the viewer looking is told only what they learn; a wall of a chosen
  *        kind is laid on a chosen side; a fill lays one room and a fill of all joined ground the corridor too; the
- *        first row of every group of the palette shows without a scroll; every button is a finger wide; nothing is
- *        wider than the window.
+ *        first row of every group of the palette shows without a scroll; the window is handed to the board as an edge
+ *        that stops a step and not sight; in Play the bytes Scout is sent stay equal through an edit where Scout has
+ *        never seen and change with one in sight, the line under the board says how many and stays wholly in view,
+ *        and Guard is shown the locked door as shut and told it is locked when he tries it; the screen reads its map
+ *        maker from one place; every button is a finger wide; nothing is wider than the window.
  * Does not own: the browser, the window sizes or the counting (tools/test-pages.js), the palette's sums
  *        (tools/test-palette.js) or the models' promises (tools/test-map.js).
  *
  * Run: node tools/test-pages.js --only mapmaker [--shots <dir>]
  */
 'use strict';
+
+const fs = require('fs');
+const path = require('path');
 
 /** Smallest size of anything a finger presses, CSS pixels (the kit's --ui-hit). */
 const MIN_HIT_PX = 44;
@@ -54,6 +60,9 @@ const WORDS = {
   guard: 'Guard',
   putOut: 'Put out the hall lamp',
   lightAgain: 'Light the hall lamp',
+  putOutStore: 'Put out the store lantern',
+  lightStore: 'Light the store lantern',
+  open: 'Open',
   wall: 'Wall on a side',
   south: 'South',
   window: 'Window',
@@ -102,6 +111,44 @@ const groupsOutOfSight = (page, paletteName) =>
     },
     { name: paletteName, rounding: ROUNDING_PX },
   );
+
+/** The screen's source, read to check where it takes its tables from. */
+const SCREEN_SOURCE = path.join(__dirname, '..', '..', 'kit', 'map-make-show.js');
+/** Kit models whose tables a configured maker replaces: the screen reads each only through its one maker value. */
+const MAKER_READS = /Kit\.(mapMake|doors|light)\b/g;
+
+/**
+ * The lines of the screen's code (comments left out) that read the map maker, the doors or the light from Kit
+ * directly. One is right: the line that takes the maker.
+ * @returns {string[]}
+ */
+const directModelReads = () =>
+  fs
+    .readFileSync(SCREEN_SOURCE, 'utf8')
+    .split('\n')
+    .filter((line) => !/^\s*(\*|\/\*|\/\/)/.test(line))
+    .filter((line) => (line.match(MAKER_READS) || []).length > 0)
+    .map((line) => line.trim());
+
+/** Whether two lists of byte values are the same, byte for byte. */
+const isSameBytes = (first, second) => Array.isArray(first) && Array.isArray(second) && first.length === second.length && first.every((value, index) => value === second[index]);
+/** The bytes a looker was sent in Play. */
+const sentBytes = (page, lookerId) => page.evaluate((id) => Kit.mapMakeShow.sentBytes(id), lookerId);
+
+/**
+ * Whether the line of facts under the board is wholly in view: inside the window, and in no part of the page that
+ * scrolls (where a fade or a scroll could hide it).
+ * @returns {Promise<{inView: boolean, box: Object|null, inScroller: boolean}>}
+ */
+const factsInView = (page) =>
+  page.evaluate((rounding) => {
+    const line = document.querySelector('.mapmaker-facts');
+    if (!line) return { inView: false, box: null, inScroller: false };
+    const box = line.getBoundingClientRect();
+    const inWindow = box.top >= -rounding && box.left >= -rounding && box.bottom <= innerHeight + rounding && box.right <= innerWidth + rounding && box.height > 0;
+    const inScroller = Boolean(line.closest('.ui-scroll'));
+    return { inView: inWindow && !inScroller, box: { top: Math.round(box.top), bottom: Math.round(box.bottom) }, inScroller };
+  }, ROUNDING_PX);
 
 /** What the screen says it shows. */
 const readState = (page) => page.evaluate(() => Kit.mapMakeShow.state());
@@ -290,6 +337,9 @@ const checkWallAndFill = async ({ page, check, shot, settle }) => {
   const below = { x: CELLS.wallAt.x, y: CELLS.wallAt.y + 1 };
   const isTheWall = (wall) => wall.kind === 'window' && ((wall.x === CELLS.wallAt.x && wall.y === CELLS.wallAt.y && wall.side === 'south') || (wall.x === below.x && wall.y === below.y && wall.side === 'north'));
   check('a tap lays a window on the south side of the cell', walled.made.walls.length === beforeWall.made.walls.length + 1 && walled.made.walls.some(isTheWall), walled.made.walls.slice(-1));
+  // The board keeps a boundary as the north side of the cell below it.
+  const windowEdge = (await readHanded(page)).edges.find((edge) => edge.x === below.x && edge.y === below.y && edge.side === 'north');
+  check('the window is handed to the board as an edge that stops a step and not sight', Boolean(windowEdge) && windowEdge.blocksMove && !windowEdge.blocksSight, windowEdge);
   await press(page, settle, 'Undo');
 
   await choose(page, settle, PALETTES.make, WORDS.water);
@@ -318,6 +368,19 @@ const checkPlay = async ({ page, check, shot, settle }) => {
   const asMaker = await readHanded(page);
   await shot('play-maker');
   check('Play opens as the maker, who is handed every cell', (await readState(page)).mode === 'play' && asMaker.cells.every((terrain) => terrain !== null));
+  const makerFacts = await factsInView(page);
+  check('the line under the board says how many bytes were sent, and is wholly in view', makerFacts.inView && /Sent [\d,]+ bytes/.test(await page.evaluate(() => document.querySelector('.mapmaker-facts').textContent)), makerFacts);
+
+  // The store room is behind a locked door and Scout has never seen it: what the maker does there reaches Scout not at all.
+  const scoutFirst = await sentBytes(page, 'scout');
+  await press(page, settle, WORDS.putOutStore);
+  const scoutAfterUnseen = await sentBytes(page, 'scout');
+  check('an edit by the maker where Scout has never seen leaves the bytes Scout is sent equal', isSameBytes(scoutFirst, scoutAfterUnseen), [scoutFirst.length, scoutAfterUnseen.length]);
+  await press(page, settle, WORDS.lightStore);
+  await press(page, settle, WORDS.putOut);
+  const scoutAfterSeen = await sentBytes(page, 'scout');
+  check('an edit by the maker in Scout\'s sight changes the bytes Scout is sent', !isSameBytes(scoutFirst, scoutAfterSeen), [scoutFirst.length, scoutAfterSeen.length]);
+  await press(page, settle, WORDS.lightAgain);
 
   await choose(page, settle, PALETTES.lookers, WORDS.guard);
   const guardState = await readState(page);
@@ -326,8 +389,11 @@ const checkPlay = async ({ page, check, shot, settle }) => {
   await tapAt(page, settle, STORE_DOOR_POINT);
   const guardDoor = await doorPanelWords(page);
   await shot('guard-no-key');
-  check('pressing the store room door offers Guard what may be done to it', guardDoor !== null && guardDoor.includes('Locked'), guardDoor);
-  check('Guard, who holds no key, is told in words why he cannot unlock it', (guardDoor || '').includes('Guard cannot unlock: Needs the key') && !(await isEnabled(page, 'Unlock')), guardDoor);
+  check('pressing the store room door shows Guard the door as he was sent it: shut, not locked', guardDoor !== null && guardDoor.includes('Shut') && !guardDoor.includes('Locked'), guardDoor);
+  await press(page, settle, WORDS.open);
+  const guardTried = await readState(page);
+  const storeDoorNow = guardTried.played.doors.find((door) => door.id === 'store-door');
+  check('Guard, who holds no key, tries the door and is told in words that it is locked', /Guard cannot open .*locked/.test(guardTried.said) && storeDoorNow.state === 'locked', [guardTried.said, storeDoorNow.state]);
 
   await choose(page, settle, PALETTES.lookers, WORDS.scout);
   const scoutLit = await readState(page);
@@ -358,6 +424,8 @@ const checkPlay = async ({ page, check, shot, settle }) => {
   check('shutting the door cuts the store room from Scout\'s sight', shut.seen.scout[beyond] === 0 && countOf(shut.seen.scout) < countOf(open.seen.scout), [shut.seen.scout[beyond], countOf(open.seen.scout), countOf(shut.seen.scout)]);
   check('the line of words says what shutting the door did', /^Shut the store room door: .*Scout/.test(shut.said), shut.said);
   check('while Scout looks, the line of words says only what Scout learns', !shut.said.includes(WORDS.guard), shut.said);
+  const shutFacts = await factsInView(page);
+  check('after the door panel is used, the line of facts is still wholly in view', shutFacts.inView, shutFacts);
   check('what Scout saw beyond the door is handed only as remembered ground', shutHanded.cells[beyond] !== null && shutHanded.light[beyond] < SEEN_NOW_BRIGHTNESS, [shutHanded.cells[beyond], shutHanded.light[beyond]]);
 };
 
@@ -366,6 +434,8 @@ module.exports = {
   checks: async (context) => {
     const { page, check, settle } = context;
     await settle(REDRAW_MS);
+    const reads = directModelReads();
+    check('the screen reads the map maker, the doors and the light only through its one maker value', reads.length === 1 && reads[0].startsWith('const maker = Kit.mapMake'), reads.slice(0, NAMED_IN_A_FAILURE));
     await checkMake(context);
     await checkPlay(context);
     const sizes = await readSizes(page);
