@@ -2535,3 +2535,25 @@ player's words stop another player's act, so text is cut; the page builds the li
 and it is told. **Rejected:** refusing long text. Cutting lists silently in `planChecked` (it hides a page's
 mistake). An option that raises the limits (no use found needs more). **Still the page's:** a plan built wrong
 (no title, an empty field) throws in the panel; a page that puts a player's text into a line checks it first.
+
+## Light levels are rows, a refused map says why, and saved maps are held tighter
+
+**Decision.** `Kit.light`'s levels are rows ordered by a rank (`LEVEL_ROWS`: label, rank, seen), dark, dim and
+bright by default, and `Kit.light.configured({ levels })` lays a game's rows over them. A light keeps its two
+ranges (`bright`, `dim`) and may name the level each gives (`gives`); senses and the ambient level name levels
+by id. `Kit.mapMake.lightSwitched` lights a light or puts it out in place. `cleanedOrWhy` is a second function
+that returns `{ ok, map, why }`; `cleaned` stays its map or null. A saved map is refused for a hole in a list,
+two walls on one boundary, two doors in one place, a picture not wholly on the map, a picture path with a `..`
+part, or a light colour outside a few plain forms; `isPlainText` also refuses C1 controls, half a surrogate
+pair, line separators and the marks that turn the direction of text.
+
+**Why.** Three fixed levels assumed one rule system: a game with moonlight between dim and dark, or a darkness
+no ordinary sense sees through, could not say so. Rows ranked by a number let a game slot a level in without
+restating the kit's rows, and the default three keep their old numbers, so nothing changes for a caller who
+configures nothing. A screen that can only say "refused" for a pasted map leaves a person guessing. The stricter
+rules are the ones the edit functions already hold, so a cleaned map is one the edits could have made.
+**Rejected:** a list of ranges for each light (it would change every saved light and the viewer view's light
+row). An option on `cleaned` that changes what it returns (one shape a function; callers that check for null
+are untouched). Printing a refused value whole in the reason (a reason is shown to a person; an odd value is
+described, not quoted). **Cost.** Saved maps with an overhanging picture, an `rgb()` light colour or a doubled
+wall now load as refused, with the reason.
