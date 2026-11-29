@@ -160,6 +160,49 @@ test('paletteRowOf: a row is found with its group; an unknown id is null', () =>
   assert.strictEqual(paletteRowOf(groups, undefined), null, 'no id');
 });
 
+// ---- fills handed in from outside ---------------------------------------------------------------------------------
+
+/** Characters a style must never be handed, written as their code numbers so this file holds no escapes. */
+const QUOTE = String.fromCharCode(34);
+const APOSTROPHE = String.fromCharCode(39);
+const BACKSLASH = String.fromCharCode(92);
+const NEW_LINE = String.fromCharCode(10);
+/** A colour far longer than any plain one: rgb() with forty numbers. */
+const LONG_COLOUR = 'rgb(' + '1, '.repeat(40) + '1)';
+/**
+ * Fills a page might be handed (a colour a player chose, say), each refused, beside the nearest fill that is accepted.
+ * [what, refused, accepted, the CSS the accepted one is set as]
+ */
+const FILL_PAIRS = [
+  ['a second declaration after a colour', 'red; transform: scale(9)', 'red', 'red'],
+  ['a token name that closes its var( and adds a transform and an address', '--x); transform: scale(9); fill: url(https://example.com/a.svg#p', '--x', 'var(--x)'],
+  ['an address', 'url(https://example.com/a.svg#p)', '#7fc8a9', '#7fc8a9'],
+  ['a var( of its own', 'var(--panel)', '--panel', 'var(--panel)'],
+  ['a brace that ends the rule', '#7fc8a9 } svg { display: none', '#7fc8a9', '#7fc8a9'],
+  ['a semicolon inside rgb()', 'rgb(1, 2, 3; opacity: 0)', 'rgb(1, 2, 3)', 'rgb(1, 2, 3)'],
+  ['two slashes in rgb()', 'rgb(1 2 3 / 50% / 1)', 'rgb(1 2 3 / 50%)', 'rgb(1 2 3 / 50%)'],
+  ['a word inside hsl()', 'hsl(120deg 50% 50%)', 'hsl(120, 50%, 50%)', 'hsl(120, 50%, 50%)'],
+  ['a double quote', 'red' + QUOTE, 'red', 'red'],
+  ['an apostrophe', 'red' + APOSTROPHE, 'red', 'red'],
+  ['a backslash in a token name', '--a' + BACKSLASH + '3b', '--a3b', 'var(--a3b)'],
+  ['a new line after a colour name', 'red' + NEW_LINE, 'red', 'red'],
+  ['five hex digits', '#12345', '#12345678', '#12345678'],
+  ['a token name that starts with a digit', '--1x', '--x1', 'var(--x1)'],
+  ['a function that is not a colour', 'expression(alert(1))', 'teal', 'teal'],
+  ['a colour longer than any plain one', LONG_COLOUR, 'rgba(255, 255, 255, 0.5)', 'rgba(255, 255, 255, 0.5)'],
+  ['a number', 5, '--panel', 'var(--panel)'],
+];
+
+test('paletteChecked: a swatch fill is held to the plain forms: each hostile fill refused, the one beside it accepted', () => {
+  const withFill = (fill) => [{ id: 'ground', label: 'Ground', rows: [{ id: 'floor', label: 'Floor', swatch: { fill, glyph: '.' } }] }];
+  FILL_PAIRS.forEach(([what, refused, accepted, css]) => {
+    throwsNaming(() => paletteChecked(withFill(refused)), /row 1 \("floor"\) has swatch .*; fix: give \{ fill\?: a token name/, what + ': refused');
+    const groups = withFill(accepted);
+    assert.strictEqual(paletteChecked(groups), groups, what + ': the fill beside it is accepted');
+    assert.strictEqual(Kit.uiLogic.plainColourOf(accepted), css, what + ': and is set as that CSS');
+  });
+});
+
 // ---- runner -----------------------------------------------------------------------------------------------------
 
 let failed = 0;

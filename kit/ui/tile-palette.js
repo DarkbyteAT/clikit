@@ -12,7 +12,7 @@
  *        ui/palette-logic.js), or where it sits on the page.
  *
  * @layer presentation
- * @needs core ui ui/core ui/palette-logic ui/scroll
+ * @needs core ui ui/core ui/logic ui/palette-logic ui/scroll
  */
 (() => {
   if (!Kit.ui.html) return;
@@ -87,8 +87,13 @@
     const noteId = idPrefix + '-note';
     const hint = row.hint ? html`<small id=${noteId} class="ui-palette-hint">${row.hint}</small>` : null;
     const note = isDisabled ? html`<small id=${noteId} class="ui-palette-why">${row.why}</small>` : hint;
-    // The fill is set as one custom property through the style object, so text handed in cannot add other declarations.
-    const fillStyle = swatch.fill ? { '--ui-palette-fill': swatch.fill } : undefined;
+    // The fill was held to the plain forms (paletteChecked); it is set as one custom property through the style
+    // object, a token name as the var() that reads it, and a colour this browser does not read is refused.
+    const fill = swatch.fill ? Kit.uiLogic.plainColourOf(swatch.fill) : null;
+    if (fill !== null && !swatch.fill.startsWith('--') && !CSS.supports('color', fill)) {
+      throw new Error('Kit.ui.TilePalette: the row "' + row.id + '" has fill ' + JSON.stringify(swatch.fill) + '; fix: a token name such as "--board-floor", or a colour the browser reads');
+    }
+    const fillStyle = fill ? { '--ui-palette-fill': fill } : undefined;
     const glyph = swatch.glyph ? html`<span class="ui-palette-glyph">${swatch.glyph}</span>` : null;
     const press = (event) => {
       event.stopPropagation();

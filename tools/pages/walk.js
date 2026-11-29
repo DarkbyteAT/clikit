@@ -58,6 +58,7 @@ const FACTS = `(() => {
     note: words('.walk-show-note'),
     majors: [...root.querySelectorAll('.ui-grid-major')].map((line) => line.getAttribute('data-line')),
     costs: [...root.querySelectorAll('[id^="walk-cost-"]')].map((button) => button.id.slice('walk-cost-'.length) + (button.getAttribute('aria-pressed') === 'true' ? ' (chosen)' : '')),
+    reachStyle: one('.ui-grid-tint[data-tint="reach"]') ? [...one('.ui-grid-tint[data-tint="reach"]').style].map((name) => name + ': ' + one('.ui-grid-tint[data-tint="reach"]').style.getPropertyValue(name).trim()) : null,
     reachFill: one('.ui-grid-tint[data-tint="reach"] polygon') ? getComputedStyle(one('.ui-grid-tint[data-tint="reach"] polygon')).fill : null,
     scoutFill: one('.ui-grid-marker[data-marker="scout"] circle') ? getComputedStyle(one('.ui-grid-marker[data-marker="scout"] circle')).fill : null,
     keysHint: one('.ui-grid-board') ? document.getElementById(one('.ui-grid-board').getAttribute('aria-describedby')).textContent : null,
@@ -107,6 +108,8 @@ const YARD_MAJORS = ['column 5', 'column 10', 'row 5'];
 const DIAGONAL_COST_WORDS = /diagonal one too|diagonal step costs/;
 /** The Scout's own colour, as the browser gives a computed fill: the screen hands it to the reach tint and the marker. */
 const SCOUT_FILL = 'rgb(127, 200, 169)';
+/** The same colour as the screen hands it in. */
+const SCOUT_COLOUR = '#7fc8a9';
 /** The walk screen's own words for the keys, handed to the grid view in place of the kit's. */
 const WALK_KEYS_HINT = 'Arrow keys move the cursor and plan a walk to its cell. Enter or Space walks there.';
 
@@ -184,6 +187,7 @@ async function checkPointing({ page, check, shot, read }, presses) {
   check('at the start nothing is planned, the Scout is on its cell and the cells within reach are tinted', /^Point at a cell/.test(atStart.plan || '') && atStart.scout === CELLS.start && atStart.reach > 0, atStart);
   check('the reach and the Scout are drawn in the colour the screen hands in for the Scout, not a tone\'s', atStart.reachFill === SCOUT_FILL && atStart.scoutFill === SCOUT_FILL, { reach: atStart.reachFill, scout: atStart.scoutFill });
   check('the screen reader is told what the keys do in the screen\'s own words', atStart.keysHint === WALK_KEYS_HINT, atStart.keysHint);
+  check("the reach tint, in the Scout's colour, holds exactly one property in its style", JSON.stringify(atStart.reachStyle) === JSON.stringify(['--ui-grid-tone: ' + SCOUT_COLOUR]), atStart.reachStyle);
   await shot('start');
 
   check('a cell of the grid can be marked to see whether it is drawn again', await read(MARK_A_CELL));
@@ -330,6 +334,58 @@ async function checkEdges({ check, read }, presses) {
   check('the board and the switches do not overlap', !edges.isOverlapping, edges.isOverlapping);
 }
 
+/** Fills a page might be handed from outside (a colour a player chose): each would add a declaration or load an address. */
+const HOSTILE_FILLS = [
+  'red; transform: scale(9)',
+  '--x); transform: scale(9); fill: url(https://example.com/a.svg#p',
+  'url(https://example.com/a.svg#p)',
+  '#7fc8a9 } svg { display: none',
+];
+/** How many rows a failed check shows, so its line stays readable. */
+const FAULTS_SHOWN = 3;
+/** The rows of the grid view that take a fill. */
+const FILL_PLACES = ['kind', 'tint', 'outline', 'marker'];
+
+/**
+ * Fills handed to the grid view: a hostile one is refused before anything is drawn, in every row that takes one, and
+ * an accepted one is set as one property and nothing else. The grid view is mounted on its own beside the screen and
+ * taken away after.
+ */
+async function checkFills({ page, check }) {
+  const seen = await page.evaluate(([hostile, places]) => {
+    const { html, mount, GridView } = Kit.ui;
+    const parent = document.body.appendChild(document.createElement('div'));
+    const propertiesOf = (element) => (element ? [...element.style].map((name) => name + ': ' + element.style.getPropertyValue(name).trim()) : null);
+    const drawn = (fill, place) => {
+      const rows = {
+        kinds: { open: { label: 'Open', fill: place === 'kind' ? fill : undefined } },
+        tints: place === 'tint' ? [{ id: 'mine', cells: [{ x: 0, y: 0 }], fill, label: 'Mine' }] : [],
+        outlines: place === 'outline' ? [{ id: 'mine', points: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }], fill }] : [],
+        markers: place === 'marker' ? [{ id: 'me', x: 1, y: 1, label: 'Me', fill }] : [],
+      };
+      try {
+        const shown = mount(html`<${GridView} label="Fills" tiling=${Kit.tiling.square()} columns=${2} rows=${2} kindOf=${() => 'open'}
+          kinds=${rows.kinds} tints=${rows.tints} outlines=${rows.outlines} markers=${rows.markers} />`, parent);
+        const selector = { kind: '.ui-grid-cell[data-kind="open"]', tint: '.ui-grid-tint', outline: '.ui-grid-outline', marker: '.ui-grid-marker' }[place];
+        const properties = propertiesOf(shown.el.querySelector(selector));
+        shown.dispose();
+        return { drawn: properties };
+      } catch (error) {
+        return { threw: error.message };
+      }
+    };
+    const refused = hostile.flatMap((fill) => places.map((place) => ({ fill, place, ...drawn(fill, place) })));
+    const accepted = places.map((place) => ({ place, ...drawn('#7fc8a9', place) }));
+    parent.remove();
+    return { refused, accepted };
+  }, [HOSTILE_FILLS, FILL_PLACES]);
+  const notRefused = seen.refused.filter((row) => !/has fill .*; fix: a token name/.test(row.threw || ''));
+  check('a hostile fill handed to the grid view is refused, naming the fix, in a kind, a tint, an outline and a marker', notRefused.length === 0 && seen.refused.length === HOSTILE_FILLS.length * FILL_PLACES.length, notRefused.slice(0, FAULTS_SHOWN));
+  const property = { kind: 'fill', tint: '--ui-grid-tone', outline: '--ui-grid-tone', marker: '--ui-grid-tone' };
+  const notOne = seen.accepted.filter((row) => !(row.drawn && row.drawn.length === 1 && row.drawn[0].startsWith(property[row.place] + ': ')));
+  check('an accepted fill is set as exactly one property, in a kind, a tint, an outline and a marker', notOne.length === 0, seen.accepted);
+}
+
 module.exports = {
   screen: 'walk',
   checks: async (harness) => {
@@ -341,6 +397,7 @@ module.exports = {
     await checkMajorLines(harness, presses);
     await checkHexagons(harness, presses);
     await checkFullBoard(harness, presses);
+    await checkFills(harness);
     await checkEdges(harness, presses);
   },
 };

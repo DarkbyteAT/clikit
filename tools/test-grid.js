@@ -333,11 +333,52 @@ test('gridPathParts: a walk that crosses one cell twice is split at the visit it
   same(parts.within.length, Kit.walk.pastFrom(cells, labels), 'the split is the place Kit.walk.pastFrom gives');
 });
 
-test('gridFillOf, gridCellWords and gridIsOnBoard', () => {
-  same(logic.gridFillOf('--panel'), 'var(--panel)', 'a token name');
-  same(logic.gridFillOf('#123456'), '#123456', 'a colour');
+// ---- fills handed in from outside ---------------------------------------------------------------------------------
+
+/** Characters a style must never be handed, written as their code numbers so this file holds no escapes. */
+const QUOTE = String.fromCharCode(34);
+const APOSTROPHE = String.fromCharCode(39);
+const BACKSLASH = String.fromCharCode(92);
+const NEW_LINE = String.fromCharCode(10);
+/** A colour far longer than any plain one: rgb() with forty numbers. */
+const LONG_COLOUR = 'rgb(' + '1, '.repeat(40) + '1)';
+/**
+ * Fills a page might be handed (a colour a player chose, say), each refused, beside the nearest fill that is accepted.
+ * [what, refused, accepted, the CSS the accepted one is set as]
+ */
+const FILL_PAIRS = [
+  ['a second declaration after a colour', 'red; transform: scale(9)', 'red', 'red'],
+  ['a token name that closes its var( and adds a transform and an address', '--x); transform: scale(9); fill: url(https://example.com/a.svg#p', '--x', 'var(--x)'],
+  ['an address', 'url(https://example.com/a.svg#p)', '#7fc8a9', '#7fc8a9'],
+  ['a var( of its own', 'var(--panel)', '--panel', 'var(--panel)'],
+  ['a brace that ends the rule', '#7fc8a9 } svg { display: none', '#7fc8a9', '#7fc8a9'],
+  ['a semicolon inside rgb()', 'rgb(1, 2, 3; opacity: 0)', 'rgb(1, 2, 3)', 'rgb(1, 2, 3)'],
+  ['two slashes in rgb()', 'rgb(1 2 3 / 50% / 1)', 'rgb(1 2 3 / 50%)', 'rgb(1 2 3 / 50%)'],
+  ['a word inside hsl()', 'hsl(120deg 50% 50%)', 'hsl(120, 50%, 50%)', 'hsl(120, 50%, 50%)'],
+  ['a double quote', 'red' + QUOTE, 'red', 'red'],
+  ['an apostrophe', 'red' + APOSTROPHE, 'red', 'red'],
+  ['a backslash in a token name', '--a' + BACKSLASH + '3b', '--a3b', 'var(--a3b)'],
+  ['a new line after a colour name', 'red' + NEW_LINE, 'red', 'red'],
+  ['five hex digits', '#12345', '#12345678', '#12345678'],
+  ['a token name that starts with a digit', '--1x', '--x1', 'var(--x1)'],
+  ['a function that is not a colour', 'expression(alert(1))', 'teal', 'teal'],
+  ['a colour longer than any plain one', LONG_COLOUR, 'rgba(255, 255, 255, 0.5)', 'rgba(255, 255, 255, 0.5)'],
+  ['a number', 5, '--panel', 'var(--panel)'],
+];
+
+test('a fill is held to the plain forms: each hostile fill refused, the one beside it accepted', () => {
+  FILL_PAIRS.forEach(([what, refused, accepted, css]) => {
+    same(Kit.uiLogic.plainColourOf(refused), null, what + ': refused by the kit\'s one checker');
+    throwsNaming(() => logic.gridFillOf(refused), /gridFillOf: fill is .*; fix: pass a token name/, what + ': refused as a fill');
+    same(Kit.uiLogic.plainColourOf(accepted), css, what + ': the fill beside it is accepted');
+    same(logic.gridFillOf(accepted), css, what + ': and set as that CSS');
+    same(logic.gridToneStyle({ fill: accepted }, {}, [], '--accent'), { '--ui-grid-tone': css }, what + ': as one property of a style object');
+  });
   same(logic.gridFillOf(undefined), null, 'no fill');
-  throwsNaming(() => logic.gridFillOf(5), /gridFillOf: fill is 5; fix/, 'a number');
+  same(logic.gridFillOf(''), null, 'an empty fill is no fill');
+});
+
+test('gridCellWords and gridIsOnBoard', () => {
   same(logic.gridCellWords({ x: 3, y: 2 }), 'Row 3, column 4', 'counted from one');
   const { columns, rows } = SCREEN;
   assert.ok(logic.gridIsOnBoard(columns, rows, { x: columns - 1, y: rows - 1 }), 'the last cell is on the board');
@@ -415,12 +456,14 @@ test('gridMajorLines: on squares each line runs along the cells\' sides from edg
 test('gridToneStyle: a row\'s own fill wins; a tone the sheet draws is left to it; a tone a page added is drawn in its property', () => {
   const tones = { reach: '--ui-grid-reach', ally: '--ui-grid-ally' };
   const inSheet = ['reach'];
-  const untilSet = 'gold';
-  same(logic.gridToneStyle({ fill: '#7fc8a9', tone: 'reach' }, tones, inSheet, untilSet), '--ui-grid-tone: #7fc8a9', 'a colour of its own, over its tone');
-  same(logic.gridToneStyle({ fill: '--player-two' }, tones, inSheet, untilSet), '--ui-grid-tone: var(--player-two)', 'a token name of its own');
+  const untilSet = '--gold';
+  same(logic.gridToneStyle({ fill: '#7fc8a9', tone: 'reach' }, tones, inSheet, untilSet), { '--ui-grid-tone': '#7fc8a9' }, 'a colour of its own, over its tone');
+  same(logic.gridToneStyle({ fill: '--player-two' }, tones, inSheet, untilSet), { '--ui-grid-tone': 'var(--player-two)' }, 'a token name of its own');
   same(logic.gridToneStyle({ tone: 'reach' }, tones, inSheet, untilSet), null, 'a tone the style sheet has a rule for');
-  same(logic.gridToneStyle({ tone: 'ally' }, tones, inSheet, untilSet), '--ui-grid-tone: var(--ui-grid-ally, gold)', 'an added tone: its property, and the colour the view names until it is set');
-  throwsNaming(() => logic.gridToneStyle({ tone: 'ally' }, tones, inSheet), /the colour until the tone is set is undefined; fix/, 'an added tone with no colour to fall back on');
+  same(logic.gridToneStyle({ tone: 'ally' }, tones, inSheet, untilSet), { '--ui-grid-tone': 'var(--ui-grid-ally, var(--gold))' }, 'an added tone: its property, and the token the view names until it is set');
+  throwsNaming(() => logic.gridToneStyle({ tone: 'ally' }, tones, inSheet), /the colour until the tone is set is undefined; fix: pass a token name/, 'an added tone with no colour to fall back on');
+  throwsNaming(() => logic.gridToneStyle({ tone: 'ally' }, tones, inSheet, 'gold; opacity: 0'), /the colour until the tone is set is "gold; opacity: 0"; fix: pass a token name/, 'a fallback that is not a token name');
+  throwsNaming(() => logic.gridToneStyle({ tone: 'ally' }, { ally: '--x), url(https://example.com/a.svg#p' }, [], untilSet), /the tone "ally" is drawn in .*; fix: pass a token name/, 'an added tone whose property is not a token name');
   same(logic.gridToneStyle({}, tones, inSheet, untilSet), null, 'neither: the accent of the style sheet');
   throwsNaming(() => logic.gridToneStyle({ tone: 'enemy' }, tones, inSheet, untilSet), /gridToneStyle: the tone "enemy" is not in the tones table; fix/, 'a tone no table names');
   throwsNaming(() => logic.gridToneStyle({ fill: 3 }, tones, inSheet, untilSet), /gridFillOf: fill is 3; fix/, 'a fill that is not text');

@@ -97,10 +97,10 @@
 
   /** What each kind of ground looks like in the palette and, where the board has no look of its own, on the board. */
   const GROUND_LOOKS = {
-    floor: { fill: 'var(--board-floor)', glyph: '·' },
-    wall: { fill: 'var(--board-wall)', glyph: '▦' },
-    rough: { fill: 'var(--board-rough)', glyph: '⁂' },
-    water: { fill: 'var(--board-water)', glyph: '≈' },
+    floor: { fill: '--board-floor', glyph: '·' },
+    wall: { fill: '--board-wall', glyph: '▦' },
+    rough: { fill: '--board-rough', glyph: '⁂' },
+    water: { fill: '--board-water', glyph: '≈' },
     pit: { fill: '#1b1411', glyph: '○' },
   };
   /** A kind of ground the screen has no look for (a product's own row): its swatch's fill, and its glyph is its first letter. */
@@ -115,9 +115,9 @@
    * reports every cell dragged over, or a plain tap), and what it does.
    */
   const THING_ROWS = [
-    { id: 'room', label: 'Room', glyph: '⬚', fill: 'var(--board-floor)', hint: 'Drag corner to corner, or tap two corners', usesBrush: true },
-    { id: 'wall', label: 'Wall on a side', glyph: '▕', fill: 'var(--board-edge)', hint: 'Tap a cell; tap again to take it away', usesBrush: false },
-    { id: 'door', label: 'Door', glyph: '⌸', fill: 'var(--board-door-leaf)', hint: 'Tap a cell; tap again to take it away', usesBrush: false },
+    { id: 'room', label: 'Room', glyph: '⬚', fill: '--board-floor', hint: 'Drag corner to corner, or tap two corners', usesBrush: true },
+    { id: 'wall', label: 'Wall on a side', glyph: '▕', fill: '--board-edge', hint: 'Tap a cell; tap again to take it away', usesBrush: false },
+    { id: 'door', label: 'Door', glyph: '⌸', fill: '--board-door-leaf', hint: 'Tap a cell; tap again to take it away', usesBrush: false },
     { id: 'light', label: 'Light', glyph: '✦', fill: '#ffb060', hint: 'Tap to place or take away; drag one to move it', usesBrush: false },
     { id: 'name', label: 'Name a room', glyph: '❝', fill: '#5d6f8a', hint: 'Tap the floor of a room', usesBrush: false },
     { id: 'eraser', label: 'Eraser', glyph: '⌫', fill: '#6b3b3b', hint: 'Takes away lights, doors, walls and names', usesBrush: false },

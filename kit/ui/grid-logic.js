@@ -302,14 +302,35 @@
   };
 
   /**
-   * A fill as CSS writes it: a token name ("--panel") becomes var(--panel); anything else is taken as a CSS colour.
+   * A fill as CSS writes it, held to the plain forms of Kit.uiLogic.plainColourOf: a token name ("--panel") becomes
+   * var(--panel), a plain colour ("#7fc8a9", "teal", "rgb(127, 200, 169)") is kept, and anything else is refused, so
+   * a fill set as a style's value can never carry a second declaration or an address.
    * @param {string|undefined} fill
    * @returns {string|null} null with no fill
+   * @throws when the fill is not one of the plain forms, naming them
    */
   const gridFillOf = (fill) => {
     if (fill === undefined || fill === null || fill === '') return null;
-    if (typeof fill !== 'string') fail('gridFillOf', 'fill is ' + JSON.stringify(fill) + '; fix: pass a token name such as "--panel" or a CSS colour');
-    return fill.startsWith('--') ? 'var(' + fill + ')' : fill;
+    const css = Kit.uiLogic.plainColourOf(fill);
+    if (css === null) fail('gridFillOf', 'fill is ' + JSON.stringify(fill) + '; fix: ' + FILL_FORMS_WORDS);
+    return css;
+  };
+
+  /** The plain forms a fill may take, in words, for a fix (Kit.uiLogic.plainColourOf checks them). */
+  const FILL_FORMS_WORDS = 'pass a token name such as "--panel", or a colour as "#" and 3, 4, 6 or 8 hex digits, a name of letters such as "teal", or rgb() or hsl() of numbers';
+  /** The custom property a tint, an outline or a marker is coloured through: the style sheet draws them in it. */
+  const GRID_TONE_PROPERTY = '--ui-grid-tone';
+
+  /**
+   * A token name, checked: it is handed back only when it is one (Kit.uiLogic.plainColourOf's token form).
+   * @param {*} name   such as "--ui-grid-ally"
+   * @param {string} what   what it is, for the error
+   * @returns {string}
+   * @throws when it is not a token name (two dashes, a letter, then letters, digits, "-" or "_")
+   */
+  const tokenNameOf = (name, what) => {
+    const isToken = typeof name === 'string' && name.startsWith('--') && Kit.uiLogic.plainColourOf(name) !== null;
+    return isToken ? name : fail('gridToneStyle', what + ' ' + JSON.stringify(name) + '; fix: pass a token name such as "--accent"');
   };
 
   /**
@@ -320,28 +341,30 @@
   const gridCellWords = (cell) => 'Row ' + (cell.y + 1) + ', column ' + (cell.x + 1);
 
   /**
-   * The colour a tint, an outline or a marker is drawn in, as an inline style that sets --ui-grid-tone, or null when
+   * The colour a tint, an outline or a marker is drawn in, as a style object that sets --ui-grid-tone alone, or null when
    * the style sheet already draws it. A row's own fill (a token name or a CSS colour: a colour for each player of a
    * co-operative game) wins. Else a tone the style sheet has a rule for is left to it, so its token and default hold;
    * a tone a page added to the tones table is drawn in its own property, falling back to the colour the view names
    * until the page sets it, so an added tone never draws nothing. The fallback is the view's to name: this file
    * is logic and reads no colour of the theme itself.
    * @param {{fill?: string, tone?: string}} row
-   * @param {Object<string, string>} tones   tone name to the CSS custom property it is drawn in (Kit.ui.GRID_TONES)
+   * @param {Object<string, string>} tones   tone name to the token name it is drawn in (Kit.ui.GRID_TONES)
    * @param {string[]} tonesInSheet   the tones the style sheet has a rule for
-   * @param {string} untilSet   CSS for the colour an added tone is drawn in until the page sets its property, such as "var(--accent)"
-   * @returns {string|null}
-   * @throws when the fill is not text, or the tone is not in the tones table, naming the fix
-   * @example Kit.uiLogic.gridToneStyle({ fill: '#7fc8a9' }, { reach: '--ui-grid-reach' }, ['reach'], 'gold')   // "--ui-grid-tone: #7fc8a9"
-   * @example Kit.uiLogic.gridToneStyle({ tone: 'ally' }, { ally: '--ui-grid-ally' }, [], 'gold')   // "--ui-grid-tone: var(--ui-grid-ally, gold)"
+   * @param {string} untilSet   the token name of the colour an added tone is drawn in until the page sets it, such as "--accent"
+   * @returns {Object<string, string>|null}   one property, set by the view through its style object, never joined into style text
+   * @throws when the fill is not one of the plain forms, the tone is not in the tones table, or a tone's property or
+   *         the colour until it is set is not a token name, naming the fix
+   * @example Kit.uiLogic.gridToneStyle({ fill: '#7fc8a9' }, { reach: '--ui-grid-reach' }, ['reach'], '--gold')   // { "--ui-grid-tone": "#7fc8a9" }
+   * @example Kit.uiLogic.gridToneStyle({ tone: 'ally' }, { ally: '--ui-grid-ally' }, [], '--gold')   // { "--ui-grid-tone": "var(--ui-grid-ally, var(--gold))" }
    */
   const gridToneStyle = (row, tones, tonesInSheet, untilSet) => {
     const fill = gridFillOf(row.fill);
-    if (fill !== null) return '--ui-grid-tone: ' + fill;
+    if (fill !== null) return { [GRID_TONE_PROPERTY]: fill };
     if (row.tone === undefined || tonesInSheet.includes(row.tone)) return null;
     if (!Object.keys(tones).includes(row.tone)) fail('gridToneStyle', 'the tone "' + row.tone + '" is not in the tones table; fix: use one of ' + Object.keys(tones).join(', ') + ', or add a row to Kit.ui.GRID_TONES');
-    if (typeof untilSet !== 'string' || untilSet === '') fail('gridToneStyle', 'the colour until the tone is set is ' + JSON.stringify(untilSet) + '; fix: pass CSS for a colour (the view names it: a colour, or a var() of one of its tokens)');
-    return '--ui-grid-tone: var(' + tones[row.tone] + ', ' + untilSet + ')';
+    const toneToken = tokenNameOf(tones[row.tone], 'the tone "' + row.tone + '" is drawn in');
+    const untilToken = tokenNameOf(untilSet, 'the colour until the tone is set is');
+    return { [GRID_TONE_PROPERTY]: 'var(' + toneToken + ', var(' + untilToken + '))' };
   };
 
   /** Corners a square has: a tiling whose cells have this many has straight lines between its rows and its columns. */

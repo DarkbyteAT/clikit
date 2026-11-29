@@ -16,12 +16,12 @@
  * markers or the cursor redraws only that layer (see "@complexity" on GridView).
  *
  * @layer presentation
- * @needs core ui/core ui/scroll ui/grid-logic tiling
+ * @needs core ui/core ui/logic ui/scroll ui/grid-logic tiling
  */
 (() => {
   if (!Kit.ui.html) return;
   const { html, read, css, uid, useRef, useSignal, useEffect, ScrollPane } = Kit.ui;
-  const { gridViewBox, gridViewBoxArea, gridCells, gridPolygon, gridPathPoints, gridOutlinePoints, gridCursorMoved, gridPointOf, gridCellUnder, gridIsOnBoard, gridPathParts, gridFillOf, gridCellWords, gridMajorLines, gridToneStyle } = Kit.uiLogic;
+  const { gridViewBox, gridViewBoxArea, gridCells, gridPolygon, gridPathPoints, gridOutlinePoints, gridCursorMoved, gridPointOf, gridCellUnder, gridIsOnBoard, gridPathParts, gridCellWords, gridMajorLines, gridToneStyle } = Kit.uiLogic;
 
   /** Room round the board inside the picture, in cells: enough that the cursor's thick outline on an edge cell is not cut off. */
   const GRID_MARGIN = 0.12;
@@ -155,20 +155,36 @@
 
   /** The tones the style sheet below has a rule for, as the kit ships them; a tone a page adds is drawn inline. */
   const TONES_IN_SHEET = Object.freeze(Object.keys(GRID_TONES));
-  /** The colour a tone a page added is drawn in until the page sets that tone's property. */
-  const TONE_UNTIL_SET = 'var(--accent)';
+  /** The token an added tone is drawn in until the page sets that tone's property. */
+  const TONE_UNTIL_SET = '--accent';
+  /** The forms a fill may take, in words, for a fix. */
+  const FILL_FIX = 'a token name such as "--panel", or a colour the browser reads written as "#" and 3, 4, 6 or 8 hex digits, a name such as "teal", or rgb() or hsl() of numbers';
 
   /**
-   * The inline style that colours a tint, an outline or a marker, or undefined when the style sheet does: its own
-   * fill, checked the way a kind's fill is (a token name, or a colour the browser reads), or a tone a page added.
+   * A fill handed in, checked once for every row that has one (a kind, a tint, an outline or a marker): one of the
+   * plain forms of Kit.uiLogic.plainColourOf, and, unless it is a token name, a colour this browser reads.
+   * @param {*} fill
+   * @param {string} what  the row it came from, for the error
+   * @returns {string|null}  the CSS for it, or null with no fill
+   * @throws when it is neither, naming the row and the forms
+   */
+  const fillCssOf = (fill, what) => {
+    if (fill === undefined || fill === null || fill === '') return null;
+    const css = Kit.uiLogic.plainColourOf(fill);
+    const isToken = css !== null && fill.startsWith('--');
+    if (css === null || (!isToken && !CSS.supports('color', css))) fail(what + ' has fill ' + JSON.stringify(fill) + '; fix: ' + FILL_FIX);
+    return css;
+  };
+
+  /**
+   * The style object that colours a tint, an outline or a marker, or undefined when the style sheet does: its own
+   * fill (checked by fillCssOf), or a tone a page added. It sets one property, through the style object.
    * @param {{fill?: string, tone?: string}} row
    * @param {string} what  the row it came from, for the error
-   * @returns {string|undefined}
+   * @returns {Object<string, string>|undefined}
    */
   const colourStyleOf = (row, what) => {
-    if (row.fill !== undefined && !(typeof row.fill === 'string' && (row.fill.startsWith('--') || CSS.supports('color', row.fill)))) {
-      fail(what + ' has fill "' + row.fill + '"; fix: a token name such as "--panel" or a CSS colour');
-    }
+    fillCssOf(row.fill, what);
     return gridToneStyle(row, GRID_TONES, TONES_IN_SHEET, TONE_UNTIL_SET) || undefined;
   };
 
@@ -178,11 +194,7 @@
    * @param {CellKind} kind
    * @returns {string|null}
    */
-  const fillOfKind = (kindName, kind) => {
-    const fill = gridFillOf(kind.fill);
-    const isColour = fill === null || kind.fill.startsWith('--') || CSS.supports('color', fill);
-    return isColour ? fill : fail('the kind "' + kindName + '" has fill "' + kind.fill + '"; fix: a token name such as "--panel" or a CSS colour');
-  };
+  const fillOfKind = (kindName, kind) => fillCssOf(kind.fill, 'the kind "' + kindName + '"');
 
   /**
    * The kind name of every cell, row by row, checked against the kinds table.
@@ -245,7 +257,7 @@
     const cellView = (cell, index) => {
       const kindName = kindNames[index];
       const fill = kindName ? fillOfKind(kindName, kindRows[kindName]) : null;
-      return html`<polygon key=${index} class="ui-grid-cell" data-cell=${cell.x + ',' + cell.y} data-kind=${kindName || undefined} points=${gridPolygon(tiling, cell)} style=${fill ? 'fill: ' + fill : undefined} />`;
+      return html`<polygon key=${index} class="ui-grid-cell" data-cell=${cell.x + ',' + cell.y} data-kind=${kindName || undefined} points=${gridPolygon(tiling, cell)} style=${fill ? { fill } : undefined} />`;
     };
     const markView = ({ cell, pattern }) => html`<polygon key=${'mark-' + cell.x + ',' + cell.y} class="ui-grid-mark" data-pattern=${pattern} points=${gridPolygon(tiling, cell)} fill=${'url(#' + idBase + '-' + pattern + ')'} />`;
     return html`<g class="ui-grid-cells">

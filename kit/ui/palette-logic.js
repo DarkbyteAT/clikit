@@ -17,7 +17,8 @@
 (() => {
   /**
    * @typedef {Object} PaletteSwatch   the little picture beside a row's label
-   * @property {string} [fill]    a CSS colour (or var(--token)) the swatch is filled with
+   * @property {string} [fill]    what the swatch is filled with: a token name ("--board-floor") or a plain colour ("#8a7a64",
+   *                               "teal", "rgb(138, 122, 100)"), the forms Kit.uiLogic.plainColourOf takes; nothing else
    * @property {string} [glyph]   one or two characters drawn on it, so a kind is never told by colour alone
    */
   /**
@@ -77,8 +78,10 @@
     if (!hasWords(row.id)) fail(where + ' has id ' + quoted(row.id) + '; fix: give each row an id as text');
     if (!hasWords(row.label)) fail(where + ' has no label; fix: give it the words a person reads, such as "Floor"');
     const swatch = row.swatch;
-    const isSwatch = swatch === undefined || (isPlainObject(swatch) && (swatch.fill === undefined || isText(swatch.fill)) && (swatch.glyph === undefined || isText(swatch.glyph)));
-    if (!isSwatch) fail(where + ' has swatch ' + JSON.stringify(swatch) + '; fix: give { fill?: a CSS colour, glyph?: one or two characters }, or leave it out');
+    // A fill is held to the plain forms, so set as the swatch's one property it cannot carry a declaration or an address.
+    const isFill = (fill) => fill === undefined || Kit.uiLogic.plainColourOf(fill) !== null;
+    const isSwatch = swatch === undefined || (isPlainObject(swatch) && isFill(swatch.fill) && (swatch.glyph === undefined || isText(swatch.glyph)));
+    if (!isSwatch) fail(where + ' has swatch ' + JSON.stringify(swatch) + '; fix: give { fill?: a token name such as "--board-floor" or a colour such as "#8a7a64", "teal" or rgb() of numbers, glyph?: one or two characters }, or leave it out');
     checkOptionalText(row, 'hint', where);
     checkOptionalText(row, 'why', where);
     if (row.isDisabled !== undefined && typeof row.isDisabled !== 'boolean') fail(where + ' has isDisabled ' + quoted(row.isDisabled) + '; fix: true, false, or leave it out');

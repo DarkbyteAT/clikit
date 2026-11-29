@@ -3,7 +3,8 @@
  *
  * Owns:  `Kit.uiLogic`: the notice queue (what is showing, what waits), roving focus (which item an arrow key
  *        lands on), selection (single and multiple), text search over rows, fraction clamping, where a popover goes,
- *        which ends of a scroll pane have more beyond them, and a stylesheet turned into one that one class beats.
+ *        which ends of a scroll pane have more beyond them, a stylesheet turned into one that one class beats, and
+ *        whether a colour handed in is one of the plain forms that may be set in a style (plainColourOf).
  *        The form controls' own decisions are in ui/form-logic.js.
  * Does not own: any element or event (the component files beside this one apply these decisions to the DOM).
  *
@@ -255,5 +256,32 @@
    */
   const bannerRole = (tone, urgency) => ((urgency || (tone === 'bad' ? 'assertive' : 'polite')) === 'assertive' ? 'alert' : 'status');
 
-  Kit.uiLogic = { createQueue, enqueue, dismiss, rovingIndex, toggleSelection, isSelected, searchRows, clampFraction, placePanel, edgesBeyond, lowSpecificityCss, bannerRole };
+  /**
+   * The CSS a colour handed in from outside is set as, or null when it is not one of a few plain forms. A token
+   * name (two dashes, a letter, then letters, digits, "-" or "_", such as "--player-2") becomes var(--player-2). A
+   * colour written as "#" and 3, 4, 6 or 8 hex digits, a colour name of letters only ("teal"), or rgb(), rgba(),
+   * hsl() or hsla() holding only numbers, "%", ",", spaces and at most one "/" is kept as it is. Nothing else
+   * passes, so no accepted text holds a ";", a brace, a quote, a backslash, a url( or a var( of its own: set as
+   * one property's value it cannot add a declaration or load an address. This checks the form only; a page still
+   * asks the browser (CSS.supports) whether a name is a colour it knows.
+   * @param {*} value   the colour as handed in, such as a colour a player chose
+   * @returns {string|null}
+   * @complexity O(length of the text) time
+   * @example plainColourOf('--player-2')   // "var(--player-2)"
+   * @example plainColourOf('#7fc8a9')   // "#7fc8a9"
+   * @example plainColourOf('red; transform: scale(9)')   // null
+   */
+  const plainColourOf = (value) => {
+    // Longer than any plain colour needs: rgba() with spaces after each comma is under 40.
+    const mostCharacters = 64;
+    const tokenName = /^--[A-Za-z][A-Za-z0-9_-]*$/;
+    const hashColour = /^#(?:[0-9A-Fa-f]{3,4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$/;
+    const colourName = /^[A-Za-z]+$/;
+    const numberColour = /^(?:rgba?|hsla?)\([0-9.%, ]*(?:\/[0-9.%, ]*)?\)$/;
+    if (typeof value !== 'string' || value.length > mostCharacters) return null;
+    if (tokenName.test(value)) return 'var(' + value + ')';
+    return [hashColour, colourName, numberColour].some((form) => form.test(value)) ? value : null;
+  };
+
+  Kit.uiLogic = { createQueue, enqueue, dismiss, rovingIndex, toggleSelection, isSelected, searchRows, clampFraction, placePanel, edgesBeyond, lowSpecificityCss, bannerRole, plainColourOf };
 })();
