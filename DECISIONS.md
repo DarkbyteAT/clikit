@@ -2339,3 +2339,33 @@ every piece in the middle of the room and the pieces were hard to pick out. Reje
 pieces only (the disc covers that already; it is the rim that blurs); outlines only on a phone (a game master
 loses which cells a region holds, the thing it is for, on the screen where she needs it most). Cost: one gradient
 fill per piece in view on the regions canvas, only while a region is handed in.
+
+## Grids, walks and areas: one interface over squares and hexagons, a cost the caller writes, an area counted by covered share
+
+**Decision.** Three pure models sit beside the square-board ones. `Kit.tiling` puts square and hexagon grids
+behind one interface (centres, corners, neighbours, the cell under a point). `Kit.walk` plans a walk under a cost
+that is a function of one step, written by the caller, and hands back every step with its own cost and the running
+total. `Kit.area` measures how much of each cell a shape covers and lets the caller say what share makes a cell
+count. `Kit.ui.Board` keeps squares; its path overlay takes a label for each step (additive: a path with no
+labels is drawn as before).
+
+**Why.** The kit's board, sight and routes were written for squares, with one multiplier a cell as the only cost and
+"the cell's centre is inside" as the only area rule. A war game on hexagons, a game whose diagonals cost one then
+two, a game where climbing costs more, and a rule book that counts a square when half of it is covered each needed
+its own code. The three things that differ between them are now what the caller hands in: the tiling, the cost of
+a step, and the counting rule. A walk's search keeps how many diagonal steps came before as part of where it is
+(the cost's `rhythm`), because under an alternating cost the same cell reached after one diagonal and after two
+is not the same place to go on from; without that the cheapest walk is not always found. A cell's covered share is
+measured with 16 sample points a side, mirrored about its centre, so a straight edge through a square's middle
+covers exactly half its points and a circle from a grid corner counts the cells a rule book's diagram shows
+(4, 12, 32 and 52 squares at radius 1 to 4).
+
+**Rejected.** Teaching `Kit.ui.Board` hexagons: its four canvases, fog, walls on cell sides and hit testing all
+assume squares, and its look is approved; a hexagon board is a second component's work. Adding a cost function to `Kit.measure.route`: its callers pass a rule's name
+and a multiplier, and the board's own drag preview reads its figures; changing it risks what is approved. Exact
+polygon clipping for a covered share: exact for straight edges only, three times the code, and no rule book's
+answer changes at 1 part in 256. Replacing `Kit.boardGeometry.templateCells`: the board's template tool draws
+with it and its rule (centre inside) is a row of `Kit.area.COUNTS` for a page that wants the same answer.
+
+**Cost.** `Kit.walk` keeps a queue of its own, as `Kit.sight` does (see the friction log in METRICS.md). A
+search with no board edge and no budget stops with an error after 200,000 cells instead of running on.
