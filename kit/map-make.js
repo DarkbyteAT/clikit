@@ -4,7 +4,8 @@
  *
  * Owns:  Kit.mapMake - the map (MapData: tiles, walls, doors, lights, regions, pictures), the kit's tile kinds
  *        (TILES) and wall kinds (WALL_KINDS) with a caller's rows laid over them (configured), a blank map, the
- *        edits (each returns a new map and throws an Error naming the fix on a bad cell, id or size), the rooms of
+ *        edits (each returns a new map and throws an Error naming the fix on a bad cell, id or size; the paint
+ *        bucket's reach is a row of FILL_REACHES, by default the room), the rooms of
  *        a map (rooms, roomRegions), the ground as a board (boardOf), and cleaning a map read from saved data
  *        (cleaned, LIMITS).
  * Does not own: what a door's states and acts are (Kit.doors), light and sight (Kit.light, Kit.sight), routes and
@@ -143,6 +144,24 @@
 
   /** The options configured() reads, by name. */
   const OPTION_NAMES = ['tiles', 'wallKinds', 'doors'];
+
+  /**
+   * How far the paint bucket (filled) spreads, by the value of its "within" option.
+   *   room  as far as a piece could walk, by the rule rooms() uses for where a room ends: another tile, a wall kind
+   *         that blocks movement, any door on a cell boundary (open or not) and a cell a door fills all stop it.
+   *         The default, because filling a room should not also fill the corridor beyond its door.
+   *   tile  only another tile stops it: it runs under thin walls and through doors, over all the joined ground of
+   *         one tile.
+   * @type {Object<string, {label: string, stopsWhereRoomsEnd: boolean}>}
+   */
+  const FILL_REACHES = Object.freeze({
+    room: Object.freeze({ label: 'This room', stopsWhereRoomsEnd: true }),
+    tile: Object.freeze({ label: 'All joined ground of this tile', stopsWhereRoomsEnd: false }),
+  });
+  /** The paint bucket's reach when the caller names none. */
+  const DEFAULT_FILL_REACH = 'room';
+  /** The options filled() reads, by name. */
+  const FILL_OPTION_NAMES = ['within'];
 
   // ---- checks ------------------------------------------------------------------------------------------------------
 
@@ -283,21 +302,51 @@
     };
 
     /**
-     * The map with every cell joined to one cell (by orthogonal steps through cells of the same tile) laid with a
-     * tile: a paint bucket. Walls and doors on boundaries do not stop it; only the tile does.
+     * The paint bucket's reach row for its options, or throw naming the fix.
+     * @param {*} options
+     * @returns {{label: string, stopsWhereRoomsEnd: boolean}}
+     */
+    const fillReachOf = (options) => {
+      if (!isPlainObject(options)) fail('filled', 'options are ' + shown(options) + '; fix: pass { within: "room" } or { within: "tile" }, or leave them out');
+      const unknown = Object.keys(options).find((name) => !FILL_OPTION_NAMES.includes(name));
+      if (unknown !== undefined) fail('filled', 'unknown option "' + unknown + '"; fix: the options are ' + FILL_OPTION_NAMES.join(', '));
+      const within = options.within === undefined ? DEFAULT_FILL_REACH : options.within;
+      if (!hasOwn(FILL_REACHES, within)) fail('filled', 'within is ' + shown(within) + '; fix: use "room" (stop where a room ends, the default) or "tile" (only another tile stops it)');
+      return FILL_REACHES[within];
+    };
+
+    /**
+     * The map with every cell joined to one cell, by orthogonal steps through cells of the same tile, laid with a
+     * tile: a paint bucket. How far it spreads is the "within" option (see FILL_REACHES):
+     *   'room' (the default) stops where a room ends, by the same rule as rooms(): at another tile, at a wall kind
+     *          that blocks movement, at any door on a boundary, and at a cell a door fills. Started on a cell a door
+     *          fills, it paints that cell alone.
+     *   'tile' stops only at another tile: it runs under thin walls and through doors.
      * @param {MapData} map
      * @param {Cell} cell
      * @param {string} tileId
+     * @param {{within?: 'room'|'tile'}} [options]
      * @returns {MapData}
-     * @complexity O(cells of the map): Kit.grid's flood
+     * @throws when the cell, the tile or the option is bad
+     * @complexity O(cells of the map + walls + doors): Kit.grid's flood
+     * @example Kit.mapMake.filled(map, { x: 3, y: 4 }, 'rough')                     // this room only
+     * @example Kit.mapMake.filled(map, { x: 3, y: 4 }, 'rough', { within: 'tile' })  // all the joined floor
      */
-    const filled = (map, cell, tileId) => {
+    const filled = (map, cell, tileId, options = {}) => {
       checkMap(map, 'filled');
       checkCell(map, cell, 'filled', 'the cell');
       checkTile(tileId, 'filled');
+      const reach = fillReachOf(options);
       const ground = Kit.grid(map.w, map.h, { fill: (x, y) => map.tiles[y * map.w + x] });
       const startTile = map.tiles[cell.y * map.w + cell.x];
-      return painted(map, ground.flood(cell.x, cell.y, (tile) => tile === startTile), tileId);
+      const isSameTile = (tile) => tile === startTile;
+      if (!reach.stopsWhereRoomsEnd) return painted(map, ground.flood(cell.x, cell.y, isSameTile), tileId);
+      const ends = roomEnds(map, 'filled');
+      const filledByDoor = doorCells(map);
+      // A cell a door fills is in no room, so a fill started there is that cell alone.
+      if (filledByDoor.has(cell.y * map.w + cell.x)) return painted(map, [cell], tileId);
+      const staysInRoom = (tile, x, y, fromX, fromY) => isSameTile(tile) && !filledByDoor.has(y * map.w + x) && !ends.stopsStep(fromX, fromY, x, y);
+      return painted(map, ground.flood(cell.x, cell.y, staysInRoom), tileId);
     };
 
     /**
@@ -542,9 +591,12 @@
       return wallKinds[wall.kind];
     };
 
+    /** The cells doors fill, by index (y * w + x). */
+    const doorCells = (map) => new Set(doors.cellDoors(map.doors).map((door) => door.y * map.w + door.x));
+
     /** 1 for each cell a piece could stand on: its tile does not block movement and no door fills it. */
     const standable = (map, where) => {
-      const filledByDoor = new Set(doors.cellDoors(map.doors).map((door) => door.y * map.w + door.x));
+      const filledByDoor = doorCells(map);
       return Uint8Array.from(map.tiles, (_tileId, index) => (tileAt(map, index, where).blocksMove || filledByDoor.has(index) ? 0 : 1));
     };
 
@@ -774,7 +826,7 @@
     };
 
     return {
-      TILES: tiles, WALL_KINDS: wallKinds, LIMITS, doors, configured, blank, painted, filled, boxed, wallSet, doorAdded, doorRemoved, doorActed,
+      TILES: tiles, WALL_KINDS: wallKinds, LIMITS, FILL_REACHES, doors, configured, blank, painted, filled, boxed, wallSet, doorAdded, doorRemoved, doorActed,
       lightAdded, lightMoved, lightRemoved, regionSet, regionRemoved, artPlaced, artRemoved, rooms, roomRegions, boardOf, cleaned,
     };
   }

@@ -423,6 +423,49 @@ test('map: blank, painted, filled and boxed', () => {
   same(maskRows(block.tiles.map((tile) => (tile === 'pit' ? 1 : 0)), block.w), ['110', '110', '000'], 'a whole box');
 });
 
+/**
+ * A room and a corridor side by side, split by a thin wall down the east side of column wallX with a door in it
+ * where that wall is taken away, so nothing but the door stands between them; and a hall with a thin wall across
+ * the south side of row wallY.
+ */
+const BUCKET = {
+  rows: ['......', '......', '......'],
+  wallX: 2,
+  door: { id: 'way-out', x: 2, y: 1, side: 'east', state: 'open' },
+  start: { x: 0, y: 0 },
+  hallRows: ['.....', '.....', '.....', '.....'],
+  wallY: 1,
+};
+/** The room and corridor of BUCKET. */
+const roomAndCorridor = () => mapMake.doorAdded(mapMake.wallSet(wallDown(mapFrom(BUCKET.rows), BUCKET.wallX), BUCKET.door, null), BUCKET.door);
+/** A hall with a thin wall of one kind across it. */
+const hallAcross = (kind) => Array.from({ length: mapFrom(BUCKET.hallRows).w }, (_unused, x) => x).reduce((map, x) => mapMake.wallSet(map, { x, y: BUCKET.wallY, side: 'south' }, kind), mapFrom(BUCKET.hallRows));
+const roughRows = (map) => maskRows(map.tiles.map((tile) => (tile === 'rough' ? 1 : 0)), map.w);
+
+test('map: the paint bucket fills the room by default, and all joined ground with within "tile"', () => {
+  const map = deepFreeze(roomAndCorridor());
+  same(map.walls.length, map.h - 1, 'nothing but the door stands on its boundary');
+  same(mapMake.FILL_REACHES.room.stopsWhereRoomsEnd && !mapMake.FILL_REACHES.tile.stopsWhereRoomsEnd, true, 'the two reaches are rows');
+  same(roughRows(mapMake.filled(map, BUCKET.start, 'rough')), ['111000', '111000', '111000'], 'by default the room only, not the corridor beyond its open door');
+  same(roughRows(mapMake.filled(map, BUCKET.start, 'rough', { within: 'room' })), ['111000', '111000', '111000'], 'within "room" is the default');
+  same(roughRows(mapMake.filled(map, BUCKET.start, 'rough', { within: 'tile' })), ['111111', '111111', '111111'], 'within "tile" runs through the door and under the wall');
+  const room = mapMake.rooms(map).find((found) => found.cells.some((cell) => cell.x === BUCKET.start.x && cell.y === BUCKET.start.y));
+  same(cellsWhere(map, (cell) => mapMake.filled(map, BUCKET.start, 'rough').tiles[cell.y * map.w + cell.x] === 'rough'), room.cells, 'the bucket fills exactly the room rooms() finds');
+  same(roughRows(mapMake.filled(hallAcross('wall'), BUCKET.start, 'rough')), ['11111', '11111', '00000', '00000'], 'a thin wall across a hall stops it');
+  same(roughRows(mapMake.filled(hallAcross('wall'), BUCKET.start, 'rough', { within: 'tile' })), ['11111', '11111', '11111', '11111'], 'and within "tile" does not stop');
+  same(roughRows(mapMake.filled(hallAcross('curtain'), BUCKET.start, 'rough')), ['11111', '11111', '11111', '11111'], 'a curtain ends no room, so it stops no fill');
+  const hatched = mapMake.doorAdded(mapFrom(['.....']), { id: 'hatch', x: 2, y: 0, side: null, state: 'open' });
+  same(roughRows(mapMake.filled(hatched, BUCKET.start, 'rough')), ['11000'], 'a cell a door fills stops it');
+  same(roughRows(mapMake.filled(hatched, { x: 2, y: 0 }, 'rough')), ['00100'], 'and started on that cell, it paints that cell alone');
+});
+
+test('map: the paint bucket refuses an unknown reach, naming the fix', () => {
+  const map = mapFrom(['...']);
+  throwsNaming(() => mapMake.filled(map, BUCKET.start, 'rough', { within: 'house' }), /Kit\.mapMake\.filled: within is "house"; fix: use "room" .* or "tile"/, 'an unknown value');
+  throwsNaming(() => mapMake.filled(map, BUCKET.start, 'rough', { inside: 'room' }), /Kit\.mapMake\.filled: unknown option "inside"; fix: the options are within/, 'a misspelt option');
+  throwsNaming(() => mapMake.filled(map, BUCKET.start, 'rough', 'room'), /Kit\.mapMake\.filled: options are "room"; fix:/, 'options that are not an object');
+});
+
 test('map: edits refuse a bad cell, id or size, naming the fix', () => {
   const map = mapFrom(['....', '....', '....']);
   throwsNaming(() => mapMake.blank(0, 1), /Kit\.mapMake\.blank: .*fix: give whole numbers from 1 to 128/, 'a size of 0');
