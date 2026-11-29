@@ -54,11 +54,12 @@
     sky: '#5fb8ec', haze: '#cdeefb', cloud: '#ffffff', hill: '#7cc96a', tree: '#5aa955', trunk: '#9a7350',
     // Maple: the lane and the approach. `grain` is the board beside it, a shade deeper, so the boards read.
     wood: '#f2c58a', grain: '#e6b677', mark: '#1f3b5c',
-    house: '#1f3b5c', sun: '#ffcf3f', white: '#fffdf7', rail: '#ff8a3d', steel: '#9fb3c8',
+    // The lane house is a lit mid blue, not navy: the wall behind the pins reads as a bright back wall, never a void.
+    house: '#3d7cc4', sun: '#ffcf3f', white: '#fffdf7', rail: '#ff8a3d', steel: '#9fb3c8',
     // A contact shadow on maple is maple in shade, never grey.
     shade: '#c98f52',
     // The pit behind the pins: the one dark area in the picture, so the white pins stand out against it.
-    pit: '#14243a',
+    pit: '#24497a',
     pin: '#fffdf7', pinStripe: '#e8394b',
     lantern0: '#ff6f59', lantern1: '#ffcf3f', lantern2: '#2bb3a3', lantern3: '#ff9fc0',
   });
@@ -85,16 +86,21 @@
     deckExtra: 1.6, // metres of lane drawn behind the head pin, to the pit
     approachLength: 9, // metres of approach behind the foul line, under the team and down to the aiming seat's picture
     planks: 13, // boards across a lane (a real lane has 39; 13 read at a phone's distance without shimmer)
-    arrows: { distance: 4.6, spacing: 0.13, count: 7, stagger: 0.15, width: 0.07, length: 0.24 },
+    // Drawn larger than a real lane's and in the rail's orange, so they read from the seat on a phone as marks to aim at.
+    arrows: { distance: 4.6, spacing: 0.13, count: 7, stagger: 0.15, width: 0.12, length: 0.62, ramp: 'rail' },
     // Guide dots: on the lane just past the foul line, and two rows on the approach where a bowler sets their feet.
-    dots: { radius: 0.014, laneZ: -2.1, laneSpacing: 0.13, laneCount: 10, approachZ: [3.6, 4.6], approachSpacing: 0.2, approachCount: 5 },
+    dots: { radius: 0.022, laneZ: -2.1, laneSpacing: 0.13, laneCount: 10, approachZ: [3.6, 4.6], approachSpacing: 0.2, approachCount: 5 },
     foulLine: 0.03, // metres wide, navy across the lane at z = 0
     deckTone: Kit.paint.TONE.light, // the pin deck is lighter maple, with white pin spots
     pinSpot: 0.03, // metres: radius of the white spot where each pin stands
     oilTone: Kit.paint.TONE.light, // the oiled boards: a lighter sheen streak down the middle, as long as the pattern
     oilShare: 0.62, // of the lane's width the sheen covers
-    gutter: { segments: 12 }, // a gutter is an open half-pipe of the gutter's width
-    rail: { radius: 0.11, height: 0.03, segments: 10 }, // the rounded orange rail between two lanes, wide enough to meet both gutters
+    gutter: { segments: 12, sink: 0.035 }, // a gutter is an open half-pipe of the gutter's width, sunk `sink` metres so it reads as a channel below the boards
+    rail: { width: 0.22, height: 0.04 }, // the flat steel capping between two lanes, wide enough to meet both gutters and low, so it reads as a divider, not a bumper
+    // Gloss: pale streaks of the sky's haze down each lane, where the polished boards mirror the light; x from the lane's middle, metres.
+    gloss: [{ x: -0.22, width: 0.09 }, { x: 0.16, width: 0.05 }],
+    glossFrom: 0.6, // metres in front of the foul line the gloss starts, so the foul line reads clear
+    pitLight: 0.07, // metres: the lit strip over each pit's opening, so the back wall reads as lit
     house: { halfWidth: 5.6, height: 3.1, pitHalfWidth: 0.82, pitHeight: 0.95, fascia: [1.25, 2.85], trim: 0.08, burst: { rays: 14, inner: 0.22, outer: 1.5, hub: 0.2 } },
     houseLanterns: 5, // lanterns along the top of the house's fascia
     // Festoons: posts outside the outer lanes, a cord sagging between each pair, lanterns hung along it.
@@ -104,6 +110,10 @@
     aimWidth: 0.025,
     gutterSink: 0.07, // metres a ball in the gutter drops below a ball on the boards
     lawnLevel: -0.25, // metres: the lawn lies below the gutters' floors, so it never covers them
+    // The seating area behind the approach on each side, where the team waits off the lanes: a blue rug and an
+    // orange settee at its back. x and z of the rug's corners from the lane's centre line, metres (mirrored for the
+    // other side); the settee's seat and back, metres.
+    seating: { rug: [3.8, 5.5, 3.0, 5.2], settee: { width: 1.5, depth: 0.45, seatHeight: 0.42, backHeight: 0.8, backDepth: 0.14, z: 4.9 } },
   };
 
   /**
@@ -119,9 +129,9 @@
     atlasRows: 256,
     keyLight: [-0.5, 0.75, 0.45],
     near: 0.3, // metres: the camera's near plane, as far out as the ride behind the ball allows, for depth precision down the lane
-    pinDraw: { tall: 1.15, wide: 1.1 },
+    pinDraw: { tall: 1.25, wide: 1.25 },
     pinSegments: 20,
-    stripes: [[0.52, 0.56], [0.6, 0.64]],
+    stripes: [[0.5, 0.575], [0.615, 0.69]], // wider than a real pin's, so the two bands read at a phone's distance
     ballSegments: { around: 32, down: 20 },
     holes: [[0.42, 0], [0.42, 0.62], [0.68, 0.31]], // [angle down from the top, turn about the top]: thumb and two fingers
     holeAngle: 0.09,
@@ -164,9 +174,10 @@
     handOffset: 0.16, // metres
     // x, z metres; heading radians, turned in, so each watches the bowler and the lane. The nearer one stands
     // further out, so the two never cover each other from the seat.
+    // On the seating area's rug, behind the approach and off the lanes, turned towards the lane they watch.
     bench: [
-      { x: 1.3, z: 0.3, heading: -0.62 * Math.PI },
-      { x: 1.75, z: 1.3, heading: -0.7 * Math.PI },
+      { x: 4.2, z: 3.7, heading: -0.8 * Math.PI },
+      { x: 4.95, z: 4.3, heading: -0.82 * Math.PI },
     ],
     sculptSliceMs: 4, // milliseconds per frame given to sculpting a character still being made
     facingPins: Math.PI, // heading that faces down the lane (0 faces +Z, the camera)
@@ -205,15 +216,18 @@
   const AIM_SEAT = Object.freeze({
     toward: -1,
     fit: { z: 0.2, halfWidth: 1.75 },
-    shoulder: 0.9, // metres
+    // Metres: upright, out to the side, so a phone sees the bowler in three quarters from behind and the swing
+    // reads; on a wide screen nearer the ball's line, so the lane being played sits near the middle of the picture.
+    shoulder: { portrait: 0.4, landscape: 0.7 },
     anchor: { y: 0, z: TEAM_LOOK.approachStart },
     // Metres; 5 cm over the pin tops, so the seat's search, which stops within a hair of the band, leaves them clear.
-    under: { y: PIN.height + 0.05, z: Math.min(...PIN_LAYOUT.map((slot) => RULES.pinSpot(slot).z)) },
-    least: 14,
+    // The top of the lane house, so the sunbursts and the lanterns over the pins are never under the scoreboard.
+    under: { y: VENUE.house.height, z: -(LANE.length + VENUE.deckExtra) },
+    least: { portrait: 10, landscape: 15 },
     // Metres: a tall phone rises towards the top of the range until the pins meet the HUD, filling the sky between
     // them; a short one stays low and backs off. Capped so the lane is never seen from overhead.
-    portrait: { fov: 18, heightRange: [4.8, 7] },
-    landscape: { fov: 24, heightRange: [3, 4.5] },
+    portrait: { fov: 22, heightRange: [3.4, 5.2] },
+    landscape: { fov: 17, heightRange: [3, 4.5] },
   });
 
   /**
@@ -234,11 +248,11 @@
     // triangle (about 19 degrees) and the scatter has depth.
     pins: { up: 2.4, over: 6 },
     // Metres past the release from which the seat promises the bowler's body no longer hides the ball: their big
-    // head, seen from the high seat, covers the ball's line for its first five metres or so (measured with the
+    // head, seen from the high seat, covers the ball's line for its first six metres or so from the low centred seat (measured with the
     // promise's own discs at 390 x 844 and 1440 x 900).
-    ballClearOfHand: 5.4,
+    ballClearOfHand: 7,
     // Metres past the release the seat holds before gliding to the ride: the bowler is seen whole in the follow-through with the ball rolling out beside them.
-    rideFrom: 6,
+    rideFrom: 7.4,
     nearestToPins: 3.6, // metres in front of the head pin the camera stops riding with the ball
     smoothing: 5, // per second: how quickly the camera eases to where it wants to be
   };
@@ -433,7 +447,7 @@
    */
   const aimSeat = (size, side) => {
     const bands = hudBands(size);
-    return Kit.seat.solve({ ...AIM_SEAT, side, anchor: { ...AIM_SEAT.anchor, at: 1 - (bands.bottom + FEET_CLEARANCE) / size.h } }, size, bands.top);
+    return Kit.seat.solve({ ...AIM_SEAT, side, least: AIM_SEAT.least[size.portrait ? 'portrait' : 'landscape'], anchor: { ...AIM_SEAT.anchor, at: 1 - (bands.bottom + FEET_CLEARANCE) / size.h } }, size, bands.top);
   };
 
   /** +1 for a right-handed bowler, -1 for a left-handed one: the side of the body the ball is carried on. */
@@ -441,12 +455,13 @@
 
   /**
    * Where across the lane the aiming seat sits for a bowler and a stance: `AIM_SEAT.shoulder` out from the ball's
-   * line on the bowling hand's side.
+   * line on the bowling hand's side, by the screen's shape.
    * @param {Object} row a RULES.TEAM row
    * @param {number} stance -1..1
+   * @param {{portrait: boolean}} size the screen (`ctx.size`)
    * @returns {number} metres
    */
-  const seatSideFor = (row, stance) => stance * LANE.stanceHalfWidth + handSideOf(row) * AIM_SEAT.shoulder;
+  const seatSideFor = (row, stance, size) => stance * LANE.stanceHalfWidth + handSideOf(row) * AIM_SEAT.shoulder[size.portrait ? 'portrait' : 'landscape'];
 
   /**
    * The camera's wish for a moment: where it sits, where it looks and how wide.
@@ -524,7 +539,7 @@
       { rect: [-LANE.halfWidth, LANE.halfWidth, -VENUE.foulLine, 0] },
       ...centred(dots.laneCount, dots.laneSpacing).map((x) => ({ dot: { x, z: dots.laneZ, radius: dots.radius } })),
       // Each arrow out from the centre sits further down the lane, as on a real lane, so together they make a chevron.
-      ...centred(arrows.count, arrows.spacing).map((x) => ({ arrow: { x, z: -arrows.distance - (Math.abs(x) / arrows.spacing) * arrows.stagger, width: arrows.width, length: arrows.length } })),
+      ...centred(arrows.count, arrows.spacing).map((x) => ({ arrow: { x, z: -arrows.distance - (Math.abs(x) / arrows.spacing) * arrows.stagger, width: arrows.width, length: arrows.length }, ramp: arrows.ramp })),
     ];
   };
 
@@ -559,22 +574,32 @@
     Kit.stadium.floor(book, { ...Kit.stadium.FLOOR, halfWidth: outerX, from: 0, to: VENUE.approachLength, planks: { ...planks, count: VENUE.planks * lanes.length }, marks: lanes.flatMap((lane) => VENUE.dots.approachZ.flatMap((z) => Array.from({ length: VENUE.dots.approachCount }, (_unused, index) => ({ dot: { x: laneX(lane) + (index - (VENUE.dots.approachCount - 1) / 2) * VENUE.dots.approachSpacing, z, radius: VENUE.dots.radius } })))) });
     lanes.forEach((lane) => {
       const centre = laneX(lane);
-      Kit.stadium.floor(book, { ...Kit.stadium.FLOOR, centre, halfWidth: LANE.halfWidth, from: -LANE.length, to: 0, planks, marks: laneMarks() });
+      const gloss = VENUE.gloss.map((streak) => ({ ...streak, from: -LANE.length, to: -VENUE.glossFrom, ramp: 'haze', tone: TONE.light }));
+      Kit.stadium.floor(book, { ...Kit.stadium.FLOOR, centre, halfWidth: LANE.halfWidth, from: -LANE.length, to: 0, planks, sheen: gloss, marks: laneMarks() });
       Kit.stadium.floor(book, { ...Kit.stadium.FLOOR, centre, halfWidth: LANE.halfWidth, from: HOUSE_Z, to: -LANE.length, planks: { ...planks, tone: VENUE.deckTone } });
       PIN_LAYOUT.forEach((slot) => {
         const spot = RULES.pinSpot(slot);
         book.disc({ x: centre + spot.x, y: Kit.stadium.FLOOR.layer.mark, z: spot.z, rings: [[VENUE.pinSpot, 'white', TONE.base]], sides: Kit.stadium.FLOOR.dotSides });
       });
     });
+    // A steel floor under each sunk gutter, so the lawn below never shows through beside the boards.
+    lanes.forEach((lane) => [-1, 1].forEach((side) => {
+      const inner = laneX(lane) + side * LANE.halfWidth;
+      const outer = inner + side * LANE.gutterWidth;
+      book.floor(Math.min(inner, outer), Math.max(inner, outer), HOUSE_Z, 0, -LANE.gutterWidth / 2 - VENUE.gutter.sink, 'steel', TONE.shade);
+    }));
     paintHouse(book, lanes);
+    // The seating areas' rugs, one each side behind the approach, just over the boards.
+    const [rugNear, rugFar, rugFront, rugBack] = VENUE.seating.rug;
+    [-1, 1].forEach((side) => book.floor(Math.min(side * rugNear, side * rugFar), Math.max(side * rugNear, side * rugFar), rugFront, rugBack, Kit.stadium.FLOOR.layer.mark * 2, 'house', TONE.base));
     const venue = paintedMesh('venue', book);
     const oil = Kit.paint.book(slotOf).floor(-LANE.halfWidth * VENUE.oilShare, LANE.halfWidth * VENUE.oilShare, -1, 0, Kit.stadium.FLOOR.layer.sheen, 'wood', VENUE.oilTone);
     return { venue, oilSheen: paintedMesh('oil sheen', oil) };
   };
 
   /**
-   * Paints the lane house on its wall: navy, a dark pit over each lane's deck, and a fascia above with white trim
-   * and a yellow and white sunburst rising over each pit.
+   * Paints the lane house on its wall: lit blue, a darker pit over each lane's deck (the played lane's framed in
+   * yellow light), and a fascia above with white trim and a yellow and white sunburst rising over each pit.
    * @param {Object} book a painted book
    * @param {number[]} lanes lane numbers
    * @returns {void}
@@ -596,6 +621,13 @@
       book.burst({ x: centre, y: fasciaLow + house.trim, z: HOUSE_Z + proud * 2, inner: house.burst.inner, outer, rays: house.burst.rays, paints: [['sun', TONE.base], ['white', TONE.base]] });
       book.circle({ x: centre, y: fasciaLow + house.trim, z: HOUSE_Z + proud * 3, radius: house.burst.hub, squash: 1, ramp: 'sun', tone: TONE.light });
     });
+    // Only the lane being played has its pit lit and framed in yellow: its pins are the ones to read, and the
+    // neighbours' decks stand empty.
+    const light = VENUE.pitLight;
+    const edge = house.pitHalfWidth;
+    book.wall(-edge - light, edge + light, house.pitHeight, house.pitHeight + light, HOUSE_Z + proud * 2, 'sun', TONE.light);
+    book.wall(-edge - light, -edge, 0, house.pitHeight, HOUSE_Z + proud * 2, 'sun', TONE.light);
+    book.wall(edge, edge + light, 0, house.pitHeight, HOUSE_Z + proud * 2, 'sun', TONE.light);
   };
 
   /**
@@ -604,7 +636,7 @@
    * @param {Object} view the look view
    * @param {{world: Object, pinRows: Object, ballRows: Object, lanternRows: Object, make: Object}} parts atlas rows, and the
    *   kit's maker (its instanced meshes carry `place`, `placeTilted` and `commit`)
-   * @returns {{pins: Object, neighbourPins: Object, ball: THREE.Mesh, aimLine: THREE.Mesh, ghost: Object}}
+   * @returns {{pins: Object, ball: THREE.Mesh, aimLine: THREE.Mesh, ghost: Object}}
    * @complexity O(instances); about a dozen draw calls
    */
   const buildProps = (view, { world, pinRows, ballRows, lanternRows, make }) => {
@@ -627,11 +659,6 @@
     const stripes = LOOK.stripes.map(([from, to]) => Kit.paint.band({ from: from * drawnHeight, to: to * drawnHeight, slot: PIN_RAMPS.indexOf('pinStripe') }));
     const pinGeometry = Kit.paint.livery(pinSolid, Kit.paint.first(stripes, PIN_RAMPS.indexOf('pin')), { shiny: true });
     const pins = instances('pins', pinGeometry, PIN_COUNT, pinPart);
-    const neighbourPins = instances('neighbour pins', pinGeometry, VENUE.neighbours.length * PIN_COUNT, pinPart);
-    VENUE.neighbours.forEach((lane, laneIndex) => PIN_LAYOUT.forEach((slot, index) => {
-      const spot = RULES.pinSpot(slot);
-      neighbourPins.place(laneIndex * PIN_COUNT + index, laneX(lane) + spot.x, 0, spot.z);
-    }));
 
     // The ball: a unit sphere painted with a swirl and three finger holes, drawn at the ball's radius.
     const holes = LOOK.holes.map(([down, turn]) => Kit.paint.spot({ direction: [Math.sin(down) * Math.cos(turn), Math.cos(down), Math.sin(down) * Math.sin(turn)], angle: LOOK.holeAngle, slot: BALL_RAMPS.indexOf('ballHole') }));
@@ -648,14 +675,14 @@
     const gutterGeometry = new THREE.CylinderGeometry(gutterRadius, gutterRadius, laneLength, VENUE.gutter.segments, 1, true, -QUARTER_TURN, HALF_TURN).rotateX(QUARTER_TURN);
     const gutters = instances('gutters', gutterGeometry, lanes.length * 2, { ramp: world.steel, shiny: true, outlined: false });
     gutters.material[0].side = THREE.BackSide;
-    lanes.forEach((lane, index) => [-1, 1].forEach((side, sideIndex) => gutters.place(index * 2 + sideIndex, laneX(lane) + side * (LANE.halfWidth + gutterRadius), 0, -laneLength / 2)));
+    lanes.forEach((lane, index) => [-1, 1].forEach((side, sideIndex) => gutters.place(index * 2 + sideIndex, laneX(lane) + side * (LANE.halfWidth + gutterRadius), -VENUE.gutter.sink, -laneLength / 2)));
     gutters.commit();
 
-    // Rails: rounded orange bars between the lanes and at the outer edges.
-    const railGeometry = new THREE.CylinderGeometry(VENUE.rail.radius, VENUE.rail.radius, laneLength, VENUE.rail.segments).rotateX(QUARTER_TURN);
+    // Cappings: flat low steel dividers between the lanes and at the outer edges.
+    const railGeometry = new THREE.BoxGeometry(VENUE.rail.width, VENUE.rail.height, laneLength);
     const railXs = [...lanes, Math.max(...lanes) + 1].map((lane) => laneX(lane) - VENUE.laneSpacing / 2).sort((left, right) => left - right);
-    const rails = instances('rails', railGeometry, railXs.length, { ramp: world.rail, shiny: true });
-    railXs.forEach((x, index) => rails.place(index, x, VENUE.rail.height, -laneLength / 2));
+    const rails = instances('rails', railGeometry, railXs.length, { ramp: world.white, shiny: true });
+    railXs.forEach((x, index) => rails.place(index, x, VENUE.rail.height / 2, -laneLength / 2));
     rails.commit();
 
     buildFestoons(instances, world, lanternRows);
@@ -665,7 +692,8 @@
     aimLine.name = 'aim line';
     aimLine.visible = false;
     const ghost = instances('ghost line', new THREE.OctahedronGeometry(LOOK.ghostDot.size, LOOK.ghostDot.detail), GHOST.most, { ramp: world.white, emissive: true });
-    return { pins, neighbourPins, ball, aimLine, ghost };
+    buildSettees(instances, world);
+    return { pins, ball, aimLine, ghost };
   };
 
   /**
@@ -706,6 +734,25 @@
     cords.commit();
   };
 
+  /**
+   * The settees at the back of the two seating areas: a seat and a back each, lit orange solids.
+   * @param {function(string, THREE.BufferGeometry, number, Object): Object} instances makes an instanced, dressed mesh
+   * @param {Object} world atlas rows of PAINTED_RAMPS
+   * @returns {void}
+   */
+  const buildSettees = (instances, world) => {
+    const { rug, settee } = VENUE.seating;
+    const middleX = (rug[0] + rug[1]) / 2;
+    const seats = instances('settee seats', new THREE.BoxGeometry(settee.width, settee.seatHeight, settee.depth), 2, { ramp: world.rail, shiny: true });
+    const backs = instances('settee backs', new THREE.BoxGeometry(settee.width, settee.backHeight, settee.backDepth), 2, { ramp: world.rail, shiny: true });
+    [-1, 1].forEach((side, index) => {
+      seats.place(index, side * middleX, settee.seatHeight / 2, settee.z);
+      backs.place(index, side * middleX, settee.backHeight / 2, settee.z + (settee.depth - settee.backDepth) / 2);
+    });
+    seats.commit();
+    backs.commit();
+  };
+
   // =====================================================================================================================
   // THE TEAM ON THE APPROACH
   // =====================================================================================================================
@@ -721,7 +768,7 @@
   const teamMember = (view, catalog, bakery, row) => {
     const recipe = catalog.table([{ species: row.species, weight: 1 }]).roll(row.seed, 0);
     const dressed = { ...recipe, overrides: { ...recipe.overrides, ...EMPTY_HANDS, 'color:top': row.top } };
-    const figure = Kit.figure.build(view, bakery.bakeRecipe(dressed), { level: 'auto', sculpt: 'steps' });
+    const figure = Kit.figure.build(view, bakery.bakeRecipe(dressed), { level: 'auto', least: 'medium', sculpt: 'steps' });
     figure.root.scale.setScalar(TEAM_LOOK.scale);
     const motion = Kit.act.cast(Kit.motion.state(figure.bake, Kit.act.character({ fidgets: [] })), row.seed);
     const place = { x: 0, z: 0, heading: 0 };
@@ -795,9 +842,8 @@
     const scenery = buildScenery(view, world, slotOf);
     const oilSheen = scenery.oilSheen;
     const props = buildProps(view, { world, pinRows, ballRows: ballBlock.rows, lanternRows, make });
-    const { pins, neighbourPins, ball, aimLine, ghost } = props;
+    const { pins, ball, aimLine, ghost } = props;
     const shadows = Kit.paint.shadows(view, { slotOf, blockRow: world[PAINTED_RAMPS[0]], ramp: 'shade', count: SHADOW_SLOTS.count });
-    neighbourPins.commit();
 
     // ---- the team: wardrobe characters in the same view ----
     const catalog = Kit.body.catalog(Kit.body.wardrobe.CATALOG);
@@ -1159,7 +1205,7 @@
       placeCamera(wish);
     };
     /** Where across the lane the aiming seat sits now: beside the bowler who is up, at their stance. */
-    const seatSide = () => seatSideFor(bowler().row, keyAim.stance);
+    const seatSide = () => seatSideFor(bowler().row, keyAim.stance, ctx.size);
     const cutToSeat = () => cutTo(cameraWish(null, ctx.size, seatSide()));
     /**
      * Moves the camera for this moment: a cut when the wish is for the other shot, else an ease towards it.
