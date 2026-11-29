@@ -138,6 +138,7 @@ const unitTestRows = () =>
     ['test-tiling.js', []],
     ['test-viewer-view.js', []],
     ['test-map.js', []],
+    ['test-map-view.js', []],
     ['test-plan.js', []],
     ['test-grid.js', []],
     ['test-palette.js', []],

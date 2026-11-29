@@ -2600,3 +2600,20 @@ from a row instead). A look that points to a state that itself looks like anothe
 and never loops). Splitting `mapMakeOver` now: it is a module's closure of small functions, as `doorsOver`
 is; the saved-data part could later move to a builder of its own with no change a caller sees. **Cost.** An
 object made in another window is refused by the stricter check; `Kit.doors.WORDS` is frozen.
+
+## Walls and regions in a viewer's view
+
+**Decision.** A rule row of `Kit.viewerView` may name its things itself (`idOf`). The kit's walls row names a
+wall by its boundary, so either side gives the same name, and sends it without an id. "Known" means seen now,
+or a tile in the viewer's memory; a region is shown when one of its cells is known and its cells are sent cut to
+the known ones, once each, by row then column. `DOOR_LOOKS` is gone: `doorsRule(doors)` asks the doors object
+how a state looks, and a state not in force is refused, not sent as shut. A thing whose cells are all off the
+board is refused in a scene, as it already was in a memory. `tools/test-map-view.js` runs the map maker, the
+viewer view and the board's picture code together.
+
+**Why.** A made map's walls have no id, and saved maps should not change to gain one. A region's whole shape
+would tell a viewer the plan of rooms not yet seen. An owned mark off the board was sent once and then broke
+the next view made with that memory. **Rejected:** a row for art (a picture is one file and shows more than the
+cells seen, so the kit fails closed). **Cost.** A region's label and look are sent whenever any of its cells is
+known, so a change made while the viewer is away is told; `differences` matches walls by place in the list,
+not by name. The viewer view's unit file takes about a minute on a loaded machine.
