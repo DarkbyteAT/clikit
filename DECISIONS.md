@@ -2641,3 +2641,39 @@ map texture per prop (a bake step and a texture for two stripes); separate meshe
 z-fighting at the joins); per-vertex paint on an indexed solid (a band edge falls across triangles and smears);
 reusing the `soft` preset (five tones; not tried on this scene, as the art direction asked for four tones with softer
 edges, and a preset is one row of data).
+
+
+## Lantern Lanes look, iteration 2: the played lane framed and lit, the team off the lanes
+
+**Decision.** The aiming seat sits nearly behind the bowler (0.4 m beside the ball's line on a phone, 0.7 m on a
+wide screen), lower and nearer on a phone (22 degree lens, 3.4 to 5.2 m up, at least 10 m back) and on a narrow lens
+on a wide screen (17 degrees, at least 15 m back), and it keeps the top of the lane house, not the pins, out of the
+scoreboard's band, so the sunbursts and lanterns are always seen whole under it. The seat holds until the ball is
+7.4 m out; the promise that the bowler never covers the rolling ball starts at 7 m. The two teammates wait on a rug
+with an orange settee behind the approach, outside the outer lanes, so they are off every lane and out of the phone
+picture. The neighbours' decks stand empty and only the played lane's pit is framed in yellow light. The lane house
+is a lit mid blue with darker blue pits instead of navy and near-black. Rails are flat low white cappings over
+sunk steel gutters with a steel floor under them. The targeting arrows are orange and about two and a half times
+the size of real ones; the lane carries pale gloss streaks in the sky's haze; the pin's neck stripes are wider and
+the pin is drawn 1.25 times the rules' size. Characters on the lane are never drawn coarser than the `medium` level.
+The look screenshots photograph the release at the release mark itself (time slowed for the photograph), not 5 m later.
+
+**Why.** The manager's and director's judgement of iteration 1: the release did not read, the stripes and arrows
+were invisible at phone size, the phone's bottom third was empty, the gutters read as pool noodles, the pit band
+was a void, the desktop showed five lanes with no centre, the bowler stood at the left edge, the teammates stood on
+the next lane, every lane was racked so the player's pins could not be told apart, and the scoreboard covered the
+sunbursts. Rejected: dimming neighbour pins (they share one livery mesh; a second mesh and atlas rows for less
+clarity than an empty deck); a three-quarter seat 1.25 m out (the bowler fell off the left edge of a phone); keeping
+teammates in view at the foul line (they always crossed a lane); a cut to the ride before the ball clears the body
+(the promise would then never be tested). Known gap: on a 1440 x 900 screen the bowler's head still covers the ball
+for one frame at the 7 m mark; on the phone no frame breaks. Revisit with a per-screen hold if a wide-screen proof is
+added.
+
+## Kit: a floor's sheen streaks and marks may name their ramp
+
+**Decision.** `Kit.stadium.floor` sheen streaks take an optional `ramp` (default 'wood') and marks an optional
+`ramp` (default 'mark'), so a lane can carry pale gloss streaks and bright arrows without a second painter.
+
+**Why.** Lantern Lanes needed gloss and orange arrows; the ramp was the only thing fixed. Rejected: painting the
+streaks and arrows in the game with `book.floor` and `book.quad` (duplicates the arrow geometry the floor already
+owns).
