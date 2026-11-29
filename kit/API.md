@@ -132,12 +132,30 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [board-camera.js](#board-camerajs) (18) - Kit board camera: where a flat board sits on a screen, as plain data and the maths over it.
 - [board-geometry.js](#board-geometryjs) (36) - Kit board geometry: the questions a flat tabletop board is asked about points, cells, pieces and ink.
 - [board-gestures.js](#board-gesturesjs) (9) - Kit board gestures: what a person's hand on a flat tabletop board means, as a pure state machine.
-- [board-picture.js](#board-picturejs) (38) - Kit board picture: what is drawn of a flat tabletop board, as plain data, before anything draws it.
+- [board-picture.js](#board-picturejs) (39) - Kit board picture: what is drawn of a flat tabletop board, as plain data, before anything draws it.
 - [board-draw.js](#board-drawjs) (17) - Kit board draw: paints the picture of a board (kit/board-picture.js) on 2D canvas contexts, in colours read from theme tokens.
 - [board-sample.js](#board-samplejs) (21) - Kit board sample: one small scene that uses everything a 2D board can show, and the page-side sums a board leaves to its page.
 - [ui/board.js](#uiboardjs) (1) - Kit ui board: a 2D tabletop board a page mounts.
 - [ui/board-tools.js](#uiboard-toolsjs) (3) - Kit ui board tools: a small rail for choosing what the hand does on a board.
 - [board-show.js](#board-showjs) (7) - Kit board show: the screen that shows the 2D board working, as a game master, as a player and on a phone.
+- [tiling.js](#tilingjs) (7) - Kit tiling: square and hexagon grids behind one set of questions, so a rule written once (a walk, an area, a reach) works on either kind of 
+- [walk.js](#walkjs) (8) - Kit walk: a planned walk over a tiling, and what each step of it costs.
+- [area.js](#areajs) (11) - Kit area: the cells an area shape covers on a tiling, counted by how much of each cell the shape covers.
+- [doors.js](#doorsjs) (0) - Kit doors: doors as plain rows that open, shut and lock, and what a page asks about them.
+- [light.js](#lightjs) (0) - Kit light: lights on a square board, how brightly each cell is lit, and what each viewer sees by that light.
+- [viewer-view.js](#viewer-viewjs) (8) - Kit viewer view: what one viewer is sent of a scene, made only from what that viewer may see.
+- [map-make.js](#map-makejs) (0) - Kit map make: a map as plain data, the pure edits that make one, the rooms it holds, and the ground that Kit.ui.Board, Kit.sight and Kit.mea
+- [ui/plan-logic.js](#uiplan-logicjs) (18) - Kit ui plan logic: the rules of the confirm panel and the amount stepper, as pure functions.
+- [ui/plan.js](#uiplanjs) (2) - Kit ui plan: the confirm panel and the amount stepper.
+- [ui/grid-logic.js](#uigrid-logicjs) (18) - Kit ui grid logic: the sums a drawn grid needs, as pure functions, so they run in node and are tested there.
+- [ui/grid-view.js](#uigrid-viewjs) (4) - Kit grid view: a small drawing of any tiling (squares or hexagons) that a page hands rows to, and that reports what the person pointed at an
+- [ui/palette-logic.js](#uipalette-logicjs) (3) - Kit ui palette logic: the sums a palette of rows needs, with no browser.
+- [ui/tile-palette.js](#uitile-palettejs) (1) - Kit ui tile palette: rows a person chooses one of, each with a swatch and its label, standing in a column or lying along the bottom of a nar
+- [plan-show.js](#plan-showjs) (0) - Kit plan show: the screen that shows the confirm panel and the amount stepper at work.
+- [walk-show.js](#walk-showjs) (0) - Kit walk show: the screen that shows a walk planned on a grid before anything moves.
+- [area-show.js](#area-showjs) (0) - Kit area show: the screen that lays an area on a grid and shows which cells it covers, under a counting rule the person changes.
+- [map-make-show.js](#map-make-showjs) (4) - Kit map make show: the screen where a person makes a map and then plays on it.
+- [viewer-show.js](#viewer-showjs) (0) - Kit viewer show: the screen that shows Kit.viewerView at work, each viewer sent only what it may see.
 - [ui/gallery.js](#uigalleryjs) (0) - Kit ui gallery: every component of kit/ui/ in every state, on one screen, under any skin.
 - [shell.js](#shelljs) (3) - Kit shell: the renderer, the frame loop, the game lifecycle and the menu.
 - [ui/menu.js](#uimenujs) (0) - Kit ui menu: the main menu's list of games, built from the component library (its first real consumer).
@@ -18695,7 +18713,7 @@ cell the viewer has not seen, not even in the soft edge of the fog.
 ### `Kit.boardPicture.seenOverlays(overlays = {}, board, light)`
 
 Overlays less every cell a light map does not show: a reach without its cells in the fog, a path as far as
-the first cell not seen, and only the targets on seen ground. A page should not hand a viewer such cells at
+the first cell not seen (with only the step labels on the cells it keeps), and only the targets on seen ground. A page should not hand a viewer such cells at
 all; this is the board refusing to draw or word them if one does. Templates are left as they are: a template
 is a shape its page lays, and its cells are cut where they are worked out (`overlayShapes`).
 
@@ -18705,7 +18723,7 @@ is a shape its page lays, and its cells are cut where they are worked out (`over
 
 **Returns** *Object* overlays of the same shape; the ones handed in are not changed
 
-**Complexity** O(reach cells + path cells + targets)
+**Complexity** O(reach cells + path cells + path labels + targets)
 
 ### `Kit.boardPicture.overlayShapes(overlays = {}, scale, ground = null)`
 
@@ -18718,9 +18736,26 @@ the fog's).
 - `[scale]` *Object* - Kit.boardGeometry Scale: converts template sizes to cells
 - `[ground]` *{board: Object, light: (ArrayLike\<number\>\|null\|undefined)}\|null* - the board and its light; none: nothing is cut
 
-**Returns** *{reach: {cells: Array\<Cell & {cost: number}\>, rim: Array\<Object\>, strength: number}\|null, path: {points: Point[], colour: (string\|undefined)}\|null, targets: Array\<{x: number, y: number, colour: string, label: (string\|undefined)}\>, templates: Array\<{id: string, shape: string, colour: (string\|undefined), origin: Point, direction: number, length: number, width: number, cells: Cell[], rim: Array\<Object\>}\>}*
+**Returns** *{reach: {cells: Array\<Cell & {cost: number}\>, rim: Array\<Object\>, strength: number}\|null, path: {points: Point[], colour: (string\|undefined), labels: Array\<{x: number, y: number, text: string, isOverBudget: boolean}\>, pastFrom: (number\|null)}\|null, targets: Array\<{x: number, y: number, colour: string, label: (string\|undefined)}\>, templates: Array\<{id: string, shape: string, colour: (string\|undefined), origin: Point, direction: number, length: number, width: number, cells: Cell[], rim: Array\<Object\>}\>}*
 
 **Complexity** O(reach cells + path cells + targets + template cells)
+
+### `Kit.boardPicture.gridLines(range, majorEvery = 0)`
+
+The grid's lines over the cells in view, split into the ordinary ones and the heavier one every so many
+cells. Lines are counted from the board's first column and first row (line 0 is its left or top edge), so the
+heavier lines stay on the same boundaries as the view moves.
+
+- `range` *{x0: number, y0: number, x1: number, y1: number}* - the boundaries in view, whole numbers, both ends in
+- `[majorEvery=0]` *number* - cells between heavier lines; 0 for none
+
+**Returns** *{minor: {xs: number[], ys: number[]}, major: {xs: number[], ys: number[]}}* each boundary once, in order
+
+**Complexity** O(columns + rows in view)
+
+```js
+Kit.boardPicture.gridLines({ x0: 0, y0: 0, x1: 10, y1: 4 }, 5).major // { xs: [0, 5, 10], ys: [0] }
+```
 
 ### `Kit.boardPicture.rulerShape(points, scale)`
 
@@ -19040,7 +19075,9 @@ Walls and doors on cell boundaries, in cells.
 
 Overlays, in cells and opacity. How strongly a reach is drawn is reachFill (the tint), reachRim (the line
 round it) and reachDotAlpha (the dot in each cell), each times the reach's own `strength` (1 unless a page
-hands another); its colour is the token --board-accent.
+hands another); its colour is the token --board-accent. A path's part past its budget is dashed by
+pathPastDash (cells drawn, cells left); a step's label is stepText of a cell high with a dark edge of
+stepTextEdge, and its foot is stepTextRise of a cell above the step's dot so the two do not touch.
 
 ### `Kit.boardDraw.INK`
 
@@ -19594,6 +19631,2002 @@ nothing leaks.
 
 **Returns** *Object\|null* { board, light, pieces, marks, glows, overlays, selected, regions, can, viewer, ... }; null before the screen opens
 
+## tiling.js
+
+> Kit tiling: square and hexagon grids behind one set of questions, so a rule written once (a walk, an area, a
+> reach) works on either kind of board.
+>
+> Owns:  Kit.tiling - `square()` and `hex()`, each a Tiling: where a cell's centre and corners are, which cell a
+>        point lies in, which cells are next to a cell, how many steps apart two cells are, and the grid corner
+>        nearest a point. `of(id)` gives a tiling by name, for a map that stores which grid it is on.
+> Does not own: what a cell holds (Kit.grid), what a step costs (Kit.walk), area shapes (Kit.area) or drawing
+>        (Kit.ui.GridView). A tiling has no size: a board's width and height are the caller's.
+>
+> Units: lengths are in cells. One cell is the distance between the centres of two cells that share a side, on
+> every tiling, so "6 cells away" means the same walk on squares and on hexagons. A cell is { x, y }: a column
+> and a row, whole numbers. On a hexagon board these are offset coordinates, so a board is still a rectangle of
+> w columns and h rows that a Kit.grid holds: with points up, odd rows sit half a cell to the right; with flats
+> up, odd columns sit half a cell down. Cell (0, 0) touches the lines x = 0 and y = 0, as on a square board.
+>
+> @layer models
+> @needs core
+
+### `Kit.tiling.KINDS`
+
+The tilings by name, for a map that stores which grid it is on. Add a row to add a grid.
+
+### `Kit.tiling.LABELS`
+
+What each row of KINDS is called, in words for a switch. A grid a game adds brings its own words.
+
+### `Kit.tiling.square({ diagonals = true } = {})`
+
+A grid of squares. Cell (3, 2) covers x from 3 to 4 and y from 2 to 3, as on Kit.ui.Board.
+
+- `[options]` *{diagonals?: boolean}* - diagonals: whether a step may go to a corner neighbour (default true: eight neighbours; false: four, for a game that moves by sides only)
+
+**Returns** *Tiling*
+
+**Complexity** every method is O(1) time and space, except cellsTouching (O(cells the box touches)) and sampleOffsets (O(perSide^2) the first time a size is asked for, O(1) after)
+
+```js
+const squares = Kit.tiling.square();
+squares.steps({ x: 0, y: 0 }, { x: 3, y: 2 })   // 3: three steps, two of them diagonal
+```
+
+#### `Kit.tiling.square().centre(cell)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.tiling.square().corners(cell)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.tiling.square().cellAt(point)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.tiling.square().neighbours(cell)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.tiling.square().beside(from, to)`
+
+A diagonal step passes between the two cells that share a side with both ends.
+
+#### `Kit.tiling.square().steps(from, to)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.tiling.square().cornerNear(point)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.tiling.square().extent(columns, rows)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.tiling.square().cellsTouching(box)`
+
+_Undocumented: add a JSDoc block in the source._
+
+### `Kit.tiling.hex({ top = 'pointy' } = {})`
+
+A grid of hexagons.
+
+- `[options]` *{top?: 'pointy'\|'flat'}* - which part of a hexagon is up (default 'pointy')
+
+**Returns** *Tiling*
+
+**Complexity** every method is O(1) time and space, except cellsTouching (O(cells the box touches)) and sampleOffsets (O(perSide^2) the first time a size is asked for, O(1) after)
+
+```js
+const hexes = Kit.tiling.hex({ top: 'flat' });
+hexes.neighbours({ x: 2, y: 2 }).length   // 6
+```
+
+#### `Kit.tiling.hex().centre(cell)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.tiling.hex().corners(cell)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.tiling.hex().cellAt(point)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.tiling.hex().neighbours(cell)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.tiling.hex().beside()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.tiling.hex().steps(from, to)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.tiling.hex().cornerNear(point)`
+
+Every point of a hexagon is nearer one of its own corners than any other cell's, so the cell's six are enough.
+
+#### `Kit.tiling.hex().cellsTouching(box)`
+
+The cells under the box's corners bound its columns and rows; one more all round takes in the half-cell shifts.
+
+### `Kit.tiling.of(id)`
+
+A tiling by name.
+
+- `id` *string* - a key of Kit.tiling.KINDS
+
+**Returns** *Tiling*
+
+```js
+Kit.tiling.of(map.tiling).neighbours({ x: 4, y: 4 })
+```
+
+### `Kit.tiling.keyOf(cell)`
+
+A text that names one cell, for a Set or a Map of cells.
+
+- `cell` *Cell*
+
+**Returns** *string*
+
+```js
+new Set(cells.map(Kit.tiling.keyOf)).has(Kit.tiling.keyOf({ x: 3, y: 2 }))
+```
+
+### `Kit.tiling.isCell(value)`
+
+Whether a value is a cell: a column and a row that are both whole numbers.
+
+- `value` *\**
+
+**Returns** *boolean*
+
+### Types
+
+- **Point** - a column and a row, whole numbers
+- **Neighbour**
+  - `x` *number* - column of the cell next door
+  - `y` *number* - its row
+  - `isDiagonal` *boolean* - true for a square's corner neighbour; never true on hexagons
+- **Tiling** - one kind of grid, as questions about its cells
+  - `id` *string* - 'square', 'square-sides', 'hex-pointy' or 'hex-flat'
+  - `sides` *number* - sides of a cell: 4 or 6
+  - `cellArea` *number* - area of one cell, in square cells
+  - `centre` *function(Cell): Point* - the middle of a cell
+  - `corners` *function(Cell): Point[]* - a cell's corners in order round it, clockwise on a screen whose y grows downwards
+  - `cellAt` *function(Point): Cell* - the cell a point lies in
+  - `neighbours` *function(Cell): Neighbour[]* - the cells one step away, always in the same order
+  - `beside` *function(Cell, Cell): Cell[]* - for a diagonal step between two squares, the two cells it passes between; else none
+  - `steps` *function(Cell, Cell): number* - the fewest steps between two cells when nothing is in the way
+  - `cornerNear` *function(Point): Point* - the grid corner nearest a point
+  - `extent` *function(number, number): {width: number, height: number}* - the size of a board of this many columns and rows, in cells
+  - `cellsTouching` *function({x0: number, y0: number, x1: number, y1: number}): Cell[]* - every cell that may touch a box of the board (a few more than do)
+  - `sampleOffsets` *function(number): Point[]* - points spread evenly over one cell, as offsets from its centre, for measuring how much of a cell a shape covers
+
+## walk.js
+
+> Kit walk: a planned walk over a tiling, and what each step of it costs.
+>
+> Owns:  Kit.walk - `plan` (the cheapest walk between two cells under a cost the caller gives, with the cost of
+>        each step and the running total), `priced` (the same figures for a walk the caller already has, such as
+>        one a hand dragged), `reach` (every cell a budget reaches), `labels` (the words to draw on each step),
+>        and three ready costs: `flat`, `alternating` and `through`.
+> Does not own: the grid (Kit.tiling), what stands in a cell, what a rule system charges for a step (the caller's
+>        cost says), or drawing. Kit.measure in kit/sight.js keeps its own route for square boards with one
+>        multiplier a cell; this file is for a cost the caller writes, on any tiling, with every step priced.
+>
+> Hidden ground: a walk is only as secret as what its cost reads. A walk shown to one viewer is planned with a
+> cost and an `inside` built from what that viewer knows; one planned over the whole map and then cut to seen
+> cells still tells unseen walls and ground through its shape and its figures (kit/BOARD.md, "The page's job").
+>
+> Units: a cost is in whatever the caller counts movement in (feet, metres, movement points). The kit never
+> converts it; a budget and every figure handed back are in the same unit.
+>
+> @layer models
+> @needs core tiling
+
+### `Kit.walk.MOST_STATES_SEARCHED`
+
+The most states one search looks at before it gives up with an error. A state is a cell (times the rule's
+rhythm). A search with no edge to its board and no budget would otherwise never end; 200,000 is a board
+316 cells a side, far past any board the kit draws, and takes well under a second.
+
+### `Kit.walk.plan(tiling, from, to, options)`
+
+The cheapest walk from one cell to another under the caller's cost, with what each step costs and the running
+total. Give a budget and each step also says whether the walk is still within it, so a page can draw the part
+a piece can afford one way and the rest another.
+
+- `tiling` *Object* - a Kit.tiling (Kit.tiling.square(), Kit.tiling.hex())
+- `from` *Cell*
+- `to` *Cell*
+- `options` *Object*
+- `options.cost` *CostRule\|StepCost* - what a step costs: a ready cost (flat, alternating, through) or the caller's own
+- `[options.inside]` *function(Cell): boolean* - true for cells on the board; without it the board has no edge
+- `[options.budget]` *number* - how much the walker has to spend. The walk may cost more: its steps say where it runs out
+- `[options.mostCost]` *number* - give up beyond this cost. Pass the budget here too when a walk past the budget is of no use
+
+**Returns** *WalkPlan\|null* null when there is no way (or none within mostCost)
+
+**Complexity** O(n log n) time and O(n) space, n = cells cheaper to reach than the destination, times the cost's rhythm
+
+```js
+const plan = Kit.walk.plan(Kit.tiling.square(), { x: 1, y: 1 }, { x: 6, y: 4 }, { cost: Kit.walk.alternating(5), budget: 30, inside });
+plan.steps.map((step) => step.total)   // [0, 5, 15, 20, 25, 30]
+```
+
+### `Kit.walk.priced(tiling, cells, options)`
+
+What a walk the caller already has costs, step by step: the cells a hand dragged a piece through, or a route
+a rule system chose. The cells are priced in the order given; the walk ends before the first step the cost
+refuses, and `refusedAt` says where that was.
+
+- `tiling` *Object*
+- `cells` *Cell[]* - the walk, its starting cell first; each must be next to the one before
+- `options` *{cost: (CostRule\|StepCost), budget?: number}*
+
+**Returns** *WalkPlan*
+
+**Complexity** O(cells) time and space
+
+```js
+Kit.walk.priced(Kit.tiling.hex(), draggedCells, { cost: Kit.walk.flat(1), budget: 4 }).left
+```
+
+### `Kit.walk.reach(tiling, from, options)`
+
+Every cell a walk can end on within a budget, each with what the cheapest walk to it costs: where a piece may
+move this turn. The same search as `plan`, so a cell is listed exactly when `plan` finds a walk to it that is
+within the budget.
+
+- `tiling` *Object*
+- `from` *Cell* - where the walk starts; not listed
+- `options` *{cost: (CostRule\|StepCost), budget: number, inside?: function(Cell): boolean}*
+
+**Returns** *Array\<{x: number, y: number, cost: number}\>* nearest first, then row by row
+
+**Complexity** O(n log n) time and O(n) space, n = cells within the budget, times the cost's rhythm
+
+```js
+Kit.walk.reach(Kit.tiling.hex(), { x: 4, y: 4 }, { cost: Kit.walk.flat(1), budget: 3 }).length   // 36
+```
+
+### `Kit.walk.labels(walkPlan, { show = 'total', unitName = '' } = {})`
+
+The words to draw on each step of a plan: the running total on each cell (or each step's own cost), with the
+unit's name on the last. The starting cell has no label.
+
+- `walkPlan` *WalkPlan*
+- `[options]` *{show?: 'total'\|'step', unitName?: string}* - show: which figure each cell carries (default 'total')
+
+**Returns** *Array\<{x: number, y: number, text: string, isOverBudget: boolean}\>*
+
+**Complexity** O(steps) time and space
+
+```js
+Kit.walk.labels(plan, { unitName: 'ft' }).map((label) => label.text)   // ['5', '15', '20 ft']
+```
+
+### `Kit.walk.flat(perStep = 1)`
+
+A cost that charges the same for every step, a square's diagonal steps included.
+
+- `[perStep=1]` *number* - what one step costs, in the caller's unit
+
+**Returns** *CostRule*
+
+```js
+Kit.walk.flat(5)   // five feet a square, any direction
+```
+
+#### `Kit.walk.flat().of()`
+
+_Undocumented: add a JSDoc block in the source._
+
+### `Kit.walk.alternating(perStep = 1)`
+
+A cost whose diagonal steps cost one step, then two, then one, in turn (the count many square-grid games
+use so that a diagonal walk is not shorter than it looks). Steps to a side neighbour always cost one.
+
+- `[perStep=1]` *number* - what one ordinary step costs, in the caller's unit
+
+**Returns** *CostRule*
+
+```js
+Kit.walk.alternating(5)   // diagonals cost 5, 10, 5, 10 ...
+```
+
+#### `Kit.walk.alternating().of(step)`
+
+_Undocumented: add a JSDoc block in the source._
+
+### `Kit.walk.through(cost, { enters = () => true, multiplierOf = () => 1, blocksStep = () => false, cutsCorners = false } = {})`
+
+A cost made from another by saying what is in the way: cells that cannot be entered, ground that costs more to
+cross, and boundaries that cannot be stepped over. What each of those is on the caller's board is the caller's
+to say; this only puts the answers together.
+
+- `cost` *CostRule\|StepCost* - the cost of a step over open ground
+- `ground` *Object*
+- `[ground.enters]` *function(Cell): boolean* - true for a cell a walker may step onto (default: every cell)
+- `[ground.multiplierOf]` *function(Cell): number* - how many times the open-ground cost entering a cell costs (2 for rough ground; default 1)
+- `[ground.blocksStep]` *function(Cell, Cell): boolean* - true when something on the boundary stops this step (a thin wall, a shut door)
+- `[ground.cutsCorners=false]` *boolean* - false: a diagonal step is refused when either cell it passes between cannot be entered
+
+**Returns** *CostRule* with the rhythm of the cost it was made from
+
+**Complexity** O(1) time and space for each step priced, beyond what the caller's own answers take
+
+```js
+const cost = Kit.walk.through(Kit.walk.alternating(5), {
+  enters: (cell) => grid.inside(cell.x, cell.y) && !grid.get(cell.x, cell.y).blocksMove,
+  multiplierOf: (cell) => grid.get(cell.x, cell.y).moveCost,
+  blocksStep: (from, to) => edges.stopsStep(from.x, from.y, to.x, to.y),
+});
+```
+
+#### `Kit.walk.through().of(step)`
+
+_Undocumented: add a JSDoc block in the source._
+
+### Types
+
+- **Cell**
+- **Step** - one step of a walk, as a cost is asked about it
+  - `from` *Cell*
+  - `to` *Cell*
+  - `isDiagonal` *boolean* - a step to a square's corner neighbour
+  - `diagonalsBefore` *number* - diagonal steps taken earlier in this walk, counted round the rule's rhythm (0 up to rhythm - 1)
+  - `beside` *Cell[]* - for a diagonal step, the two cells it passes between; else none
+- **CostRule**
+  - `of` *StepCost*
+  - `[rhythm]` *number* - how many diagonal steps it takes for the rule's prices to repeat. 1 (the default) when a diagonal step always costs the same; 2 for a rule whose diagonals cost 1, 2, 1, 2
+- **WalkStep**
+  - `x` *number*
+  - `y` *number*
+  - `cost` *number* - what stepping onto this cell cost; 0 for the cell the walk starts on
+  - `total` *number* - the cost of the walk as far as this cell
+  - `isOverBudget` *boolean* - true when the walk as far as this cell costs more than the budget
+- **WalkPlan**
+  - `steps` *WalkStep[]* - the cells of the walk in order; the first is where it starts
+  - `total` *number* - what the whole walk costs
+  - `budget` *number\|null* - the budget it was planned against; null when none was given
+  - `left` *number\|null* - the budget less the total (negative when over); null with no budget
+  - `isWithinBudget` *boolean* - true with no budget
+  - `affordableSteps` *number* - how many steps (the start not counted) fit the budget; all of them with no budget
+  - `refusedAt` *number\|null* - only from `priced`: the place in the list handed in of the first cell that could not be stepped onto (the steps end before it); null when every step was taken
+
+## area.js
+
+> Kit area: the cells an area shape covers on a tiling, counted by how much of each cell the shape covers.
+>
+> Owns:  Kit.area - `cells` (the cells a circle, a cone, a line or a square covers, each with the share of it
+>        that is covered), `share` (that share for one cell), `origin` (a point pulled to a grid corner or a
+>        cell's centre), `edge` (the outline of the true shape, for drawing it over the cells), the shapes as
+>        a table (`SHAPES`) and the ways of counting a cell as a table (`COUNTS`).
+> Does not own: the grid (Kit.tiling), what an area does to what stands in it, or drawing. Kit.boardGeometry's
+>        templateCells keeps its own rule for the board's template tool (a square counts when its centre is inside).
+>
+> Units: every length is in cells (see kit/tiling.js): a caller whose cells are five feet across divides feet
+> by five. Angles are in radians, 0 pointing east and growing clockwise on a screen whose y grows downwards.
+>
+> @layer models
+> @needs core tiling
+
+### `Kit.area.SHAPES`
+
+The area shapes by id. Add a row to add a shape; a caller may also hand `cells` a row of its own.
+
+Two shapes a rule book may ask for are these with other numbers: a square that starts at the origin and runs
+one way (a cube laid from one of its faces) is a line as wide as it is long; a square with the origin at one
+corner is a square whose origin the caller moves half a side along each axis.
+
+### `Kit.area.COUNTS`
+
+The ways of deciding that a cell is in an area, by id. Rule books differ: 'half' (at least half the cell is
+covered) is the usual one for an area laid from a grid corner; 'centre' asks only whether the cell's centre is
+inside; 'any' takes every cell the shape touches; 'whole' only the cells it covers entirely.
+
+### `Kit.area.COUNT_LABELS`
+
+What each row of COUNTS asks of a cell, in words for a switch or a status line. A game's own rule brings its own words.
+
+### `Kit.area.SNAPS`
+
+The ways a point is pulled to the grid before an area is laid from it, by id.
+
+### `Kit.area.SAMPLES_PER_SIDE`
+
+How many sample points lie along each side of a cell's box when measuring how much of the cell a shape
+covers. 16 gives 256 points on a square (1 part in 256), enough that no cell near half covered is misjudged,
+and an even number so that a straight edge through a square's middle covers exactly half of its points.
+
+### `Kit.area.MOST_POINTS_MEASURED`
+
+The most sample points one call to `cells` measures before it refuses with an error. A shape's size may come
+from another player, and the work grows with its square. 2,560,000 points is 10,000 cells at 16 points a side
+(a circle of radius 49 with no board given) and takes about a quarter of a second.
+
+### `Kit.area.DEFAULT_CONE_ANGLE`
+
+The opening of a cone when the caller gives none, in radians: as wide at any distance as it is long to
+there, so half the opening is the angle whose tangent is one half.
+
+### `Kit.area.cells(tiling, area, { counts = 'half', inside = () => true, samplesPerSide = SAMPLES_PER_SIDE, board = null, mostPoints = MOST_POINTS_MEASURED } = {})`
+
+The cells an area covers. Each cell near the shape is measured for how much of it the shape covers, and the
+counting rule decides whether it is in: by default a cell counts when at least half of it is covered. Cells
+are not cut to any board unless `inside` is given.
+
+- `tiling` *Object* - a Kit.tiling: the same call serves squares and hexagons
+- `area` *Area*
+- `[options]` *Object*
+- `[options.counts='half']` *string\|number\|CountRule* - a key of COUNTS, a least share (0.25: a quarter covered is enough), or the caller's own rule
+- `[options.inside]` *function(Cell): boolean* - true for cells that may be in the area (on the board, not solid rock)
+- `[options.samplesPerSide=16]` *number* - how finely each cell is measured
+- `[options.board]` *{w: number, h: number}\|null* - a board this many cells across and down: cells off it are left out, and are never measured
+- `[options.mostPoints=2560000]` *number* - the most sample points this call may measure (see MOST_POINTS_MEASURED)
+
+**Returns** *Array\<{x: number, y: number, share: number}\>* row by row, each with the share of it that is covered
+
+**Complexity** O(c x samplesPerSide^2) time and O(c) space, c = cells in the box round the shape, about (2 x reach + 2)^2
+
+```js
+// A circle of radius 4 cells laid from a grid corner covers 52 squares when half a square is enough.
+Kit.area.cells(Kit.tiling.square(), { shape: 'circle', origin: { x: 6, y: 6 }, size: 4 }).length
+```
+
+### `Kit.area.share(tiling, cell, area, { samplesPerSide = SAMPLES_PER_SIDE } = {})`
+
+How much of one cell an area covers.
+
+- `tiling` *Object* - a Kit.tiling
+- `cell` *Cell*
+- `area` *Area*
+- `[options]` *{samplesPerSide?: number}* - how finely the cell is measured (default 16 points a side)
+
+**Returns** *number* 0 (untouched) to 1 (wholly covered), to within one part in the number of sample points
+
+**Complexity** O(samplesPerSide^2) time
+
+```js
+Kit.area.share(Kit.tiling.square(), { x: 2, y: 0 }, { shape: 'circle', origin: { x: 0, y: 0 }, size: 3 })
+```
+
+### `Kit.area.origin(tiling, point, snap = 'corner')`
+
+Where an area starts when a person points somewhere: the pointed place pulled to the nearest grid corner (the
+usual origin of an area), to the centre of the cell pointed at, or left where it is.
+
+- `tiling` *Object*
+- `point` *Point*
+- `[snap='corner']` *'corner'\|'centre'\|'none'*
+
+**Returns** *Point*
+
+```js
+Kit.area.origin(Kit.tiling.hex(), pointerOnBoard)   // the nearest corner where three hexagons meet
+```
+
+### `Kit.area.edge(area, { segments = EDGE_SEGMENTS } = {})`
+
+The outline of the true shape, as points of the board in order round it: what to draw over the cells so a
+person sees the circle or the cone itself and why each cell is in or out.
+
+- `area` *Area*
+- `[options]` *{segments?: number}* - straight pieces a curve is drawn with (default 48)
+
+**Returns** *Point[]* empty for a caller's own shape that has no `edge`
+
+**Complexity** O(segments) time and space
+
+```js
+Kit.area.edge({ shape: 'cone', origin: { x: 4, y: 4 }, size: 3, direction: Math.PI / 2 })
+```
+
+### Types
+
+- **Point**
+- **Measures** - an area's sizes as a shape reads them, in cells and radians
+  - `size` *number* - radius of a circle, length of a cone or a line, side of a square
+  - `width` *number* - width of a line
+  - `direction` *number* - which way a cone or a line points, and how a square is turned
+  - `angle` *number* - opening of a cone
+- **AreaShape** - one row of SHAPES
+  - `label` *string*
+  - `holds` *function(number, number, Measures): boolean* - is the point this far east and south of the origin inside the shape?
+  - `reach` *function(Measures): number* - the furthest any point of the shape is from the origin
+  - `edge` *function(Measures, number): Point[]* - the shape's outline as offsets from the origin, curves in this many pieces
+- **Area** - an area a caller lays on a board
+  - `shape` *string\|AreaShape* - a key of SHAPES, or a row of the caller's own
+  - `origin` *Point* - where it starts (cone, line) or its centre (circle, square)
+  - `size` *number* - radius of a circle, length of a cone or a line, side of a square, in cells
+  - `[width]` *number* - of a line, in cells; default 1
+  - `[direction]` *number* - radians; default 0 (east)
+  - `[angle]` *number* - opening of a cone in radians; default as wide as it is long
+
+## doors.js
+
+> Kit doors: doors as plain rows that open, shut and lock, and what a page asks about them.
+>
+> Owns:  Kit.doors - the door row (DoorRow); the kit's door states (STATES) and acts (ACTS) as tables; a caller's
+>        own rows and rule laid over them (configured); what an actor may do to a door now (choices); a door after
+>        an act (acted); the rows doors add to Kit.edges (edgeRows) and the doors that fill a cell (cellDoors);
+>        finding a door named from either side of its boundary (at); cleaning a door read from saved data
+>        (cleaned, and cleanedOrWhy to say why one is refused); and the rules the map files share for ids, plain
+>        text and showing a value in a message (isId, isPlainText, quoted).
+> Does not own: what a key is or who holds one (the caller hands in the actor's keys), whether an actor stands
+>        near enough to a door or may touch it at all (the caller's "allows" rule), drawing, or sight and movement
+>        themselves: Kit.edges, Kit.sight and Kit.measure read the rows this file makes.
+>
+> @layer models
+> @needs core sight
+
+### Types
+
+- **DoorRow** - one door, as plain data that can be saved and sent
+  - `id` *string* - unique among a map's doors
+  - `x` *number* - column of the cell the door stands on, or beside
+  - `y` *number* - row of that cell
+  - `side` *'north'\|'east'\|'south'\|'west'\|null* - the side of cell (x, y) the door stands on, as Kit.edges rows name it; null: the door fills the cell
+  - `state` *string* - a key of the door states in force (STATES by default)
+  - `[key]` *string\|null* - any text the caller chooses; whoever holds a matching key may do the acts that need one. Absent or null: no lock
+  - `[label]` *string* - what the door is called ("the cellar door")
+- **DoorState** - what a door does while it is in one state
+  - `label` *string* - shown and read out ("Shut")
+  - `blocksMove` *boolean* - a piece cannot pass it
+  - `blocksSight` *boolean* - a line of sight, or of light, cannot pass it
+- **DoorAct** - something done to a door that moves it from one state to another
+  - `label` *string* - shown on the button that does it ("Lock")
+  - `from` *string[]* - the states it can be done from
+  - `to` *string* - the state it leaves the door in
+  - `[needsKey]` *boolean* - only someone holding the door's key may do it
+- **Actor** - who wants to act on a door
+  - `[keys]` *string[]* - the keys they hold; absent: none. Any other field is the caller's, handed to "allows"
+- **DoorChoice** - one act a page may offer for a door
+  - `act` *string* - the act's id
+  - `label` *string*
+  - `canDo` *boolean* - this actor may do it now
+  - `[why]` *string* - when canDo is false: why not, in words
+- **DoorTables** - the rows in force for one set of door functions
+  - `states` *Object\<string, DoorState\>*
+  - `acts` *Object\<string, DoorAct\>*
+  - `allows` *AllowsRule\|null*
+
+## light.js
+
+> Kit light: lights on a square board, how brightly each cell is lit, and what each viewer sees by that light.
+>
+> Owns:  Kit.light - the light row (LightRow), the sense row (SenseRow) and the level row (LevelRow) as plain data;
+>        the light levels as an ordered table (LEVEL_ROWS, darkest first by rank), each level's place in that order
+>        (LEVELS: the whole number a cell's level is) and a game's own levels laid over the kit's (configured); the
+>        level of every cell from a list of lights (levels); the cells a set of viewers sees now through their
+>        senses (seen); what has ever been seen (remembered); the brightness Kit.ui.Board draws each cell at
+>        (boardLight, by the BRIGHTNESS table, one row a level); the Board's pools of light for lights that are on
+>        (glows); and a few plain example senses (SENSES).
+> Does not own: lines of sight. Kit.sight.fov draws every line here, so a light and an eye are stopped by the same
+>        walls and doors, and sight stays the same from either end. Nor what blocks sight (the caller's blocksSight
+>        and edges), what a sense or a level is in a game (a caller writes its own rows), darkness that beats light
+>        (a light only ever raises a cell, so a spell that darkens lit ground is the caller's own pass over the
+>        levels this file returns), or drawing. Squares only, as Kit.sight is.
+>
+> @layer models
+> @needs core sight doors
+
+### Types
+
+- **LightRow** - one light, as plain data
+  - `id` *string*
+  - `x` *number* - column of the cell it stands on
+  - `y` *number* - row of that cell
+  - `bright` *number* - how many cells out its inner range reaches; 0: it has none
+  - `dim` *number* - how many cells further its outer range reaches
+  - `[gives]` *{bright?: string, dim?: string}* - the level each range gives, by level id; absent (or a range left out): the inner range gives "bright" and the outer "dim"
+  - `[colour]` *string* - for the Board's pool of light: a CSS colour or a palette key
+  - `[isOn]` *boolean* - default true
+- **SenseRow** - one way of seeing
+  - `id` *string*
+  - `label` *string*
+  - `needs` *string* - the id of the least light level a cell needs to be seen this way
+  - `[range]` *number\|null* - how many cells out it reaches; null or absent: no limit of its own
+- **LevelRow** - one level of light
+  - `label` *string* - what a page calls it ("Dim light")
+  - `rank` *number* - its place among the levels: a darker level has a lower rank, and no two share one
+  - `seen` *number* - how brightly Kit.ui.Board draws a cell seen at this level: above MEMORY_BRIGHTNESS.remembered and at most 1, so memory never looks like sight
+- **LevelSet** - the levels in force, and what is worked out from them once
+  - `rows` *Object\<string, LevelRow\>*
+  - `names` *ReadonlyArray\<string\>* - the level ids, darkest first
+  - `indexOf` *Object\<string, number\>* - each level's place in names: the number a cell's level is
+  - `seenKeys` *ReadonlyArray\<string\>* - the BRIGHTNESS key of a cell seen at each level, in names' order
+  - `brightness` *Object\<string, number\>* - BRIGHTNESS: one seen row a level, then remembered and unseen
+- **Eye** - one viewer: where they stand and how they see
+  - `x` *number*
+  - `y` *number*
+  - `senses` *SenseRow[]*
+- **SightOptions**
+  - `blocksSight` *function(\*, number, number): boolean* - (value, x, y) -> does this cell stop a line of sight
+  - `[edges]` *Object* - a Kit.edges set: thin walls and shut doors on cell boundaries
+
+## viewer-view.js
+
+> Kit viewer view: what one viewer is sent of a scene, made only from what that viewer may see.
+>
+> Owns:  Kit.viewerView: `RULES` (the kit's rule rows for common kinds of thing: pieces, doors, marks, notes,
+>        lights, each with the check of its own fields), `rulesFor` (a caller's rows laid over them), `of` (one
+>        viewer's view of a scene), `remembered` (a viewer's memory, built from the views it was sent), `bytes` (a
+>        view as canonical JSON in UTF-8), `digest` (a short text for showing two byte strings are equal),
+>        `differences` (the paths at which two views differ) and `hiddenFrom` (what a viewer is not sent, for a
+>        referee's screen and for tests).
+> Does not own: sight or light (the caller hands in which cells the viewer sees now, and the light map), any rule
+>        of a game or any list of roles (who may see what is the rule rows and the viewer's owner names), who
+>        owns what (the caller hands in each viewer's owner names), sending, or drawing.
+>
+> The promise. A view is made only from the parts of a scene the viewer may see, so two scenes that differ only
+> in what the viewer may not see give that viewer equal views, and `bytes` gives equal views equal bytes. Equal
+> bytes are also equal in length, so the size of what is sent says nothing about hidden content either.
+>
+> Closed here (the caller need not mind them):
+> - A thing that is not shown leaves no trace: no entry, no blank, no count, no gap in a list, no field naming it.
+>   Every kind that has a rule is sent as a list, even an empty one, so whether a kind is present in the scene is
+>   not told either.
+> - List order and key order: every list of things is sorted by id, and `bytes` sorts object keys, so the order
+>   in which the scene's lists and objects were built never reaches the bytes.
+> - Fields: a shown thing carries only its rule's `fields` (and `ownedFields` for its owner). A field the thing
+>   lacks is left out and a field that is null is sent as null; numbers are written one way (-0 as 0), and
+>   undefined, NaN, Infinity, functions and class instances are refused, never silently changed.
+> - One check for every viewer. Every thing of a kind with a rule is copied as plain data once, and checked by its
+>   row (`check`: the kit's rows refuse a piece, door or light off the board, a mark whose points are not numbers,
+>   an owner that is not a text), and its cells, owner and look are worked out, all before anything about the
+>   viewer is read. So a bad thing anywhere in the scene, hidden or not, is refused for every viewer in the same
+>   words: it never gives its owner a view and breaks everyone else's. It is refused, not dropped, so the fault is
+>   found where it was made.
+> - Size: a piece's footprint is cut to the board before any of its cells is listed, so a piece given a huge size
+>   costs no more than one that covers the whole board.
+> - A kind with no rule is not sent at all (fail closed). With `kindWithoutRule: 'throw'` the call throws instead,
+>   naming the kind, so a missing row is found while developing. Kinds and rows are looked up by their own names
+>   only: a kind called "constructor", "toString" or "__proto__" is a kind like any other.
+> - Tiles: a cell not seen now and never sent before is null. Light is sent only for cells seen now. `board.light`
+>   is always sent: null when the scene has no light map.
+> - Owner names: a viewer owns only what its `owns` names. Its id is never an owner name, so a player cannot gain
+>   what an owner name owns by choosing that name as its id.
+> - The viewer is read once: its id, sees, owns and seesAll are copied at the entry and only the copy is read; a
+>   rule's functions are handed that copy (frozen), never the object the caller passed.
+> - Doors (the kit's row): a viewer who does not own a door is sent what its state looks like, not what it is: a
+>   locked door is sent as shut (the row's `seenAs`). Only its owner and a referee are sent "locked".
+> - Memory is built only from views, so it cannot hold anything the viewer was not sent. A memory names its viewer,
+>   and `of` refuses another viewer's memory. `of` checks a memory's whole shape: only its own keys, one tile a
+>   cell, each a text or null, each kind a list of things with ids of their own, each passing its row's check and
+>   standing on the board.
+> - A thing last seen on a cell that is seen now, and not shown now, is dropped from what is remembered: the viewer
+>   is looking at the place and it is not there.
+> - Lights are shown by the cell they stand on (the kit's row), not by the cells they light.
+>
+> The caller must mind:
+> - Owner names are set by whoever holds the scene, from its own record of who plays what, never taken from the
+>   viewer's own claim: `owns` is the whole of what a viewer may own, so list the viewer's own seat in it too.
+> - Light from lights the viewer is not shown. A light that is not shown is not sent, but the light level of every
+>   seen cell is, and that level is whatever the light map handed in holds. So a hidden light's glow on seen cells
+>   is told, and where the light stands can be worked out from it: four places of one hidden torch can give four
+>   different views. Many games want exactly that (the glow of a lamp round a corner). A game that wants no glow
+>   from lights the viewer is not shown builds the map it hands in from the lights that viewer is shown, one map a
+>   viewer: `const shown = Kit.viewerView.of({ ...scene, board: { ...scene.board, light: null } }, viewer).things.lights`,
+>   then `Kit.light.levels(grid, shown, { blocksSight })` (it takes any list of light rows), and the view is made
+>   with that map as `board.light`.
+> - Whether the scene has a light map is told (`board.light` is null without one). A game that turns light on and
+>   off for a reason the viewer may not know hands in a map every time (all bright for daylight).
+> - Errors. An error's words are for whoever holds the scene: they name kinds, ids and fields of things the viewer
+>   may not see. Never pass an error's text to a viewer; tell it only that its view could not be made.
+> - A refused thing stops every viewer's view until it is fixed, so check what a player hands in before it enters
+>   the scene (Kit.doors.cleaned for a door read from saved data).
+> - A memory is kept by whoever holds the scene, one for each viewer, and never taken from a viewer's machine.
+>   `of` checks its shape, but cannot tell a planted tile or thing from one that was sent.
+> - Ids are sent with every shown thing. An id that says what a thing is ("trap-3") gives that away once the thing
+>   is shown; use ids that say nothing ("t-81f2"). Names and labels are sent as they are, too. The board's size
+>   (w, h) is sent to everyone.
+> - A thing that straddles seen and unseen cells (a piece two cells a side) is shown whole when any of its cells is
+>   seen, with its real place and size. A caller that wants it shown only when every cell is seen writes `shown` as
+>   a function.
+> - A door between a seen and an unseen cell is shown (a cell beside it is seen); what lies past it is not.
+> - Door states of a game's own (Kit.doors.configured): the kit's row knows only open, shut and locked, and sends
+>   any other state as "shut" to a viewer who does not own the door. A game with states of its own lays its own
+>   doors row: `{ ...Kit.viewerView.RULES.doors, seenAs: (door) => ({ ...door, state: lookOf(door.state) }) }`.
+> - A thing with no place (an empty `cellsOf`) is never in sight: give its kind 'owned', 'always' or a function.
+> - A mark that reaches from seen into unseen cells is sent whole, every point of it.
+> - A remembered tile is what the viewer saw last. When the map changes there, the viewer keeps the old tile until
+>   it sees the cell again; that is the point of memory, but a page that wants changes told must send them.
+> - Absent and null: a field missing from one thing and null on another is sent as it is. Where that difference
+>   itself tells something, give every thing the field.
+> - A `shown` function, a `cellsOf`, a `check` and a `seenAs` are the caller's code: whatever they read decides
+>   what is sent, and one that throws for one viewer and not another tells the difference.
+> - `fields` and `ownedFields` may be functions of (thing, viewer), so one kind sends different fields in different
+>   states: a card lying face up sends its face, face down only its back. Which names are sent is itself seen (a
+>   view holding `face` says the card is face up), so choose by state the viewer may know. And a thing keeps its id
+>   when it turns over or changes hands: a viewer who once saw a card's face knows that card again by its id when it
+>   lies face down. Give a card a new id when it is shuffled or passes out of sight, where that matters.
+> - Time: `of` takes longer for a scene with more things, hidden ones included. A viewer who can time the reply
+>   learns something of the hidden count; send at a fixed pace if that matters.
+> - A referee (`seesAll`) is sent every field of every thing of every kind that has a rule (a door's real state
+>   too), every tile and every light level; never a kind with no rule.
+>
+> Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-viewer-view.js.
+>
+> @layer models
+> @needs core seeded
+
+### `Kit.viewerView.RULES`
+
+The kit's rows for the common kinds of thing. Their fields are those Kit.ui.Board, Kit.doors and Kit.light read,
+so a view's lists can be handed to them. A caller lays its own rows over these (rulesFor); a kind none names is
+not sent.
+
+### `Kit.viewerView.rulesFor(given = {})`
+
+The rules in force: the caller's rows laid over the kit's, kind by kind. A row of the same kind replaces the
+kit's whole; null removes it. Kinds are the rows' own keys, so a row read from JSON named "__proto__" or
+"constructor" is a row like any other.
+
+- `[given]` *Object\<string, KindRule\|null\>*
+
+**Returns** *Object\<string, KindRule\>*
+
+**Complexity** O(kinds)
+
+```js
+Kit.viewerView.rulesFor({ cards: { cellsOf: () => [], shown: 'owned', fields: ['id', 'face'], ownerOf: (card) => card.holder } })
+```
+
+### `Kit.viewerView.of(scene, viewer, options = {})`
+
+One viewer's view of a scene: plain data made only from what that viewer may see.
+
+- `scene` *Scene*
+- `viewer` *Viewer*
+- `[options]` *ViewOptions*
+
+**Returns** *View*
+
+**Complexity** O(cells + size of the things + things x their cells + things log things) time and space; a kit piece's cells are cut to the board, so at most w x h each
+
+```js
+const view = Kit.viewerView.of(scene, { id: 'ann', sees: seenMask, owns: ['ann', 'blue'] }, { memory });
+send(Kit.viewerView.bytes(view));
+memory = Kit.viewerView.remembered(memory, view);
+```
+
+### `Kit.viewerView.remembered(memory, view)`
+
+A viewer's memory after it was sent a view: the tiles it has been sent, and every thing as last sent. Built only
+from views, never from a scene, so it cannot hold anything the viewer was not sent.
+
+- `memory` *Memory\|null\|undefined* - the memory the view was made with (only its viewer is checked: the view already holds what it remembered)
+- `view` *View* - from `of`, made with that memory
+
+**Returns** *Memory* a new memory
+
+**Complexity** O(cells + things in the view)
+
+```js
+memory = Kit.viewerView.remembered(memory, Kit.viewerView.of(scene, viewer, { memory }));
+```
+
+### `Kit.viewerView.bytes(view)`
+
+A view as canonical JSON in UTF-8: object keys sorted, lists in the order `of` gives, no undefined, numbers
+written one way. Equal views give equal bytes, and so bytes of equal length, whatever order the scene's lists
+and objects were built in.
+
+- `view` *View* - or any plain data
+
+**Returns** *Uint8Array*
+
+**Complexity** O(size of the view)
+
+```js
+socket.send(Kit.viewerView.bytes(Kit.viewerView.of(scene, viewer)));
+```
+
+### `Kit.viewerView.digest(data)`
+
+A short hex text of some bytes, for showing on a screen that two byte strings are equal. A plain,
+non-cryptographic hash (Kit.seeded.hasher, 53 bits): two different byte strings share a digest about once in
+10^15 pairs by chance, and anyone can make two that share one on purpose. Never use it to prove anything to
+someone who might cheat; compare the bytes for that.
+
+- `data` *Uint8Array* - from `bytes`
+
+**Returns** *string* 14 hex digits
+
+**Complexity** O(bytes)
+
+```js
+Kit.viewerView.digest(Kit.viewerView.bytes(view)) // '0a3f19c2e4b871'
+```
+
+### `Kit.viewerView.differences(first, second)`
+
+The paths at which two views differ, such as 'things.pieces[id=scout].x' or 'board.tiles[12]', for a test's
+message and for a screen. Lists of things are matched by id, other lists by place.
+
+- `first` *View*
+- `second` *View*
+
+**Returns** *string[]* sorted paths; empty when the views are equal
+
+**Complexity** O(size of the views)
+
+```js
+Kit.viewerView.differences(before, after) // ['things.pieces[id=guard].x']
+```
+
+### `Kit.viewerView.hiddenFrom(scene, viewer, options = {})`
+
+What a viewer is not sent: the ids, by kind, of things not shown now (a thing remembered but not in sight is
+listed, since what is sent of it is the past), every id of a kind with no rule, and the cells not seen now
+(a remembered tile is the past too). For a referee's screen and for tests; it is never part of a view.
+
+- `scene` *Scene*
+- `viewer` *Viewer*
+- `[options]` *ViewOptions* - the options the view is made with
+
+**Returns** *{things: Object\<string, string[]\>, cells: Array\<{x: number, y: number}\>}* only kinds with something hidden are listed
+
+**Complexity** as `of`
+
+```js
+Kit.viewerView.hiddenFrom(scene, { id: 'ref', seesAll: true }) // { things: {}, cells: [] }
+```
+
+### Types
+
+- **SceneBoard**
+  - `w` *number* - columns, a whole number from 1
+  - `h` *number* - rows, a whole number from 1
+  - `tiles` *Array\<string\|null\>* - one tile id a cell, the cell (x, y) at y * w + x; null for nothing there
+  - `[light]` *ArrayLike\<number\>\|null* - one brightness a cell, finite numbers, same indexing; absent or null: no light map
+- **Scene**
+  - `board` *SceneBoard*
+  - `things` *Object\<string, Array\<Object\>\>* - lists of things by kind ('pieces', 'doors', ...). Every thing has an `id`, a text unique within its kind
+- **Viewer**
+  - `id` *string* - who this view is for; never an owner name
+  - `[sees]` *ArrayLike\<number\>* - 1 for each cell seen now, 0 for the rest (index y * w + x). Absent: sees nothing
+  - `[owns]` *string[]* - every owner name this viewer speaks for (its own seat, a side, a team), set by whoever holds the scene. Absent: it owns nothing
+  - `[seesAll]` *boolean* - a referee: sent everything
+- **BoardSize** - the board's size, handed to a rule's cellsOf and check
+  - `w` *number*
+  - `h` *number*
+- **ShownRule** - when a thing of the kind is sent.
+- **FieldNames** - the names of the fields sent: a fixed list, or a function asked (thing, viewer) for one thing, so that one kind can send different fields in different states (a card's face while it lies face up, its back while it lies face down)
+- **KindRule** - how one kind of thing is shown: a row
+  - `cellsOf` *function(Object, BoardSize): Array\<{x: number, y: number}\>* - the cells it stands on or touches; empty for a thing with no place. When `remembers` is true it is also asked of the thing as it was sent, so it must work on the fields in `fields`
+  - `shown` *ShownRule*
+  - `fields` *FieldNames* - the only fields sent when it is shown (`id` is always sent)
+  - `[ownedFields]` *FieldNames* - more fields sent to its owner
+  - `[ownerOf]` *function(Object): (string\|null)* - the owner name of a thing, or null; absent: nothing is owned
+  - `[remembers]` *boolean* - a viewer's memory keeps things of this kind where they were last seen
+  - `[check]` *function(Object, BoardSize): (string\|null)* - what is wrong with a thing, in words that follow its name ("stands at (9, 0), off a board 5 by 2; fix: ..."), or null for a good one. Asked once of every thing for the whole scene, and of things in a memory as they were sent, so it must pass the fields in `fields`
+  - `[seenAs]` *function(Object): Object* - the thing as it looks to a viewer who does not own it (a locked door looks shut); it keeps its id. Absent: it looks as it is
+- **ViewBoard**
+  - `w` *number*
+  - `h` *number*
+  - `tiles` *Array\<string\|null\>* - the tile of each cell seen now or remembered; null for the rest
+  - `seen` *number[]* - 1 for each cell seen now, 0 for the rest
+  - `light` *Array\<number\|null\>\|null* - the brightness of each cell seen now, null for the rest; null when the scene has no light map
+- **View** - what one viewer is sent: plain data
+  - `viewer` *string* - the viewer's id
+  - `board` *ViewBoard*
+  - `things` *Object\<string, Array\<Object\>\>* - for each kind with a rule, the things shown now, cut to their fields, sorted by id
+  - `lastSeen` *Object\<string, Array\<Object\>\>* - for each kind whose rule remembers, things not shown now as they were last sent, sorted by id; empty without a memory
+- **Memory** - what a viewer has been sent before, from `remembered`
+  - `viewer` *string*
+  - `w` *number*
+  - `h` *number*
+  - `tiles` *Array\<string\|null\>* - the last tile sent for each cell, null for a cell never sent
+  - `things` *Object\<string, Array\<Object\>\>* - by kind, every thing as it was last sent
+- **ViewOptions**
+  - `[rules]` *Object\<string, KindRule\|null\>* - rows laid over RULES (see rulesFor); null removes the kit's row
+  - `[memory]` *Memory\|null* - this viewer's memory, from `remembered`
+  - `[kindWithoutRule='drop']` *'drop'\|'throw'* - what to do with a kind in the scene that has no rule: leave it out of the view, or throw naming it (for development)
+- **Placed** - one thing of the scene with what is worked out about it once, for every viewer
+  - `thing` *Object* - a plain copy of the thing
+  - `cells` *Array\<{x: number, y: number}\>* - from its rule's cellsOf
+  - `owner` *string\|null* - from its rule's ownerOf
+  - `looks` *Object* - the thing as a viewer who does not own it sees it (seenAs)
+- **Looker** - the viewer as the view reads it: copied once at the entry
+  - `id` *string*
+  - `viewer` *Viewer* - a frozen copy { id, owns, seesAll }, handed to a rule's functions
+  - `seesAll` *boolean*
+  - `seen` *Uint8Array* - 1 for each cell seen now
+  - `owners` *Set\<string\>* - the owner names from `owns`, and nothing else
+
+## map-make.js
+
+> Kit map make: a map as plain data, the pure edits that make one, the rooms it holds, and the ground that
+> Kit.ui.Board, Kit.sight and Kit.measure read from it.
+>
+> Owns:  Kit.mapMake - the map (MapData: tiles, walls, doors, lights, regions, pictures), the kit's tile kinds
+>        (TILES) and wall kinds (WALL_KINDS) with a caller's rows laid over them (configured), a blank map, the
+>        edits (each returns a new map and throws an Error naming the fix on a bad cell, id or size; the paint
+>        bucket's reach is a row of FILL_REACHES, by default the room), the rooms of
+>        a map (rooms, roomRegions), the ground as a board (boardOf), and cleaning a map read from saved data
+>        (cleaned, LIMITS), saying why one is refused (cleanedOrWhy).
+> Does not own: what a door's states and acts are (Kit.doors), light and sight (Kit.light, Kit.sight), routes and
+>        distances (Kit.measure, over boardOf), undo (Kit.history over whole maps), drawing, or any game rule: what
+>        a tile costs to cross or what a wall stops are rows the caller can replace. Squares only.
+>
+> @layer compositions
+> @needs core space sight doors light
+
+### Types
+
+- **Cell**
+- **WallRow** - a thin wall on one side of a cell, as Kit.edges rows name a boundary
+  - `x` *number*
+  - `y` *number*
+  - `side` *'north'\|'east'\|'south'\|'west'*
+  - `kind` *string* - a key of the wall kinds in force (WALL_KINDS by default)
+- **RegionRow** - a named set of cells, as Kit.ui.Board draws regions
+  - `id` *string*
+  - `label` *string*
+  - `cells` *Cell[]*
+  - `[look]` *string* - a row of the Board's region looks
+- **ArtRow** - a picture laid on the map, in cells, as Kit.ui.Board's "art" prop
+  - `id` *string*
+  - `src` *string* - a path, an https address, or a picture written into the data
+  - `x` *number*
+  - `y` *number*
+  - `w` *number*
+  - `h` *number*
+  - `[opacity]` *number* - 0 to 1
+- **MapData** - a whole map.
+  - `w` *number* - columns
+  - `h` *number* - rows
+  - `tiles` *string[]* - one tile id a cell, row by row (index y * w + x)
+  - `walls` *WallRow[]* - at most one a boundary
+  - `doors` *Object[]* - DoorRow (Kit.doors), at most one a boundary or cell
+  - `lights` *Object[]* - LightRow (Kit.light)
+  - `regions` *RegionRow[]*
+  - `art` *ArtRow[]*
+- **TileKind** - what one kind of ground does
+  - `id` *string*
+  - `label` *string*
+  - `blocksMove` *boolean*
+  - `blocksSight` *boolean*
+  - `moveCost` *number* - multiplier for stepping onto it (Kit.measure's costOf)
+- **WallKind** - what one kind of thin wall does
+  - `label` *string*
+  - `blocksMove` *boolean*
+  - `blocksSight` *boolean*
+- **Room** - cells a piece could walk between without crossing anything that blocks it, or a door
+  - `id` *string* - 'room-1', 'room-2', ... in the order of each room's first cell, row by row
+  - `cells` *Cell[]* - row by row
+  - `doors` *string[]* - ids of the doors on its edge, in the order of the map's doors
+- **MapTables**
+  - `tiles` *Object\<string, TileKind\>*
+  - `wallKinds` *Object\<string, WallKind\>*
+  - `doors` *Object* - a set of Kit.doors functions
+  - `light` *Object* - a set of Kit.light functions: the light levels a light's ranges may give
+- **PartRule** - how one list of a saved map is read
+  - `part` *string* - its field in the map
+  - `most` *number* - the most rows it may hold
+  - `mostName` *string* - what that bound is, for the reason: a LIMITS name
+  - `[isExact]` *boolean* - it must hold exactly "most" rows (the tiles: one a cell)
+  - `cleanOne` *function(\*, number): {row: \*, why: string\|null}* - (row, index) -> its copy, or why not
+
+## ui/plan-logic.js
+
+> Kit ui plan logic: the rules of the confirm panel and the amount stepper, as pure functions.
+>
+> Owns:  `Kit.uiLogic` members for the amount stepper (where it starts, where a step or a digit key lands, which
+>        ways it can still step, why a row near it cannot be chosen), for a plan (its checks and defaults, whether
+>        it can be confirmed, the one sentence a screen reader says for it) and for the plan-then-confirm flow (a
+>        state machine whose confirm is refused while the plan is blocked, when nothing is planned, and in the
+>        moment after a plan is shown, so the second tap of an accidental double tap never confirms).
+> Does not own: any element or event (kit/ui/plan.js draws ConfirmPanel and AmountStepper from these), or any rule
+>        of a game. What an amount costs, whether it can be paid and why not are worked out by the caller, who hands
+>        in rows that already say so; this file only reads the rows.
+>
+> Every refusal of a bad argument names the function, what was wrong and the fix, because the person reading it is
+> a developer who has just written the wrong call.
+>
+> Text a plan or a row carries may come from other players (a name, a note), so its size is bounded: see PLAN_LIMITS.
+>
+> @layer models
+> @needs core ui/logic ui/form-logic
+
+### `Kit.uiLogic.CONFIRM_GUARD_MS`
+
+A confirm sooner than this after a plan is shown or amended is refused, in milliseconds. It is the second tap of
+a double tap: the first tap picked or changed the plan, and the second would land on Confirm by accident. 500 is
+the usual double-click limit on a computer, and the time the owner approved for the confirm on a game's screen.
+
+### `Kit.uiLogic.PLAN_LIMITS`
+
+How much a plan and a stepper may hold. Words in a plan or a row can come from other players, so one very long
+text must not freeze every viewer's page. Lengths are in characters as JavaScript counts them (UTF-16 units).
+
+Text longer than its limit is cut, with CUT_MARK at its end, wherever the kit reads it (planChecked, planDrawn and
+the amount rules). A cut keeps the plan usable and shows that something was left out; a refusal would let one
+player's words stop another player's act.
+
+A list longer than its limit (lines, blockers, rows) is refused by planChecked and the amount rules, with an
+error naming the fix. A page builds those lists itself, so too many is a mistake in the page, and the fix is to
+sum them up. The panel and the stepper draw through planDrawn and amountRowsDrawn instead, which keep the list to
+its limit and say how many were left out, so drawing never throws because of what someone typed.
+
+No option raises these: no use found needs more, and a page that did would be showing more than a person reads.
+
+### `Kit.uiLogic.CUT_MARK`
+
+What ends a text that was cut to its limit, so a reader sees that something was left out.
+
+### `Kit.uiLogic.amountStart(rows)`
+
+The lowest amount that can be chosen: where a stepper starts, and where Home goes.
+
+- `rows` *AmountRow[]* - lowest amount first
+
+**Returns** *?number* null when no row can be chosen (or there are none)
+
+**Complexity** O(rows) time
+
+```js
+amountStart([{ amount: 1, label: 'Level 1', canChoose: false }, { amount: 2, label: 'Level 2', canChoose: true }]) // 2
+```
+
+### `Kit.uiLogic.amountLast(rows)`
+
+The highest amount that can be chosen: where End goes.
+
+- `rows` *AmountRow[]* - lowest amount first
+
+**Returns** *?number* null when no row can be chosen (or there are none)
+
+**Complexity** O(rows) time
+
+### `Kit.uiLogic.amountStepped(rows, amount, direction)`
+
+The amount one step lands on: the next that can be chosen in that direction, passing over rows that cannot. At an
+end it stays. An amount that can no longer be chosen (it was spent while the stepper was open) moves to the
+nearest that can, in the direction asked.
+
+- `rows` *AmountRow[]* - lowest amount first
+- `amount` *number* - the amount shown now
+- `direction` *1\|-1* - +1 for up, -1 for down
+
+**Returns** *number*
+
+**Complexity** O(rows) time
+
+```js
+amountStepped(rows, 1, 1) // 3, when level 2 cannot be chosen
+```
+
+### `Kit.uiLogic.amountForKey(rows, key)`
+
+The amount a digit key names, when that row can be chosen.
+
+- `rows` *AmountRow[]* - lowest amount first
+- `key` *string* - a KeyboardEvent's key, such as '3'
+
+**Returns** *?number* null for a key that is not one digit, names no row, or names a row that cannot be chosen
+
+**Complexity** O(rows) time
+
+```js
+amountForKey(rows, '3') // 3
+```
+
+### `Kit.uiLogic.amountEnds(rows, amount)`
+
+Which ways a step can still go from an amount: a stepper disables a button that cannot.
+
+- `rows` *AmountRow[]* - lowest amount first
+- `amount` *number* - the amount shown now
+
+**Returns** *{canStepDown: boolean, canStepUp: boolean}*
+
+**Complexity** O(rows) time
+
+### `Kit.uiLogic.amountRowOf(rows, amount)`
+
+The row of an amount.
+
+- `rows` *AmountRow[]*
+- `amount` *number*
+
+**Returns** *?AmountRow* null when no row has that amount; its texts cut to their limits
+
+**Complexity** O(rows) time
+
+### `Kit.uiLogic.amountReasons(rows, amount)`
+
+The rows a stepper explains: the amount itself and the rows just below and just above it, each only when it
+cannot be chosen. These are what a person reaches for next, so a disabled button or a step that jumps a row
+has its reason in words beside it.
+
+- `rows` *AmountRow[]* - lowest amount first
+- `amount` *number* - the amount shown now
+
+**Returns** *AmountRow[]* lowest amount first; empty when there is nothing to explain
+
+**Complexity** O(rows) time
+
+### `Kit.uiLogic.amountRowsDrawn(rows)`
+
+The rows a stepper draws: the lowest PLAN_LIMITS.mostRows of them, checked and with each text cut, and how many
+were left out. Unlike the amount rules it does not refuse too many rows, so a stepper never throws while drawing.
+
+- `rows` *AmountRow[]* - lowest amount first
+
+**Returns** *{rows: AmountRow[], leftOut: number}*
+
+**Complexity** O(rows) time
+
+### `Kit.uiLogic.planChecked(plan)`
+
+Checks a plan and fills its defaults: "Confirm" and "Cancel" for the buttons, a plain tone for each line, and an
+empty list of blockers.
+Every text longer than its PLAN_LIMITS length is cut, with CUT_MARK at its end.
+
+- `plan` *Plan*
+
+**Returns** *Plan* a new plan; the one handed in is not changed
+
+**Complexity** O(lines + blockers) time and space; each text costs at most its limit
+
+```js
+planChecked({ title: 'Lift', lines: [] }).confirmLabel // 'Confirm'
+```
+
+### `Kit.uiLogic.planDrawn(plan)`
+
+The plan a panel draws: planChecked's plan, but with too many lines or blockers kept to PLAN_LIMITS instead of
+refused. The last line kept says how many lines were left out, and the last blocker kept how many reasons, so a
+blocked plan stays blocked. A panel draws through this so it never throws because of the size of what it is handed.
+
+- `plan` *Plan*
+
+**Returns** *Plan*
+
+**Complexity** O(lines + blockers) time
+
+### `Kit.uiLogic.withoutFullStops(words)`
+
+Words with the full stops at their end taken off, and the spaces around them, so several can sit inside one
+sentence. It walks back from the end one character at a time. A pattern for "dots at the end" would try again
+from every dot in a long run of dots that does not end the text, which takes time that grows with the square of
+its length: forty thousand dots and a letter froze a page for seconds.
+
+- `words` *string*
+
+**Returns** *string*
+
+**Complexity** O(length) time
+
+```js
+withoutFullStops('Lifts 3 stones.') // 'Lifts 3 stones'
+```
+
+### `Kit.uiLogic.planCanConfirm(plan)`
+
+Whether the plan can be confirmed now: it has no blockers.
+
+- `plan` *Plan*
+
+**Returns** *boolean*
+
+### `Kit.uiLogic.planSpoken(plan)`
+
+The one sentence a screen reader says for the whole plan: its title, each line, the cost, and whether it can be
+confirmed or why not.
+
+- `plan` *Plan*
+
+**Returns** *string*
+
+**Complexity** O(lines + blockers) time; the sentence is bounded by PLAN_LIMITS
+
+```js
+planSpoken({ title: 'Lift', lines: [{ label: 'Does', value: 'Lifts 3 stones' }], cost: '3 points' })
+  // 'Lift: Does, Lifts 3 stones; cost, 3 points; ready to confirm.'
+```
+
+### `Kit.uiLogic.planFlowStart(options = {})`
+
+A flow with nothing planned.
+
+- `[options]` *{confirmGuardMs?: number}* - `confirmGuardMs`: how long after a plan is shown or amended, or after the last press of confirm, a confirm is refused, milliseconds, 0 or more (default CONFIRM_GUARD_MS); 0 lets a confirm through at once
+
+**Returns** *PlanFlowState*
+
+**Complexity** O(options) time: each option given is checked once
+
+```js
+planFlowStart({ confirmGuardMs: 800 })
+```
+
+### `Kit.uiLogic.planFlowStep(state, event, nowMs)`
+
+One step of the plan-then-confirm flow. `propose` shows a plan from any phase; `amend` changes the plan shown;
+`confirm` carries it out; `cancel` drops it. Every confirm sets `lastPressAt` to `nowMs`, whether it counts or not.
+A confirm is refused (the state unchanged but for `lastPressAt` and `refusal`) when nothing is planned, when the plan
+has blockers, or when it comes sooner than `guardMs` after the later of the plan being shown or last amended and the
+press of confirm before it. An amend restarts that time, so a press that changed the amount is not taken as half
+of a confirm.
+
+- `state` *PlanFlowState* - from planFlowStart or an earlier step
+- `event` *{type: 'propose'\|'amend', plan: Plan}\|{type: 'confirm'\|'cancel'}*
+- `nowMs` *number* - the time now, in the same milliseconds every step uses (performance.now() in a page)
+
+**Returns** *PlanFlowState* a new state; the one handed in is not changed
+
+**Complexity** O(lines + blockers) time for propose and amend, O(1) for the rest
+
+```js
+let flow = planFlowStart();
+flow = planFlowStep(flow, { type: 'propose', plan }, performance.now());
+flow = planFlowStep(flow, { type: 'confirm' }, performance.now());
+if (flow.phase === 'confirmed') apply(flow.plan); else say(flow.refusal.words);
+```
+
+### Types
+
+- **AmountRow** - One amount a person may pick, as the caller hands it in.
+  - `amount` *number* - the number the choice comes to: points spent, a level, a count
+  - `label` *string* - what the amount is called: "2 points", "Level 3"
+  - `[cost]` *string* - words for what it takes and leaves: "2 of 5 points, 3 left"
+  - `canChoose` *boolean* - whether it can be picked now
+  - `[why]` *string* - why it cannot be picked: "only 5 left"
+- **PlanLine** - One line of a plan: a label and its value, in words.
+  - `label` *string* - "Target", "Reach"
+  - `value` *string* - "the Guard", "2 squares"
+  - `[tone='plain']` *'plain'\|'good'\|'warn'\|'bad'* - how the value is shaded; the words always carry the meaning
+- **Plan** - What will happen and what it costs, before it happens.
+  - `title` *string* - the act, as the person picked it
+  - `lines` *PlanLine[]* - what it will do, line by line
+  - `[cost]` *string* - words for what it takes and leaves
+  - `[blockers]` *string[]* - the reasons it cannot be confirmed now, in words; none or empty means it can
+  - `[confirmLabel='Confirm']` *string* - the words on the confirm button
+  - `[cancelLabel='Cancel']` *string* - the words on the cancel button
+- **PlanRefusal** - Why a step of the flow was refused.
+  - `reason` *'nothing-planned'\|'blocked'\|'too-soon'*
+  - `words` *string* - the reason as a person reads it
+- **PlanFlowState** - Where the plan-then-confirm flow stands.
+  - `phase` *'idle'\|'planned'\|'confirmed'\|'cancelled'*
+  - `plan` *?Plan* - the plan being shown, confirmed or cancelled, with its defaults filled; null while idle
+  - `shownAt` *?number* - when the plan was shown or last amended, in the caller's milliseconds; null while idle
+  - `lastPressAt` *?number* - when the last confirm was pressed, whether or not it counted, in the same milliseconds; null before the first
+  - `guardMs` *number* - how long after shownAt a confirm is refused, milliseconds
+  - `refusal` *?PlanRefusal* - why the last step was refused; null when it was not
+
+## ui/plan.js
+
+> Kit ui plan: the confirm panel and the amount stepper.
+>
+> Owns:  `Kit.ui.ConfirmPanel` (what an act will do and cost, the reasons it cannot be done yet, and Confirm and Cancel;
+>        Enter confirms and Escape cancels while the focus is inside it) and `Kit.ui.AmountStepper` (a minus button, the
+>        amount with its cost, a plus button; arrow keys, + and -, a digit, Home and End; the reason the next amount
+>        cannot be chosen, in words).
+> Does not own: what an amount costs or whether a plan can be done (the caller hands in rows and plans that already
+>        say so), the rules of stepping, of a plan and of the confirm flow (kit/ui/plan-logic.js), or what a confirm
+>        does. A page that wants the guard against a double tap runs each press through Kit.uiLogic.planFlowStep
+>        before it carries the plan out, as kit/plan-show.js does.
+>
+> Both draw what they are handed within Kit.uiLogic.PLAN_LIMITS: a long text is cut with a mark, and too many lines,
+> blockers or rows are kept to the limit with a note of how many were left out, so what another player typed never
+> makes them throw. A page that wants too many refused calls Kit.uiLogic.planChecked when it builds the plan.
+>
+> Any prop may be a plain value or a signal. Both components draw from the theme tokens and Button, so a page
+> restyles them the way it restyles every component (see "Restyling a component" in kit/README.md).
+>
+> @layer presentation
+> @needs core ui ui/core ui/button ui/plan-logic
+
+### `Kit.ui.ConfirmPanel({ plan, onConfirm, onCancel, busy, autoFocus, class: className, children })`
+
+What an act will do and what it costs, before it happens, with Confirm and Cancel.
+
+It shows the title, each line as a label and a value, the cost, and every reason it cannot be confirmed yet in
+words. Confirm is disabled while there is a reason. Enter confirms and Escape cancels while the focus is inside
+it (a button keeps its own Enter). It is a group named by its title, and a screen reader is told the whole plan
+politely each time it changes. It takes the focus only when `autoFocus` is set, and then once, as it appears.
+
+- `props` *Object*
+- `props.plan` *Object* - a Plan (kit/ui/plan-logic.js): { title, lines, cost?, blockers?, confirmLabel?, cancelLabel? }
+- `[props.onConfirm]` *function(): void* - called on Confirm or Enter, only when there is no blocker and it is not busy
+- `[props.onCancel]` *function(): void* - called on Cancel or Escape
+- `[props.busy]` *boolean* - the confirm is under way: Confirm shows it and ignores presses
+- `[props.autoFocus]` *boolean* - put the focus in the panel when it appears
+- `[props.class]` *string* - extra CSS classes
+- `[props.children]` *\** - drawn between the lines and the buttons: an AmountStepper goes here
+
+```js
+html`<${ConfirmPanel} plan=${plan} onConfirm=${confirm} onCancel=${cancel}>
+  <${AmountStepper} label="Points" rows=${rows} amount=${amount} onAmount=${(next) => (amount.value = next)} />
+<//>`
+```
+
+### `Kit.ui.AmountStepper({ rows, amount, onAmount, label, class: className })`
+
+Picks an amount from rows the caller hands in: a minus button, the amount's label and cost, a plus button.
+
+Arrow keys and + and - step, passing over rows that cannot be chosen; a digit picks that amount; Home and End
+go to the lowest and highest that can be chosen. A button with nothing choosable beyond it is disabled, and the
+reason the next row cannot be chosen is shown in words. It is a spinbutton (aria-valuenow, aria-valuetext,
+aria-valuemin, aria-valuemax) named by its label. With one choosable row it shows that row and no buttons.
+
+- `props` *Object*
+- `props.rows` *Object[]* - AmountRow[] (kit/ui/plan-logic.js), lowest amount first: { amount, label, cost?, canChoose, why? }
+- `props.amount` *number* - the amount shown now
+- `props.onAmount` *function(number): void* - called with the amount a press or a key asks for; the caller sets `amount`
+- `props.label` *string* - what the amount is, for the stepper's name: "Points", "Level"
+- `[props.class]` *string* - extra CSS classes Rows past Kit.uiLogic.PLAN_LIMITS.mostRows are left out with a note saying how many, and long texts are cut.
+
+**Complexity** O(rows) per render
+
+```js
+html`<${AmountStepper} label="Points" rows=${rows} amount=${amount} onAmount=${(next) => (amount.value = next)} />`
+```
+
+## ui/grid-logic.js
+
+> Kit ui grid logic: the sums a drawn grid needs, as pure functions, so they run in node and are tested there.
+>
+> Owns:  `Kit.uiLogic` members for a grid drawn as one SVG picture (kit/ui/grid-view.js): the board's size in
+>        cells and its viewBox, every cell of the board, a cell's corners and a walk's centres as SVG points text,
+>        the keyboard cursor's moves, the point and the cell under a pointer, the part of a walk past its budget,
+>        a fill written as a token name or a colour, the words that name a cell, and which boundaries take a
+>        heavier line every so many cells, with those lines as segments on squares.
+> Does not own: any element or event (kit/ui/grid-view.js applies these to the page), the grid's geometry
+>        (Kit.tiling, which this reads through the tiling it is handed), walks (Kit.walk) or areas (Kit.area).
+>
+> Units: lengths are in cells, as in kit/tiling.js; a viewBox and every point text are in cells too. Pixels appear
+> only in `gridPointOf`, which turns a place in the window into a point of the board.
+>
+> @layer models
+> @needs core ui/logic tiling
+
+### `Kit.uiLogic.GRID_CURSOR_KEYS`
+
+Every key gridCursorMoved answers; any other key gets null, so a view lets the key go on.
+
+### `Kit.uiLogic.gridIsOnBoard(columns, rows, cell)`
+
+Whether a cell lies on a board of this many columns and rows.
+
+- `columns` *number*
+- `rows` *number*
+- `cell` *Cell*
+
+**Returns** *boolean*
+
+### `Kit.uiLogic.gridBox(tiling, columns, rows)`
+
+The size of a board of this many columns and rows, in cells: what the tiling says it covers.
+
+- `tiling` *Object* - a Kit.tiling
+- `columns` *number*
+- `rows` *number*
+
+**Returns** *{width: number, height: number}* in cells
+
+```js
+Kit.uiLogic.gridBox(Kit.tiling.hex(), 12, 9)   // { width: 12.5, height: 7.79... }
+```
+
+### `Kit.uiLogic.gridViewBoxArea(tiling, columns, rows, margin)`
+
+The area an SVG of the board shows: the board with a margin all round, so the outer edges and a cursor drawn on
+an edge cell are not cut off.
+
+- `tiling` *Object*
+- `columns` *number*
+- `rows` *number*
+- `margin` *number* - in cells, 0 or more
+
+**Returns** *Area*
+
+### `Kit.uiLogic.gridViewBox(tiling, columns, rows, margin)`
+
+The viewBox text of an SVG of the board (see gridViewBoxArea).
+
+- `tiling` *Object*
+- `columns` *number*
+- `rows` *number*
+- `margin` *number* - in cells
+
+**Returns** *string* "x y width height"
+
+```js
+Kit.uiLogic.gridViewBox(Kit.tiling.square(), 12, 9, 0.1)   // "-0.1 -0.1 12.2 9.2"
+```
+
+### `Kit.uiLogic.gridCells(columns, rows)`
+
+Every cell of a board, row by row.
+
+- `columns` *number*
+- `rows` *number*
+
+**Returns** *Cell[]*
+
+**Complexity** O(columns x rows) time and space
+
+### `Kit.uiLogic.gridPolygon(tiling, cell)`
+
+A cell's corners as SVG points text, for a polygon.
+
+- `tiling` *Object*
+- `cell` *Cell*
+
+**Returns** *string* "x,y x,y ...", in cells
+
+**Complexity** O(sides) time
+
+### `Kit.uiLogic.gridPathPoints(tiling, cells)`
+
+A line through the centres of cells, as SVG points text, for a polyline.
+
+- `tiling` *Object*
+- `cells` *Cell[]* - in the order the line goes
+
+**Returns** *string* "x,y x,y ...", in cells; empty for no cells
+
+**Complexity** O(cells) time and space
+
+### `Kit.uiLogic.gridOutlinePoints(points)`
+
+Points of the board as SVG points text, for a closed outline (Kit.area.edge gives these).
+
+- `points` *Point[]*
+
+**Returns** *string*
+
+**Complexity** O(points) time and space
+
+### `Kit.uiLogic.gridCursorStart(columns, rows)`
+
+Where the keyboard cursor starts when there is none yet: the cell at the middle of the board.
+
+- `columns` *number*
+- `rows` *number*
+
+**Returns** *Cell*
+
+### `Kit.uiLogic.gridCursorMoved(tiling, columns, rows, cell, key)`
+
+Where a key moves the keyboard cursor.
+
+The rule: an arrow moves the cursor one column (Left, Right) or one row (Up, Down). On every tiling of
+Kit.tiling.KINDS that cell is always a neighbour: on hexagons with points up, Up and Down keep the column, so
+holding Up goes up the board in a zigzag between the two cells above; with flat sides up, Left and Right keep the
+row, so holding Right zigzags along it. The choice is made by the cell's column and row alone, so it is the same
+every time. If a tiling did not count that cell as a neighbour, the arrow would take the neighbour lying most
+nearly its way. At the board's edge the cursor stays where it is. Home and End go to the first and the last cell
+of the cursor's row. With no cursor yet, any of these keys puts it in the middle of the board.
+
+- `tiling` *Object*
+- `columns` *number*
+- `rows` *number*
+- `cell` *Cell\|null* - where the cursor is now; one off the board is first brought onto it
+- `key` *string* - a KeyboardEvent key ('ArrowLeft', 'Home' ...)
+
+**Returns** *Cell\|null* a cell on the board, the same cell or a neighbour for an arrow; null for a key this does not answer
+
+**Complexity** O(sides) time
+
+```js
+Kit.uiLogic.gridCursorMoved(Kit.tiling.hex(), 12, 9, { x: 3, y: 4 }, 'ArrowUp')   // { x: 3, y: 3 }
+```
+
+### `Kit.uiLogic.gridPointOf(box, viewBox, clientX, clientY)`
+
+The point of the board under a place in the window. An SVG with a viewBox is drawn as large as fits its box and
+centred in it, keeping its shape (preserveAspectRatio "xMidYMid meet", the default), and this undoes that.
+
+- `box` *ScreenBox* - the element's box in the window, CSS pixels
+- `viewBox` *Area* - the viewBox, in cells (an SVG element's viewBox.baseVal has these fields)
+- `clientX` *number* - CSS pixels from the window's left
+- `clientY` *number* - CSS pixels from the window's top
+
+**Returns** *Point\|null* in cells; null when the element has no size (it is hidden)
+
+```js
+Kit.uiLogic.gridPointOf(svg.getBoundingClientRect(), svg.viewBox.baseVal, event.clientX, event.clientY)
+```
+
+### `Kit.uiLogic.gridCellUnder(tiling, columns, rows, point)`
+
+The cell of the board a point lies in.
+
+- `tiling` *Object*
+- `columns` *number*
+- `rows` *number*
+- `point` *Point\|null* - in cells
+
+**Returns** *Cell\|null* null off the board (in the margin, between the half-cell shifts of a hexagon board's edge) or with no point
+
+**Complexity** O(1) time
+
+### `Kit.uiLogic.gridPathParts(path)`
+
+A walk split where it passes its budget: the part within it, and the part past it. The second part starts on the
+last cell within the budget, so the two lines meet. A step is past the budget when it says so, or when a label on
+the same cell says so.
+
+- `path` *{steps: PathStep[], labels?: PathLabel[]}*
+
+**Returns** *{within: Cell[], beyond: Cell[]}* beyond is empty for a walk within its budget
+
+**Complexity** O(steps + labels) time and space
+
+```js
+Kit.uiLogic.gridPathParts({ steps: plan.steps })   // { within: [...], beyond: [...] }
+```
+
+### `Kit.uiLogic.gridFillOf(fill)`
+
+A fill as CSS writes it: a token name ("--panel") becomes var(--panel); anything else is taken as a CSS colour.
+
+- `fill` *string\|undefined*
+
+**Returns** *string\|null* null with no fill
+
+### `Kit.uiLogic.gridCellWords(cell)`
+
+The words that place a cell, counted from one as a person counts: "Row 3, column 4".
+
+- `cell` *Cell*
+
+**Returns** *string*
+
+### `Kit.uiLogic.gridMajorBoundaries(columns, rows, every)`
+
+Which boundaries between cells take the heavier line drawn every so many cells: counted from the board's first
+column and first row, a boundary after every "every" columns (or rows), inside the board. The board's own edge
+is not one: it is the edge, not a line between cells.
+
+- `columns` *number*
+- `rows` *number*
+- `every` *number* - a whole number of cells; 0 means none
+
+**Returns** *{columns: number[], rows: number[]}* each the number of columns (rows) that lie before the line
+
+**Complexity** O(columns + rows) time and space
+
+```js
+Kit.uiLogic.gridMajorBoundaries(12, 9, 5)   // { columns: [5, 10], rows: [5] }
+```
+
+### `Kit.uiLogic.gridMajorLines(tiling, columns, rows, every)`
+
+The heavier lines as segments in cells, for a tiling whose rows and columns meet in straight lines (squares).
+Hexagons have none: a line between two rows of hexagons zigzags along their sides and a column of them is not
+straight, so a heavier line there would be a different drawing (an outline of a region), not a grid line. On
+hexagons this asks nothing and gives no segments, so a page may pass the same option for every grid.
+
+- `tiling` *Object* - a Kit.tiling
+- `columns` *number*
+- `rows` *number*
+- `every` *number* - a whole number of cells; 0 means none
+
+**Returns** *Array\<{id: string, x1: number, y1: number, x2: number, y2: number}\>* id names it, "column 5" or "row 5"
+
+**Complexity** O(columns + rows) time and space
+
+```js
+Kit.uiLogic.gridMajorLines(Kit.tiling.square(), 12, 9, 5).length   // 3
+```
+
+### Types
+
+- **ScreenBox** - a column and a row, whole numbers
+- **PathStep** - one cell of a walk as a page hands it in (Kit.walk.plan(...).steps)
+  - `x` *number*
+  - `y` *number*
+  - `[isOverBudget]` *boolean* - true when the walk as far as this cell costs more than the budget
+- **PathLabel** - the words drawn on one step (Kit.walk.labels(...))
+  - `x` *number*
+  - `y` *number*
+  - `text` *string*
+  - `[isOverBudget]` *boolean*
+
+## ui/grid-view.js
+
+> Kit grid view: a small drawing of any tiling (squares or hexagons) that a page hands rows to, and that reports
+> what the person pointed at and pressed.
+>
+> Owns:  `Kit.ui.GridView` (one inline SVG of the board: what each cell is, tinted sets of cells, a walk with a
+>        label on each step, closed outlines, markers, a heavier line every so many cells, a pointed cell and a keyboard
+>        cursor), and the tables a page
+>        restyles it by: `Kit.ui.GRID_TONES` (the tones a tint, an outline or a marker may take) and
+>        `Kit.ui.GRID_PATTERNS` (the marks that tell one kind of cell from another without colour).
+> Does not own: any game rule (what a cell is, what a step costs, which cells an area covers: the page hands those
+>        in as rows, from Kit.walk, Kit.area or its own sums), the grid's geometry (Kit.tiling), the sums of
+>        drawing (kit/ui/grid-logic.js, pure and tested by tools/test-grid.js), or the kit's full square board
+>        with pan, zoom, fog and pieces (Kit.ui.Board, kit/ui/board.js).
+>
+> Any prop may be a plain value or a signal. The cells are drawn once and kept: a change to tints, path, outlines,
+> markers or the cursor redraws only that layer (see "@complexity" on GridView).
+>
+> @layer presentation
+> @needs core ui/core ui/scroll ui/grid-logic tiling
+
+### `Kit.ui.GridView(props)`
+
+A drawing of any tiling, square or hexagon: the cells the page names, with tints, a walk, outlines and markers
+over them. It knows no game: it draws the rows it is handed and reports what the person did.
+
+Input: a click or a tap on a cell reports `onCellPressed` (and `onPointPressed` with the point in cells); moving a
+mouse over cells reports `onCellPointed` with each new cell, and null when it leaves. On touch, a press reports
+`onCellPointed` when the finger lands and `onCellPressed` when the same press lifts on the same cell, so a page
+can plan on a first tap and act on a second, or act at once: that choice is the page's. The second argument of
+every report, { by }, says what the person used ('mouse', 'touch', 'pen' or 'keyboard'). The grid is one focus
+stop: arrow keys, Home and End report `onCursorMoved` (Kit.uiLogic.gridCursorMoved is the rule), Enter or Space
+presses the cursor's cell, and the cursor cell's description is read out politely. The page holds the cursor.
+Nothing in the grid moves on its own, so reduced motion needs no change.
+
+Size: the picture is as wide as its box and never wider, its height set by the board's shape. When cells would
+be narrower than GRID_LEAST_CELL_PX, it keeps that width and scrolls sideways in a Kit.ui.ScrollPane. A grid
+handed outlines keeps GRID_OUTLINE_ROOM round the board, so an outline that leaves the board is shown whole
+within that room and cut only beyond it.
+
+What a press chooses (chooses): on 'cell', the default, the pointed cell and the cursor's cell are ringed; on
+'point', nothing is ringed under the pointer and the cursor is a small ring at its cell's centre, because the page
+marks the place a press chose (with a marker at a point).
+
+- `props` *Object*
+- `props.tiling` *Object* - a Kit.tiling
+- `props.columns` *number*
+- `props.rows` *number*
+- `props.label` *string* - the name of the whole grid, said by a screen reader
+- `[props.kindOf]` *function(Cell): string* - the key of a row of kinds for each cell
+- `[props.kinds]` *Object\<string, CellKind\>*
+- `[props.tints]` *Tint[]*
+- `[props.path]` *GridPath\|null*
+- `[props.outlines]` *Outline[]*
+- `[props.markers]` *Marker[]*
+- `[props.cursor]` *Cell\|null* - the keyboard cursor, held by the page
+- `[props.onCursorMoved]` *function(Cell): void*
+- `[props.onCellPressed]` *function(Cell, HowPointed): void*
+- `[props.onCellPointed]` *function(Cell\|null, HowPointed): void*
+- `[props.onPointPressed]` *function(Point, HowPointed): void*
+- `[props.onPointPointed]` *function(Point\|null, HowPointed): void*
+- `[props.describeCell]` *function(Cell): string* - what a screen reader says for a cell; default its row, column and kind
+- `[props.chooses]` *string* - 'cell' (default) or 'point': whether a press means the cell or a place on the board
+- `[props.majorEvery]` *number* - a heavier line every this many cells, counted from the first column and row, in --ui-grid-edge-major (the ordinary line stays --ui-grid-edge); 0 or left out: none. On hexagons it is taken and draws nothing extra, because no straight line runs between their rows or down their columns: a heavier line there would zigzag round cells, which is an outline, not a grid line. A page may so pass the same option on every grid.
+- `[props.class]` *string*
+
+**Returns** *\** a template
+
+**Complexity** what a change of each prop costs. tiling, columns, rows, kinds or a cell's kind: every cell is drawn again, O(cells). Every new render of the grid also asks kindOf for each cell, to see whether one changed: O(cells) time and no drawing. tints: O(cells in the tints). path: O(steps + labels). outlines: O(points). markers: O(markers). cursor: O(1) and one describeCell. chooses: O(1). majorEvery: O(columns + rows). None of these draws the cells again.
+
+```js
+html`<${GridView} label="The yard" tiling=${Kit.tiling.hex()} columns=${12} rows=${9}
+  kindOf=${(cell) => ground[cell.y][cell.x]} kinds=${{ open: { label: 'Open ground' }, wall: { label: 'Wall', fill: '--line', pattern: 'hatch' } }}
+  path=${plan && { steps: plan.steps, labels: Kit.walk.labels(plan) }} onCellPressed=${walkTo} />`
+```
+
+### `Kit.ui.GRID_TONES`
+
+The tones a tint, an outline or a marker may take, each the CSS custom property it is drawn in. A page restyles
+a tone by setting the property; its default is the kit token named in the style sheet below.
+
+### `Kit.ui.GRID_PATTERNS`
+
+The marks drawn over a kind of cell so that it is told from another without colour. Each draws one tile of an
+SVG pattern, in cells: its size and its shapes. 'none' draws nothing.
+
+### `Kit.ui.GRID_LEAST_CELL_PX`
+
+The smallest a cell is drawn, in CSS pixels across. Below it the grid keeps this size and scrolls sideways in its
+pane. 22 lets a board 12 cells wide fit a phone 320 pixels wide whole, and still leaves a step's label (four
+tenths of a cell tall) about 9 pixels tall, the least that reads.
+
+### Types
+
+- **HowPointed** - what the person used: 'mouse', 'touch', 'pen' or 'keyboard'
+- **CellKind** - one row of kinds: what a cell is, in the page's words
+  - `label` *string* - read out with the cell, as the page's word for it ("Rough ground")
+  - `[fill]` *string* - a kit token name ("--panel") or a CSS colour
+  - `[pattern]` *string* - a key of GRID_PATTERNS (default 'none'): the mark that tells it without colour
+- **Tint** - a named set of cells drawn tinted
+  - `id` *string*
+  - `cells` *Array\<{x: number, y: number, share?: number}\>* - share 0 to 1: how strongly (default 1)
+  - `tone` *string* - a key of GRID_TONES
+  - `label` *string* - what the set is, in words
+- **GridPath** - a walk drawn as a line through the cells' centres
+  - `steps` *Array\<{x: number, y: number, isOverBudget?: boolean}\>* - Kit.walk.plan(...).steps
+  - `[labels]` *Array\<{x: number, y: number, text: string, isOverBudget?: boolean}\>* - Kit.walk.labels(...)
+- **Outline** - a closed outline over the cells
+  - `id` *string*
+  - `points` *Point[]* - in cells (Kit.area.edge gives these)
+  - `[tone]` *string* - a key of GRID_TONES (default 'area')
+- **Marker** - a thing on the grid
+  - `id` *string*
+  - `x` *number*
+  - `y` *number*
+  - `label` *string* - its name; the first letter is drawn on a cell marker
+  - `[tone]` *string* - a key of GRID_TONES; a marker without one is drawn in the accent
+  - `[at]` *string* - 'cell' (default): a disc on cell (x, y); 'point': a dot at the point (x, y)
+
+## ui/palette-logic.js
+
+> Kit ui palette logic: the sums a palette of rows needs, with no browser.
+>
+> Owns:  `Kit.uiLogic` members for a palette: the shapes of its rows and groups (PaletteRow, PaletteGroup), the
+>        check that refuses a malformed palette with an error naming the group, the row and the fix
+>        (paletteChecked), where an arrow key, Home or End moves the choice (paletteMoved), and finding a row with
+>        its group (paletteRowOf).
+> Does not own: any element or event (kit/ui/tile-palette.js draws the palette and applies these answers), what
+>        the rows mean (the caller's: kinds of ground, tools, viewers, anything chosen one at a time), or roving
+>        focus itself (Kit.uiLogic.rovingIndex in ui/logic.js, which paletteMoved asks).
+>
+> Pure: runs in node and is unit-tested by tools/test-palette.js.
+>
+> @layer models
+> @needs core ui/logic
+
+### `Kit.uiLogic.paletteChecked(groups)`
+
+The groups of a palette, checked: handed back as they are, or refused with an error that names the group, the
+row and the fix. Row ids are unique across the whole palette, since an id is what the palette hands back.
+
+- `groups` *PaletteGroup[]*
+
+**Returns** *PaletteGroup[]* the same list
+
+**Complexity** O(rows) time and space
+
+```js
+Kit.uiLogic.paletteChecked([{ id: 'ground', label: 'Ground', rows: [{ id: 'floor', label: 'Floor' }] }])
+```
+
+### `Kit.uiLogic.paletteMoved(groups, id, key)`
+
+The id an arrow key, Home or End moves the choice to: arrows step across groups in order and wrap round the
+ends, Home and End go to the first and last rows, and disabled rows are passed over. With no row chosen yet
+(or an id not in the palette), a forward arrow goes to the first row and a backward one to the last.
+
+- `groups` *PaletteGroup[]*
+- `id` *string\|null\|undefined* - the row the choice is on now
+- `key` *string* - a KeyboardEvent.key
+
+**Returns** *string\|null* the id to move to (the same id when it is the only row that can be chosen); null when the key is not one that moves, or no row can be chosen
+
+**Complexity** O(rows) time and space
+
+```js
+Kit.uiLogic.paletteMoved(groups, 'floor', 'ArrowDown') // the next row that is not disabled
+```
+
+### `Kit.uiLogic.paletteRowOf(groups, id)`
+
+A row of the palette with the group it is in.
+
+- `groups` *PaletteGroup[]*
+- `id` *string*
+
+**Returns** *{row: PaletteRow, group: PaletteGroup}\|null* null when no row has that id
+
+**Complexity** O(rows) time, O(1) space
+
+```js
+Kit.uiLogic.paletteRowOf(groups, 'door') // { row: { id: 'door', label: 'Door' }, group: { id: 'things', ... } }
+```
+
+### Types
+
+- **PaletteSwatch** - the little picture beside a row's label
+  - `[fill]` *string* - a CSS colour (or var(--token)) the swatch is filled with
+  - `[glyph]` *string* - one or two characters drawn on it, so a kind is never told by colour alone
+- **PaletteRow** - one thing a person may choose
+  - `id` *string* - unique in the whole palette: it is what the palette hands back
+  - `label` *string* - what the row says
+  - `[swatch]` *PaletteSwatch*
+  - `[hint]` *string* - a short line under the label
+  - `[isDisabled]` *boolean* - it cannot be chosen now
+  - `[why]` *string* - why it cannot, in words; needed when isDisabled is true
+- **PaletteGroup** - rows that belong together, shown under one heading
+  - `id` *string* - unique among the groups
+  - `label` *string* - the heading
+  - `rows` *PaletteRow[]*
+
+## ui/tile-palette.js
+
+> Kit ui tile palette: rows a person chooses one of, each with a swatch and its label, standing in a column or
+> lying along the bottom of a narrow screen.
+>
+> Owns:  `Kit.ui.TilePalette`: the rows it is handed, in their groups, drawn as one radio group (one stop in the Tab
+>        order; arrow keys, Home and End move the choice across groups and pass over disabled rows); each row a
+>        button a finger wide with a swatch (a fill and a glyph, so a kind is never told by colour alone), its
+>        label, a hint, and for a disabled row why it cannot be chosen, in words. Lying, the rows run in one line
+>        that scrolls sideways inside a Kit.ui.ScrollPane.
+> Does not own: what the rows are (kinds of ground, tools, viewers: the caller hands rows and is handed back an
+>        id), the checks and the keyboard moves (Kit.uiLogic.paletteChecked and paletteMoved in
+>        ui/palette-logic.js), or where it sits on the page.
+>
+> @layer presentation
+> @needs core ui ui/core ui/palette-logic ui/scroll
+
+### `Kit.ui.TilePalette({ groups, value, onChoose, label, lying, class: className })`
+
+A palette: rows in groups, one of them chosen. The caller holds the choice: hand it in as value, and take the
+next one from onChoose. Any prop may be a plain value or a signal; a signal handed as value is also written.
+
+- `props` *Object*
+- `props.groups` *Object[]* - PaletteGroup rows (Kit.uiLogic.paletteChecked); a malformed list throws
+- `[props.value]` *string\|null\|Object* - the chosen row's id: plain, or a signal (which a choice also writes)
+- `[props.onChoose]` *function(string): void* - the id a person chose (by a press, an arrow key, Home or End)
+- `props.label` *string* - the palette's name for a screen reader ("Paint with")
+- `[props.lying]` *boolean* - lie along the bottom of a narrow screen, scrolling sideways, instead of standing
+- `[props.class]` *string*
+
+**Complexity** O(rows) elements and time a drawing; a key press is O(rows)
+
+```js
+html`<${Kit.ui.TilePalette} label="Paint with" groups=${groups} value=${chosen} onChoose=${(id) => (chosen.value = id)} />`
+```
+
+## plan-show.js
+
+> Kit plan show: the screen that shows the confirm panel and the amount stepper at work.
+>
+> Owns:  the `plan` screen (open the page with `?play=plan`): a short list of acts with made-up data; picking one
+>        shows its plan in a ConfirmPanel, with an AmountStepper when the act has an amount; Confirm carries it out
+>        (the pools drop and a line is added to a short log), Cancel and Escape change nothing, and an act that
+>        cannot be paid says why and cannot be confirmed. A switch moves between two unlike ways of paying, a pool of
+>        points spent in any amount and numbered charges where a higher level is stronger and scarcer, to show that
+>        the components read the rows they are handed and know no rule. It plays the part of a game's page: the
+>        made-up rules for what each act costs live here, as they would in a game, and are handed in as rows.
+> Does not own: the panel and the stepper (kit/ui/plan.js), or the rules of stepping, of a plan and of the confirm
+>        flow (kit/ui/plan-logic.js), whose guard keeps the second tap of a double tap from confirming.
+>
+> @layer screens
+> @needs core ui/core ui/scroll ui/button ui/layout ui/collection ui/meter ui/plan ui/plan-logic
+
+## walk-show.js
+
+> Kit walk show: the screen that shows a walk planned on a grid before anything moves.
+>
+> Owns:  the `walk` screen (open the page with `?play=walk`): a made-up yard of open ground, rough ground and walls
+>        with one piece, the Scout. Pointing at a cell (a mouse over it, a first tap, or the keyboard cursor) draws
+>        the walk Kit.walk.plan finds, with the running total on each step, the cells within reach tinted, and the
+>        part past the budget drawn dashed; one line of words says it. Pressing the cell again (a click, a second
+>        tap, Enter) walks there when the walk is within the budget, and refuses in words when it is not. Switches
+>        choose the grid (four tilings), the cost (three unlike costs, one written here as a function), how much the
+>        Scout has to spend, and, on squares, whether the small grid view or the kit's full board draws it: the same
+>        plan feeding two unlike drawings. It plays the part of a game's page: what the ground is and what a step
+>        costs are rows of this file, handed to Kit.walk.
+> Does not own: walks and their costs (Kit.walk), the grid (Kit.tiling), the drawing (Kit.ui.GridView, Kit.ui.Board).
+>
+> @layer screens
+> @needs core tiling walk ui/core ui/scroll ui/button ui/layout ui/field ui/grid-logic ui/grid-view ui/board
+
+## area-show.js
+
+> Kit area show: the screen that lays an area on a grid and shows which cells it covers, under a counting rule the
+> person changes.
+>
+> Owns:  the `areas` screen (open the page with `?play=areas`): an open board on which a press places where an area
+>        starts, pulled to a grid corner, a cell's centre or left exactly where pointed (Kit.area.SNAPS). Switches
+>        choose the grid (four tilings), the shape (every row of Kit.area.SHAPES, read from the table), its size and
+>        the way it points, and the counting rule (every row of Kit.area.COUNTS, and a least share the person sets).
+>        The cells Kit.area.cells counts are tinted by how much of each is covered, the true outline (Kit.area.edge)
+>        is drawn over them, and one line of words says how many cells count and under which rule.
+> Does not own: the shapes, the counting or the snapping (Kit.area), the grid (Kit.tiling), the drawing (Kit.ui.GridView).
+>
+> @layer screens
+> @needs core tiling area ui/core ui/scroll ui/button ui/layout ui/field ui/grid-logic ui/grid-view
+
+## map-make-show.js
+
+> Kit map make show: the screen where a person makes a map and then plays on it.
+>
+> Owns:  the `mapmaker` screen (open the page with `?play=mapmaker`). In Make, a palette of the kinds of ground
+>        (read from Kit.mapMake.TILES) and the things to place (a room, a wall on a cell's side, a door, a light, a
+>        name for a room, an eraser), painting by a tap or a drag on the board, undo and redo, and the map as text
+>        to copy out and paste back in. In Play, a switch of who is looking (the maker, who sees everything, and
+>        two made-up viewers with unlike senses), each handed only what they see and remember by the lights and
+>        through the doors; doors pressed on the board offer what may be done to them, with why not; lights put
+>        out, lit and moved. It starts on a small made-up map, and one line of words says what the last action
+>        did. It plays the part of a product's page: it answers what the board reports by handing in new data.
+> Does not own: the map and its edits (kit/map-make.js), doors (kit/doors.js), light and sight (kit/light.js), the
+>        board (kit/ui/board.js) or the palette (kit/ui/tile-palette.js). Play changes nothing that was made:
+>        going back to Make shows the map as it was left.
+>
+> @layer screens
+> @needs core space sight map-make doors light board-picture ui/core ui/board ui/tile-palette ui/button ui/field ui/disclosure ui/scroll
+
+### `Kit.mapMakeShow`
+
+The screen that is open, for a page test or a console. Until the screen is opened each call answers null.
+
+```js
+Kit.mapMakeShow.state().made.tiles[0] // 'wall'
+```
+
+### `Kit.mapMakeShow.state()`
+
+What the screen shows now.
+
+**Returns** *Object\|null* { mode, looker, chosen, said, made, played, seen, remembered, door }: the made map, the map played on, and by viewer id what each sees now and remembers (one 0 or 1 a cell)
+
+### `Kit.mapMakeShow.handed()`
+
+What the board is handed now, as plain data: the terrain id of each cell (null where nothing is handed), the light,
+and the ids of the pieces, pools of light and regions.
+
+**Returns** *Object\|null*
+
+### `Kit.mapMakeShow.clientOf(_point)`
+
+Where a point of the board is in the window, CSS pixels.
+
+- `_point` *{x: number, y: number}* - in cells; (3.5, 2.5) is the middle of cell (3, 2)
+
+**Returns** *{x: number, y: number}\|null*
+
+### Types
+
+- **MakeOptions** - what the controls beside the palette say
+  - `side` *string* - 'north', 'east', 'south', 'west', or 'cell' (a door that fills its cell)
+  - `wallKind` *string* - a key of Kit.mapMake.WALL_KINDS
+  - `layBy` *string* - 'brush' or 'fill'
+  - `name` *string* - what the name tool calls a room
+  - `corner` *{x: number, y: number}\|null* - the room tool's first corner, when one is waiting
+- **MakeResult** - what one stroke did
+  - `map` *Object* - the map after it (the same map when nothing changed)
+  - `words` *string* - what it did, or why it did nothing, in words
+  - `[corner]` *{x: number, y: number}\|null* - the room tool's corner left waiting
+- **PlayState** - the map being played on, where each viewer stands, and what each sees and remembers
+  - `map` *Object*
+  - `at` *Object\<string, {x: number, y: number}\>* - by viewer id
+  - `seen` *Object\<string, Uint8Array\>* - by viewer id: seen now
+  - `memory` *Object\<string, Uint8Array\>* - by viewer id: ever seen while playing
+- **BoardView** - what the board is handed
+  - `board` *Object* - the ground (Kit.mapMake.boardOf, or a cut of it)
+  - `light` *ArrayLike\<number\>\|null* - one brightness a cell; null: every cell lit
+  - `pieces` *Object[]*
+  - `glows` *Object[]*
+  - `regions` *Object[]*
+  - `can` *Object*
+
+## viewer-show.js
+
+> Kit viewer show: the screen that shows Kit.viewerView at work, each viewer sent only what it may see.
+>
+> Owns:  the `viewers` screen (open the page with `?play=viewers`): a small made-up cellar on a square board, drawn
+>        once for the referee with everything on it and once for the viewer chosen with a switch, from that
+>        viewer's view alone; beside each board the size of the bytes sent, their digest and the doors as each is
+>        sent them; four buttons that change the cellar (move the hidden piece, move a seen piece, open or shut the
+>        door, and the referee's lock on the vault door, which a player is sent as shut either way) and say in
+>        words whether the viewer's bytes stayed equal; and the screen's own rule for which cells a viewer sees now
+>        (Kit.sight.fov from the pieces the viewer owns, walls and a shut door stopping sight). That rule is the
+>        screen's: a product writes its own and hands the model the result. Each viewer's owner names are the
+>        screen's own record of who plays what (`owns`), never taken from the viewer.
+> Does not own: what a viewer is sent (kit/viewer-view.js), the board (kit/ui/board.js) or sight (kit/sight.js).
+>
+> @layer screens
+> @needs core space sight board-picture viewer-view ui/core ui/scroll ui/button ui/board
+
+### Types
+
+- **Sent** - what one viewer was sent of the scene as it is now
+  - `view` *Object* - from Kit.viewerView.of
+  - `bytes` *Uint8Array* - what would go down the wire
+  - `digest` *string*
+  - `memory` *Object* - everything this viewer has been sent so far (Kit.viewerView.remembered)
+  - `before` *{view: Object, bytes: Uint8Array}\|null* - what it was sent before the last change
+
 ## ui/gallery.js
 
 > Kit ui gallery: every component of kit/ui/ in every state, on one screen, under any skin.
@@ -19607,7 +21640,7 @@ nothing leaks.
 > `bun tools/smoke.js gallery` and the play tools reach it like any other.
 >
 > @layer screens
-> @needs core theme ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover
+> @needs core theme tiling ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover ui/plan ui/grid-view ui/tile-palette
 
 ## shell.js
 

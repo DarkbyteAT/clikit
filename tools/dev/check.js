@@ -32,7 +32,8 @@ const PAGE_TESTS = [
   { script: 'test-board.js', screen: 'board', timeoutMs: 900000 },
   { script: 'test-ui.js', screen: 'gallery', timeoutMs: 900000 },
   // One browser for every screen that has a file in tools/pages/ (plan, viewers, walk, areas, mapmaker). To run one of them alone: node tools/test-pages.js --only <screen>.
-  { script: 'test-pages.js', screen: 'pages', timeoutMs: 900000 },
+  // Five screens at two sizes in one browser take 8 to 12 minutes on a loaded machine, so this row gets twice the others' time.
+  { script: 'test-pages.js', screen: 'pages', timeoutMs: 1800000 },
 ];
 const DETAIL_WIDTH = 100;
 const MOST_FILES_NAMED = 3;
