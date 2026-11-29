@@ -1,6 +1,6 @@
 /**
- * Lantern Lanes (`bowl`): night bowling on a riverside lane where the pins are paper lanterns, for a team of three
- * who take the frames in turn. Swipe up to roll: how fast your thumb is moving when it lets go is the pace, where
+ * Lantern Lanes (`bowl`): bowling on an open-air garden lane at noon, paper lanterns strung beside it, for a team
+ * of three who take the frames in turn. Swipe up to roll: how fast your thumb is moving when it lets go is the pace, where
  * it starts is where your bowler stands, the way it points is the line, and curling the end of the swipe puts
  * hook on the ball, which bites when it leaves the oil.
  *
@@ -14,12 +14,15 @@
  *   Hours (the long arc): lifetime strikes and spares open short and long oil, which ask for a different line and a
  *                       different ball; balls are bought once and change how the lane plays.
  *
- * Owns:  the scene (lane, oil sheen, gutters, lamp posts, the pins, ball, aim line, the ghost line that teaches), the team on
+ * Owns:  the scene, all in one look view (the venue painted through Kit.stadium and Kit.paint: backdrop, lawn,
+ *        lanes, lane house; the props: pins and ball painted through Kit.paint.livery, gutters, rails, festoons,
+ *        contact shadows; the aim line and the ghost line that teaches), the team on
  *        the approach (wardrobe characters through Kit.figure, bowling with the kit's `bowl` performance and
  *        cheering with `cheer`), the camera's path down the lane, the HUD and its scorecard, the how-to-play
  *        sheet, feedback (sound, shake, floaters, coaching cues), keyboard play, the theme and the phase flow
  *        (howto -> choosing -> aiming -> delivering -> rolling -> showing -> over).
- * Does not own: any rule or tunable of play, the team's rows or the coaching cues (games/bowl-rules.js, which also
+ * Does not own: the look pipeline and its daylight preset (kit/look-*.js), the HUD skin (kit/theme.js `daylight`),
+ *        any rule or tunable of play, the team's rows or the coaching cues (games/bowl-rules.js, which also
  *        runs headless), reading the swipe (Kit.fling), the knocks between ball and pins (Kit.discs), how a
  *        delivery moves and when the ball leaves the hand (Kit.act's `bowl` row, its `release` mark and its
  *        `holds`), where a hand is (Kit.figure.boneAt), costs and unlocks (Kit.upgrades, Kit.profile).
@@ -27,7 +30,7 @@
 (() => {
   const RULES = window.BOWL_RULES;
   const { LANE, BALL, PIN, PIN_LAYOUT, PIN_COUNT, ROLL, OIL_PATTERNS } = RULES;
-  const { clamp } = Kit.math;
+  const { clamp, lerp } = Kit.math;
   /** Numbers per bone position in a figure's world pose. */
   const BONE_STRIDE = Kit.rig.VECTOR_STRIDE;
 
@@ -35,68 +38,96 @@
   // LOOK AND FEEL TABLES
   // =====================================================================================================================
 
-  const COLORS = {
-    skyTop: 0x0d1030,
-    skyBottom: 0x2a1840,
-    lane: 0x6a4222,
-    approach: 0x4a2f1a,
-    oil: 0xffe8c8,
-    gutter: 0x1a1426,
-    wall: 0x2c2140,
-    lantern: 0xffb04a,
-    // A knocked lantern goes out: unlit paper, pale grey-brown, apart from the glowing ones and from the lane's wood.
-    lanternFallen: 0xa89880,
-    // The lamps on the posts: a paler, cooler light than the pins, so the eye goes to the amber pins.
-    lamp: 0xfff1d6,
-    ball: 0x3b7dd8,
-    arrow: 0xffe2a8,
-    aim: 0xfff1c9,
-    ghost: 0xbfe6ff,
-    spark: 0xffd27a,
-    water: 0x101a3a,
+  /**
+   * The world's palette, ramp name -> base colour (the art direction "Garden Lanes at Noon", DECISIONS.md). Each
+   * list is one block of atlas rows. `PAINTED_RAMPS` is every ramp the scenery's painted book uses, in one block
+   * of at most 16 rows (the look reaches a painted quad's ramp as a slot from the block's first row, and has 16
+   * slots: kit/look-toon.js); its first six are `Kit.stadium.RAMPS.backdrop` and the next three
+   * `Kit.stadium.RAMPS.floor`. `PIN_RAMPS` are the slots of a pin's paint, `BALL_RAMPS` a ball's (recoloured per
+   * ball, `BALL_LOOKS`), `LANTERN_RAMPS` the festoon lanterns, which take one each in turn.
+   */
+  const PAINTED_RAMPS = [...Kit.stadium.RAMPS.backdrop, ...Kit.stadium.RAMPS.floor, 'house', 'sun', 'white', 'rail', 'steel', 'shade', 'pit'];
+  const PIN_RAMPS = ['pin', 'pinStripe'];
+  const BALL_RAMPS = ['ball', 'ballSwirl', 'ballHole'];
+  const LANTERN_RAMPS = ['lantern0', 'lantern1', 'lantern2', 'lantern3'];
+  const WORLD_COLORS = Object.freeze({
+    sky: '#5fb8ec', haze: '#cdeefb', cloud: '#ffffff', hill: '#7cc96a', tree: '#5aa955', trunk: '#9a7350',
+    // Maple: the lane and the approach. `grain` is the board beside it, a shade deeper, so the boards read.
+    wood: '#f2c58a', grain: '#e6b677', mark: '#1f3b5c',
+    house: '#1f3b5c', sun: '#ffcf3f', white: '#fffdf7', rail: '#ff8a3d', steel: '#9fb3c8',
+    // A contact shadow on maple is maple in shade, never grey.
+    shade: '#c98f52',
+    // The pit behind the pins: the one dark area in the picture, so the white pins stand out against it.
+    pit: '#14243a',
+    pin: '#fffdf7', pinStripe: '#e8394b',
+    lantern0: '#ff6f59', lantern1: '#ffcf3f', lantern2: '#2bb3a3', lantern3: '#ff9fc0',
+  });
+  /** Each ownable ball's colours (RULES.BALLS ids): its base, its swirl and its finger holes. */
+  const BALL_LOOKS = Object.freeze({
+    plastic: { ball: '#6c4fe0', ballSwirl: '#b99bff', ballHole: '#2a1f5c' },
+    urethane: { ball: '#2bb3a3', ballSwirl: '#a8f0e2', ballHole: '#0f4a44' },
+    reactive: { ball: '#e8394b', ballSwirl: '#ffb4a8', ballHole: '#5c1420' },
+  });
+  /** Confetti from the pin deck on a strike: red, yellow and teal (0xRRGGBB, kit/fx.js `burst`). */
+  const CONFETTI_COLORS = [0xe8394b, 0xffcf3f, 0x2bb3a3];
+  /** Pieces of confetti in a strike's burst, all colours together. */
+  const CONFETTI_COUNT = 30;
+
+  /**
+   * The venue, metres. The playing lane is lane 0, at x = 0; its neighbours stand `laneSpacing` apart (a lane,
+   * its two gutters and a rail), their pins racked, so the lane sits in a row of lanes. Behind the pins stands
+   * the lane house: a navy wall with a dark pit opening over each lane's deck and a fascia above painted with
+   * sunbursts; beyond it the kit's backdrop (sky, hills, trees, lawn).
+   */
+  const VENUE = {
+    laneSpacing: 1.75,
+    neighbours: [-2, -1, 1, 2], // lane numbers beside the playing lane
+    deckExtra: 1.6, // metres of lane drawn behind the head pin, to the pit
+    approachLength: 9, // metres of approach behind the foul line, under the team and down to the aiming seat's picture
+    planks: 13, // boards across a lane (a real lane has 39; 13 read at a phone's distance without shimmer)
+    arrows: { distance: 4.6, spacing: 0.13, count: 7, stagger: 0.15, width: 0.07, length: 0.24 },
+    // Guide dots: on the lane just past the foul line, and two rows on the approach where a bowler sets their feet.
+    dots: { radius: 0.014, laneZ: -2.1, laneSpacing: 0.13, laneCount: 10, approachZ: [3.6, 4.6], approachSpacing: 0.2, approachCount: 5 },
+    foulLine: 0.03, // metres wide, navy across the lane at z = 0
+    deckTone: Kit.paint.TONE.light, // the pin deck is lighter maple, with white pin spots
+    pinSpot: 0.03, // metres: radius of the white spot where each pin stands
+    oilTone: Kit.paint.TONE.light, // the oiled boards: a lighter sheen streak down the middle, as long as the pattern
+    oilShare: 0.62, // of the lane's width the sheen covers
+    gutter: { segments: 12 }, // a gutter is an open half-pipe of the gutter's width
+    rail: { radius: 0.11, height: 0.03, segments: 10 }, // the rounded orange rail between two lanes, wide enough to meet both gutters
+    house: { halfWidth: 5.6, height: 3.1, pitHalfWidth: 0.82, pitHeight: 0.95, fascia: [1.25, 2.85], trim: 0.08, burst: { rays: 14, inner: 0.22, outer: 1.5, hub: 0.2 } },
+    houseLanterns: 5, // lanterns along the top of the house's fascia
+    // Festoons: posts outside the outer lanes, a cord sagging between each pair, lanterns hung along it.
+    festoon: { x: 4.6, height: 2.8, posts: 5, firstZ: 1.2, lastZ: -19, sag: 0.45, perSpan: 4, cordJoints: 8, postRadius: 0.04, lantern: { radius: 0.13, tall: 1.3 }, cordWidth: 0.012 },
+    film: 0.004, // metres: flat things drawn just over the lane (the aim line, the ghost dots)
+    aimLength: 6, // metres of aim line drawn ahead of the ball while aiming
+    aimWidth: 0.025,
+    gutterSink: 0.07, // metres a ball in the gutter drops below a ball on the boards
+    lawnLevel: -0.25, // metres: the lawn lies below the gutters' floors, so it never covers them
   };
 
-  /** Lane drawing, metres. The lane slab is a little longer than the playing length so the pin deck has a floor. */
-  const SCENE = {
-    laneThickness: 0.08,
-    deckExtra: 1.6, // metres of lane drawn behind the head pin
-    approachLength: 9, // metres drawn behind the foul line, where the team stands, to the bottom of the aiming seat's picture
-    approachWidth: 4, // metres: the floor the team stands on, wider than the lane
-    wallHeight: 0.35,
-    arrowDistance: 4.6, // metres: the targeting arrows, as on a real lane
-    arrowSpacing: 0.13, // metres between arrows across the lane
-    arrowCount: 7,
-    aimLength: 6, // metres of aim line drawn ahead of the ball while aiming
-    lanternSegments: 12,
-    postsPerSide: 8, // lamp posts along each side of the lane
-    postHeight: 0.8, // metres: low posts, so the lamps stay in the lane's band of the picture, never up by the HUD
-    postRadius: 0.025,
-    postClearance: 0.3, // metres from the side wall's outer face to the post
-    postColor: 0x3a2a1c,
-    boardSeams: 9, // dark lines between the boards, so the lane reads as wood
-    seamWidth: 0.004, // metres
-    seamColor: 0x4a2c14,
-    sparkCount: 26,
-    // Metres from the camera: where the night haze starts and where it hides everything. The aiming seat sits about
-    // 24 m behind the foul line (more on a short screen), so the haze starts past the pins (about 42 m away) and never
-    // dims them.
-    fog: [54, 120],
-    water: { width: 40, length: 80, depth: 0.4, centreZ: -10 }, // metres: the river the lane is built over
-    film: 0.004, // metres: thickness of flat overlays (the oil sheen, the aim line), just clear of the lane
-    edgeInset: 0.02, // metres: the oil stops this short of each edge of the boards
-    gutterDrop: 0.06, // metres the gutter floor sits below the lane
-    gutterFloor: 0.02, // metres: thickness of the gutter floor
-    wallThickness: 0.06,
-    wallSink: 0.08, // metres the side wall sits below the lane surface
-    arrowSize: { radius: 0.035, length: 0.12 },
-    arrowStagger: 0.15, // metres each arrow out from the centre sits further down the lane, as on a real lane
-    postFirstZ: -1.5, // metres: the nearest post, past the foul line so the team and the bowler stay clear
-    postLamp: { radius: 0.08, widthSegments: 10, heightSegments: 8 },
-    // Night lighting: the kit's daylight defaults wash a wooden lane pale pink. Dim, warm and low, so the wood stays brown
-    // and the glowing pins and lamps are the brightest things in the picture.
-    light: { ambient: 0.55, skyLight: 0xb0a090, groundLight: 0x3a2a24, sunColor: 0xffd0a0, sunIntensity: 0.7 },
-    triangleSides: 3,
-    aimWidth: 0.02,
+  /**
+   * How things are drawn in the look view (kit/look-view.js, the kit's `daylight` preset). `pinDraw` scales the
+   * pin's silhouette (a real pin reads as a sliver from the seat; the rules' size is untouched); `ballSegments`
+   * and `pinSegments` are facets round; `stripes` are the pin's two red neck bands as shares of its height;
+   * `holes` are the finger holes, angles from the top of the ball in radians, each `holeAngle` radians across
+   * (9% of the radius); `swirl` the marbling's waves on a unit ball. The key light is a direction
+   * (`shading.setLight`), from upper left and in front.
+   */
+  const LOOK = {
+    preset: 'daylight',
+    atlasRows: 256,
+    keyLight: [-0.5, 0.75, 0.45],
+    near: 0.3, // metres: the camera's near plane, as far out as the ride behind the ball allows, for depth precision down the lane
+    pinDraw: { tall: 1.15, wide: 1.1 },
+    pinSegments: 20,
+    stripes: [[0.52, 0.56], [0.6, 0.64]],
+    ballSegments: { around: 32, down: 20 },
+    holes: [[0.42, 0], [0.42, 0.62], [0.68, 0.31]], // [angle down from the top, turn about the top]: thumb and two fingers
+    holeAngle: 0.09,
+    swirl: { waves: [[3.1, 1.2, 0, 0], [0, 2.6, 2.2, 1.3], [1.7, 0, 3.3, 2.1]], width: 0.32 },
+    shadows: { ball: [0.12, 0.1], pin: [0.08, 0.07], figure: [0.42, 0.3] }, // half extents across and deep, metres (a figure's before its scale)
+    ghostDot: { size: 0.05, detail: 0 },
   };
 
   /** Pin silhouette as (radius, height) points for a lathe, metres: base, belly, neck, head, crown. */
@@ -127,7 +158,6 @@
    */
   const TEAM_LOOK = {
     scale: 1.25,
-    preset: 'toon',
     // Metres behind the foul line: within the `bowl` row's longest travel (2 figure units, 2.5 m at this scale).
     approachStart: 2,
     lineShort: 0.15, // metres short of the foul line the slide ends
@@ -175,7 +205,7 @@
   const AIM_SEAT = Object.freeze({
     toward: -1,
     fit: { z: 0.2, halfWidth: 1.75 },
-    shoulder: 0.6, // metres
+    shoulder: 0.9, // metres
     anchor: { y: 0, z: TEAM_LOOK.approachStart },
     // Metres; 5 cm over the pin tops, so the seat's search, which stops within a hair of the band, leaves them clear.
     under: { y: PIN.height + 0.05, z: Math.min(...PIN_LAYOUT.map((slot) => RULES.pinSpot(slot).z)) },
@@ -200,12 +230,20 @@
    */
   const CAMERA = {
     follow: { back: 3, up: 1.15, lookAhead: 4, fov: 40, sideFade: 6 },
-    ballClearOfHand: 0.6,
+    // Over its last `over` metres the ride rises to `up` metres, still looking at the rack, so the camera looks down on the
+    // triangle (about 19 degrees) and the scatter has depth.
+    pins: { up: 2.4, over: 6 },
+    // Metres past the release from which the seat promises the bowler's body no longer hides the ball: their big
+    // head, seen from the high seat, covers the ball's line for its first five metres or so (measured with the
+    // promise's own discs at 390 x 844 and 1440 x 900).
+    ballClearOfHand: 5.4,
+    // Metres past the release the seat holds before gliding to the ride: the bowler is seen whole in the follow-through with the ball rolling out beside them.
+    rideFrom: 6,
     nearestToPins: 3.6, // metres in front of the head pin the camera stops riding with the ball
     smoothing: 5, // per second: how quickly the camera eases to where it wants to be
   };
-  /** Where the ball is (z, metres) when the camera cuts from the seat to the ride: just clear of the bowling hand. */
-  const RIDE_FROM_Z = LANE.releaseZ - CAMERA.ballClearOfHand;
+  /** Where the ball is (z, metres) when the camera leaves the seat for the ride: well clear of the bowler. */
+  const RIDE_FROM_Z = LANE.releaseZ - CAMERA.rideFrom;
 
   /**
    * A character on screen, for `framing`: every bone is a disc of `limb` metres radius, and the head (big, on
@@ -213,8 +251,6 @@
    */
   const FIGURE_BOUNDS = Object.freeze({ limb: 0.1, head: 0.3, headLift: 0.22 });
 
-  /** Facets of the ball drawn in a hand: segments around and from pole to pole (it is drawn near and large). */
-  const HELD_BALL_SEGMENTS = Object.freeze({ around: 16, down: 12 });
   /**
    * Fall of a knocked lantern: seconds to lie down, how far it lies over (radians), and how high its foot rises
    * as it lies, as a share of its radius (a pin on its side rests on its belly, not on its foot).
@@ -269,7 +305,7 @@
     ['Where the swipe starts', 'where your bowler stands'],
     ['Curl the end of the swipe', 'hook: it turns once off the oil'],
     ['Aim for', 'the gap just right of the front pin'],
-    ['Glowing dots', 'a good line: copy it until you have your own'],
+    ['White dots', 'a good line: copy it until you have your own'],
     ['Tap twice', 'roll at the pace gauge, no swipe needed; you stand where you tap'],
     ['Keys', '← → stand, ↑ ↓ hook, Space twice to roll'],
   ];
@@ -286,8 +322,10 @@
    */
   const HUD_PLACE = Object.freeze({
     cardTop: 4, // the scorecard, just under the top bar
-    whereTop: 56, // the who-is-up line: under the scorecard (44 px frames, borders and a 6 px gap)
-    toastTop: 96, // a toast: under the who-is-up line (about 30 px tall) with a 10 px gap
+    stripeBand: 8, // the red stripes along the card's top: two 3 px stripes and the gap between
+    frameHeight: 36, // a frame's marks and total
+    whereTop: 62, // the who-is-up tag: under the scorecard (8 px stripes, 36 px frames, 6 px of border, its 4 px drop) and a 4 px gap
+    toastTop: 100, // a toast: under the who-is-up tag (about 30 px tall) with an 8 px gap
     hintBottom: 8, // the coaching hint, just above the action bar
     keysBottom: 20, // the keys readout, level with the How to play button in the action bar's row
     // Width kept clear beside the keys readout: the How to play corner button (about 107 px, 16 px from the edge),
@@ -298,50 +336,64 @@
     sideBelowRow: 64, // on a phone on its side: the who-is-up line under that row (44 px buttons, 10 px gap)
   });
 
+  /** The HUD's own colours that the skin's tokens do not carry: the pin's red stripe and the strike mark. */
+  const HUD_COLORS = Object.freeze({ stripe: '#e8394b', strike: '#c8243a', haze: '#cdeefb', outline: '#ffffff' });
+
   const THEME = {
-    skin: 'glass',
-    fonts: ['Fraunces:wght@600;800', 'Nunito:wght@700;800'],
+    // White panels, navy ink and borders, hard drop shadows, sun-yellow accents, Bowlby One and Baloo 2 (kit/theme.js).
+    skin: 'daylight',
     tokens: {
-      '--display': '"Fraunces", Georgia, serif',
-      '--body': '"Nunito", system-ui, sans-serif',
-      '--panel': 'rgba(24, 16, 44, 0.88)',
-      '--ink': '#fff3dc',
-      '--dim': '#e2c9a3',
-      '--line': 'rgba(255, 176, 74, 0.55)',
-      '--accent': '#ffb04a',
-      '--accent-ink': '#2a1638',
-      '--radius': '10px',
-      '--stat-size': '20px',
-      '--floater': '#ffe2a8',
+      '--stat-size': '22px',
     },
     // The How to play button sits in the corner, so a swipe that starts low in the middle lands on the lane.
     layout: { stats: 'top-center', actions: 'bottom-right' },
     css: `
       /* Offsets are inside the HUD layer, which already sits within the safe area, under the top bar and over the action bar. */
-      & .bowl-card { position: absolute; left: 50%; top: ${HUD_PLACE.cardTop}px; transform: translateX(-50%); display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)) minmax(0, 1.6fr); width: min(96vw, 520px); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); font: 700 13px var(--body); color: var(--ink); pointer-events: none; }
-      & .bowl-frame { display: grid; grid-template-rows: auto auto; border-left: 1px solid var(--line); min-height: 44px; }
+      /* The scorecard is a score sheet in the pin's livery: white, a navy border and drop, two red stripes along the top. */
+      & .bowl-card { position: absolute; left: 50%; top: ${HUD_PLACE.cardTop}px; transform: translateX(-50%); display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)) minmax(0, 1.6fr); width: min(96vw, 520px); box-sizing: border-box; padding-top: ${HUD_PLACE.stripeBand}px; border: 3px solid var(--line); border-radius: 14px; overflow: hidden; background-color: var(--panel); background-image: linear-gradient(${HUD_COLORS.stripe}, ${HUD_COLORS.stripe}), linear-gradient(${HUD_COLORS.stripe}, ${HUD_COLORS.stripe}); background-size: 100% 3px, 100% 3px; background-position: 0 0, 0 5px; background-repeat: no-repeat; box-shadow: 0 4px 0 var(--line); font: 700 13px var(--body); color: var(--ink); pointer-events: none; }
+      & .bowl-frame { display: grid; grid-template-rows: auto auto; border-left: 2px solid var(--line); min-height: ${HUD_PLACE.frameHeight}px; }
       & .bowl-frame:first-child { border-left: 0; }
-      & .bowl-frame.is-now { background: rgba(255, 176, 74, 0.22); box-shadow: inset 0 -3px 0 var(--accent); }
-      & .bowl-marks { display: flex; justify-content: flex-end; gap: 3px; padding: 1px 3px; min-height: 22px; font: 800 17px/1.25 var(--body); color: var(--ink); }
-      & .bowl-marks b { font-weight: 900; text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 2px; }
-      & .bowl-total { text-align: center; font: 800 16px var(--display); }
+      /* The frame being bowled: yellow and underlined, so colour is not the only cue. */
+      & .bowl-frame.is-now { background: var(--accent); box-shadow: inset 0 -4px 0 var(--ink); }
+      & .bowl-marks { display: flex; justify-content: flex-end; gap: 3px; padding: 1px 3px; min-height: 19px; font: 400 16px/1.2 var(--display); color: var(--ink); }
+      & .bowl-marks b { font-weight: 400; text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 2px; }
+      & .bowl-marks b.is-strike { color: ${HUD_COLORS.strike}; }
+      & .bowl-total { text-align: center; font: 400 15px/1.1 var(--display); }
       /* Read by a screen reader, not drawn: the same hiding as the kit's spoken line. */
       & .bowl-frame-words { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-      /* On a narrow phone three-digit totals in neighbouring frames would run together at 16 px. */
-      @media (max-width: 400px) { & .bowl-total { font-size: 14px; } }
-      & .bowl-where { position: absolute; left: 50%; top: ${HUD_PLACE.whereTop}px; transform: translateX(-50%); padding: 4px 10px; border-radius: 999px; background: var(--panel); font: 800 14px var(--body); color: var(--ink); pointer-events: none; white-space: nowrap; box-sizing: border-box; max-width: calc(100vw - ${HUD_PLACE.edgeGap * 2}px); overflow: hidden; text-overflow: ellipsis; }
+      /* On a narrow phone three-digit totals in neighbouring frames would run together at 15 px. */
+      @media (max-width: 400px) { & .bowl-total { font-size: 13px; } }
+      /* Who is up: a white tag with the bowler's initial in a disc, their name, then the oil and the ball as chips. */
+      & .bowl-where { position: absolute; left: 50%; top: ${HUD_PLACE.whereTop}px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 3px 10px 3px 4px; border: 3px solid var(--line); border-radius: 999px; background: var(--panel); font: 800 15px/1.2 var(--body); color: var(--ink); pointer-events: none; white-space: nowrap; box-sizing: border-box; max-width: calc(100vw - ${HUD_PLACE.edgeGap * 2}px); overflow: hidden; }
+      & .bowl-initial { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--ink); color: var(--panel); font: 400 11px var(--display); flex: none; }
+      & .bowl-chip { padding: 0 7px; border-radius: 999px; background: ${HUD_COLORS.haze}; font: 700 12px/18px var(--body); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
       /* Beside the How to play button, in the action bar's row. At two lines (set close, at 1.2) it clears the
          coaching hint on a 360 px phone; the pace gauge adds a third, so the hint is taken down when the gauge
          starts (its words were said aloud). */
-      & .bowl-keys { position: fixed; left: max(16px, env(safe-area-inset-left, 0px)); bottom: calc(env(safe-area-inset-bottom, 0px) + ${HUD_PLACE.keysBottom}px); max-width: calc(100vw - ${HUD_PLACE.cornerRoom}px); white-space: normal; padding: 6px 12px; border-radius: 8px; background: var(--panel); font: 700 14px/1.2 var(--body); color: var(--ink); pointer-events: none; }
+      & .bowl-keys { position: fixed; left: max(16px, env(safe-area-inset-left, 0px)); bottom: calc(env(safe-area-inset-bottom, 0px) + ${HUD_PLACE.keysBottom}px); max-width: calc(100vw - ${HUD_PLACE.cornerRoom}px); white-space: normal; padding: 5px 11px; border: 3px solid var(--line); border-radius: 14px; background: var(--panel); font: 700 14px/1.2 var(--body); color: var(--ink); pointer-events: none; }
       & .bowl-keys[hidden] { display: none; }
       & .bowl-keys-part { white-space: nowrap; }
       & .bowl-keys-line { display: block; }
       @media (max-width: ${NARROW_PHONE_PX}px) { & .bowl-where-verb { display: none; } }
-      & .hint { bottom: ${HUD_PLACE.hintBottom}px; max-width: 82vw; padding: 8px 14px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); font: 800 16px/1.25 var(--body); text-align: center; }
-      & .action { min-height: 48px; min-width: 120px; }
+      /* The coaching hint: a speech bubble from the teammates, its tail towards the bench. */
+      & .hint { bottom: ${HUD_PLACE.hintBottom}px; max-width: 82vw; padding: 7px 14px; border: 3px solid var(--line); border-radius: 18px; background: var(--panel); color: var(--ink); font: 800 16px/1.25 var(--body); text-align: center; box-shadow: 0 4px 0 var(--line); }
+      & .hint::after { content: ''; position: absolute; right: 18%; bottom: -11px; width: 14px; height: 14px; background: var(--panel); border-right: 3px solid var(--line); border-bottom: 3px solid var(--line); transform: rotate(45deg) skew(8deg, 8deg); }
+      & .hint.is-left::after { right: auto; left: 18%; }
+      /* Score and Coins: lantern badges, a yellow capsule with a navy cap and two faint ribs. */
+      & #stats .stat { position: relative; min-width: 64px; padding: 3px 10px 2px; border: 3px solid var(--line); border-radius: 22px; background: var(--accent) repeating-linear-gradient(90deg, transparent 0 30%, rgba(31, 59, 92, 0.1) 30% 33%, transparent 33% 67%, rgba(31, 59, 92, 0.1) 67% 70%, transparent 70% 100%); box-shadow: 0 4px 0 var(--line); text-align: center; }
+      & #stats .stat::before { content: ''; position: absolute; top: -7px; left: 50%; width: 22px; height: 5px; margin-left: -11px; border-radius: 3px 3px 0 0; background: var(--line); }
+      & #stats .stat span { font: 700 12px var(--body); color: var(--ink); }
+      & #stats .stat b { font: 400 var(--stat-size) var(--display); color: var(--ink); }
+      /* The back and restart buttons: white rounded squares with a hard drop that they lose when pressed. */
+      & #hud-top .chip { width: 44px; height: 44px; border: 3px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); box-shadow: 0 4px 0 var(--line); }
+      & #hud-top .chip:active { transform: translateY(4px); box-shadow: none; }
+      & #game-name { padding: 2px 12px; border: 3px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--ink); font: 400 14px var(--display); }
+      & .action { min-height: 48px; min-width: 120px; border: 3px solid var(--line); border-radius: 999px; background: var(--accent); color: var(--ink); box-shadow: 0 4px 0 var(--line); }
+      & .action:active { transform: translateY(4px); box-shadow: none; }
       & .action b { font: 800 16px var(--body); }
-      & .toast { top: ${HUD_PLACE.toastTop}px; font-family: var(--display); font-weight: 800; letter-spacing: 0.04em; }
+      & :focus-visible { outline: 3px solid var(--accent); outline-offset: 0; box-shadow: 0 0 0 5px var(--ink); }
+      /* A toast sits on the picture, so it carries a white outline and a yellow drop to read on sky and maple. */
+      & .toast { top: ${HUD_PLACE.toastTop}px; font: 400 22px var(--display); color: var(--ink); background: none; border: 0; box-shadow: none; text-shadow: -2px -2px 0 ${HUD_COLORS.outline}, 2px -2px 0 ${HUD_COLORS.outline}, -2px 2px 0 ${HUD_COLORS.outline}, 2px 2px 0 ${HUD_COLORS.outline}, 0 5px 0 var(--accent); }
       & .modal-card .rows span { color: var(--dim); }
       & .modal-card .rows b { text-align: right; }
       & .primary, & .choice { min-height: 48px; }
@@ -406,10 +458,14 @@
    */
   const cameraWish = (ballZ, size, side) => {
     if (ballZ === null || ballZ > RIDE_FROM_Z) return { ...aimSeat(size, side), isRiding: false };
-    const view = CAMERA.follow;
-    const ridingZ = Math.max(ballZ, -LANE.length + CAMERA.nearestToPins);
-    const across = side * clamp(1 - (RIDE_FROM_Z - ballZ) / view.sideFade);
-    return { at: [across, view.up, ridingZ + view.back], look: [across, 0, ridingZ - view.lookAhead], fov: view.fov, isRiding: true };
+    const { follow, pins } = CAMERA;
+    const stopZ = -LANE.length + CAMERA.nearestToPins;
+    const ridingZ = Math.max(ballZ, stopZ);
+    const across = side * clamp(1 - (RIDE_FROM_Z - ballZ) / follow.sideFade);
+    // 0 while the ball is far from the pins, 1 where the ride stops: the camera rises and tilts down onto the rack.
+    const nearPins = clamp(1 - (ridingZ - stopZ) / pins.over);
+    const up = lerp(follow.up, pins.up, nearPins);
+    return { at: [across, up, ridingZ + follow.back], look: [across, 0, ridingZ - follow.lookAhead], fov: follow.fov, isRiding: true };
   };
 
   /** The heading a fallen pin lies along, as the instanced mesh's turn about y (it tips towards its own -z). */
@@ -417,7 +473,8 @@
 
   /** Marks for the card: X and / are bold and underlined, a miss is a long dash, so none reads by colour alone. */
   const markNode = (h, mark) => {
-    if (mark === 'X' || mark === '/') return h('b', null, mark);
+    if (mark === 'X') return h('b', 'is-strike', mark);
+    if (mark === '/') return h('b', null, mark);
     return h('span', null, mark === '-' ? '\u{2013}' : mark);
   };
 
@@ -437,6 +494,216 @@
       if (step % stepsPerDot === 0 && roll.ball.z > -LANE.length) points.push({ x: roll.ball.x, z: roll.ball.z });
       return points;
     }, []);
+  };
+
+  // =====================================================================================================================
+  // THE VENUE AND THE PROPS (one look view; built once)
+  // =====================================================================================================================
+
+  /** Contact shadows (Kit.paint.shadows) by slot: the ball's, each standing pin's, each character's. */
+  const SHADOW_SLOTS = Object.freeze({ ball: 0, firstPin: 1, firstFigure: 1 + PIN_COUNT, count: 1 + PIN_COUNT + RULES.TEAM.length });
+  /** The lit sky behind everything, where no painted quad reaches (0xRRGGBB): the sky ramp's own colour. */
+  const SKY_CLEAR = Number.parseInt(WORLD_COLORS.sky.slice(1), 16);
+  const HALF_TURN = Math.PI;
+  const QUARTER_TURN = Math.PI / 2;
+
+  /** The x of a lane's centre, metres: lane 0 is the one played. */
+  const laneX = (lane) => lane * VENUE.laneSpacing;
+  /** The z of the lane house's face, metres: the end of the pin deck. */
+  const HOUSE_Z = -(LANE.length + VENUE.deckExtra);
+
+  /**
+   * The marks painted on a lane: the foul line, the guide dots past it and the targeting arrows (a bowler aims at
+   * these, not at pins 18 metres away), as `Kit.stadium.floor` marks about the lane's centre.
+   * @returns {Object[]}
+   */
+  const laneMarks = () => {
+    const { arrows, dots } = VENUE;
+    const centred = (count, spacing) => Array.from({ length: count }, (_unused, index) => (index - (count - 1) / 2) * spacing);
+    return [
+      { rect: [-LANE.halfWidth, LANE.halfWidth, -VENUE.foulLine, 0] },
+      ...centred(dots.laneCount, dots.laneSpacing).map((x) => ({ dot: { x, z: dots.laneZ, radius: dots.radius } })),
+      // Each arrow out from the centre sits further down the lane, as on a real lane, so together they make a chevron.
+      ...centred(arrows.count, arrows.spacing).map((x) => ({ arrow: { x, z: -arrows.distance - (Math.abs(x) / arrows.spacing) * arrows.stagger, width: arrows.width, length: arrows.length } })),
+    ];
+  };
+
+  /**
+   * Paints the venue: the backdrop and lawn, the approach, every lane's boards and marks, each pin deck with its
+   * spots, and the lane house; then the oil sheen as its own painted mesh, a unit long, stretched to a pattern.
+   * Painted quads are never lit and never outlined, so the floors and walls stay flat and calm behind the props.
+   * @param {Object} view the look view
+   * @param {Object<string, number>} world atlas rows of PAINTED_RAMPS
+   * @param {function(string): number} slotOf a painted ramp -> its slot
+   * @returns {{venue: THREE.Mesh, oilSheen: THREE.Mesh}}
+   * @complexity O(painted quads): about 900 quads, two draw calls
+   */
+  const buildScenery = (view, world, slotOf) => {
+    const { TONE } = Kit.paint;
+    const blockRow = world[PAINTED_RAMPS[0]];
+    const paintedMesh = (label, book) => {
+      const mesh = new THREE.Mesh(Kit.paint.geometry(book));
+      mesh.name = label;
+      mesh.frustumCulled = false;
+      view.scene.add(mesh);
+      view.shading.dress(mesh, { ramp: blockRow, stamps: true, blockRow, inkGroup: 0 });
+      mesh.material[0].side = THREE.DoubleSide;
+      return mesh;
+    };
+    const book = Kit.paint.book(slotOf);
+    const lanes = [0, ...VENUE.neighbours];
+    const outerX = (Math.max(...lanes.map(Math.abs)) + 0.5) * VENUE.laneSpacing;
+    // The lawn reaches from the horizon to behind the aiming seat, so no edge of it is ever seen.
+    Kit.stadium.backdrop(book, { edge: HOUSE_Z, toward: 1 }, { ...Kit.stadium.BACKDROP, ground: { ...Kit.stadium.BACKDROP.ground, to: -HOUSE_Z + VENUE.approachLength * 4, layer: VENUE.lawnLevel } });
+    const planks = { count: VENUE.planks, pattern: ['wood', 'grain', 'wood'], tone: TONE.base };
+    Kit.stadium.floor(book, { ...Kit.stadium.FLOOR, halfWidth: outerX, from: 0, to: VENUE.approachLength, planks: { ...planks, count: VENUE.planks * lanes.length }, marks: lanes.flatMap((lane) => VENUE.dots.approachZ.flatMap((z) => Array.from({ length: VENUE.dots.approachCount }, (_unused, index) => ({ dot: { x: laneX(lane) + (index - (VENUE.dots.approachCount - 1) / 2) * VENUE.dots.approachSpacing, z, radius: VENUE.dots.radius } })))) });
+    lanes.forEach((lane) => {
+      const centre = laneX(lane);
+      Kit.stadium.floor(book, { ...Kit.stadium.FLOOR, centre, halfWidth: LANE.halfWidth, from: -LANE.length, to: 0, planks, marks: laneMarks() });
+      Kit.stadium.floor(book, { ...Kit.stadium.FLOOR, centre, halfWidth: LANE.halfWidth, from: HOUSE_Z, to: -LANE.length, planks: { ...planks, tone: VENUE.deckTone } });
+      PIN_LAYOUT.forEach((slot) => {
+        const spot = RULES.pinSpot(slot);
+        book.disc({ x: centre + spot.x, y: Kit.stadium.FLOOR.layer.mark, z: spot.z, rings: [[VENUE.pinSpot, 'white', TONE.base]], sides: Kit.stadium.FLOOR.dotSides });
+      });
+    });
+    paintHouse(book, lanes);
+    const venue = paintedMesh('venue', book);
+    const oil = Kit.paint.book(slotOf).floor(-LANE.halfWidth * VENUE.oilShare, LANE.halfWidth * VENUE.oilShare, -1, 0, Kit.stadium.FLOOR.layer.sheen, 'wood', VENUE.oilTone);
+    return { venue, oilSheen: paintedMesh('oil sheen', oil) };
+  };
+
+  /**
+   * Paints the lane house on its wall: navy, a dark pit over each lane's deck, and a fascia above with white trim
+   * and a yellow and white sunburst rising over each pit.
+   * @param {Object} book a painted book
+   * @param {number[]} lanes lane numbers
+   * @returns {void}
+   */
+  const paintHouse = (book, lanes) => {
+    const { TONE } = Kit.paint;
+    const { house } = VENUE;
+    const proud = Kit.stadium.BACKDROP.proud;
+    const [fasciaLow, fasciaHigh] = house.fascia;
+    book.wall(-house.halfWidth, house.halfWidth, VENUE.lawnLevel, house.height, HOUSE_Z, 'house', TONE.base);
+    book.wall(-house.halfWidth, house.halfWidth, fasciaLow, fasciaLow + house.trim, HOUSE_Z + proud, 'white', TONE.base);
+    book.wall(-house.halfWidth, house.halfWidth, fasciaHigh - house.trim, fasciaHigh, HOUSE_Z + proud, 'white', TONE.base);
+    book.wall(-house.halfWidth, house.halfWidth, house.height - house.trim, house.height, HOUSE_Z + proud, 'sun', TONE.base);
+    lanes.forEach((lane) => {
+      const centre = laneX(lane);
+      book.wall(centre - house.pitHalfWidth, centre + house.pitHalfWidth, 0, house.pitHeight, HOUSE_Z + proud, 'pit', TONE.base);
+      // A burst wider than half the lane spacing would overlap its neighbour's in one plane and flicker.
+      const outer = Math.min(house.burst.outer, VENUE.laneSpacing / 2 - house.trim, fasciaHigh - fasciaLow - house.trim * 2);
+      book.burst({ x: centre, y: fasciaLow + house.trim, z: HOUSE_Z + proud * 2, inner: house.burst.inner, outer, rays: house.burst.rays, paints: [['sun', TONE.base], ['white', TONE.base]] });
+      book.circle({ x: centre, y: fasciaLow + house.trim, z: HOUSE_Z + proud * 3, radius: house.burst.hub, squash: 1, ramp: 'sun', tone: TONE.light });
+    });
+  };
+
+  /**
+   * The props: the lit, outlined, shaded things of the scene (pins, the ball, gutters, rails, festoon posts,
+   * lanterns and cords), the aim line and the ghost dots.
+   * @param {Object} view the look view
+   * @param {{world: Object, pinRows: Object, ballRows: Object, lanternRows: Object, make: Object}} parts atlas rows, and the
+   *   kit's maker (its instanced meshes carry `place`, `placeTilted` and `commit`)
+   * @returns {{pins: Object, neighbourPins: Object, ball: THREE.Mesh, aimLine: THREE.Mesh, ghost: Object}}
+   * @complexity O(instances); about a dozen draw calls
+   */
+  const buildProps = (view, { world, pinRows, ballRows, lanternRows, make }) => {
+    const dress = (mesh, part) => {
+      mesh.frustumCulled = false;
+      if (!mesh.parent) view.scene.add(mesh);
+      view.shading.dress(mesh, part);
+      return mesh;
+    };
+    const instances = (label, geometry, count, part) => {
+      const mesh = make.instanced(geometry, 0xffffff, count, { parent: view.scene });
+      mesh.name = label;
+      return dress(mesh, part);
+    };
+    const pinPart = { ramp: pinRows.pin, blockRow: pinRows.pin, vertexPaint: true };
+
+    // Pins: the rules' silhouette, drawn a little bigger, white with two red neck stripes, glossy.
+    const pinSolid = new THREE.LatheGeometry(PIN_PROFILE.map(([radius, height]) => new THREE.Vector2(radius, height)), LOOK.pinSegments).scale(LOOK.pinDraw.wide, LOOK.pinDraw.tall, LOOK.pinDraw.wide);
+    const drawnHeight = PIN.height * LOOK.pinDraw.tall;
+    const stripes = LOOK.stripes.map(([from, to]) => Kit.paint.band({ from: from * drawnHeight, to: to * drawnHeight, slot: PIN_RAMPS.indexOf('pinStripe') }));
+    const pinGeometry = Kit.paint.livery(pinSolid, Kit.paint.first(stripes, PIN_RAMPS.indexOf('pin')), { shiny: true });
+    const pins = instances('pins', pinGeometry, PIN_COUNT, pinPart);
+    const neighbourPins = instances('neighbour pins', pinGeometry, VENUE.neighbours.length * PIN_COUNT, pinPart);
+    VENUE.neighbours.forEach((lane, laneIndex) => PIN_LAYOUT.forEach((slot, index) => {
+      const spot = RULES.pinSpot(slot);
+      neighbourPins.place(laneIndex * PIN_COUNT + index, laneX(lane) + spot.x, 0, spot.z);
+    }));
+
+    // The ball: a unit sphere painted with a swirl and three finger holes, drawn at the ball's radius.
+    const holes = LOOK.holes.map(([down, turn]) => Kit.paint.spot({ direction: [Math.sin(down) * Math.cos(turn), Math.cos(down), Math.sin(down) * Math.sin(turn)], angle: LOOK.holeAngle, slot: BALL_RAMPS.indexOf('ballHole') }));
+    const swirl = Kit.paint.swirl({ ...LOOK.swirl, slot: BALL_RAMPS.indexOf('ballSwirl') });
+    const ballGeometry = Kit.paint.livery(new THREE.SphereGeometry(1, LOOK.ballSegments.around, LOOK.ballSegments.down), Kit.paint.first([...holes, swirl], BALL_RAMPS.indexOf('ball')), { shiny: true });
+    const ball = dress(new THREE.Mesh(ballGeometry), { ramp: ballRows.ball, blockRow: ballRows.ball, vertexPaint: true });
+    ball.name = 'ball';
+    ball.scale.setScalar(BALL.radius);
+
+    // Gutters: open steel half-pipes, the inside seen (back faces, lit as the inside), no outline of their own.
+    const laneLength = -HOUSE_Z;
+    const lanes = [0, ...VENUE.neighbours];
+    const gutterRadius = LANE.gutterWidth / 2;
+    const gutterGeometry = new THREE.CylinderGeometry(gutterRadius, gutterRadius, laneLength, VENUE.gutter.segments, 1, true, -QUARTER_TURN, HALF_TURN).rotateX(QUARTER_TURN);
+    const gutters = instances('gutters', gutterGeometry, lanes.length * 2, { ramp: world.steel, shiny: true, outlined: false });
+    gutters.material[0].side = THREE.BackSide;
+    lanes.forEach((lane, index) => [-1, 1].forEach((side, sideIndex) => gutters.place(index * 2 + sideIndex, laneX(lane) + side * (LANE.halfWidth + gutterRadius), 0, -laneLength / 2)));
+    gutters.commit();
+
+    // Rails: rounded orange bars between the lanes and at the outer edges.
+    const railGeometry = new THREE.CylinderGeometry(VENUE.rail.radius, VENUE.rail.radius, laneLength, VENUE.rail.segments).rotateX(QUARTER_TURN);
+    const railXs = [...lanes, Math.max(...lanes) + 1].map((lane) => laneX(lane) - VENUE.laneSpacing / 2).sort((left, right) => left - right);
+    const rails = instances('rails', railGeometry, railXs.length, { ramp: world.rail, shiny: true });
+    railXs.forEach((x, index) => rails.place(index, x, VENUE.rail.height, -laneLength / 2));
+    rails.commit();
+
+    buildFestoons(instances, world, lanternRows);
+
+    // The aim line (navy on maple) and the ghost line's dots (white), flat colour, never shaded.
+    const aimLine = dress(new THREE.Mesh(new THREE.BoxGeometry(VENUE.aimWidth, VENUE.film, VENUE.aimLength)), { ramp: world.mark, emissive: true });
+    aimLine.name = 'aim line';
+    aimLine.visible = false;
+    const ghost = instances('ghost line', new THREE.OctahedronGeometry(LOOK.ghostDot.size, LOOK.ghostDot.detail), GHOST.most, { ramp: world.white, emissive: true });
+    return { pins, neighbourPins, ball, aimLine, ghost };
+  };
+
+  /**
+   * The festoons: posts outside the outer lanes, a sagging cord between each pair (Kit.stadium.strung), paper
+   * lanterns hung along it in turn of colour, and a short string along the top of the lane house.
+   * @param {function(string, THREE.BufferGeometry, number, Object): Object} instances makes a dressed instanced mesh
+   * @param {Object} world atlas rows of PAINTED_RAMPS
+   * @param {Object} lanternRows atlas rows of LANTERN_RAMPS (consecutive: each lantern names an offset from the first)
+   * @returns {void}
+   */
+  const buildFestoons = (instances, world, lanternRows) => {
+    const { festoon, house } = VENUE;
+    const spacing = (festoon.lastZ - festoon.firstZ) / (festoon.posts - 1);
+    const postZs = Array.from({ length: festoon.posts }, (_unused, index) => festoon.firstZ + index * spacing);
+    const posts = instances('festoon posts', new THREE.CylinderGeometry(festoon.postRadius, festoon.postRadius, festoon.height, VENUE.rail.segments), festoon.posts * 2, { ramp: world.white });
+    const spans = [-1, 1].flatMap((side) => postZs.slice(1).map((z, index) => ({ from: [side * festoon.x, festoon.height, postZs[index]], to: [side * festoon.x, festoon.height, z] })));
+    [-1, 1].forEach((side, sideIndex) => postZs.forEach((z, index) => posts.place(sideIndex * festoon.posts + index, side * festoon.x, festoon.height / 2, z)));
+    posts.commit();
+    const houseString = { from: [-house.halfWidth / 2, house.fascia[1] + house.trim * 2, HOUSE_Z + festoon.lantern.radius * 2], to: [house.halfWidth / 2, house.fascia[1] + house.trim * 2, HOUSE_Z + festoon.lantern.radius * 2] };
+    const hung = [...spans.flatMap((span) => Kit.stadium.strung({ ...span, count: festoon.perSpan, sag: festoon.sag })), ...Kit.stadium.strung({ ...houseString, count: VENUE.houseLanterns, sag: 0 })];
+    const lanternGeometry = new THREE.SphereGeometry(festoon.lantern.radius, 12, 8).scale(1, festoon.lantern.tall, 1);
+    // Each lantern takes the next colour in turn: a row offset per instance from the first lantern ramp.
+    lanternGeometry.setAttribute('instanceRamp', new THREE.InstancedBufferAttribute(Float32Array.from({ length: hung.length }, (_unused, index) => index % LANTERN_RAMPS.length), 1));
+    const lanterns = instances('festoon lanterns', lanternGeometry, hung.length, { ramp: lanternRows.lantern0, instanceRamp: true, shiny: true });
+    hung.forEach((point, index) => lanterns.place(index, point.x, point.y - festoon.lantern.radius * festoon.lantern.tall, point.z));
+    lanterns.commit();
+    const joints = spans.map((span) => Kit.stadium.strung({ ...span, count: festoon.cordJoints + 1, sag: festoon.sag, ends: true }));
+    const cords = instances('festoon cords', new THREE.BoxGeometry(1, 1, 1), spans.length * festoon.cordJoints, { ramp: world.mark, emissive: true });
+    const placing = new THREE.Object3D();
+    joints.forEach((points, spanIndex) => points.slice(1).forEach((point, index) => {
+      const start = points[index];
+      placing.position.set((start.x + point.x) / 2, (start.y + point.y) / 2, (start.z + point.z) / 2);
+      placing.lookAt(point.x, point.y, point.z);
+      placing.scale.set(festoon.cordWidth, festoon.cordWidth, Math.hypot(point.x - start.x, point.y - start.y, point.z - start.z));
+      placing.updateMatrix();
+      cords.setMatrixAt(spanIndex * festoon.cordJoints + index, placing.matrix);
+    }));
+    cords.commit();
   };
 
   // =====================================================================================================================
@@ -514,74 +781,31 @@
     const onStillChange = (/** @type {MediaQueryListEvent} */ event) => (isStill = event.matches);
     if (stillQuery) stillQuery.addEventListener('change', onStillChange);
 
-    // ---- scene ----
-    make.stage({ sky: [COLORS.skyTop, COLORS.skyBottom], fog: SCENE.fog, ...SCENE.light });
-    const laneLength = LANE.length + SCENE.deckExtra;
-    make.box(LANE.halfWidth * 2, SCENE.laneThickness, laneLength, COLORS.lane, { at: [0, -SCENE.laneThickness / 2, -laneLength / 2] });
-    make.box(SCENE.approachWidth, SCENE.laneThickness, SCENE.approachLength, COLORS.approach, { at: [0, -SCENE.laneThickness / 2, SCENE.approachLength / 2] });
-    make.box(SCENE.water.width, SCENE.film, SCENE.water.length, COLORS.water, { at: [0, -SCENE.water.depth, SCENE.water.centreZ], shadow: false });
-    // A unit-long sheet, stretched to the pattern's oil length by drawOil.
-    const oilSheen = make.box(LANE.halfWidth * 2 - SCENE.edgeInset * 2, SCENE.film, 1, make.unlit(COLORS.oil, { transparent: true, opacity: 0.07 }), { at: [0, SCENE.film / 2, 0], shadow: false });
-    [-1, 1].forEach((side) => {
-      const gutterX = side * (LANE.halfWidth + LANE.gutterWidth / 2);
-      make.box(LANE.gutterWidth, SCENE.gutterFloor, laneLength, COLORS.gutter, { at: [gutterX, -SCENE.gutterDrop, -laneLength / 2], shadow: false });
-      const wallX = side * (LANE.halfWidth + LANE.gutterWidth + SCENE.wallThickness / 2);
-      make.box(SCENE.wallThickness, SCENE.wallHeight, laneLength, COLORS.wall, { at: [wallX, SCENE.wallHeight / 2 - SCENE.wallSink, -laneLength / 2] });
-    });
-    // Targeting arrows: a bowler aims at these, not at the pins 18 metres away.
-    const arrows = make.instanced(new THREE.ConeGeometry(SCENE.arrowSize.radius, SCENE.arrowSize.length, SCENE.triangleSides), make.unlit(COLORS.arrow), SCENE.arrowCount);
-    Array.from({ length: SCENE.arrowCount }, (_, index) => index - (SCENE.arrowCount - 1) / 2).forEach((offset, index) => {
-      // Laid flat (a quarter turn of lean) and pointing down the lane (a half turn of heading).
-      arrows.placeTilted(index, offset * SCENE.arrowSpacing, SCENE.film, -SCENE.arrowDistance - Math.abs(offset) * SCENE.arrowStagger, 1, Math.PI, -Math.PI / 2);
-    });
-    arrows.commit();
-    // Board seams: thin dark lines down the lane, so it reads as wood and gives the eye lines to follow to the pins.
-    const seams = make.instanced(new THREE.BoxGeometry(SCENE.seamWidth, SCENE.film, laneLength), make.unlit(SCENE.seamColor), SCENE.boardSeams);
-    Array.from({ length: SCENE.boardSeams }, (_, index) => index - (SCENE.boardSeams - 1) / 2).forEach((offset, index) => {
-      seams.place(index, (offset * (LANE.halfWidth * 2)) / (SCENE.boardSeams + 1), SCENE.film * 1.5, -laneLength / 2);
-    });
-    seams.commit();
-    // Lamps on posts beside the lane, outside the side walls: low, in the lane's band of the picture, never in the sky
-    // where the HUD is. One instanced mesh for the posts and one for the lamps.
-    const postCount = SCENE.postsPerSide * 2;
-    const posts = make.instanced(new THREE.CylinderGeometry(SCENE.postRadius, SCENE.postRadius, SCENE.postHeight, SCENE.triangleSides + 3), make.unlit(SCENE.postColor), postCount);
-    const lamps = make.instanced(new THREE.SphereGeometry(SCENE.postLamp.radius, SCENE.postLamp.widthSegments, SCENE.postLamp.heightSegments), make.unlit(COLORS.lamp), postCount);
-    const postX = LANE.halfWidth + LANE.gutterWidth + SCENE.wallThickness + SCENE.postClearance;
-    const postSpacing = (LANE.length + SCENE.deckExtra + SCENE.postFirstZ) / SCENE.postsPerSide;
-    Array.from({ length: postCount }, (_, index) => index).forEach((index) => {
-      const side = index % 2 === 0 ? -1 : 1;
-      const z = SCENE.postFirstZ - Math.floor(index / 2) * postSpacing;
-      posts.place(index, side * postX, SCENE.postHeight / 2, z);
-      lamps.place(index, side * postX, SCENE.postHeight + SCENE.postLamp.radius, z);
-    });
-    posts.commit();
-    lamps.commit();
+    // ---- the scene: one look view holds the venue, the props and the team, so everything shares one shading ----
+    const view = Kit.look.view({ renderer, preset: LOOK.preset, atlasRows: LOOK.atlasRows });
+    view.shading.setLight(...LOOK.keyLight);
+    camera.near = LOOK.near;
+    camera.updateProjectionMatrix();
+    const blockOf = (name, ramps, colors) => view.atlas.load(Kit.palette.set(name, Object.fromEntries(ramps.map((ramp) => [ramp, colors[ramp]]))));
+    const world = blockOf('bowl-world', PAINTED_RAMPS, WORLD_COLORS).rows;
+    const pinRows = blockOf('bowl-pin', PIN_RAMPS, WORLD_COLORS).rows;
+    const ballBlock = blockOf('bowl-ball', BALL_RAMPS, BALL_LOOKS.plastic);
+    const lanternRows = blockOf('bowl-lanterns', LANTERN_RAMPS, WORLD_COLORS).rows;
+    const slotOf = (ramp) => world[ramp] - world[PAINTED_RAMPS[0]];
+    const scenery = buildScenery(view, world, slotOf);
+    const oilSheen = scenery.oilSheen;
+    const props = buildProps(view, { world, pinRows, ballRows: ballBlock.rows, lanternRows, make });
+    const { pins, neighbourPins, ball, aimLine, ghost } = props;
+    const shadows = Kit.paint.shadows(view, { slotOf, blockRow: world[PAINTED_RAMPS[0]], ramp: 'shade', count: SHADOW_SLOTS.count });
+    neighbourPins.commit();
 
-    // The pins: lathe-turned paper lanterns. A lit one glows (its own light, `emissive`); a knocked one goes out and
-    // lies down. The glow belongs to the material, not to an instance's colour, so the two states are two instanced
-    // meshes over one geometry, and each slot is drawn by one of them and parked in the other.
-    const pinGeometry = new THREE.LatheGeometry(PIN_PROFILE.map(([radius, height]) => new THREE.Vector2(radius, height)), SCENE.lanternSegments);
-    const pins = make.instanced(pinGeometry, make.mat(COLORS.lantern, { emissive: COLORS.lantern, emissiveIntensity: 0.8 }), PIN_COUNT, { shadow: true });
-    const fallenPins = make.instanced(pinGeometry, make.mat(COLORS.lanternFallen), PIN_COUNT, { shadow: true });
-    const ball = make.sphere(BALL.radius, make.mat(COLORS.ball, { roughness: 0.25, metalness: 0.2 }), { at: [0, BALL.radius, LANE.releaseZ] });
-    const aimLine = make.box(SCENE.aimWidth, SCENE.film, SCENE.aimLength, make.unlit(COLORS.aim, { transparent: true, opacity: 0.55 }), { shadow: false });
-    aimLine.visible = false;
-    const ghostMaterial = make.unlit(COLORS.ghost, { transparent: true, opacity: GHOST.opacity });
-    const ghost = make.instanced(new THREE.SphereGeometry(GHOST.radius, 6, 4), ghostMaterial, GHOST.most);
-
-    // ---- the team: wardrobe characters in a look view drawn over the lane ----
-    const view = Kit.look.view({ renderer, preset: TEAM_LOOK.preset });
+    // ---- the team: wardrobe characters in the same view ----
     const catalog = Kit.body.catalog(Kit.body.wardrobe.CATALOG);
     const bakery = catalog.bakery({ capacity: RULES.TEAM.length });
     const team = RULES.TEAM.map((row) => teamMember(view, catalog, bakery, row));
     const handPoint = new THREE.Vector3();
-    // The ball in a hand is drawn in the team's own look view, because that view draws over the lane with a depth
-    // buffer of its own: a ball in the lane's scene would be hidden by the whole body, even on the backswing when
-    // it is nearer the camera. Released, the lane's ball (lit, rolling, among the pins) takes over.
-    const propRows = view.atlas.load(Kit.palette.set('bowl-props', { ball: COLORS.ball })).rows;
-    const heldBall = new THREE.Mesh(new THREE.SphereGeometry(BALL.radius, HELD_BALL_SEGMENTS.around, HELD_BALL_SEGMENTS.down));
-    view.scene.add(heldBall);
-    view.shading.dress(heldBall, { ramp: propRows.ball, shiny: true });
+    // Drawn after the view: the kit's effects (confetti) in the game's own scene, depth-tested against the view's picture.
+    ctx.scene.background = null;
 
     // ---- HUD ----
     const scoreStat = ui.stat('Score', 0);
@@ -619,6 +843,8 @@
     /** Seconds since each fallen pin began to fall, for its fall animation. */
     let fallAges = {};
     let unsimulatedSeconds = 0;
+    /** Where across the lane the ball in play was let go, metres. */
+    let launchX = 0;
     let isHowToOpen = false;
     /** The last swipe as Kit.fling read it, for playtests that check a gesture landed as meant. */
     let lastSwipe = null;
@@ -642,10 +868,10 @@
       team.filter((member) => member !== up).forEach((member, index) => member.stand(mirror * TEAM_LOOK.bench[index].x, TEAM_LOOK.bench[index].z, mirror * TEAM_LOOK.bench[index].heading));
     };
 
-    /** Paints the oil sheen to the pattern's length and names where we are and who is up. */
+    /** Stretches the oil sheen (painted a metre long from the foul line) to the pattern's length, and colours the ball the player picked. */
     const drawOil = () => {
       oilSheen.scale.z = pattern.oilLength;
-      oilSheen.position.z = -pattern.oilLength / 2;
+      view.atlas.write(ballBlock, Kit.palette.set('bowl-ball', BALL_LOOKS[ballRow.id]));
     };
     /**
      * Names the bowler as they step up: the first one of a game in words only (the who-is-up line already shows
@@ -666,46 +892,55 @@
      */
     const drawWhere = () => {
       const up = bowler().row;
-      where.replaceChildren(up.name, ui.h('span', 'bowl-where-verb', ' is up'), ' · ' + pattern.name + ' · ' + ballRow.name);
+      const initial = ui.h('span', 'bowl-initial', up.name.charAt(0));
+      initial.setAttribute('aria-hidden', 'true');
+      const name = ui.h('span', null, up.name);
+      name.append(ui.h('span', 'bowl-where-verb', ' is up'));
+      where.replaceChildren(initial, name, ui.h('span', 'bowl-chip', pattern.name), ui.h('span', 'bowl-chip', ballRow.name));
     };
 
     /** Draws the ghost line, as faint as the player's success has made it (gone once the coach goes quiet). */
     const drawGhost = (time) => {
       const fade = coach.isQuiet ? 0 : 1 - coach.goodInARow / RULES.COACH.quietAfterGood;
       const breath = isStill ? 1 : 1 - GHOST.breathe + GHOST.breathe * Math.sin(time * Math.PI * 2 * GHOST.breathsPerSecond);
-      ghostMaterial.opacity = GHOST.opacity * fade * breath;
+      // The dots are flat colour, so they fade by shrinking rather than by turning see-through.
+      ghost.scale.setScalar(Math.max(fade * breath, 0));
       ghost.visible = fade > 0 && (flow.state === 'aiming' || flow.state === 'howto');
     };
     const placeGhost = () => {
       const points = ghostPath(ballRow, pattern, RULES.readStats(models));
       Array.from({ length: GHOST.most }, (_, index) => index).forEach((index) => {
         const point = points[index];
-        if (point) ghost.place(index, point.x, SCENE.film * 2, point.z);
+        if (point) ghost.place(index, point.x, VENUE.film + LOOK.ghostDot.size, point.z);
         else ghost.place(index, 0, PARKED_Y, 0, 0);
       });
       ghost.commit();
     };
 
-    /** Places every lantern: standing ones where they stand, rolled ones where the roll has them, fallen ones lying. */
+    /** Places every pin: standing ones where they stand (with a shadow), rolled ones where the roll has them, fallen ones lying. */
     const drawPins = () => {
       const discsById = roll ? Object.fromEntries(roll.discs.map((disc) => [disc.id, disc])) : {};
+      const [across, deep] = LOOK.shadows.pin;
       PIN_LAYOUT.forEach((slot, index) => {
         const isStanding = game.standing.includes(slot.id) || (roll && roll.standing.includes(slot.id));
         const fallen = isStanding && roll && roll.fallen[slot.id];
-        // Each slot is drawn lit or out, never both: the other mesh parks it.
-        (fallen ? pins : fallenPins).place(index, 0, PARKED_Y, 0, 0);
-        if (!isStanding) return pins.place(index, 0, PARKED_Y, 0, 0);
+        const shadowSlot = SHADOW_SLOTS.firstPin + index;
+        if (!isStanding) {
+          shadows.hide(shadowSlot);
+          return pins.place(index, 0, PARKED_Y, 0, 0);
+        }
         if (!fallen) {
           const spot = discsById[slot.id] || RULES.pinSpot(slot);
+          shadows.place(shadowSlot, spot.x, spot.z, across, deep);
           return pins.place(index, spot.x, 0, spot.z);
         }
         // A fallen pin still slides as a disc until it stops or leaves play; then it lies where it fell.
+        shadows.hide(shadowSlot);
         const lying = discsById[slot.id] || fallen;
         const fall = clamp((fallAges[slot.id] || 0) / FALL.seconds);
-        fallenPins.placeTilted(index, lying.x, fall * PIN.radius * FALL.restLift, lying.z, 1, turnForHeading(fallen.heading), -fall * FALL.lean);
+        pins.placeTilted(index, lying.x, fall * PIN.radius * FALL.restLift, lying.z, 1, turnForHeading(fallen.heading), -fall * FALL.lean);
       });
       pins.commit();
-      fallenPins.commit();
     };
 
     /**
@@ -765,7 +1000,7 @@
       fx.floater(WORDS.strike, pinsHeart, { size: WORD_SIZE.strike });
       sfx.play('win');
       if (isStill) return;
-      fx.burst(pinsHeart, { color: COLORS.spark, count: SCENE.sparkCount });
+      CONFETTI_COLORS.forEach((color) => fx.burst(pinsHeart, { color, count: Math.round(CONFETTI_COUNT / CONFETTI_COLORS.length) }));
       fx.shake(FEEL.strikeShake);
     };
 
@@ -815,6 +1050,8 @@
       shownCue = cue ? RULES.cueText(cue, { madeWith: throwMadeWith }) : null;
       if (!shownCue) return hint.hide();
       hint.set(shownCue);
+      // The bubble's tail points at the bench, which stands on the bowling hand's side.
+      hint.el.classList.toggle('is-left', handSideOf(bowler().row) < 0);
       hint.show();
     };
 
@@ -867,8 +1104,10 @@
               unsimulatedSeconds -= ROLL.step;
             }
             ageFallen(dt);
-            ball.position.set(roll.ball.x, BALL.radius, roll.ball.z);
+            // A ball in the gutter rides down in the half-pipe, below the boards.
+            ball.position.set(roll.ball.x, BALL.radius - (roll.isGutter ? VENUE.gutterSink : 0), roll.ball.z);
             ball.rotation.x -= (Math.hypot(roll.ball.vx, roll.ball.vz) / BALL.radius) * dt;
+            shadows.place(SHADOW_SLOTS.ball, ball.position.x, ball.position.z, ...LOOK.shadows.ball);
             drawPins();
             if (RULES.isRollOver(roll)) flow.go('showing');
           },
@@ -929,7 +1168,9 @@
     const moveCamera = (dt) => {
       const isRolling = flow.state === 'rolling' || flow.state === 'showing';
       const wish = cameraWish(isRolling && roll ? roll.ball.z : null, ctx.size, seatSide());
-      if (wish.isRiding !== isCameraRiding) return cutTo(wish);
+      // Back to the seat is a cut (a new turn); from the seat to the ride is a glide, unless motion is reduced.
+      if (wish.isRiding !== isCameraRiding && (!wish.isRiding || isStill)) return cutTo(wish);
+      isCameraRiding = wish.isRiding;
       const ease = isStill ? 1 : 1 - Math.exp(-CAMERA.smoothing * dt);
       camera.position.lerp(cameraPosition.set(...wish.at), ease);
       cameraTarget.lerp(cameraLook.set(...wish.look), ease);
@@ -984,7 +1225,7 @@
         bowler: bowlerParts.reduce(Kit.seat.rect.union, null),
         bowlerParts,
         // The lane's ball once it rolls (null while it is in a hand).
-        ball: ball.visible ? discRect(ball.position.x, ball.position.y, ball.position.z, BALL.radius) : null,
+        ball: ballPlace === 'lane' ? discRect(ball.position.x, ball.position.y, ball.position.z, BALL.radius) : null,
         teammates: team.filter((member) => member !== up).map((member) => figureRect(member.figure)),
         pins: corners([[-deck.halfWidth, 0, deck.front], [deck.halfWidth, 0, deck.front], [-deck.halfWidth, PIN.height, deck.back], [deck.halfWidth, PIN.height, deck.back]]),
         lane: corners([[-LANE.halfWidth, 0, 0], [LANE.halfWidth, 0, 0], [-LANE.halfWidth, 0, -LANE.length], [LANE.halfWidth, 0, -LANE.length]]),
@@ -999,12 +1240,16 @@
     const isSeated = () => flow.state === 'aiming' || flow.state === 'delivering' || (flow.state === 'rolling' && roll && roll.ball.z > RIDE_FROM_Z);
     /** Is the ball rolling and past the bowling hand's swing? */
     const isBallClearOfHand = () => flow.state === 'rolling' && Boolean(roll) && roll.ball.z < LANE.releaseZ - CAMERA.ballClearOfHand;
+    /** Is the rolling ball on the bowling hand's side of where it was let go (the side the aiming seat sits on)? */
+    const isBallOnSeatSide = () => Boolean(roll) && (roll.ball.x - launchX) * handSideOf(bowler().row) >= 0;
     /** What the aiming seat promises: a check that returns false on a frame counts as broken on it. */
     const framing = Kit.seat.watch({
       'the bowler is seen whole between the HUD bands': ({ bowler: seen, topBand, bottomBand }) => !isSeated() || (Kit.seat.rect.isWhole(seen, ctx.size) && !overlaps(seen, topBand) && !overlaps(seen, bottomBand)),
       'the bowler never covers the pins': ({ bowler: seen, pins }) => !isSeated() || !overlaps(seen, pins),
       // Part by part, not the bowler's whole rectangle: the ball may pass beside an arm, inside the rectangle.
-      'the bowler never covers the rolling ball': ({ bowlerParts, ball: seenBall }) => !isSeated() || !isBallClearOfHand() || bowlerParts.every((part) => !overlaps(part, seenBall)),
+      // Only for a ball that rolls out on the seat's side of its start: one pulled across to the far gutter passes
+      // behind the bowler's body as seen from behind the bowling shoulder, and no seat on that side can show it.
+      'the bowler never covers the rolling ball': ({ bowlerParts, ball: seenBall }) => !isSeated() || !isBallClearOfHand() || !isBallOnSeatSide() || bowlerParts.every((part) => !overlaps(part, seenBall)),
       'the pins are seen whole below the top HUD band': ({ pins, topBand }) => !isSeated() || (Kit.seat.rect.isWhole(pins, ctx.size) && !overlaps(pins, topBand)),
       'a teammate never covers the lane': ({ teammates, lane }) => !isSeated() || teammates.every((seen) => !overlaps(seen, lane)),
       // A teammate further away than the bowler is behind them, and the bowler is drawn over them.
@@ -1013,12 +1258,20 @@
     /** Where a promise first broke, so a failed run says which moment to look at. */
     const momentNow = () => ({ phase: flow.state, bowler: bowler().row.id, stance: keyAim.stance, ballZ: roll ? roll.ball.z : null, seen: seenNow() });
 
-    /** Lets the lanterns that are falling fall a little further. */
+    const footPoint = new THREE.Vector3();
+    /** Lays each character's shadow under their pelvis, which the delivery carries down the approach. */
+    const drawTeamShadows = () => {
+      const [across, deep] = LOOK.shadows.figure.map((metres) => metres * TEAM_LOOK.scale);
+      team.forEach((member, index) => {
+        Kit.figure.boneAt(member.figure, 'pelvis', footPoint);
+        shadows.place(SHADOW_SLOTS.firstFigure + index, footPoint.x, footPoint.z, across, deep);
+      });
+    };
+    /** Lets the pins that are falling fall a little further. */
     const ageFallen = (dt) => Object.keys(roll.fallen).forEach((id) => (fallAges[id] = (fallAges[id] || 0) + dt));
 
     /**
-     * Draws the ball in the bowler's hand (in the team's look view) while their performance holds it, and puts the
-     * lane's ball there too, hidden, ready to roll from where the hand let go.
+     * Puts the ball in the bowler's hand while their performance holds it, ready to roll from where the hand lets go.
      * @returns {boolean} is the ball in a hand?
      */
     const holdBallAtHand = () => {
@@ -1027,14 +1280,12 @@
       const limb = held ? held.limb : up.row.hand === 'left' ? 'handLeft' : 'handRight';
       Kit.figure.boneAt(up.figure, limb, handPoint);
       ball.position.copy(handPoint);
-      heldBall.position.copy(handPoint);
+      shadows.place(SHADOW_SLOTS.ball, handPoint.x, handPoint.z, ...LOOK.shadows.ball);
       return Boolean(held);
     };
-    /** Shows the ball in the hand (the look view's) or on the lane (the lit scene's), never both. */
-    const showBallIn = (place) => {
-      heldBall.visible = place === 'hand';
-      ball.visible = place === 'lane';
-    };
+    /** Where the ball is: in a hand or rolling on the lane. One mesh, in one view, for both. */
+    let ballPlace = 'hand';
+    const showBallIn = (place) => (ballPlace = place);
 
     /** The pace gauge for keys and taps: up and down once per KEYS.gaugeSeconds. */
     const gaugePower = () => 1 - Math.abs(((keyAim.gaugeSeconds / KEYS.gaugeSeconds) % 1) * 2 - 1);
@@ -1115,7 +1366,7 @@
     const showHowTo = () => {
       isHowToOpen = true;
       // Escape closes it as Play does: it is a reference, not a question the player must answer.
-      return ui.banner({ title: 'How to play', text: 'Bowl ten frames as a team of three. Knock the lanterns down.', stats: HOW_TO_PLAY, button: 'Play', escapeCloses: true }).then(() => {
+      return ui.banner({ title: 'How to play', text: 'Bowl ten frames as a team of three. Knock all ten pins down.', stats: HOW_TO_PLAY, button: 'Play', escapeCloses: true }).then(() => {
         isHowToOpen = false;
         save.set('howtoSeen', true);
       });
@@ -1168,6 +1419,7 @@
     const startRoll = (thrown) => {
       const launch = RULES.launchOf(thrown, ballRow, RULES.readStats(models));
       roll = RULES.createRoll({ launch, pattern, standing: game.standing });
+      launchX = launch.x;
       showBallIn('lane');
       showCue(null);
       unsimulatedSeconds = 0;
@@ -1184,7 +1436,7 @@
       const launch = RULES.launchOf({ ...preview, stance }, ballRow, RULES.readStats(models));
       const heading = Math.atan2(launch.vx, -launch.vz);
       aimLine.visible = preview.isThrown;
-      aimLine.position.set(launch.x + Math.sin(heading) * (SCENE.aimLength / 2), SCENE.film, launch.z - Math.cos(heading) * (SCENE.aimLength / 2));
+      aimLine.position.set(launch.x + Math.sin(heading) * (VENUE.aimLength / 2), VENUE.film, launch.z - Math.cos(heading) * (VENUE.aimLength / 2));
       aimLine.rotation.y = -heading;
     };
 
@@ -1269,6 +1521,7 @@
         // The bodies first, so the ball the phases put in a hand is where that hand is in this frame's pose.
         team.forEach((member) => member.update(dt));
         flow.update(dt);
+        drawTeamShadows();
         const sculpting = team.find((member) => !member.figure.isSettled());
         if (sculpting) sculpting.figure.settle(TEAM_LOOK.sculptSliceMs);
         drawGhost(clock);
@@ -1278,15 +1531,18 @@
           framing.check(seenNow(), momentNow);
         }
       },
-      /** The lane through the kit's post chain, then, from the seat, the team in their own look over it (kit/look-view.js). */
+      /** The whole scene in the look view (kit/look-view.js), then the kit's effects in the game's scene over it, depth-tested. */
       render() {
-        ctx.post.render(ctx.scene, camera);
-        if (!isCameraRiding) view.render(camera);
+        view.render(camera, { clearColor: SKY_CLEAR });
+        const hadAutoClear = renderer.autoClear;
+        renderer.autoClear = false;
+        renderer.render(ctx.scene, camera);
+        renderer.autoClear = hadAutoClear;
       },
       dispose() {
         if (stillQuery) stillQuery.removeEventListener('change', onStillChange);
         team.forEach((member) => member.figure.dispose());
-        heldBall.geometry.dispose();
+        view.scene.traverse((object) => object.geometry && object.geometry.dispose());
         view.dispose();
       },
       /** Facts about the run for the developer overlay and `node tools/dev.js play` ("assert state.rolls >= 1"). */
@@ -1327,8 +1583,8 @@
     id: 'bowl',
     name: 'Lantern Lanes',
     tagline: 'Swipe up to roll, curl to hook',
-    hook: 'Read the oil, pick the ball, knock the lanterns down',
-    color: '#ffb04a',
+    hook: 'Read the oil, pick the ball, knock all ten pins down',
+    color: '#ffcf3f',
     order: 99,
     theme: THEME,
     headless: { ...RULES, progression: RULES.PROGRESSION },

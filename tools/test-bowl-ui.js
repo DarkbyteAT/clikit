@@ -35,7 +35,7 @@ const SERVED_SETTLE_MS = 3000;
 const SERVER_QUEUE = 256;
 /** Real milliseconds for python's server to start answering. */
 const SERVER_START_MS = 15000;
-/** "Â": what the first byte of a UTF-8 "·" reads as when a page decodes it as Latin-1. */
+/** "Â": what the first byte of a UTF-8 "·" reads as when a page decodes it as Latin-1 (any garbled text shows "Â" or "â"). */
 const MISREAD_CHAR_CODE = 0xc2;
 
 /** Real milliseconds for an input's effects to land on a loaded machine running software GL. */
@@ -109,7 +109,8 @@ async function checkServedAsIs() {
       await page.waitForTimeout(SERVED_SETTLE_MS);
       const inGame = await page.evaluate(() => ({ where: (document.querySelector('.bowl-where') || {}).textContent || '', text: document.body.innerText }));
       const misread = String.fromCharCode(MISREAD_CHAR_CODE);
-      check(`served as is, ${name}: text is read as UTF-8 (the who-is-up line keeps its "·", no "${misread}" anywhere)`, inGame.where.includes('·') && !inGame.text.includes(misread), inGame.where);
+      // The how-to sheet opens on a first visit; its keys row is written with arrows, bytes a Latin-1 reading would garble.
+      check(`served as is, ${name}: text is read as UTF-8 (the how-to keeps its arrows "←", no "${misread}" anywhere)`, inGame.text.includes('←') && !inGame.text.includes(misread), inGame.text.slice(0, 200));
       await page.evaluate(() => document.getElementById('back').click());
       await page.waitForTimeout(SERVED_SETTLE_MS);
       await page.screenshot({ path: path.join(SHOTS_DIR, `menu-after-bowl-${name}.png`) });
