@@ -2733,3 +2733,15 @@ step and a line of sight). `maker.walkCost(board)` is the `Kit.walk` cost over a
 `maker.viewRules()` the viewer-view rows a configured maker's scene needs. **Why.** An architecture review
 found each demo screen turning a view into the board's props its own way, and every example in the kit
 crashing on a viewer's own map.
+
+## Blank text is a player's, not a page's mistake; the page says where the focus goes after Cancel
+
+**Decision.** Text in a plan or a row can be another player's, and a player can leave it blank, so blank
+text is drawn as `PLAN_WORDS.blankText` (blank button words as Confirm and Cancel) instead of stopping the
+page. Text that is not text at all is still refused, because only the page's code can make it. An error
+quotes at most `PLAN_ERROR_VALUE_MOST` (60) characters of a value, so a long text is never copied whole
+into every error and log. Errors use the kit's form, the cause then "; fix: ". After Cancel, `ConfirmPanel`
+puts the focus where the page's `returnFocus` says, once the page has redrawn: the panel knows when a
+Cancel happened, and only the page knows where the person came from. **Rejected:** the panel guessing a
+place to focus (it is gone by then, and cannot know the page), and every page writing its own timer.
+**Not claims, so not checked:** how many lines the demo's log keeps, and the demo's own words after Cancel.

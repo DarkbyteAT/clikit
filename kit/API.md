@@ -130,7 +130,7 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [stadium.js](#stadiumjs) (8) - Kit stadium: a sports ground dressed from data.
 - [ui/disclosure.js](#uidisclosurejs) (1) - Kit ui disclosure: one line that opens to show more beneath it, and shuts again.
 - [board-camera.js](#board-camerajs) (18) - Kit board camera: where a flat board sits on a screen, as plain data and the maths over it.
-- [board-geometry.js](#board-geometryjs) (36) - Kit board geometry: the questions a flat tabletop board is asked about points, cells, pieces and ink.
+- [board-geometry.js](#board-geometryjs) (37) - Kit board geometry: the questions a flat tabletop board is asked about points, cells, pieces and ink.
 - [board-gestures.js](#board-gesturesjs) (9) - Kit board gestures: what a person's hand on a flat tabletop board means, as a pure state machine.
 - [tiling.js](#tilingjs) (8) - Kit tiling: square and hexagon grids behind one set of questions, so a rule written once (a walk, an area, a reach) works on either kind of 
 - [walk.js](#walkjs) (10) - Kit walk: a planned walk over a tiling, and what each step of it costs.
@@ -17917,7 +17917,8 @@ Are two cameras the same view?
 > Kit board geometry: the questions a flat tabletop board is asked about points, cells, pieces and ink.
 >
 > Owns:  the cell under a point and snapping a point to the grid; where pieces are drawn (large ones, and several
->        on one cell) and which piece is under a point; distance along a ruler or a walked path in a table's own
+>        on one cell), which piece is under a point and which a press means (the nearest within reach of a piece drawn
+>        smaller than a fingertip); distance along a ruler or a walked path in a table's own
 >        units and rule; the cells an area template covers (cone, circle, line, square); which marks a point
 >        touches and which of them a person may erase; the door under a point; which pieces a person may move;
 >        the outline of any set of cells (closed loops along its outer edge and round its holes), a loop moved
@@ -18106,6 +18107,26 @@ The piece under a point: the last drawn of those whose disc holds it, so what is
 **Returns** *PieceLike\|null*
 
 **Complexity** O(n log n), n = pieces (it places them first)
+
+### `Kit.boardGeometry.pieceNear(pieces, point, isUnder, reach = 0)`
+
+The piece a press means: the one whose disc holds it (pieceAt), else, within reach, the piece whose centre is
+nearest, so a piece drawn smaller than a fingertip can still be pressed beside its disc without the disc
+growing. Where two centres are equally near, the piece drawn last (on top) wins, as it does where discs overlap:
+one fixed answer.
+
+- `pieces` *PieceLike[]*
+- `point` *Point*
+- `[isUnder]` *function(PieceLike): boolean* - as for placedPieces
+- `[reach=0]` *number* - cells from a piece's centre within which a press off every disc is still that piece's; 0: discs only
+
+**Returns** *PieceLike\|null*
+
+**Complexity** O(n log n), n = pieces (it places them first)
+
+```js
+Kit.boardGeometry.pieceNear([{ id: 'scout', x: 2, y: 3 }], { x: 3.05, y: 3.5 }, undefined, 0.85)   // the scout: off its disc, 0.55 cells from its centre
+```
 
 ### `Kit.boardGeometry.mayMove(can, pieceId)`
 
@@ -18365,7 +18386,9 @@ Kit.boardGeometry.chipPlaces([{ id: 'a', anchors: [{ x: 50, y: 20 }], width: 40,
 >
 > Owns:  reading pointer, wheel and key input (as plain rows) against a board's plain data and the tool in hand,
 >        and answering with intents (chose a cell, asked to move a piece, measured, pinged, drew, erased, placed
->        a template, painted fog, moved the camera) and a local preview of what the hand is doing. The table of
+>        a template, painted fog, moved the camera) and a local preview of what the hand is doing. A pointer's tap
+>        off every disc chooses a piece whose centre is within half of TUNING.pieceLeastPress (or the board's
+>        pieceLeastPress) while no piece is chosen; drags, hover, long presses and keys read discs only. The table of
 >        what each tool does (TOOLS), the tuning of the hand (TUNING), and the keys (KEYS).
 > Does not own: what is allowed. Capabilities arrive as plain data (`context.can`) and only decide which
 >        intents are offered; nothing here changes a board, a piece or a mark. It reads no DOM event: the view
@@ -18489,6 +18512,7 @@ The tool in hand with its defaults filled in, or `select` when the person may no
   - `[isUnder]` *function(Object): boolean* - true for a piece drawn beneath the others
   - `[zoomLimits]` *{min: number, max: number}*
   - `[seen]` *{x0: number, y0: number, x1: number, y1: number}* - the cells "fit" shows; default: the whole board
+  - `[pieceLeastPress]` *number* - CSS pixels; default TUNING.pieceLeastPress: a tap off a piece's disc within half of this of its centre chooses it, while no piece is chosen; 0: never
 - **Intent** - one thing the person asked for; see kit/ui/board.js for each shape
 
 ## tiling.js
@@ -19910,7 +19934,8 @@ drawing costs. The largest a tabletop allows is 128 a side.
 > Owns:  `Kit.ui.Board`: the element (two canvases for ground and fog, a third for pools of light, a fourth for
 >        regions that has no pixels while no region is handed in, and the pieces above them as real buttons a
 >        keyboard and a screen reader reach), its size and pixel density,
->        the camera it shows, turning pointer, wheel and key events into rows for Kit.boardGestures, the short
+>        the camera it shows, turning pointer, wheel and key events into rows for Kit.boardGestures (a tap beside a
+>        piece drawn smaller than pieceLeastPress, 44 px by default, chooses it, while no piece is chosen), the short
 >        local previews (a dragged piece, a mark or a move until the page answers), following a ping that pulls
 >        views, and when to repaint.
 > Does not own: any rule (who may do what arrives as `can`; what is seen arrives as `light`), what the picture
@@ -19949,6 +19974,7 @@ Every prop, type and event is listed with its shape in the typed declarations a 
 - `[props.effectLooks]` *Object\<string, {colour: string, ring?: boolean, text?: string}\>* - passing effects by kind: rows laid over Kit.boardPicture.PIECE_EFFECTS. Every one of these tables, and props.regionLooks and props.objectPainters, is the kit's rows with the page's laid over them: handing one row of your own loses none of the kit's; a row of the same name replaces the kit's whole
 - `[props.objectPainters]` *Object\<string, function(CanvasRenderingContext2D, {palette: Object\<string, string\>}, number, number): void\>* - things that stand on a cell, by the id a terrain look's `prop` names: rows laid over Kit.boardDraw.PROPS. Each paints one cell at (x, y) on a context whose unit is one cell; `frame.palette` holds the board's tokens and the page's colours as colours a canvas takes
 - `[props.showFiguresFrom=28]` *number* - the cell size, in CSS pixels, from which every name carries its piece's figures (`barLabel`, `elevation`); below it only the piece pointed at, chosen or focused shows them. The default is where a name of 12 letters with figures, at the least type, spans three cells: below that names crowd. A desk's fitted zoom (about 33) is above it. 0 shows them always (a game master reading hit points at a glance on a board fitted small); names with figures are longer, so fewer fit beside their pieces
+- `[props.pieceLeastPress=44]` *number* - CSS pixels: the least size a piece can be pressed at. A tap (a pointer's, with a choosing tool, while no piece is chosen) off every piece's disc but within half of this of one or more piece centres chooses the nearest of them; the drawn piece does not grow. Discs, names and doors are asked first, and drags, hover, long presses and the keyboard are as they were. 0 switches the wider area off, for a screen where a press beside a piece means its cell (painting ground beside a lamp). Default Kit.boardGestures.TUNING.pieceLeastPress
 - `[props.zoomLimits]` *{min?: number, max?: number, fitMax?: number}* - pixels a cell: the least, the most, and the most "fit" may choose (default 6, 160, 72)
 - `[props.tool]` *Object* - { id: 'select' | 'pan' | 'ruler' | 'ping' | 'draw' | 'erase' | 'template' | 'fog', ...options }. `picksNames: true` (with 'select') says the page is asking for a creature: a press on a name label then chooses its piece; otherwise a label is ground and the press goes to the cell beneath it
 - `[props.can]` *Object* - what this person may do; absent: look, pan, zoom, choose and measure
@@ -21182,9 +21208,13 @@ if (flow.phase === 'confirmed') apply(flow.plan); else say(flow.refusal.words);
 > Kit ui plan: the confirm panel and the amount stepper.
 >
 > Owns:  `Kit.ui.ConfirmPanel` (what an act will do and cost, the reasons it cannot be done yet, and Confirm and Cancel;
->        Enter confirms and Escape cancels while the focus is inside it) and `Kit.ui.AmountStepper` (a minus button, the
+>        Enter confirms and Escape cancels while the focus is inside it, but Enter on Cancel or on another control that
+>        owns its Enter does that control's own act; after a Cancel it can hand the focus back to the control the
+>        page names, such as the act that was picked) and `Kit.ui.AmountStepper` (a minus button, the
 >        amount with its cost, a plus button; arrow keys, + and -, a digit, Home and End; the reason the next amount
->        cannot be chosen, in words).
+>        cannot be chosen, in words; when a press of a button reaches the end, so that button is disabled, the focus
+>        moves to the amount rather than being lost). A key held with Ctrl, Alt or Meta is left to the browser and the
+>        system in both (Alt+ArrowLeft goes back a page; Ctrl+End stays the browser's).
 > Does not own: what an amount costs or whether a plan can be done (the caller hands in rows and plans that already
 >        say so), the rules of stepping, of a plan and of the confirm flow (kit/ui/plan-logic.js), or what a confirm
 >        does. A page that wants the guard against a double tap runs each press through Kit.uiLogic.planFlowStep
@@ -21203,7 +21233,7 @@ if (flow.phase === 'confirmed') apply(flow.plan); else say(flow.refusal.words);
 > @layer presentation
 > @needs core ui ui/core ui/button ui/plan-logic
 
-### `Kit.ui.ConfirmPanel({ plan, onConfirm, onCancel, busy, autoFocus, words: ownWords, limits, class: className, children })`
+### `Kit.ui.ConfirmPanel({ plan, onConfirm, onCancel, busy, autoFocus, returnFocus, words: ownWords, limits, class: className, children })`
 
 What an act will do and what it costs, before it happens, with Confirm and Cancel.
 
@@ -21218,6 +21248,7 @@ politely each time it changes. It takes the focus only when `autoFocus` is set, 
 - `[props.onCancel]` *function(): void* - called on Cancel or Escape
 - `[props.busy]` *boolean* - the confirm is under way: Confirm shows it and ignores presses
 - `[props.autoFocus]` *boolean* - put the focus in the panel when it appears
+- `[props.returnFocus]` *function(): ?HTMLElement* - after Cancel or Escape, the panel calls this once the page has drawn what onCancel changed, and puts the focus on what it returns (the act that was picked, say). A page that takes the panel away on Cancel passes it, so a keyboard user does not start again from the top of the page.
 - `[props.words]` *Object\<string, string\>* - a game's own words for what the panel adds (costLabel, blockedHeading, spokenCost, spokenReady, spokenBlocked, moreLinesLabel, moreLines, moreReasons), laid over Kit.uiLogic.PLAN_WORDS
 - `[props.limits]` *Object\<string, number\>* - lower limits for this panel, laid over Kit.uiLogic.PLAN_LIMITS
 - `[props.class]` *string* - extra CSS classes
@@ -21539,7 +21570,8 @@ Kit.uiLogic.gridMajorLines(Kit.tiling.square(), 12, 9, 5).length   // 3
 > Owns:  `Kit.ui.GridView` (one inline SVG of the board: what each cell is, tinted sets of cells, a walk with a
 >        label on each step, closed outlines, markers, a heavier line every so many cells, a pointed cell and a keyboard
 >        cursor), and the tables a page
->        restyles it by: `Kit.ui.GRID_TONES` (the tones a tint, an outline or a marker may take) and
+>        restyles it by: `Kit.ui.GRID_TONES` (the kit's tones a tint, an outline or a marker may take, frozen:
+>        one grid's own tones are its tones prop, laid over it) and
 >        `Kit.ui.GRID_PATTERNS` (the marks that tell one kind of cell from another without colour).
 > Does not own: any game rule (what a cell is, what a step costs, which cells an area covers: the page hands those
 >        in as rows, from Kit.walk, Kit.area or its own sums), the grid's geometry (Kit.tiling), the sums of
@@ -21594,13 +21626,14 @@ marks the place a press chose (with a marker at a point).
 - `[props.onPointPointed]` *function(Point\|null, HowPointed): void*
 - `[props.describeCell]` *function(Cell): string* - what a screen reader says for a cell; default its row, column and kind
 - `[props.chooses]` *string* - 'cell' (default) or 'point': whether a press means the cell or a place on the board
+- `[props.tones]` *Object\<string, string\>* - rows laid over Kit.ui.GRID_TONES for this grid alone: a tone of the page's own (`{ ally: '--ui-grid-ally' }`), or a kit tone drawn in another property; each a token name
 - `[props.keysHint]` *string* - what a screen reader says the keys do, in the game's words; default GRID_KEYS_HINT, the kit's words
 - `[props.gridMajorEvery]` *number* - a heavier line every this many cells, counted from the first column and row, in --ui-grid-edge-major (the ordinary line stays --ui-grid-edge); 0 or left out: none. The kit's full board takes the same option by the same name, and both ask Kit.tiling.heavierLines which lines. On hexagons it is taken and draws nothing extra, because no straight line runs between their rows or down their columns: a heavier line there would zigzag round cells, which is an outline, not a grid line. A page may so pass the same option on every grid.
 - `[props.class]` *string*
 
 **Returns** *\** a template
 
-**Complexity** what a change of each prop costs. tiling, columns, rows, kinds or a cell's kind: every cell is drawn again, O(cells). Every new render of the grid also asks kindOf for each cell, to see whether one changed: O(cells) time and no drawing. tints: O(cells in the tints). path: O(cells + labels). outlines: O(points). markers: O(markers). cursor: O(1) and one describeCell. chooses: O(1). keysHint: O(1). gridMajorEvery: O(columns + rows). None of these draws the cells again.
+**Complexity** what a change of each prop costs. tiling, columns, rows, kinds or a cell's kind: every cell is drawn again, O(cells). Every new render of the grid also asks kindOf for each cell, to see whether one changed: O(cells) time and no drawing. tints: O(cells in the tints). path: O(cells + labels). outlines: O(points). markers: O(markers). cursor: O(1) and one describeCell. chooses: O(1). keysHint: O(1). tones: O(rows of tones) and the tints, outlines and markers drawn again. gridMajorEvery: O(columns + rows). None of these draws the cells again.
 
 ```js
 html`<${GridView} label="The yard" tiling=${Kit.tiling.hex()} columns=${12} rows=${9}
@@ -21610,10 +21643,12 @@ html`<${GridView} label="The yard" tiling=${Kit.tiling.hex()} columns=${12} rows
 
 ### `Kit.ui.GRID_TONES`
 
-The tones a tint, an outline or a marker may take, each the CSS custom property it is drawn in. A page restyles
-a tone by setting the property; its default is the kit token named in the style sheet below. A page may add a
-row (a tone of its own); that tone is drawn in its property, in the accent until the page sets it. A row may
-instead carry its own fill, for a colour no table names (one for each player).
+The kit's tones a tint, an outline or a marker may take, each the CSS custom property it is drawn in: the
+default of GridView's tones prop, and frozen, so no page changes it for every grid on the page. A page restyles a
+tone by setting the property (its default is the kit token named in the style sheet below), or lays its own rows
+over this table for one grid through the tones prop: a tone of its own, drawn in its property (in the accent until
+the page sets it), or a kit tone drawn in another. A row may instead carry its own fill, for a colour no table
+names (one for each player).
 
 ### `Kit.ui.GRID_PATTERNS`
 
@@ -21640,7 +21675,7 @@ What a screen reader says the keys do when the page gives no words of its own (t
 - **Tint** - a named set of cells drawn tinted
   - `id` *string*
   - `cells` *Array\<{x: number, y: number, share?: number}\>* - share 0 to 1: how strongly (default 1)
-  - `[tone]` *string* - a key of GRID_TONES (default 'area')
+  - `[tone]` *string* - a key of the grid's tones (GRID_TONES and the tones prop; default 'area')
   - `[fill]` *string* - its own colour instead of a tone's: a token name ("--player-2") or a CSS colour, such as one colour for each player of a co-operative game
   - `label` *string* - what the set is, in words
 - **GridPath** - a walk drawn as a line through the cells' centres: the shape the kit's full board takes
@@ -21649,16 +21684,19 @@ What a screen reader says the keys do when the page gives no words of its own (t
 - **Outline** - a closed outline over the cells
   - `id` *string*
   - `points` *Point[]* - in cells (Kit.area.edge gives these)
-  - `[tone]` *string* - a key of GRID_TONES (default 'area')
+  - `[tone]` *string* - a key of the grid's tones (default 'area')
   - `[fill]` *string* - its own colour instead of a tone's, as a tint's
 - **Marker** - a thing on the grid
   - `id` *string*
   - `x` *number*
   - `y` *number*
   - `label` *string* - its name; the first letter is drawn on a cell marker
-  - `[tone]` *string* - a key of GRID_TONES; a marker without one is drawn in the accent
+  - `[tone]` *string* - a key of the grid's tones; a marker without one is drawn in the accent
   - `[fill]` *string* - its own colour instead of a tone's, as a tint's
   - `[at]` *string* - 'cell' (default): a disc on cell (x, y); 'point': a dot at the point (x, y)
+- **ToneTable** - the tones one grid draws with
+  - `table` *Object\<string, string\>* - tone name to the token name it is drawn in
+  - `inSheet` *ReadonlyArray\<string\>* - the kit's tones still drawn in the kit's own property, which the style sheet draws
 
 ## ui/palette-logic.js
 
@@ -21784,7 +21822,8 @@ html`<${Kit.ui.TilePalette} label="Paint with" groups=${groups} value=${chosen} 
 >
 > Owns:  the `plan` screen (open the page with `?play=plan`): a short list of acts with made-up data; picking one
 >        shows its plan in a ConfirmPanel, with an AmountStepper when the act has an amount; Confirm carries it out
->        (the pools drop and a line is added to a short log), Cancel and Escape change nothing, and an act that
+>        (the pools drop and a line is added to a short log), Cancel and Escape change nothing and put the focus back
+>        on the act that was picked, and an act that
 >        cannot be paid says why and cannot be confirmed. A switch moves between two unlike ways of paying, a pool of
 >        points spent in any amount and numbered charges where a higher level is stronger and scarcer, to show that
 >        the components read the rows they are handed and know no rule. It plays the part of a game's page: the
@@ -21841,11 +21880,23 @@ html`<${Kit.ui.TilePalette} label="Paint with" groups=${groups} value=${chosen} 
 >        through the doors; doors pressed on the board offer what may be done to them, with why not; lights put
 >        out, lit and moved. It starts on a small made-up map, and one line of words says what the last action
 >        did. It plays the part of a product's page: it answers what the board reports by handing in new data.
->        In Play each one looking is sent a view of the scene (Kit.viewerView.of over maker.sceneOf of the map, the
->        light map and the viewers' pieces, with a memory kept here for each viewer), and their board is drawn from
->        that view alone (maker.boardOf of maker.mapOfView); how many bytes they were sent is shown under the board.
->        The maker is the one who sees all. A door is owned by whoever holds its key: anyone else is sent a locked
->        door as shut, and finds out it is locked by trying it.
+>        In Play each one looking is sent a view of the scene (Kit.viewerView.of over maker.sceneOf of the map, its
+>        light map and the viewers' pieces, with a memory kept here for each viewer), and everything the screen shows
+>        or allows that one comes from that view alone: the board (maker.boardOf of maker.mapOfView), the door panel
+>        and the acts it offers, the lights listed, and which pieces may be dragged. The maker is the one who sees
+>        all, and only the maker's view is made from the made map itself; the made map is read for a viewer only to
+>        carry out what they try (a door, a step), and only the result is said. How many bytes the one looking was
+>        sent is shown under the board.
+>        Light is one sum for sight and for drawing: a viewer is sent the real brightness of each cell it sees now,
+>        and nothing about light on a cell it does not see now; a lamp's own row only while the viewer sees the
+>        lamp's cell. So the glow of a lamp the viewer cannot see, on ground the viewer does see, is told: that is
+>        sight, not a leak (a lamp round a corner lights the corridor, and the viewer sees that). A lamp that lights
+>        no cell the viewer sees can be added, moved or switched without one byte of that viewer's view changing.
+>        Owner names never mix kinds: a seat is 'seat:' and the viewer's id, a key is 'key:' and the key's text. A
+>        door is owned by its key, so its holder is sent a locked door as locked; anyone else is sent it as shut, and
+>        finds out it is locked by trying it. A door only remembered offers no act: what was last seen is said.
+>        Viewers start where the made-up map puts them, or, where that is not ground a piece can stand on (a pasted
+>        map), on the first such ground free for them; a map with none is refused for Play in words.
 > Does not own: the map and its edits (kit/map-make.js), doors (kit/doors.js), light and sight (kit/light.js), what a
 >        viewer is sent (kit/viewer-view.js), the
 >        board (kit/ui/board.js) or the palette (kit/ui/tile-palette.js). Play changes nothing that was made:
@@ -21866,7 +21917,7 @@ Kit.mapMakeShow.state().made.tiles[0] // 'wall'
 
 What the screen shows now.
 
-**Returns** *Object\|null* { mode, looker, chosen, said, made, played, seen, remembered, bytes, door }: the made map, the map played on, by viewer id what each sees now and remembers (one 0 or 1 a cell), and by looker id how many bytes each was sent
+**Returns** *Object\|null* { mode, looker, chosen, said, made, played, at, seen, remembered, bytes, door }: the made map, the map played on, by viewer id where each stands and what each sees now and remembers (one 0 or 1 a cell), and by looker id how many bytes each was sent
 
 ### `Kit.mapMakeShow.handed()`
 
