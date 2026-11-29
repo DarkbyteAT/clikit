@@ -384,8 +384,13 @@ async function main() {
   // The board and its rail are drawn on the board screen: tools/test-board.js holds their classes there.
   const ON_THE_BOARD_SCREEN = ['Board', 'BoardTools'];
   const promised = require('./dev/surface').readPromisedSurface(require('fs').readFileSync(path.join(__dirname, '..', 'kit', 'README.md'), 'utf8')).filter((row) => !ON_THE_BOARD_SCREEN.includes(row.component));
+  // A grid's ring round the pointed cell is drawn only while a mouse is over one of its cells, so one is pointed at first.
+  // The board itself takes the pointer (its cells do not), so the point is given from the board's top left, in CSS pixels: inside its first cell.
+  const GRID_POINT = { x: 12, y: 12 };
+  await page.hover('.gallery .ui-grid-board', { position: GRID_POINT });
   const absentClasses = await page.evaluate((rows) => rows.flatMap((row) => row.classes.filter((name) => !document.querySelector('.gallery .' + name)).map((name) => row.component + ' ' + name)), promised);
-  check('promised surface: every class kit/README.md promises for every component that installs rules through ui.css is drawn by the gallery', promised.length === 21 && absentClasses.length === 0, absentClasses);
+  await page.mouse.move(0, 0);
+  check('promised surface: every class kit/README.md promises for every component that installs rules through ui.css is drawn by the gallery', promised.length === 22 && absentClasses.length === 0, absentClasses);
   check('banner: the dismiss word is the caller\'s when given and Dismiss when not', await read(`(() => { const label = (id) => document.querySelector('#' + id + ' .ui-button').textContent.trim(); return label('gallery-inline-banner') === 'Dismiss' && label('gallery-spoken-banner') === 'Fermer'; })()`));
 
   // skins and reduced motion
