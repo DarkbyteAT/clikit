@@ -1,0 +1,525 @@
+#!/usr/bin/env node
+/**
+ * Tests for kit/tiling.js (`Kit.tiling`), kit/walk.js (`Kit.walk`) and kit/area.js (`Kit.area`): square and
+ * hexagon grids, planned walks with a cost on each step, and the cells an area shape covers.
+ *
+ * Run: node tools/test-tiling.js
+ *
+ * Each model is held against a witness worked out another way:
+ *   - a tiling's `steps` against a plain flood over its own neighbours, and `cellAt` against a test of whether
+ *     the point lies inside the corners of the cell it named;
+ *   - a planned walk against a search that tries every walk by repeated relaxing (Bellman and Ford's method), on
+ *     boards with seeded random walls, and against Kit.measure's own count of an open-ground walk;
+ *   - a cell's covered share against a much finer measuring of the same cell, and area counts worked out by hand.
+ *
+ * The kit is loaded as a selection (the files named and what they declare they need), so a missing `@needs` fails here.
+ */
+'use strict';
+
+const assert = require('assert');
+const { load } = require('./dev/modules');
+
+const Kit = load(['tiling', 'walk', 'area', 'rng', 'sight']);
+const { tiling, walk, area } = Kit;
+
+/** Largest difference allowed between two lengths that should be equal: room for float rounding only. */
+const TOLERANCE = 1e-9;
+/** How far from the origin the grid tests look, in cells each way. */
+const SPAN = 4;
+/** Seeded random boards a walk is planned on, and their side in cells. */
+const RANDOM_BOARDS = 40;
+const BOARD_SIDE = 7;
+/** The share of a random board's cells that are walls. */
+const WALL_SHARE = 0.25;
+const SEED = 20261129;
+/** Points a side in the fine measuring that the kit's 16 a side is held against. */
+const FINE_SAMPLES = 96;
+/** A cell whose finely measured share is this close to one half may fall either side at 16 points a side, so it is not compared. */
+const NEAR_HALF = 0.03;
+
+const TILINGS = [tiling.square(), tiling.square({ diagonals: false }), tiling.hex({ top: 'pointy' }), tiling.hex({ top: 'flat' })];
+const cellsAround = () => {
+  const list = [];
+  for (let y = -SPAN; y <= SPAN; y++) for (let x = -SPAN; x <= SPAN; x++) list.push({ x, y });
+  return list;
+};
+const keyOf = (cell) => cell.x + ',' + cell.y;
+const distance = (first, second) => Math.hypot(first.x - second.x, first.y - second.y);
+
+const tests = [];
+const test = (name, body) => tests.push({ name, body });
+const throwsNaming = (body, pattern, what) => assert.throws(body, (error) => pattern.test(error.message), what);
+
+/** Whether a point is inside a convex shape, worked out apart from the kit's own test: by the sign of each corner's turn. */
+const isInside = (point, corners) => {
+  const signs = corners.map((corner, index) => {
+    const next = corners[(index + 1) % corners.length];
+    return Math.sign((next.x - corner.x) * (point.y - corner.y) - (next.y - corner.y) * (point.x - corner.x));
+  });
+  return !(signs.includes(1) && signs.includes(-1));
+};
+
+// ---- Kit.tiling ------------------------------------------------------------------------------------------------------
+
+test('tiling: a cell\'s centre lies in that cell, and inside its own corners', () => {
+  TILINGS.forEach((grid) =>
+    cellsAround().forEach((cell) => {
+      const centre = grid.centre(cell);
+      assert.deepStrictEqual({ ...grid.cellAt(centre) }, cell, grid.id + ' cellAt(centre) of ' + keyOf(cell));
+      assert.ok(isInside(centre, grid.corners(cell)), grid.id + ' centre inside corners of ' + keyOf(cell));
+      assert.strictEqual(grid.corners(cell).length, grid.sides);
+    })
+  );
+});
+
+test('tiling: any point lies inside the corners of the cell cellAt names', () => {
+  const rng = Kit.rng(SEED);
+  TILINGS.forEach((grid) => {
+    for (let index = 0; index < 2000; index++) {
+      const point = { x: rng.range(-SPAN, SPAN), y: rng.range(-SPAN, SPAN) };
+      const corners = grid.corners(grid.cellAt(point));
+      // A point on an edge may be given to either cell; widen each cell a hair so only a real miss fails.
+      const centre = grid.centre(grid.cellAt(point));
+      const widened = corners.map((corner) => ({ x: centre.x + (corner.x - centre.x) * (1 + 1e-6), y: centre.y + (corner.y - centre.y) * (1 + 1e-6) }));
+      assert.ok(isInside(point, widened), grid.id + ' point ' + JSON.stringify(point) + ' is not in ' + keyOf(grid.cellAt(point)));
+    }
+  });
+});
+
+test('tiling: neighbours are one cell away, each way round, and never listed twice', () => {
+  TILINGS.forEach((grid) =>
+    cellsAround().forEach((cell) => {
+      const neighbours = grid.neighbours(cell);
+      assert.strictEqual(new Set(neighbours.map(keyOf)).size, neighbours.length);
+      neighbours.forEach((neighbour) => {
+        if (!neighbour.isDiagonal) assert.ok(Math.abs(distance(grid.centre(cell), grid.centre(neighbour)) - 1) < TOLERANCE, grid.id + ' side neighbours are one cell apart');
+        assert.ok(grid.neighbours(neighbour).some((back) => back.x === cell.x && back.y === cell.y), grid.id + ' ' + keyOf(neighbour) + ' has ' + keyOf(cell) + ' as a neighbour too');
+      });
+    })
+  );
+  assert.strictEqual(tiling.square().neighbours({ x: 0, y: 0 }).length, 8);
+  assert.strictEqual(tiling.square({ diagonals: false }).neighbours({ x: 0, y: 0 }).length, 4);
+  assert.strictEqual(tiling.hex().neighbours({ x: 0, y: 0 }).length, 6);
+  assert.ok(tiling.hex().neighbours({ x: 3, y: 3 }).every((neighbour) => !neighbour.isDiagonal), 'a hexagon has no diagonal neighbour');
+});
+
+test('tiling: steps is the length of the shortest walk a flood over the neighbours finds', () => {
+  TILINGS.forEach((grid) => {
+    const start = { x: 0, y: 0 };
+    const found = new Map([[keyOf(start), 0]]);
+    const queue = [start];
+    for (let next = 0; next < queue.length; next++) {
+      const here = queue[next];
+      grid.neighbours(here).forEach((neighbour) => {
+        const isNear = Math.abs(neighbour.x) <= SPAN + 2 && Math.abs(neighbour.y) <= SPAN + 2;
+        if (!isNear || found.has(keyOf(neighbour))) return;
+        found.set(keyOf(neighbour), found.get(keyOf(here)) + 1);
+        queue.push({ x: neighbour.x, y: neighbour.y });
+      });
+    }
+    cellsAround().forEach((cell) => assert.strictEqual(grid.steps(start, cell), found.get(keyOf(cell)), grid.id + ' steps to ' + keyOf(cell)));
+  });
+});
+
+test('tiling: a hexagon corner is one point whichever of its three cells names it', () => {
+  [tiling.hex({ top: 'pointy' }), tiling.hex({ top: 'flat' })].forEach((grid) => {
+    const seen = new Map();
+    cellsAround().forEach((cell) => grid.corners(cell).forEach((corner) => seen.set(keyOf(corner), (seen.get(keyOf(corner)) || 0) + 1)));
+    const inner = cellsAround().filter((cell) => Math.abs(cell.x) < SPAN - 1 && Math.abs(cell.y) < SPAN - 1);
+    inner.forEach((cell) => grid.corners(cell).forEach((corner) => assert.strictEqual(seen.get(keyOf(corner)), 3, grid.id + ' corner ' + keyOf(corner) + ' of ' + keyOf(cell))));
+  });
+});
+
+test('tiling: cornerNear is the nearest corner of any cell around the point', () => {
+  const rng = Kit.rng(SEED + 1);
+  TILINGS.forEach((grid) => {
+    for (let index = 0; index < 500; index++) {
+      const point = { x: rng.range(-2, 2), y: rng.range(-2, 2) };
+      const near = grid.cornerNear(point);
+      const every = cellsAround().flatMap((cell) => grid.corners(cell));
+      const least = Math.min(...every.map((corner) => distance(corner, point)));
+      assert.ok(Math.abs(distance(near, point) - least) < 1e-6, grid.id + ' cornerNear ' + JSON.stringify(point));
+    }
+  });
+  assert.deepStrictEqual({ ...tiling.square().cornerNear({ x: 2.6, y: 3.4 }) }, { x: 3, y: 3 });
+});
+
+test('tiling: extent holds every corner of a board, and cellsTouching leaves out no cell a box touches', () => {
+  TILINGS.forEach((grid) => {
+    const columns = 5, rows = 4;
+    const size = grid.extent(columns, rows);
+    const corners = [];
+    for (let y = 0; y < rows; y++) for (let x = 0; x < columns; x++) corners.push(...grid.corners({ x, y }));
+    assert.ok(Math.abs(Math.max(...corners.map((corner) => corner.x)) - size.width) < 1e-6, grid.id + ' width');
+    assert.ok(Math.abs(Math.max(...corners.map((corner) => corner.y)) - size.height) < 1e-6, grid.id + ' height');
+    assert.ok(Math.min(...corners.map((corner) => corner.x)) > -1e-6 && Math.min(...corners.map((corner) => corner.y)) > -1e-6, grid.id + ' starts at the origin');
+    const box = { x0: 0.3, y0: 0.9, x1: 2.2, y1: 1.4 };
+    const listed = new Set(grid.cellsTouching(box).map(keyOf));
+    // A cell touches the box when one of a fine spread of the box's points lies in it.
+    for (let down = 0; down <= 20; down++) for (let across = 0; across <= 20; across++) {
+      const point = { x: box.x0 + ((box.x1 - box.x0) * across) / 20, y: box.y0 + ((box.y1 - box.y0) * down) / 20 };
+      assert.ok(listed.has(keyOf(grid.cellAt(point))), grid.id + ' cellsTouching misses ' + keyOf(grid.cellAt(point)));
+    }
+  });
+});
+
+test('tiling: sample points lie inside the cell, each with its mirror image, and a bad size is refused', () => {
+  TILINGS.forEach((grid) => {
+    const offsets = grid.sampleOffsets(16);
+    const corners = grid.corners({ x: 0, y: 0 }), centre = grid.centre({ x: 0, y: 0 });
+    const keys = new Set(offsets.map((offset) => offset.x.toFixed(9) + ',' + offset.y.toFixed(9)));
+    offsets.forEach((offset) => {
+      assert.ok(isInside({ x: centre.x + offset.x, y: centre.y + offset.y }, corners), grid.id + ' sample inside');
+      assert.ok(keys.has((-offset.x).toFixed(9).replace('-0.000000000', '0.000000000') + ',' + (-offset.y).toFixed(9).replace('-0.000000000', '0.000000000')), grid.id + ' sample has a mirror image');
+    });
+    assert.ok(Math.abs(offsets.length / (16 * 16) - grid.cellArea / (grid.sides === 4 ? 1 : (2 / Math.sqrt(3)) * 1)) < 0.02, grid.id + ' the share of the box the samples fill is the share the cell fills');
+    assert.strictEqual(grid.sampleOffsets(16), offsets, 'the same list is handed back, not built again');
+  });
+  throwsNaming(() => tiling.square().sampleOffsets(0), /sampleOffsets.*whole number/, 'no points a side');
+});
+
+test('tiling: of() gives each kind by name and refuses a name it does not have', () => {
+  assert.deepStrictEqual(Object.keys(tiling.KINDS), ['square', 'square-sides', 'hex-pointy', 'hex-flat']);
+  Object.keys(tiling.KINDS).forEach((id) => assert.strictEqual(tiling.of(id).id, id));
+  throwsNaming(() => tiling.of('triangle'), /no such tiling.*square, square-sides, hex-pointy, hex-flat/, 'an unknown tiling');
+  throwsNaming(() => tiling.hex({ top: 'sideways' }), /pointy.*flat/, 'an unknown way up');
+  throwsNaming(() => tiling.square({ diagonals: 'yes' }), /true or false/, 'diagonals that are not a yes or a no');
+  assert.strictEqual(tiling.isCell({ x: 1, y: 2 }), true);
+  assert.strictEqual(tiling.isCell({ x: 1.5, y: 2 }), false);
+  assert.strictEqual(tiling.isCell(null), false);
+});
+
+// ---- Kit.walk --------------------------------------------------------------------------------------------------------
+
+const insideBoard = (side) => (cell) => cell.x >= 0 && cell.y >= 0 && cell.x < side && cell.y < side;
+
+/**
+ * The cheapest cost to every cell, worked out apart from the kit: every state (a cell and how many diagonal steps
+ * came before, counted round the rhythm) is relaxed over and over until nothing gets cheaper.
+ */
+function cheapestByRelaxing(grid, from, rule, inside) {
+  const rhythm = rule.rhythm || 1;
+  const best = new Map([[keyOf(from) + '|0', { cell: from, phase: 0, total: 0 }]]);
+  for (let changed = true; changed; ) {
+    changed = false;
+    [...best.values()].forEach((state) => {
+      grid.neighbours(state.cell).forEach((neighbour) => {
+        const to = { x: neighbour.x, y: neighbour.y };
+        if (!inside(to)) return;
+        const price = rule.of({ from: state.cell, to, isDiagonal: neighbour.isDiagonal, diagonalsBefore: state.phase, beside: grid.beside(state.cell, to) });
+        if (price === Infinity) return;
+        const phase = neighbour.isDiagonal ? (state.phase + 1) % rhythm : state.phase;
+        const key = keyOf(to) + '|' + phase;
+        if (best.has(key) && best.get(key).total <= state.total + price) return;
+        best.set(key, { cell: to, phase, total: state.total + price });
+        changed = true;
+      });
+    });
+  }
+  const byCell = new Map();
+  best.forEach((state) => byCell.set(keyOf(state.cell), Math.min(state.total, byCell.has(keyOf(state.cell)) ? byCell.get(keyOf(state.cell)) : Infinity)));
+  return byCell;
+}
+
+/** A seeded random set of a board's cells, as keys: each cell that may be chosen is in it with the chance WALL_SHARE. */
+function randomCells(rng, mayChoose) {
+  const chosen = new Set();
+  for (let y = 0; y < BOARD_SIDE; y++) for (let x = 0; x < BOARD_SIDE; x++) if (rng.chance(WALL_SHARE) && mayChoose({ x, y })) chosen.add(x + ',' + y);
+  return chosen;
+}
+
+/** The steps of a planned walk add up, each goes to a neighbour, and none lands on a wall. */
+function assertRealWalk(grid, planned, walls) {
+  assert.strictEqual(planned.steps[0].total, 0);
+  planned.steps.slice(1).forEach((step, index) => {
+    const before = planned.steps[index];
+    assert.ok(grid.neighbours(before).some((neighbour) => neighbour.x === step.x && neighbour.y === step.y), 'each step goes to a neighbour');
+    assert.ok(!walls.has(keyOf(step)), 'no step lands on a wall');
+    assert.strictEqual(step.total, before.total + step.cost, 'the running total is the sum of the steps');
+  });
+}
+
+test('walk: a planned walk costs what trying every walk finds, on random boards, for every tiling and ready cost', () => {
+  const rng = Kit.rng(SEED + 2);
+  const inside = insideBoard(BOARD_SIDE);
+  for (let board = 0; board < RANDOM_BOARDS; board++) {
+    // Walls anywhere but the starting cell, and rough ground anywhere.
+    const walls = randomCells(rng, (cell) => cell.x !== 0 || cell.y !== 0);
+    const rough = randomCells(rng, () => true);
+    const ground = { enters: (cell) => inside(cell) && !walls.has(keyOf(cell)), multiplierOf: (cell) => (rough.has(keyOf(cell)) ? 2 : 1) };
+    const grid = TILINGS[board % TILINGS.length];
+    const rule = walk.through(board % 2 ? walk.alternating(5) : walk.flat(5), ground);
+    const from = { x: 0, y: 0 };
+    const expected = cheapestByRelaxing(grid, from, rule, inside);
+    for (let y = 0; y < BOARD_SIDE; y++) for (let x = 0; x < BOARD_SIDE; x++) {
+      const planned = walk.plan(grid, from, { x, y }, { cost: rule, inside });
+      const want = expected.has(x + ',' + y) ? expected.get(x + ',' + y) : null;
+      assert.strictEqual(planned ? planned.total : null, want, grid.id + ' board ' + board + ' to ' + x + ',' + y);
+      if (planned) assertRealWalk(grid, planned, walls);
+    }
+  }
+});
+
+test('walk: on open squares the alternating cost is the count Kit.measure gives a ruler', () => {
+  const squares = tiling.square();
+  for (let y = 0; y <= 6; y++) for (let x = 0; x <= 6; x++) {
+    const planned = walk.plan(squares, { x: 0, y: 0 }, { x, y }, { cost: walk.alternating(1), inside: insideBoard(8) });
+    assert.strictEqual(planned.total, Kit.measure.between({ x: 0, y: 0 }, { x, y }, 'alternating'), 'to ' + x + ',' + y);
+    assert.strictEqual(walk.plan(squares, { x: 0, y: 0 }, { x, y }, { cost: walk.flat(1), inside: insideBoard(8) }).total, Math.max(x, y));
+  }
+});
+
+test('walk: each step carries its own cost and the running total, and a budget marks where the walk runs out', () => {
+  const planned = walk.plan(tiling.square(), { x: 1, y: 1 }, { x: 6, y: 4 }, { cost: walk.alternating(5), budget: 20, inside: insideBoard(10) });
+  assert.deepStrictEqual(planned.steps.map((step) => step.cost), [0, 5, 10, 5, 5, 5]);
+  assert.deepStrictEqual(planned.steps.map((step) => step.total), [0, 5, 15, 20, 25, 30]);
+  assert.deepStrictEqual(planned.steps.map((step) => step.isOverBudget), [false, false, false, false, true, true]);
+  assert.deepStrictEqual([planned.total, planned.budget, planned.left, planned.isWithinBudget, planned.affordableSteps, planned.refusedAt], [30, 20, -10, false, 3, null]);
+  // Accept arm: the same walk with enough to spend is within budget on every step.
+  const afforded = walk.plan(tiling.square(), { x: 1, y: 1 }, { x: 6, y: 4 }, { cost: walk.alternating(5), budget: 30, inside: insideBoard(10) });
+  assert.deepStrictEqual([afforded.isWithinBudget, afforded.left, afforded.affordableSteps], [true, 0, 5]);
+  const free = walk.plan(tiling.square(), { x: 1, y: 1 }, { x: 6, y: 4 }, { cost: walk.alternating(5), inside: insideBoard(10) });
+  assert.deepStrictEqual([free.budget, free.left, free.isWithinBudget, free.affordableSteps], [null, null, true, 5]);
+  assert.strictEqual(walk.plan(tiling.square(), { x: 1, y: 1 }, { x: 6, y: 4 }, { cost: walk.alternating(5), mostCost: 20, inside: insideBoard(10) }), null, 'no walk within mostCost');
+});
+
+test('walk: the cost is the caller\'s, and is asked about every step with what it needs to answer', () => {
+  const asked = [];
+  // A made-up rule: stepping up a row costs 3, anything else 1, and column 2 cannot be entered from the left.
+  const cost = (step) => {
+    asked.push(step);
+    if (step.to.x === 2 && step.from.x === 1) return Infinity;
+    return step.to.y < step.from.y ? 3 : 1;
+  };
+  const planned = walk.plan(tiling.square({ diagonals: false }), { x: 0, y: 2 }, { x: 0, y: 0 }, { cost, inside: insideBoard(4) });
+  assert.deepStrictEqual(planned.steps.map((step) => step.cost), [0, 3, 3]);
+  assert.ok(asked.every((step) => tiling.isCell(step.from) && tiling.isCell(step.to) && typeof step.isDiagonal === 'boolean' && Array.isArray(step.beside) && step.diagonalsBefore === 0));
+  assert.strictEqual(walk.plan(tiling.square({ diagonals: false }), { x: 0, y: 0 }, { x: 3, y: 0 }, { cost: (step) => (step.to.y === 0 && step.to.x === 2 ? null : 1), inside: insideBoard(4) }).total, 5, 'null refuses a step as Infinity does, so the walk goes round');
+});
+
+test('walk: a diagonal step does not pass between a wall and anything, unless the caller lets it', () => {
+  const inside = insideBoard(3);
+  const walls = new Set(['1,0']);
+  const ground = { enters: (cell) => inside(cell) && !walls.has(keyOf(cell)) };
+  const careful = walk.plan(tiling.square(), { x: 0, y: 0 }, { x: 1, y: 1 }, { cost: walk.through(walk.flat(1), ground), inside });
+  assert.deepStrictEqual(careful.steps.map(keyOf), ['0,0', '0,1', '1,1']);
+  const cutting = walk.plan(tiling.square(), { x: 0, y: 0 }, { x: 1, y: 1 }, { cost: walk.through(walk.flat(1), { ...ground, cutsCorners: true }), inside });
+  assert.deepStrictEqual(cutting.steps.map(keyOf), ['0,0', '1,1']);
+  const doorShut = walk.plan(tiling.square(), { x: 0, y: 1 }, { x: 0, y: 2 }, { cost: walk.through(walk.flat(1), { blocksStep: (from, to) => from.y + to.y === 3 && from.x === 0 && to.x === 0 }), inside });
+  assert.strictEqual(doorShut.total, 2, 'a blocked boundary is walked round');
+});
+
+test('walk: reach lists exactly the cells a plan gets to within the budget', () => {
+  const inside = insideBoard(BOARD_SIDE);
+  const walls = new Set(['2,1', '2,2', '2,3', '4,4']);
+  TILINGS.forEach((grid) => {
+    const cost = walk.through(walk.alternating(5), { enters: (cell) => inside(cell) && !walls.has(keyOf(cell)) });
+    const from = { x: 1, y: 2 };
+    const reached = walk.reach(grid, from, { cost, budget: 15, inside });
+    const byKey = new Map(reached.map((cell) => [keyOf(cell), cell.cost]));
+    assert.ok(!byKey.has(keyOf(from)), 'the start is not listed');
+    for (let y = 0; y < BOARD_SIDE; y++) for (let x = 0; x < BOARD_SIDE; x++) {
+      if (x === from.x && y === from.y) continue;
+      const planned = walk.plan(grid, from, { x, y }, { cost, inside });
+      const isWithin = !!planned && planned.total <= 15;
+      assert.strictEqual(byKey.has(x + ',' + y), isWithin, grid.id + ' reach of ' + x + ',' + y);
+      if (isWithin) assert.strictEqual(byKey.get(x + ',' + y), planned.total);
+    }
+    assert.deepStrictEqual(reached.map((cell) => cell.cost), [...reached.map((cell) => cell.cost)].sort((first, second) => first - second), 'nearest first');
+  });
+  assert.strictEqual(walk.reach(tiling.hex(), { x: 4, y: 4 }, { cost: walk.flat(1), budget: 3 }).length, 36, 'three rings of hexagons: 6 + 12 + 18');
+  throwsNaming(() => walk.reach(tiling.hex(), { x: 4, y: 4 }, { cost: walk.flat(1) }), /reach needs a budget/, 'no budget');
+});
+
+test('walk: priced gives a walk already chosen the figures a plan has, and stops at a refused step', () => {
+  const inside = insideBoard(10);
+  const planned = walk.plan(tiling.square(), { x: 1, y: 1 }, { x: 6, y: 4 }, { cost: walk.alternating(5), budget: 20, inside });
+  const again = walk.priced(tiling.square(), planned.steps.map((step) => ({ x: step.x, y: step.y })), { cost: walk.alternating(5), budget: 20 });
+  assert.deepStrictEqual(again, planned);
+  const walls = new Set(['3,2']);
+  const cost = walk.through(walk.flat(1), { enters: (cell) => !walls.has(keyOf(cell)) });
+  const stopped = walk.priced(tiling.square(), [{ x: 1, y: 2 }, { x: 2, y: 2 }, { x: 3, y: 2 }, { x: 4, y: 2 }], { cost, budget: 1 });
+  assert.deepStrictEqual([stopped.steps.length, stopped.total, stopped.refusedAt, stopped.left], [2, 1, 2, 0]);
+  assert.deepStrictEqual(walk.priced(tiling.hex(), [{ x: 2, y: 2 }], { cost: walk.flat(1) }).steps, [{ x: 2, y: 2, cost: 0, total: 0, isOverBudget: false }]);
+  throwsNaming(() => walk.priced(tiling.square(), [{ x: 0, y: 0 }, { x: 2, y: 0 }], { cost: walk.flat(1) }), /cells\[1\] \(2, 0\) is not next to cells\[0\]/, 'a jump');
+  throwsNaming(() => walk.priced(tiling.square(), [], { cost: walk.flat(1) }), /priced needs the cells of a walk/, 'no cells');
+});
+
+test('walk: labels are the running totals, with the unit on the last step', () => {
+  const planned = walk.plan(tiling.square(), { x: 1, y: 1 }, { x: 4, y: 4 }, { cost: walk.alternating(5), budget: 15, inside: insideBoard(10) });
+  assert.deepStrictEqual(walk.labels(planned, { unitName: 'ft' }), [
+    { x: 2, y: 2, text: '5', isOverBudget: false },
+    { x: 3, y: 3, text: '15', isOverBudget: false },
+    { x: 4, y: 4, text: '20 ft', isOverBudget: true },
+  ]);
+  assert.deepStrictEqual(walk.labels(planned, { show: 'step' }).map((label) => label.text), ['5', '10', '5']);
+  const halves = walk.priced(tiling.hex(), [{ x: 0, y: 0 }, { x: 1, y: 0 }], { cost: walk.flat(1.5) });
+  assert.deepStrictEqual(walk.labels(halves).map((label) => label.text), ['1.5']);
+  throwsNaming(() => walk.labels(planned, { show: 'both' }), /total.*step/, 'an unknown figure');
+});
+
+test('walk: a mistake at the entry is refused with its fix', () => {
+  const squares = tiling.square();
+  throwsNaming(() => walk.plan(squares, { x: 0.5, y: 0 }, { x: 1, y: 1 }, { cost: walk.flat(1) }), /from is not a cell/, 'a fractional cell');
+  throwsNaming(() => walk.plan(squares, { x: 0, y: 0 }, { x: 1, y: 1 }, {}), /needs a cost/, 'no cost');
+  throwsNaming(() => walk.plan(squares, { x: 0, y: 0 }, { x: 1, y: 1 }), /plan needs options/, 'no options');
+  throwsNaming(() => walk.plan(squares, { x: 0, y: 0 }, { x: 1, y: 1 }, { cost: () => -1 }), /the cost answered -1/, 'a negative cost');
+  throwsNaming(() => walk.plan(squares, { x: 0, y: 0 }, { x: 1, y: 1 }, { cost: walk.flat(1), budget: -5 }), /budget is -5/, 'a negative budget');
+  throwsNaming(() => walk.plan(squares, { x: 0, y: 0 }, { x: 1, y: 1 }, { cost: { of: () => 1, rhythm: 0 } }), /rhythm 0/, 'a rhythm of nothing');
+  // A wall right round the destination on a board with no edge: the search must stop and say why.
+  const sealed = walk.through(walk.flat(1), { enters: (cell) => Math.max(Math.abs(cell.x - 50), Math.abs(cell.y)) !== 1 });
+  throwsNaming(() => walk.plan(squares, { x: 0, y: 0 }, { x: 50, y: 0 }, { cost: sealed }), /without ending.*inside/, 'a search with no end');
+  assert.strictEqual(walk.plan(squares, { x: 0, y: 0 }, { x: 50, y: 0 }, { cost: sealed, mostCost: 60 }), null, 'the same search with a bound ends with no walk');
+  assert.strictEqual(walk.plan(squares, { x: 0, y: 0 }, { x: 9, y: 9 }, { cost: walk.flat(1), inside: insideBoard(5) }), null, 'a destination off the board');
+});
+
+// ---- Kit.area --------------------------------------------------------------------------------------------------------
+
+/** The share of a cell a shape covers, measured apart from the kit and far more finely: a fine lattice over the cell's box. */
+function fineShare(grid, cell, holds) {
+  const corners = grid.corners(cell);
+  const left = Math.min(...corners.map((corner) => corner.x)), top = Math.min(...corners.map((corner) => corner.y));
+  const width = Math.max(...corners.map((corner) => corner.x)) - left, height = Math.max(...corners.map((corner) => corner.y)) - top;
+  let inCell = 0, inShape = 0;
+  for (let down = 0; down < FINE_SAMPLES; down++) for (let across = 0; across < FINE_SAMPLES; across++) {
+    const point = { x: left + ((across + 0.5) / FINE_SAMPLES) * width, y: top + ((down + 0.5) / FINE_SAMPLES) * height };
+    if (!isInside(point, corners)) continue;
+    inCell += 1;
+    if (holds(point)) inShape += 1;
+  }
+  return inShape / inCell;
+}
+
+test('area: a circle from a grid corner covers 4, 12, 32 and 52 squares at radius 1 to 4 when half a square counts', () => {
+  const squares = tiling.square();
+  const counts = [1, 2, 3, 4].map((size) => area.cells(squares, { shape: 'circle', origin: { x: 10, y: 10 }, size }).length);
+  assert.deepStrictEqual(counts, [4, 12, 32, 52]);
+  // By hand for radius 1: each of the four squares at the corner holds a quarter disc, pi / 4 = 0.785 of it.
+  const quarter = area.share(squares, { x: 10, y: 10 }, { shape: 'circle', origin: { x: 10, y: 10 }, size: 1 });
+  assert.ok(Math.abs(quarter - Math.PI / 4) < 0.01, 'a quarter disc covers pi / 4 of its square, got ' + quarter);
+});
+
+test('area: which cells count follows the caller\'s rule', () => {
+  const squares = tiling.square();
+  const circle = { shape: 'circle', origin: { x: 10, y: 10 }, size: 3 };
+  const countOf = (counts) => area.cells(squares, circle, { counts }).length;
+  const whole = countOf('whole'), half = countOf('half'), any = countOf('any');
+  assert.ok(whole < half && half < any, 'whole ' + whole + ' < half ' + half + ' < any ' + any);
+  assert.strictEqual(countOf(0.5), half, 'a least share of one half is the half rule');
+  assert.strictEqual(countOf(0), any, 'a least share of nothing still needs the shape to touch the cell');
+  assert.strictEqual(countOf(1), whole);
+  assert.strictEqual(countOf((_share, isCentreInside) => isCentreInside), countOf('centre'));
+  assert.strictEqual(area.cells(squares, circle, { counts: (share, _isCentreInside, cell) => cell.x === 10 && share > 0 }).every((cell) => cell.x === 10), true);
+  throwsNaming(() => countOf('most'), /counts is "most".*half, centre, any, whole/, 'an unknown rule');
+  throwsNaming(() => countOf(1.5), /counts is 1.5/, 'a share above the whole');
+  // The centre rule and the half rule differ: a square a line's edge cuts in half has its centre on that edge.
+  const strip = { shape: 'line', origin: { x: 2.5, y: 2.5 }, size: 6 };
+  assert.deepStrictEqual(area.cells(squares, strip).map((cell) => [cell.x, cell.share]), [[2, 0.5], [3, 1], [4, 1], [5, 1], [6, 1], [7, 1], [8, 0.5]]);
+  assert.strictEqual(area.cells(squares, strip, { counts: 0.75 }).length, 5, 'the two half-covered ends drop out when three quarters are needed');
+});
+
+test('area: every cell\'s share agrees with a much finer measuring, for every shape on every tiling', () => {
+  const shapes = [
+    { shape: 'circle', size: 2.5 },
+    { shape: 'cone', size: 4, direction: 0.4 },
+    { shape: 'cone', size: 3, direction: 2, angle: Math.PI / 2 },
+    { shape: 'line', size: 5, width: 1.5, direction: 1.1 },
+    { shape: 'square', size: 3, direction: 0.3 },
+  ];
+  TILINGS.forEach((grid) => {
+    const origin = area.origin(grid, { x: 6.2, y: 6.1 });
+    shapes.forEach((shape) => {
+      const laid = { ...shape, origin };
+      const row = area.SHAPES[shape.shape];
+      const measures = { size: shape.size, width: shape.width === undefined ? 1 : shape.width, direction: shape.direction || 0, angle: shape.angle === undefined ? area.DEFAULT_CONE_ANGLE : shape.angle };
+      const holds = (point) => row.holds(point.x - origin.x, point.y - origin.y, measures);
+      const counted = new Set(area.cells(grid, laid).map(keyOf));
+      grid.cellsTouching({ x0: origin.x - 6, y0: origin.y - 6, x1: origin.x + 6, y1: origin.y + 6 }).forEach((cell) => {
+        const fine = fineShare(grid, cell, holds);
+        const coarse = area.share(grid, cell, laid);
+        assert.ok(Math.abs(fine - coarse) < 0.04, grid.id + ' ' + shape.shape + ' share of ' + keyOf(cell) + ': ' + coarse + ' against ' + fine);
+        if (Math.abs(fine - 0.5) > NEAR_HALF) assert.strictEqual(counted.has(keyOf(cell)), fine >= 0.5, grid.id + ' ' + shape.shape + ' cell ' + keyOf(cell) + ' at share ' + fine);
+      });
+    });
+  });
+});
+
+test('area: a shape laid from a corner or a centre covers the same pattern each way it can be turned', () => {
+  const squares = tiling.square();
+  const origin = { x: 10, y: 10 };
+  const pattern = (list, turn) => list.map((cell) => turn(cell.x - origin.x, cell.y - origin.y)).map(([x, y]) => x + ',' + y).sort().join(' ');
+  // A quarter turn about a grid corner takes the square at offset (x, y) to the one at (-y - 1, x).
+  const east = area.cells(squares, { shape: 'cone', origin, size: 6 });
+  const south = area.cells(squares, { shape: 'cone', origin, size: 6, direction: Math.PI / 2 });
+  assert.strictEqual(pattern(east, (x, y) => [-y - 1, x]), pattern(south, (x, y) => [x, y]), 'a cone turned a quarter covers the turned squares');
+  assert.strictEqual(east.length, 16);
+  const hexes = tiling.hex();
+  const centre = hexes.centre({ x: 5, y: 5 });
+  assert.deepStrictEqual([0.6, 1.2, 2.2].map((size) => area.cells(hexes, { shape: 'circle', origin: centre, size }).length), [1, 7, 19], 'rings of hexagons round a centre: 1, 1 + 6, 1 + 6 + 12');
+  assert.strictEqual(area.cells(hexes, { shape: 'circle', origin: area.origin(hexes, centre), size: 0.9 }).length, 3, 'a small circle on a corner covers the three hexagons that meet there');
+});
+
+test('area: a cube laid from one face, a board\'s edge, and a shape of the caller\'s own', () => {
+  const squares = tiling.square();
+  // A square that starts at the origin and runs east is a line as wide as it is long.
+  const cube = area.cells(squares, { shape: 'line', origin: { x: 6, y: 6.5 }, size: 3, width: 3 });
+  assert.deepStrictEqual(cube.map(keyOf), ['6,5', '7,5', '8,5', '6,6', '7,6', '8,6', '6,7', '7,7', '8,7']);
+  assert.ok(cube.every((cell) => cell.share === 1));
+  const onBoard = area.cells(squares, { shape: 'circle', origin: { x: 0, y: 0 }, size: 2 }, { inside: (cell) => cell.x >= 0 && cell.y >= 0 });
+  assert.strictEqual(onBoard.length, 3, 'a quarter of the twelve squares, at the corner of a board');
+  // A ring: a shape the kit does not have, given as a row.
+  const ring = { label: 'Ring', holds: (offsetX, offsetY, { size }) => Math.hypot(offsetX, offsetY) <= size && Math.hypot(offsetX, offsetY) >= size - 1, reach: ({ size }) => size };
+  const ringCells = area.cells(squares, { shape: ring, origin: { x: 10, y: 10 }, size: 3 });
+  assert.ok(ringCells.length > 0 && !ringCells.some((cell) => cell.x === 10 && cell.y === 10), 'the middle of a ring is not in it');
+  assert.deepStrictEqual(area.edge({ shape: ring, origin: { x: 10, y: 10 }, size: 3 }), [], 'a shape with no outline of its own has none');
+});
+
+test('area: an origin is pulled to a corner, to a centre, or left alone; an outline lies on its shape', () => {
+  const squares = tiling.square(), hexes = tiling.hex();
+  assert.deepStrictEqual({ ...area.origin(squares, { x: 2.6, y: 3.4 }) }, { x: 3, y: 3 });
+  assert.deepStrictEqual({ ...area.origin(squares, { x: 2.6, y: 3.4 }, 'centre') }, { x: 2.5, y: 3.5 });
+  assert.deepStrictEqual({ ...area.origin(squares, { x: 2.6, y: 3.4 }, 'none') }, { x: 2.6, y: 3.4 });
+  const corner = area.origin(hexes, { x: 2.6, y: 3.4 });
+  assert.ok(hexes.corners(hexes.cellAt({ x: 2.6, y: 3.4 })).some((own) => own.x === corner.x && own.y === corner.y));
+  throwsNaming(() => area.origin(squares, { x: 0, y: 0 }, 'edge'), /snap is "edge".*corner, centre, none/, 'an unknown snap');
+  Object.keys(area.SHAPES).forEach((shape) => {
+    const laid = { shape, origin: { x: 5, y: 5 }, size: 3, width: 2, direction: 0.7 };
+    const outline = area.edge(laid, { segments: 12 });
+    assert.ok(outline.length >= 4, shape + ' has an outline');
+    const row = area.SHAPES[shape];
+    const measures = { size: 3, width: 2, direction: 0.7, angle: area.DEFAULT_CONE_ANGLE };
+    // Every outline point is on the shape's rim: inside it, and no longer inside when pushed a little further out from the middle.
+    const middle = { x: outline.reduce((sum, point) => sum + point.x, 0) / outline.length, y: outline.reduce((sum, point) => sum + point.y, 0) / outline.length };
+    outline.forEach((point) => {
+      assert.ok(row.holds(point.x - 5, point.y - 5, measures), shape + ' outline point is on the shape');
+      const pushed = { x: middle.x + (point.x - middle.x) * 1.05, y: middle.y + (point.y - middle.y) * 1.05 };
+      assert.ok(!row.holds(pushed.x - 5, pushed.y - 5, measures), shape + ' outline point is on the rim, not inside it');
+    });
+  });
+});
+
+test('area: a mistake at the entry is refused with its fix', () => {
+  const squares = tiling.square();
+  throwsNaming(() => area.cells(squares, { shape: 'blob', origin: { x: 0, y: 0 }, size: 1 }), /unknown shape "blob".*circle, cone, line, square/, 'an unknown shape');
+  throwsNaming(() => area.cells(squares, { shape: 'circle', origin: { x: 0 }, size: 1 }), /origin is/, 'half an origin');
+  throwsNaming(() => area.cells(squares, { shape: 'circle', origin: { x: 0, y: 0 }, size: -1 }), /size is -1/, 'a negative size');
+  throwsNaming(() => area.cells(squares, { shape: 'line', origin: { x: 0, y: 0 }, size: 1, width: NaN }), /width is NaN/, 'a width that is not a number');
+  throwsNaming(() => area.share(squares, { x: 0.5, y: 0 }, { shape: 'circle', origin: { x: 0, y: 0 }, size: 1 }), /cell is/, 'a fractional cell');
+  throwsNaming(() => area.cells(squares), /needs an area/, 'no area');
+  assert.deepStrictEqual(area.cells(squares, { shape: 'circle', origin: { x: 0, y: 0 }, size: 0 }), [], 'a circle of no size covers nothing');
+});
+
+// ---- runner --------------------------------------------------------------------------------------------------------
+
+let failed = 0;
+tests.forEach(({ name, body }) => {
+  try {
+    body();
+    console.log('ok    ' + name);
+  } catch (error) {
+    failed++;
+    console.log('FAIL  ' + name + '\n      ' + error.message);
+  }
+});
+console.log('test-tiling: ' + (tests.length - failed) + ' passed, ' + failed + ' failed');
+process.exit(failed ? 1 : 0);
