@@ -420,16 +420,29 @@
    * @param {Cell[]} cells   the path, in order
    * @param {Array<{x: number, y: number, text: string, isOverBudget?: boolean}>|undefined} stepLabels
    * @returns {Array<{place: number, label: {x: number, y: number, text: string, isOverBudget?: boolean}}>}
-   * @complexity O(cells + labels)
+   * @complexity O(cells + labels) time and space: the cells are read once, and each visit to a cell is passed over
+   *   at most once however many labels name it (a path and its labels may come from another player)
    * @example Kit.walk.labelsByPlace(plan.steps, Kit.walk.labels(plan))[0].place   // 1: the first label is on the second cell
    */
   function labelsByPlace(cells, stepLabels) {
+    // Every place each cell is visited at, in order, with how many of them the labels so far have passed.
+    const visits = new Map();
+    cells.forEach((cell, place) => {
+      if (!cell || !Number.isInteger(cell.x) || !Number.isInteger(cell.y)) return;
+      const key = Kit.tiling.keyOf(cell);
+      if (!visits.has(key)) visits.set(key, { places: [], passed: 0 });
+      visits.get(key).places.push(place);
+    });
     const placed = [];
     let from = 0;
     (Array.isArray(stepLabels) ? stepLabels : []).forEach((label) => {
       const isCell = !!label && Number.isInteger(label.x) && Number.isInteger(label.y);
-      const place = isCell ? cells.findIndex((cell, index) => index >= from && cell.x === label.x && cell.y === label.y) : -1;
-      if (place < 0) return;
+      const visit = isCell ? visits.get(Kit.tiling.keyOf(label)) : undefined;
+      if (!visit) return;
+      // Places before the last match can never be used again, so they are passed for good.
+      while (visit.passed < visit.places.length && visit.places[visit.passed] < from) visit.passed++;
+      if (visit.passed === visit.places.length) return;
+      const place = visit.places[visit.passed];
       placed.push({ place, label });
       from = place + 1;
     });

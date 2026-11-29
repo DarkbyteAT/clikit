@@ -40,6 +40,12 @@ const NEAR_HALF = 0.03;
 /** A walk this many cells long against a budget of fewer: it passes its budget part of the way. */
 const PAST_BUDGET_WALK = 6;
 const PAST_BUDGET = 3;
+/** Random paths that the quick matching of labels is held to the plain rule on: how many, how long, and over how few cells (so cells repeat). */
+const RANDOM_PATHS = 60;
+const RANDOM_PATH_LENGTH = 24;
+const RANDOM_PATH_SPAN = 5;
+/** A path this long with as many labels took over a second when each label passed over the whole path. */
+const LONG_PATH = 20000;
 /** A ring laid on the cell at this column and row, with these outer and inner sizes in cells. */
 const RING_CENTRE = 5;
 const RING_OUTER = 3;
@@ -580,6 +586,38 @@ test('walk: a label keeps its own place on a path, and a path is past its budget
   assert.deepStrictEqual(walk.labelsByPlace(outAndBack, itsLabels).map((placed) => placed.place), [1, 2, 3], 'a cell crossed twice keeps a label for each visit');
   assert.strictEqual(walk.pastFrom(outAndBack, itsLabels), 3, 'and the walk is past its budget from the second visit, not the first');
   assert.deepStrictEqual(walk.labelsByPlace(outAndBack, [{ x: 7, y: 7, text: 'stray' }, { x: 0.5, y: 0, text: 'half' }]), [], 'a label that names no cell of the path is left out');
+});
+
+test('walk: labels by place agrees with the plain rule on random paths, and a long path with many labels is quick', () => {
+  // The plain rule, written the slow way: each label takes the first later cell that is the cell it names.
+  const plainly = (cells, stepLabels) => {
+    const placed = [];
+    let from = 0;
+    stepLabels.forEach((label) => {
+      const place = cells.findIndex((cell, index) => index >= from && cell.x === label.x && cell.y === label.y);
+      if (place < 0) return;
+      placed.push({ place, label });
+      from = place + 1;
+    });
+    return placed;
+  };
+  const rng = Kit.rng(SEED + 3);
+  const cellOnStrip = () => ({ x: Math.floor(rng.range(0, RANDOM_PATH_SPAN)), y: 0 });
+  let placedInAll = 0;
+  for (let round = 0; round < RANDOM_PATHS; round++) {
+    const cells = Array.from({ length: RANDOM_PATH_LENGTH }, cellOnStrip);
+    const stepLabels = Array.from({ length: RANDOM_PATH_LENGTH }, () => ({ ...cellOnStrip(), text: 'x' }));
+    assert.deepStrictEqual(walk.labelsByPlace(cells, stepLabels), plainly(cells, stepLabels), 'round ' + round + ': the same places as the plain rule');
+    placedInAll += plainly(cells, stepLabels).length;
+  }
+  assert.ok(placedInAll > RANDOM_PATHS, 'control: the random paths do place labels, more than one a path on average (' + placedInAll + ')');
+  // A path and its labels may come from another player: labels that name no cell of a long path must not cost a pass over the path each.
+  const longPath = Array.from({ length: LONG_PATH }, (_unused, index) => ({ x: index, y: 0 }));
+  const strayLabels = Array.from({ length: LONG_PATH }, () => ({ x: -1, y: 0, text: 'stray' }));
+  const started = Date.now();
+  assert.deepStrictEqual(walk.labelsByPlace(longPath, strayLabels), [], 'no stray label is placed');
+  assert.strictEqual(walk.labelsByPlace(longPath, longPath.map((cell) => ({ ...cell, text: 'x' }))).length, LONG_PATH, 'control: a label for every cell is placed on it');
+  assert.ok(Date.now() - started < QUICK_MS, 'both take well under a second');
 });
 
 test('tiling: the heavier grid lines are every so many cells from the first edge, the edges left out', () => {
