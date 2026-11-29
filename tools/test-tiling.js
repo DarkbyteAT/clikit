@@ -416,6 +416,11 @@ test('area: which cells count follows the caller\'s rule', () => {
   const strip = { shape: 'line', origin: { x: 2.5, y: 2.5 }, size: 6 };
   assert.deepStrictEqual(area.cells(squares, strip).map((cell) => [cell.x, cell.share]), [[2, 0.5], [3, 1], [4, 1], [5, 1], [6, 1], [7, 1], [8, 0.5]]);
   assert.strictEqual(area.cells(squares, strip, { counts: 0.75 }).length, 5, 'the two half-covered ends drop out when three quarters are needed');
+  // The half rule from just below: slide the strip a sixteenth of a cell and its first square is 7 parts in 16 covered, which is not half.
+  const slid = { ...strip, origin: { x: 2.5 + 1 / 16, y: 2.5 } };
+  assert.strictEqual(area.share(squares, { x: 2, y: 2 }, slid), 7 / 16);
+  assert.deepStrictEqual(area.cells(squares, slid).map((cell) => cell.x), [3, 4, 5, 6, 7, 8], 'a square a little under half covered does not count; the far end, now a little over half, does');
+  assert.deepStrictEqual(area.cells(squares, slid, { counts: 0.4 }).map((cell) => cell.x), [2, 3, 4, 5, 6, 7, 8], 'control: it counts when two fifths are enough');
 });
 
 test('area: every cell\'s share agrees with a much finer measuring, for every shape on every tiling', () => {
