@@ -1946,6 +1946,11 @@ for (const file of ['board-camera', 'board-geometry', 'board-picture', 'board-ge
     same(shapes.targets.map((target) => target.colour), ['--board-good', '--board-danger'], 'a kind picks its look; none is a target');
     same([shapes.templates[0].cells.length, shapes.templates[0].rim.length, shapes.templates[0].length], [4, 8, 2]);
     same(boardPicture.overlayShapes(), { reach: null, path: null, targets: [], templates: [] });
+    // A path may carry a label for each step (what Kit.walk.labels gives): each is drawn at its cell's centre, and the path knows where it passes its budget.
+    same([shapes.path.labels, shapes.path.pastFrom], [[], null], 'a path with no labels has none, and no part past a budget');
+    const stepped = boardPicture.overlayShapes({ path: { cells: [{ x: 1, y: 1 }, { x: 2, y: 2 }, { x: 3, y: 2 }, { x: 4, y: 2 }], labels: [{ x: 2, y: 2, text: '5' }, { x: 3, y: 2, text: '15', isOverBudget: true }, { x: 4, y: 2, text: '20 ft', isOverBudget: true }, { x: 9, y: 9, text: 'stray' }] } }).path;
+    same(stepped.labels, [{ x: 2.5, y: 2.5, text: '5', isOverBudget: false }, { x: 3.5, y: 2.5, text: '15', isOverBudget: true }, { x: 4.5, y: 2.5, text: '20 ft', isOverBudget: true }], 'each label sits on its own cell of the path; one on a cell that is not in the path is left out');
+    same([stepped.pastFrom, stepped.points.length], [2, 4], 'the path is past its budget from its third cell');
     // Given the ground, no cell its light does not show is in any list: a page that hands them in is not obeyed.
     const ground = { board: boardFrom(['....', '....']), light: [1, 1, 0, 0, 1, 0.45, 0, 1] };
     const handed = {
@@ -1958,6 +1963,9 @@ for (const file of ['board-camera', 'board-geometry', 'board-picture', 'board-ge
     same(shown.reach, { pieceId: 'wren', budget: 30, cells: [{ x: 1, y: 0, cost: 5 }, { x: 1, y: 1, cost: 5 }] }, 'reach keeps its seen cells (remembered ground is seen) and loses those in the dark and off the board');
     same([shown.path.cells, shown.path.colour], [[{ x: 0, y: 0 }, { x: 1, y: 1 }], 'red'], 'a path stops at the first cell not seen: it is not drawn across the dark to a seen cell beyond');
     same(shown.targets, [{ x: 1, y: 0 }], 'a target in the dark is dropped');
+    const labelled = { path: { ...handed.path, labels: [{ x: 1, y: 1, text: '5' }, { x: 2, y: 1, text: '10' }, { x: 3, y: 1, text: '15' }] } };
+    same(boardPicture.seenOverlays(labelled, ground.board, ground.light).path.labels, [{ x: 1, y: 1, text: '5' }], 'a step label is kept only on a cell of the path that is still drawn: none words a step into the dark, nor one beyond it');
+    same(boardPicture.seenOverlays(labelled, ground.board, null).path.labels.length, 3, 'control: with every cell seen, every label is kept');
     same([handed.reach.cells.length, handed.path.cells.length, shown.templates], [5, 4, handed.templates], 'what was handed in is not changed, and a template is left to overlayShapes');
     const cutShapes = boardPicture.overlayShapes(handed, undefined, ground);
     same([cutShapes.reach.cells.length, cutShapes.reach.rim.length, cutShapes.path.points.length, cutShapes.targets.length], [2, 6, 2, 1]);

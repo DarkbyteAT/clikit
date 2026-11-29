@@ -105,9 +105,11 @@
   /**
    * Overlays, in cells and opacity. How strongly a reach is drawn is reachFill (the tint), reachRim (the line
    * round it) and reachDotAlpha (the dot in each cell), each times the reach's own `strength` (1 unless a page
-   * hands another); its colour is the token --board-accent.
+   * hands another); its colour is the token --board-accent. A path's part past its budget is dashed by
+   * pathPastDash (cells drawn, cells left); a step's label is stepText of a cell high with a dark edge of
+   * stepTextEdge, and its foot is stepTextRise of a cell above the step's dot so the two do not touch.
    */
-  const OVERLAY = { reachFill: 0.16, reachRim: 0.75, reachDot: 0.075, reachDotAlpha: 0.85, rimWidth: 0.035, pathWidth: 0.1, pathDot: 0.09, targetCorner: 0.26, targetWidth: 0.06, targetInset: 0.06, targetFill: 0.12, templateFill: 0.18, templateRim: 0.7, auraFill: 0.07, auraRim: 0.45, brushFill: 0.28, outlinePixels: 1.5, outlineDash: [0.14, 0.1] };
+  const OVERLAY = { reachFill: 0.16, reachRim: 0.75, reachDot: 0.075, reachDotAlpha: 0.85, rimWidth: 0.035, pathWidth: 0.1, pathDot: 0.09, pathPastDash: [0.16, 0.14], stepText: 0.3, stepTextEdge: 0.08, stepTextRise: 0.16, targetCorner: 0.26, targetWidth: 0.06, targetInset: 0.06, targetFill: 0.12, templateFill: 0.18, templateRim: 0.7, auraFill: 0.07, auraRim: 0.45, brushFill: 0.28, outlinePixels: 1.5, outlineDash: [0.14, 0.1] };
   /** Marks: default width in cells, text height in cells, dash of a private mark in cells, how much of a closed shape is filled. */
   const INK = { width: 0.08, edge: 0.05, edgeAlpha: 0.55, textHeight: 0.42, textEdge: 0.09, dash: [0.18, 0.14], boxFill: 0.07 };
   /** Rulers, pings, what lands on a piece, cursors and labels. Lengths in CSS pixels; the words of an effect are a share of a cell within a least and a most, and their dark edge a share of their size. */
@@ -835,6 +837,45 @@
     points.forEach((point, index) => dot(context, point.x, point.y, index === points.length - 1 ? OVERLAY.pathDot * 2 : OVERLAY.pathDot));
   };
 
+  /** The part of a path past what the walker can spend: a dashed line in the danger colour, so it is told from the rest by its line as well as its colour. */
+  const paintPastPath = (context, points, colour) => {
+    if (points.length < 2) return;
+    context.strokeStyle = colour;
+    context.fillStyle = colour;
+    context.lineWidth = OVERLAY.pathWidth;
+    context.lineCap = 'butt';
+    context.setLineDash(OVERLAY.pathPastDash);
+    context.beginPath();
+    points.forEach((point, index) => (index ? context.lineTo(point.x, point.y) : context.moveTo(point.x, point.y)));
+    context.stroke();
+    context.setLineDash([]);
+    const end = points[points.length - 1];
+    dot(context, end.x, end.y, OVERLAY.pathDot * 2);
+  };
+
+  /** A step's label: its text just above the step's dot, with a dark edge so it reads on any ground. Sizes are shares of a cell. */
+  const paintStepLabel = (context, frame, label) => {
+    context.font = '700 ' + OVERLAY.stepText + 'px ' + frame.fontFamily;
+    context.textAlign = 'center';
+    context.textBaseline = 'bottom';
+    context.lineJoin = 'round';
+    context.lineWidth = OVERLAY.stepTextEdge;
+    context.strokeStyle = frame.palette['--board-label'];
+    context.strokeText(label.text, label.x, label.y - OVERLAY.stepTextRise);
+    context.fillStyle = label.isOverBudget ? frame.palette['--board-danger'] : frame.palette['--board-ink'];
+    context.fillText(label.text, label.x, label.y - OVERLAY.stepTextRise);
+    context.textAlign = 'start';
+  };
+
+  /** The path a page hands in: as far as the walker can afford in the path's colour, the rest as past it, then a label on each step that has one. */
+  const paintStepPath = (context, frame, path) => {
+    const affordable = path.pastFrom === null ? path.points : path.points.slice(0, path.pastFrom);
+    paintPath(context, affordable, colourOf(frame, path.colour, '--board-accent'));
+    // The dashed part starts at the last cell the walker can afford, so the two parts join.
+    if (path.pastFrom !== null) paintPastPath(context, path.points.slice(Math.max(0, path.pastFrom - 1)), frame.palette['--board-danger']);
+    path.labels.forEach((label) => paintStepLabel(context, frame, label));
+  };
+
   /** A target: the cell tinted, and a bracket at each of its corners. */
   const paintTarget = (context, frame, target) => {
     const colour = colourOf(frame, target.colour, '--board-danger'), corner = OVERLAY.targetCorner, inset = OVERLAY.targetInset;
@@ -909,7 +950,7 @@
     if (shapes.reach) paintReach(context, frame, shapes.reach);
     shapes.templates.forEach((template) => paintTemplate(context, frame, template));
     shapes.targets.forEach((target) => paintTarget(context, frame, target));
-    if (shapes.path) paintPath(context, shapes.path.points, colourOf(frame, shapes.path.colour, '--board-accent'));
+    if (shapes.path) paintStepPath(context, frame, shapes.path);
     if (preview.template) paintTemplate(context, frame, preview.template);
     if (preview.fog) {
       const colour = preview.fog.reveal ? frame.palette['--board-good'] : frame.palette['--board-danger'];

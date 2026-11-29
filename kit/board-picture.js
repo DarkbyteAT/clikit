@@ -507,14 +507,14 @@
 
   /**
    * Overlays less every cell a light map does not show: a reach without its cells in the fog, a path as far as
-   * the first cell not seen, and only the targets on seen ground. A page should not hand a viewer such cells at
+   * the first cell not seen (with only the step labels on the cells it keeps), and only the targets on seen ground. A page should not hand a viewer such cells at
    * all; this is the board refusing to draw or word them if one does. Templates are left as they are: a template
    * is a shape its page lays, and its cells are cut where they are worked out (`overlayShapes`).
    * @param {Object} [overlays]   { reach, path, targets, templates } as kit/ui/board.js documents them
    * @param {{w: number, h: number, get: function(number, number): *}|null} [board]  none: nothing is cut
    * @param {ArrayLike<number>|null} [light]   one brightness a cell; none: every cell of the board is seen
    * @returns {Object} overlays of the same shape; the ones handed in are not changed
-   * @complexity O(reach cells + path cells + targets)
+   * @complexity O(reach cells + path cells + path labels + targets)
    */
   const seenOverlays = (overlays = {}, board, light) => {
     if (!board) return overlays;
@@ -522,11 +522,37 @@
     const hasReach = !!overlays.reach && Array.isArray(overlays.reach.cells);
     const hasPath = !!overlays.path && Array.isArray(overlays.path.cells);
     const firstUnseen = hasPath ? overlays.path.cells.findIndex((cell) => !shows(cell)) : -1;
+    const hasLabels = hasPath && Array.isArray(overlays.path.labels);
+    const pathCells = hasPath && firstUnseen >= 0 ? overlays.path.cells.slice(0, firstUnseen) : hasPath ? overlays.path.cells : [];
+    // A label is kept only on a cell of the path that is still drawn, so a label never words a step into the dark.
+    const keptCells = new Set(pathCells.map((cell) => cell.x + ',' + cell.y));
+    const cutPath = () => ({ ...overlays.path, cells: pathCells, ...(hasLabels ? { labels: overlays.path.labels.filter((label) => keptCells.has(label.x + ',' + label.y)) } : {}) });
     return {
       ...overlays,
       reach: hasReach ? { ...overlays.reach, cells: overlays.reach.cells.filter(shows) } : overlays.reach,
-      path: hasPath && firstUnseen >= 0 ? { ...overlays.path, cells: overlays.path.cells.slice(0, firstUnseen) } : overlays.path,
+      path: hasPath && (firstUnseen >= 0 || hasLabels) ? cutPath() : overlays.path,
       targets: (overlays.targets || []).filter(shows),
+    };
+  };
+
+  /**
+   * A path as the overlay layer draws it: a point at each cell's centre, each step label at the centre of its
+   * cell, and where the path passes its budget.
+   * @param {{cells: Cell[], colour?: string, labels?: Array<{x: number, y: number, text: string, isOverBudget?: boolean}>}} path
+   *   labels: what Kit.walk.labels gives; a label on a cell that is not in the path is left out
+   * @returns {{points: Point[], colour: (string|undefined), labels: Array<{x: number, y: number, text: string, isOverBudget: boolean}>, pastFrom: (number|null)}}
+   *   pastFrom: the place in points of the first cell whose label says the walk is past its budget; null when none does
+   * @complexity O(cells + labels)
+   */
+  const pathShape = (path) => {
+    const placeOf = new Map(path.cells.map((cell, index) => [cell.x + ',' + cell.y, index]));
+    const labels = (Array.isArray(path.labels) ? path.labels : []).filter((label) => placeOf.has(label.x + ',' + label.y));
+    const pastPlaces = labels.filter((label) => label.isOverBudget).map((label) => placeOf.get(label.x + ',' + label.y));
+    return {
+      points: path.cells.map(Kit.boardGeometry.centreOf),
+      colour: path.colour,
+      labels: labels.map((label) => ({ ...Kit.boardGeometry.centreOf(label), text: String(label.text), isOverBudget: !!label.isOverBudget })),
+      pastFrom: pastPlaces.length ? Math.min(...pastPlaces) : null,
     };
   };
 
@@ -538,7 +564,8 @@
    * @param {Object} [overlays]   { reach, path, targets, templates } as kit/ui/board.js documents them
    * @param {Object} [scale]      Kit.boardGeometry Scale: converts template sizes to cells
    * @param {{board: Object, light: (ArrayLike<number>|null|undefined)}|null} [ground]  the board and its light; none: nothing is cut
-   * @returns {{reach: {cells: Array<Cell & {cost: number}>, rim: Array<Object>, strength: number}|null, path: {points: Point[], colour: (string|undefined)}|null,
+   * @returns {{reach: {cells: Array<Cell & {cost: number}>, rim: Array<Object>, strength: number}|null,
+   *   path: {points: Point[], colour: (string|undefined), labels: Array<{x: number, y: number, text: string, isOverBudget: boolean}>, pastFrom: (number|null)}|null,
    *   targets: Array<{x: number, y: number, colour: string, label: (string|undefined)}>,
    *   templates: Array<{id: string, shape: string, colour: (string|undefined), origin: Point, direction: number, length: number, width: number, cells: Cell[], rim: Array<Object>}>}}
    * @complexity O(reach cells + path cells + targets + template cells)
@@ -550,7 +577,7 @@
     const reachCells = shown.reach && Array.isArray(shown.reach.cells) ? shown.reach.cells : null;
     return {
       reach: reachCells ? { cells: reachCells, rim: rimOf(reachCells), strength: typeof shown.reach.strength === 'number' ? shown.reach.strength : 1 } : null,
-      path: shown.path && shown.path.cells && shown.path.cells.length ? { points: shown.path.cells.map(Kit.boardGeometry.centreOf), colour: shown.path.colour } : null,
+      path: shown.path && shown.path.cells && shown.path.cells.length ? pathShape(shown.path) : null,
       targets: (shown.targets || []).map((target) => ({ x: target.x, y: target.y, colour: (TARGET_LOOKS[target.kind] || TARGET_LOOKS.target).colour, label: target.label })),
       templates: (shown.templates || []).map((template) => {
         const cells = Kit.boardGeometry.templateCells(template, whole).filter(shows);

@@ -107,7 +107,8 @@ type Piece = {
 };
 
 type Reach = { pieceId?: string; budget?: number; cells: Array<Cell & { cost: number }>; strength?: number };   // cost and budget in distance units; strength multiplies how strongly it is drawn (default 1). Its colour is the token --board-accent
-type PathPreview = { cells: Cell[]; colour?: string; cost?: number };
+type PathPreview = { cells: Cell[]; colour?: string; cost?: number; labels?: StepLabel[] };
+type StepLabel = Cell & { text: string; isOverBudget?: boolean };   // what Kit.walk.labels gives: text drawn above the step on that cell of the path (a running total, a step's own cost: the page's words). From the first cell marked isOverBudget the path is drawn dashed in --board-danger. A label on a cell that is not in the path, or that this viewer has not seen, is not drawn
 type Target = Cell & { kind?: string; label?: string };          // kind: a row of Kit.boardPicture.TARGET_LOOKS ('target', 'danger', 'ally')
 type Template = {
   id: string; owner?: string;
