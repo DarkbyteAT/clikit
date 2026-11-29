@@ -4,8 +4,9 @@
  * Owns:  `Kit.uiLogic` members for a grid drawn as one SVG picture (kit/ui/grid-view.js): the board's size in
  *        cells and its viewBox, every cell of the board, a cell's corners and a walk's centres as SVG points text,
  *        the keyboard cursor's moves, the point and the cell under a pointer, the part of a walk past its budget,
- *        a fill written as a token name or a colour, the words that name a cell, and which boundaries take a
- *        heavier line every so many cells, with those lines as segments on squares.
+ *        a fill written as a token name or a colour, the words that name a cell, the colour a row is drawn in,
+ *        and the heavier lines every so many cells as segments on squares (which boundaries they are is
+ *        Kit.tiling.heavierLines; where a walk passes its budget is Kit.walk.pastFrom).
  * Does not own: any element or event (kit/ui/grid-view.js applies these to the page), the grid's geometry
  *        (Kit.tiling, which this reads through the tiling it is handed), walks (Kit.walk) or areas (Kit.area).
  *
@@ -13,7 +14,7 @@
  * only in `gridPointOf`, which turns a place in the window into a point of the board.
  *
  * @layer models
- * @needs core ui/logic tiling
+ * @needs core ui/logic tiling walk
  */
 (() => {
   /** Decimal places a point keeps in SVG points text: a thousandth of a cell is far below a pixel at any size the grid is drawn. */
@@ -98,7 +99,7 @@
    * @param {number} rows
    * @returns {{width: number, height: number}} in cells
    * @throws when the tiling is not a tiling or the size is not whole numbers of 1 or more
-   * @example Kit.uiLogic.gridBox(Kit.tiling.hex(), 12, 9)   // { width: 12.5, height: 7.79... }
+   * @example Kit.uiLogic.gridBox(Kit.tiling.hex(), 12, 9)   // { width: 12.5, height: 8.0829... }
    */
   const gridBox = (tiling, columns, rows) => {
     requireTiling('gridBox', tiling);
@@ -254,7 +255,8 @@
    * @param {number} clientX      CSS pixels from the window's left
    * @param {number} clientY      CSS pixels from the window's top
    * @returns {Point|null} in cells; null when the element has no size (it is hidden)
-   * @example Kit.uiLogic.gridPointOf(svg.getBoundingClientRect(), svg.viewBox.baseVal, event.clientX, event.clientY)
+   * @example Kit.uiLogic.gridPointOf({ left: 10, top: 20, width: 200, height: 100 }, { x: 0, y: 0, width: 4, height: 2 }, 110, 70)   // { x: 2, y: 1 }
+   * On a page: Kit.uiLogic.gridPointOf(svg.getBoundingClientRect(), viewBoxArea, event.clientX, event.clientY)
    */
   const gridPointOf = (box, viewBox, clientX, clientY) => {
     if (!box || !viewBox || !(box.width > 0) || !(box.height > 0) || !(viewBox.width > 0) || !(viewBox.height > 0)) return null;
@@ -280,25 +282,22 @@
     return gridIsOnBoard(columns, rows, cell) ? { x: cell.x, y: cell.y } : null;
   };
 
-  /** A text that names a cell, for comparing cells handed in by different callers. */
-  const keyOfCell = (cell) => cell.x + ',' + cell.y;
-
   /**
-   * A walk split where it passes its budget: the part within it, and the part past it. The second part starts on the
-   * last cell within the budget, so the two lines meet. A step is past the budget when it says so, or when a label on
-   * the same cell says so.
-   * @param {{steps: PathStep[], labels?: PathLabel[]}} path
+   * A walk split for drawing where it passes its budget: the part within it, and the part past it. The second part
+   * starts on the last cell within the budget, so the two lines meet. Where the walk passes its budget is
+   * Kit.walk.pastFrom, the one sum every view of a path asks (a step that says so, or a label on its own place), so
+   * a walk that crosses one cell twice is split at the right visit.
+   * @param {{cells: PathStep[], labels?: PathLabel[]}} path   the shape the kit's full board takes too; cells may be a plan's steps
    * @returns {{within: Cell[], beyond: Cell[]}} beyond is empty for a walk within its budget
-   * @complexity O(steps + labels) time and space
-   * @example Kit.uiLogic.gridPathParts({ steps: plan.steps })   // { within: [...], beyond: [...] }
+   * @throws when the path has no list of cells, naming the fix
+   * @complexity O(cells + labels) time and space
+   * @example Kit.uiLogic.gridPathParts({ cells: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0, isOverBudget: true }] })   // { within: [{ x: 0, y: 0 }, { x: 1, y: 0 }], beyond: [{ x: 1, y: 0 }, { x: 2, y: 0 }] }
    */
   const gridPathParts = (path) => {
-    if (!path || !Array.isArray(path.steps)) fail('gridPathParts', 'path is ' + JSON.stringify(path) + '; fix: pass { steps: [{ x, y }, ...], labels? }');
-    const overLabels = new Set((path.labels || []).filter((label) => label.isOverBudget).map(keyOfCell));
-    const isOver = (step) => step.isOverBudget === true || overLabels.has(keyOfCell(step));
-    const firstOver = path.steps.findIndex(isOver);
-    const cells = path.steps.map((step) => ({ x: step.x, y: step.y }));
-    if (firstOver === -1) return { within: cells, beyond: [] };
+    if (!path || !Array.isArray(path.cells)) fail('gridPathParts', 'path is ' + JSON.stringify(path) + '; fix: pass { cells: [{ x, y }, ...], labels? } (a plan\'s steps may be the cells)');
+    const cells = path.cells.map((step) => ({ x: step.x, y: step.y }));
+    const firstOver = Kit.walk.pastFrom(path.cells, path.labels);
+    if (firstOver === null) return { within: cells, beyond: [] };
     return { within: cells.slice(0, firstOver), beyond: cells.slice(Math.max(0, firstOver - 1)) };
   };
 
@@ -320,40 +319,38 @@
    */
   const gridCellWords = (cell) => 'Row ' + (cell.y + 1) + ', column ' + (cell.x + 1);
 
+  /**
+   * The colour a tint, an outline or a marker is drawn in, as an inline style that sets --ui-grid-tone, or null when
+   * the style sheet already draws it. A row's own fill (a token name or a CSS colour: a colour for each player of a
+   * co-operative game) wins. Else a tone the style sheet has a rule for is left to it, so its token and default hold;
+   * a tone a page added to the tones table is drawn in its own property, falling back to the colour the view names
+   * until the page sets it, so an added tone never draws nothing. The fallback is the view's to name: this file
+   * is logic and reads no colour of the theme itself.
+   * @param {{fill?: string, tone?: string}} row
+   * @param {Object<string, string>} tones   tone name to the CSS custom property it is drawn in (Kit.ui.GRID_TONES)
+   * @param {string[]} tonesInSheet   the tones the style sheet has a rule for
+   * @param {string} untilSet   CSS for the colour an added tone is drawn in until the page sets its property, such as "var(--accent)"
+   * @returns {string|null}
+   * @throws when the fill is not text, or the tone is not in the tones table, naming the fix
+   * @example Kit.uiLogic.gridToneStyle({ fill: '#7fc8a9' }, { reach: '--ui-grid-reach' }, ['reach'], 'gold')   // "--ui-grid-tone: #7fc8a9"
+   * @example Kit.uiLogic.gridToneStyle({ tone: 'ally' }, { ally: '--ui-grid-ally' }, [], 'gold')   // "--ui-grid-tone: var(--ui-grid-ally, gold)"
+   */
+  const gridToneStyle = (row, tones, tonesInSheet, untilSet) => {
+    const fill = gridFillOf(row.fill);
+    if (fill !== null) return '--ui-grid-tone: ' + fill;
+    if (row.tone === undefined || tonesInSheet.includes(row.tone)) return null;
+    if (!Object.keys(tones).includes(row.tone)) fail('gridToneStyle', 'the tone "' + row.tone + '" is not in the tones table; fix: use one of ' + Object.keys(tones).join(', ') + ', or add a row to Kit.ui.GRID_TONES');
+    if (typeof untilSet !== 'string' || untilSet === '') fail('gridToneStyle', 'the colour until the tone is set is ' + JSON.stringify(untilSet) + '; fix: pass CSS for a colour (the view names it: a colour, or a var() of one of its tokens)');
+    return '--ui-grid-tone: var(' + tones[row.tone] + ', ' + untilSet + ')';
+  };
+
   /** Corners a square has: a tiling whose cells have this many has straight lines between its rows and its columns. */
   const SQUARE_CORNER_COUNT = 4;
 
   /**
-   * Throws unless "every" is a whole number of cells, 0 or more (0: no heavier line).
-   * @param {string} name   the member asking, for the error
-   * @param {*} every
-   */
-  const requireEvery = (name, every) => {
-    if (!Number.isInteger(every) || every < 0) fail(name, 'every is ' + JSON.stringify(every) + '; fix: pass a whole number of cells, 0 or more (0 for no heavier line)');
-  };
-
-  /**
-   * Which boundaries between cells take the heavier line drawn every so many cells: counted from the board's first
-   * column and first row, a boundary after every "every" columns (or rows), inside the board. The board's own edge
-   * is not one: it is the edge, not a line between cells.
-   * @param {number} columns
-   * @param {number} rows
-   * @param {number} every  a whole number of cells; 0 means none
-   * @returns {{columns: number[], rows: number[]}} each the number of columns (rows) that lie before the line
-   * @throws when the size or "every" is not a whole number in range, naming the fix
-   * @complexity O(columns + rows) time and space
-   * @example Kit.uiLogic.gridMajorBoundaries(12, 9, 5)   // { columns: [5, 10], rows: [5] }
-   */
-  const gridMajorBoundaries = (columns, rows, every) => {
-    requireBoard('gridMajorBoundaries', columns, rows);
-    requireEvery('gridMajorBoundaries', every);
-    if (every === 0) return { columns: [], rows: [] };
-    const multiplesBelow = (count) => Array.from({ length: Math.ceil(count / every) - 1 }, (_unused, index) => (index + 1) * every);
-    return { columns: multiplesBelow(columns), rows: multiplesBelow(rows) };
-  };
-
-  /**
    * The heavier lines as segments in cells, for a tiling whose rows and columns meet in straight lines (squares).
+   * Which boundaries are heavier is Kit.tiling.heavierLines, the one sum every view of a grid asks (the kit's full
+   * board too), so the two drawings put them on the same boundaries.
    * Hexagons have none: a line between two rows of hexagons zigzags along their sides and a column of them is not
    * straight, so a heavier line there would be a different drawing (an outline of a region), not a grid line. On
    * hexagons this asks nothing and gives no segments, so a page may pass the same option for every grid.
@@ -362,13 +359,14 @@
    * @param {number} rows
    * @param {number} every    a whole number of cells; 0 means none
    * @returns {Array<{id: string, x1: number, y1: number, x2: number, y2: number}>} id names it, "column 5" or "row 5"
-   * @throws when the tiling, the size or "every" is not one it can use, naming the fix
+   * @throws when the tiling or the size is not one it can use, or "every" is not a whole number 0 or more (Kit.tiling.heavierLines names that fix)
    * @complexity O(columns + rows) time and space
    * @example Kit.uiLogic.gridMajorLines(Kit.tiling.square(), 12, 9, 5).length   // 3
    */
   const gridMajorLines = (tiling, columns, rows, every) => {
     requireTiling('gridMajorLines', tiling);
-    const boundaries = gridMajorBoundaries(columns, rows, every);
+    requireBoard('gridMajorLines', columns, rows);
+    const boundaries = { columns: Kit.tiling.heavierLines(columns, every), rows: Kit.tiling.heavierLines(rows, every) };
     if (tiling.corners({ x: 0, y: 0 }).length !== SQUARE_CORNER_COUNT) return [];
     // A square's corners give where its sides are, so the lines follow the tiling's own size of cell.
     const left = (cell) => Math.min(...tiling.corners(cell).map((corner) => corner.x));
@@ -396,7 +394,7 @@
     gridPathParts,
     gridFillOf,
     gridCellWords,
-    gridMajorBoundaries,
+    gridToneStyle,
     gridMajorLines,
   });
 })();

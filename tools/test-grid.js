@@ -17,7 +17,7 @@
 const assert = require('assert');
 const { load } = require('./dev/modules');
 
-const Kit = load(['ui/grid-logic', 'walk', 'rng']);
+const Kit = load(['ui/grid-logic', 'walk', 'rng', 'board-picture']);
 const logic = Kit.uiLogic;
 const { tiling } = Kit;
 
@@ -301,14 +301,36 @@ test('gridPathParts: the line splits on the last cell within the budget, from th
   const squares = tiling.square();
   const inside = (cell) => cell.x >= 0 && cell.y >= 0 && cell.x < SCREEN.columns && cell.y < SCREEN.rows;
   const plan = Kit.walk.plan(squares, { x: 0, y: 0 }, { x: 6, y: 0 }, { cost: Kit.walk.flat(STEP_COST), budget: BUDGET, inside });
-  const parts = logic.gridPathParts({ steps: plan.steps });
+  const parts = logic.gridPathParts({ cells: plan.steps });
   same(parts.within.map(keyOf), ['0,0', '1,0', '2,0', '3,0'], 'within: the start and three steps');
   same(parts.beyond.map(keyOf), ['3,0', '4,0', '5,0', '6,0'], 'beyond: from the last cell within');
-  const bare = { steps: plan.steps.map((step) => ({ x: step.x, y: step.y })), labels: Kit.walk.labels(plan) };
+  const bare = { cells: plan.steps.map((step) => ({ x: step.x, y: step.y })), labels: Kit.walk.labels(plan) };
   same(logic.gridPathParts(bare), parts, 'the same from the labels alone');
   const short = Kit.walk.plan(squares, { x: 0, y: 0 }, { x: 2, y: 0 }, { cost: Kit.walk.flat(STEP_COST), budget: BUDGET, inside });
-  same(logic.gridPathParts({ steps: short.steps }).beyond, [], 'a walk within its budget has no part beyond');
-  throwsNaming(() => logic.gridPathParts({}), /gridPathParts: path is .*fix: pass \{ steps/, 'no steps');
+  same(logic.gridPathParts({ cells: short.steps }).beyond, [], 'a walk within its budget has no part beyond');
+  throwsNaming(() => logic.gridPathParts({}), /gridPathParts: path is .*fix: pass \{ cells/, 'no cells');
+  throwsNaming(() => logic.gridPathParts({ steps: plan.steps }), /gridPathParts: path is .*fix: pass \{ cells/, 'the old shape, steps, is refused by name');
+});
+
+test('gridPathParts: a walk that crosses one cell twice is split at the visit its label marks, as Kit.walk.pastFrom says', () => {
+  // There and back along the top row: (1, 0) is passed going out (within the budget) and again coming back (past it).
+  const cells = [
+    { x: 0, y: 0 },
+    { x: 1, y: 0 },
+    { x: 2, y: 0 },
+    { x: 1, y: 0 },
+    { x: 0, y: 0 },
+  ];
+  const labels = [
+    { x: 1, y: 0, text: '1' },
+    { x: 2, y: 0, text: '2' },
+    { x: 1, y: 0, text: '3', isOverBudget: true },
+    { x: 0, y: 0, text: '4', isOverBudget: true },
+  ];
+  const parts = logic.gridPathParts({ cells, labels });
+  same(parts.within.map(keyOf), ['0,0', '1,0', '2,0'], 'within: out to the far cell, the first visit of (1, 0) included');
+  same(parts.beyond.map(keyOf), ['2,0', '1,0', '0,0'], 'beyond: from the far cell back');
+  same(parts.within.length, Kit.walk.pastFrom(cells, labels), 'the split is the place Kit.walk.pastFrom gives');
 });
 
 test('gridFillOf, gridCellWords and gridIsOnBoard', () => {
@@ -330,26 +352,29 @@ test('gridFillOf, gridCellWords and gridIsOnBoard', () => {
 const MOST_EVERY = 13;
 /** Corners a square has, to tell the tilings with straight lines from hexagons. */
 const SQUARE_CORNERS = 4;
-/** The docstring's spacing, and spacings that are not whole numbers of cells 0 or more. */
+/** The docstring's spacing, and a spacing that is not a whole number of cells 0 or more. */
 const EXAMPLE_EVERY = 5;
 const BELOW_ZERO = -1;
-const HALF_CELL_EVERY = 2.5;
 /** Whether two lengths are equal within the rounding of points text. */
 const close = (actual, expected) => Math.abs(actual - expected) <= TOLERANCE;
+/** The boundaries a set of line segments names, by the number of cells before each: { xs, ys }, as the full board gives them. */
+const boundariesOf = (lines) => ({
+  xs: lines.filter((line) => line.id.startsWith('column ')).map((line) => Number(line.id.slice('column '.length))),
+  ys: lines.filter((line) => line.id.startsWith('row ')).map((line) => Number(line.id.slice('row '.length))),
+});
 
-test('gridMajorBoundaries: a boundary is major when the cells before it are a whole number of spacings, inside the board', () => {
-  BOARDS.concat([SCREEN]).forEach((board) => {
-    for (let every = 0; every <= MOST_EVERY; every++) {
-      // The witness walks every boundary inside the board and keeps those a spacing divides.
-      const inside = (count) => Array.from({ length: count - 1 }, (_unused, index) => index + 1);
-      const expected = { columns: every ? inside(board.columns).filter((count) => count % every === 0) : [], rows: every ? inside(board.rows).filter((count) => count % every === 0) : [] };
-      same(logic.gridMajorBoundaries(board.columns, board.rows, every), expected, board.columns + 'x' + board.rows + ' every ' + every);
-    }
-  });
-  same(logic.gridMajorBoundaries(SCREEN.columns, SCREEN.rows, EXAMPLE_EVERY), { columns: [EXAMPLE_EVERY, 2 * EXAMPLE_EVERY], rows: [EXAMPLE_EVERY] }, 'the docstring example');
-  throwsNaming(() => logic.gridMajorBoundaries(SCREEN.columns, SCREEN.rows, BELOW_ZERO), /gridMajorBoundaries: every is -1; fix: pass a whole number of cells/, 'below zero');
-  throwsNaming(() => logic.gridMajorBoundaries(SCREEN.columns, SCREEN.rows, HALF_CELL_EVERY), /gridMajorBoundaries: every is 2\.5; fix/, 'half a cell');
-  throwsNaming(() => logic.gridMajorBoundaries(SCREEN.columns, SCREEN.rows, String(EXAMPLE_EVERY)), /gridMajorBoundaries: every is "5"; fix/, 'a text');
+test('gridMajorLines and the kit\'s full board put the heavier lines on the same boundaries, for every board and spacing', () => {
+  TILINGS.filter((grid) => grid.corners({ x: 0, y: 0 }).length === SQUARE_CORNERS).forEach((grid) =>
+    BOARDS.concat([SCREEN]).forEach((board) => {
+      for (let every = 0; every <= MOST_EVERY; every++) {
+        const ours = boundariesOf(logic.gridMajorLines(grid, board.columns, board.rows, every));
+        const whole = { x0: 0, y0: 0, x1: board.columns, y1: board.rows };
+        const theBoards = Kit.boardPicture.gridLines(whole, every, { w: board.columns, h: board.rows }).major;
+        same(ours, theBoards, grid.id + ' ' + board.columns + 'x' + board.rows + ' every ' + every);
+      }
+    })
+  );
+  same(boundariesOf(logic.gridMajorLines(tiling.square(), SCREEN.columns, SCREEN.rows, EXAMPLE_EVERY)), { xs: [EXAMPLE_EVERY, 2 * EXAMPLE_EVERY], ys: [EXAMPLE_EVERY] }, 'the docstring example: 12 by 9, every 5');
 });
 
 test('gridMajorLines: on squares each line runs along the cells\' sides from edge to edge; hexagons get none', () => {
@@ -363,27 +388,42 @@ test('gridMajorLines: on squares each line runs along the cells\' sides from edg
           same(lines, [], what + ': hexagons draw nothing extra');
           continue;
         }
-        const boundaries = logic.gridMajorBoundaries(board.columns, board.rows, every);
-        same(lines.length, boundaries.columns.length + boundaries.rows.length, what + ': one line a boundary');
+        const boundaries = boundariesOf(lines);
         // The witness: the right side of the last cell before the line, and the far sides of the board, from corners.
         const most = (cell, axis) => Math.max(...grid.corners(cell).map((corner) => corner[axis]));
         const bottom = most({ x: 0, y: board.rows - 1 }, 'y');
         const right = most({ x: board.columns - 1, y: 0 }, 'x');
-        boundaries.columns.forEach((count) => {
+        boundaries.xs.forEach((count) => {
           const line = lines.find((each) => each.id === 'column ' + count);
           const side = most({ x: count - 1, y: 0 }, 'x');
-          assert.ok(line && close(line.x1, side) && close(line.x2, side) && close(line.y1, 0) && close(line.y2, bottom), what + ': column ' + count + ' is ' + JSON.stringify(line));
+          assert.ok(close(line.x1, side) && close(line.x2, side) && close(line.y1, 0) && close(line.y2, bottom), what + ': column ' + count + ' is ' + JSON.stringify(line));
         });
-        boundaries.rows.forEach((count) => {
+        boundaries.ys.forEach((count) => {
           const line = lines.find((each) => each.id === 'row ' + count);
           const side = most({ x: 0, y: count - 1 }, 'y');
-          assert.ok(line && close(line.y1, side) && close(line.y2, side) && close(line.x1, 0) && close(line.x2, right), what + ': row ' + count + ' is ' + JSON.stringify(line));
+          assert.ok(close(line.y1, side) && close(line.y2, side) && close(line.x1, 0) && close(line.x2, right), what + ': row ' + count + ' is ' + JSON.stringify(line));
         });
       }
     });
   });
-  throwsNaming(() => logic.gridMajorLines(tiling.of('hex-flat'), SCREEN.columns, SCREEN.rows, BELOW_ZERO), /gridMajorBoundaries: every is -1; fix/, 'hexagons still refuse a spacing that is not one');
+  throwsNaming(() => logic.gridMajorLines(tiling.of('hex-flat'), SCREEN.columns, SCREEN.rows, BELOW_ZERO), /heavierLines: every is -1; fix/, 'hexagons still refuse a spacing that is not one');
   throwsNaming(() => logic.gridMajorLines({}, SCREEN.columns, SCREEN.rows, EXAMPLE_EVERY), /gridMajorLines: the tiling is not a Kit.tiling; fix/, 'not a tiling');
+});
+
+// ---- the colour a row is drawn in ---------------------------------------------------------------------------------
+
+test('gridToneStyle: a row\'s own fill wins; a tone the sheet draws is left to it; a tone a page added is drawn in its property', () => {
+  const tones = { reach: '--ui-grid-reach', ally: '--ui-grid-ally' };
+  const inSheet = ['reach'];
+  const untilSet = 'gold';
+  same(logic.gridToneStyle({ fill: '#7fc8a9', tone: 'reach' }, tones, inSheet, untilSet), '--ui-grid-tone: #7fc8a9', 'a colour of its own, over its tone');
+  same(logic.gridToneStyle({ fill: '--player-two' }, tones, inSheet, untilSet), '--ui-grid-tone: var(--player-two)', 'a token name of its own');
+  same(logic.gridToneStyle({ tone: 'reach' }, tones, inSheet, untilSet), null, 'a tone the style sheet has a rule for');
+  same(logic.gridToneStyle({ tone: 'ally' }, tones, inSheet, untilSet), '--ui-grid-tone: var(--ui-grid-ally, gold)', 'an added tone: its property, and the colour the view names until it is set');
+  throwsNaming(() => logic.gridToneStyle({ tone: 'ally' }, tones, inSheet), /the colour until the tone is set is undefined; fix/, 'an added tone with no colour to fall back on');
+  same(logic.gridToneStyle({}, tones, inSheet, untilSet), null, 'neither: the accent of the style sheet');
+  throwsNaming(() => logic.gridToneStyle({ tone: 'enemy' }, tones, inSheet, untilSet), /gridToneStyle: the tone "enemy" is not in the tones table; fix/, 'a tone no table names');
+  throwsNaming(() => logic.gridToneStyle({ fill: 3 }, tones, inSheet, untilSet), /gridFillOf: fill is 3; fix/, 'a fill that is not text');
 });
 
 // ---- runner --------------------------------------------------------------------------------------------------------
