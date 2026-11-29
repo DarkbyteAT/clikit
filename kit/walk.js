@@ -9,6 +9,10 @@
  *        cost says), or drawing. Kit.measure in kit/sight.js keeps its own route for square boards with one
  *        multiplier a cell; this file is for a cost the caller writes, on any tiling, with every step priced.
  *
+ * Hidden ground: a walk is only as secret as what its cost reads. A walk shown to one viewer is planned with a
+ * cost and an `inside` built from what that viewer knows; one planned over the whole map and then cut to seen
+ * cells still tells unseen walls and ground through its shape and its figures (kit/BOARD.md, "The page's job").
+ *
  * Units: a cost is in whatever the caller counts movement in (feet, metres, movement points). The kit never
  * converts it; a budget and every figure handed back are in the same unit.
  *

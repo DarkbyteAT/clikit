@@ -2431,3 +2431,50 @@ wins in `boardOf` and the wall comes back when the door goes). One line of sight
 eyes with two senses; one per eye, each sense cut to its own reach). A yes-or-no flag for the bucket (it does not
 say which way is which and leaves no room for a third reach). **Cost.** `Kit.light` and `rooms` are squares
 only, as `Kit.sight` is; a hexagon map can use `Kit.doors` and the map's data shape, not its light.
+
+## A grid view apart from the full board, for any tiling
+
+**Decision.** `Kit.ui.GridView` is one SVG grid for squares or hexagons: the page hands it kinds of cell, tints,
+outlines, a path with step labels and markers, and it reports the cell pointed at and the cell pressed, each with
+how (`{ by }`: mouse, touch, pen or keyboard). `Kit.ui.Board` stays the full square board with its own look.
+The least cell is 22 px, so a board 12 cells across fits a 320 px phone whole; a finger points on press and acts
+on release, and a screen that moves a piece asks for a second tap. A kind may name a pattern (dots, hatch, cross,
+waves), so kinds are not told by colour alone. The cells are kept when only what lies over them changes. An arrow
+key that aims at a cell which is not a neighbour keeps the column (hexagons with points up) or the row (flat up),
+so the same arrow always gives the same cell. The board has `role="application"` and says each cell in a polite
+live region.
+
+**Why.** The full board is a canvas with pieces, light, fog and a rail, and is square only; a walk planner, an
+area picker or a small game on hexagons needs none of that and cannot use it. `{ by }` lets a screen tell a
+first tap from a mouse hover without a second set of callbacks. **Rejected:** 44 px cells with sideways scrolling
+on every phone (the whole board in view matters more for planning; the second tap makes up for the small
+target). Separate touch callbacks (twice the props). Teaching the full board hexagons (its ground, sight and
+templates are all square sums). **Cost.** Two things draw a grid; step labels and reach are drawn by both.
+
+## An area's work is bounded, and step labels belong to places
+
+**Decision.** `Kit.area.cells` works out from the shape's box how many sample points it would measure and
+refuses, naming the fix, when that is more than `mostPoints` (2,560,000: 10,000 cells at 16 points a side,
+about a quarter of a second); `board: { w, h }` cuts the box to a board first, so a shape far larger than its
+board costs only the board. On `Kit.ui.Board`, each step label belongs to a place in the path (labels are read
+in order and matched to the next cell that names them), and labels are kept only for places before the first
+unseen cell.
+
+**Why.** A shape's size can come from another player, and the work grows with its square: a size of 2,000 took
+six seconds. Matching labels by cell let a path that went into the dark and came back over a seen cell keep the
+label of the second visit, which counts the steps taken in the dark. Both were found by the security review of
+2026-11-29. **Rejected:** clipping to `inside` (it is a rule about single cells and cannot bound a box). A
+fixed cap with no way to raise it (a page that knows its board is large can pass `mostPoints`). **Still the
+page's job:** planning over what the viewer knows; the board cannot take back what a planner read
+(kit/BOARD.md, "The page's job").
+
+## A heavier grid line every so many cells is an option, off by default
+
+**Decision.** `Kit.ui.Board` takes `gridMajorEvery` (whole cells; 0 or left out for none) and draws those
+boundaries, counted from the board's first column and row, twice as wide in the palette colour
+`--board-grid-major`; the ordinary line stays `--board-grid`. A page sets either colour through `palette`.
+Which boundaries are heavier is a pure sum, `Kit.boardPicture.gridLines`.
+
+**Why.** Asked for by the play-screen team: a pale line on every cell and a darker one every few cells helps
+count distance by eye. Both spacings suit someone (every 5 cells, every 10, a room module), so it is a number the
+page gives. **Rejected:** on by default (it would change the look of every board already approved).

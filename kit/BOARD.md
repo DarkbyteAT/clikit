@@ -487,6 +487,12 @@ The board decides nothing about the game. The page:
   and ping it is handed, fog or not, and **every region on every cell it names, seen or not**. A region goes
   only to someone who may see it (on the kit's own screen: the game master's seat, never a player's or a
   spectator's);
+- plans over what the viewer knows. A reach or a path worked out over ground the viewer has not seen tells that
+  ground through the shape of the path and the costs on seen cells (a wall in the dark bends the seen part of the
+  route; an unseen cell's ground changes the figure on a seen one). The board cuts a path at the first unseen cell
+  and keeps only the labels before it, but it cannot take back what the planner used: hand `Kit.walk` (or
+  `Kit.measure`) a cost and an `inside` built from that viewer's own view, with unknown ground priced as the
+  page chooses;
 - works out light, fog and what is remembered, and hands the result as `light` (and pieces in the `remembered`
   state where they were last seen);
 - says what this person may do as `can`, and refuses on its own side what they may not: the board's refusal is
