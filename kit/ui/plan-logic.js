@@ -141,6 +141,7 @@
    * over these through planWords (a `words` option or prop); a word it leaves out keeps the kit's.
    */
   const PLAN_WORDS = Object.freeze({
+    blankText: '(left blank)', // drawn for a text a player left blank: a reason, a row's label, a line's value
     costLabel: 'Cost', // the label before a plan's cost
     blockedHeading: 'Cannot confirm yet', // the heading over the reasons a plan cannot be confirmed
     stepDown: 'step down', // the minus button's name, after the stepper's label
@@ -171,14 +172,41 @@
 
   // ---- shared: naming a value in a message, and checking words ---------------------------------------------
 
-  /** A value as a message quotes it: text in quotes, anything else as it prints (`undefined`, `NaN`, `2.5`). */
-  const quoted = (value) => (typeof value === 'string' ? JSON.stringify(value) : String(value));
+  /**
+   * The most characters of a value an error message quotes, cut with CUT_MARK past that: enough to know the value
+   * again, and never a whole page of someone's text copied into every error and every log.
+   */
+  const PLAN_ERROR_VALUE_MOST = 60;
 
-  /** Is this text with something in it? */
-  const isWords = (value) => typeof value === 'string' && value.trim() !== '';
+  /**
+   * A value as a message quotes it: text in quotes, anything else as it prints (`undefined`, `NaN`, `2.5`), cut to
+   * PLAN_ERROR_VALUE_MOST characters.
+   * @param {*} value
+   * @returns {string}
+   * @complexity O(PLAN_ERROR_VALUE_MOST) for text; a value that is not text is printed first, as String prints it
+   */
+  const quoted = (value) => {
+    const shown = typeof value === 'string' ? value : String(value);
+    const kept = cutText(shown, PLAN_ERROR_VALUE_MOST);
+    return typeof value === 'string' ? JSON.stringify(kept) : kept;
+  };
 
-  /** Is this words or left out? */
-  const isWordsOrAbsent = (value) => value === undefined || isWords(value);
+  /** Is this text (blank or not)? Text is what a person may have typed; anything else is a page's mistake. */
+  const isText = (value) => typeof value === 'string';
+
+  /** Is this text or left out? */
+  const isTextOrAbsent = (value) => value === undefined || isText(value);
+
+  /**
+   * Text as the kit shows it: blank text (a player typed nothing, or only spaces) becomes the stand-in, so it is
+   * never drawn as an empty gap and never stops a page; then it is cut to its limit.
+   * @param {string} text
+   * @param {number} longest the most characters, CUT_MARK included
+   * @param {Object<string, string>} words PLAN_WORDS, or a table planWords made
+   * @returns {string}
+   * @complexity O(text length) to see whether it is blank, O(longest) to cut it
+   */
+  const shownText = (text, longest, words) => cutText(text.trim() === '' ? words.blankText : text, longest);
 
   /**
    * Text cut to a length, with CUT_MARK at its end when anything was left out. It never splits a character made of
@@ -189,9 +217,6 @@
    * @complexity O(longest) time and space, whatever the length of the text
    */
   const cutText = (text, longest) => (text.length <= longest ? text : limitText(text, longest - CUT_MARK.length).text + CUT_MARK);
-
-  /** Optional text cut to a length; left out stays left out. */
-  const cutOptional = (text, longest) => (text === undefined ? undefined : cutText(text, longest));
 
   /**
    * Throws when a list holds more than its limit, naming the limit and the fix.
@@ -205,7 +230,7 @@
     const most = limits[limitName];
     const source = limits === PLAN_LIMITS ? 'PLAN_LIMITS' : 'limits';
     if (list.length > most)
-      throw new Error('Kit.uiLogic.' + caller + ': `' + field + '` holds ' + list.length + ', more than the most of ' + most + ' (' + source + '.' + limitName + '). Sum them up into fewer, or draw through ' + (field === 'rows' ? 'amountRowsDrawn' : 'planDrawn') + ', which keeps ' + most + ' and says how many were left out.');
+      throw new Error('Kit.uiLogic.' + caller + ': `' + field + '` holds ' + list.length + ', more than the most of ' + most + ' (' + source + '.' + limitName + '); fix: sum them up into fewer, or draw through ' + (field === 'rows' ? 'amountRowsDrawn' : 'planDrawn') + ', which keeps ' + most + ' and says how many were left out');
   };
 
   /**
@@ -222,12 +247,12 @@
   const layered = (caller, kind, defaults, overrides, problemOf) => {
     if (overrides === undefined) return defaults;
     if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides))
-      throw new Error('Kit.uiLogic.' + caller + ': the ' + kind + 's must be a table of names and ' + (kind === 'word' ? 'text' : 'numbers') + ' but got ' + quoted(overrides) + '. Pass e.g. { ' + Object.keys(defaults)[0] + ': ' + quoted(defaults[Object.keys(defaults)[0]]) + ' }, or leave it out.');
+      throw new Error('Kit.uiLogic.' + caller + ': the ' + kind + 's must be a table of names and ' + (kind === 'word' ? 'text' : 'numbers') + ' but got ' + quoted(overrides) + '; fix: pass e.g. { ' + Object.keys(defaults)[0] + ': ' + quoted(defaults[Object.keys(defaults)[0]]) + ' }, or leave them out');
     const names = Object.keys(defaults);
     Object.keys(overrides).forEach((name) => {
-      if (!names.includes(name)) throw new Error('Kit.uiLogic.' + caller + ': unknown ' + kind + ' ' + quoted(name) + '. The ' + kind + 's are: ' + names.join(', ') + '.');
+      if (!names.includes(name)) throw new Error('Kit.uiLogic.' + caller + ': unknown ' + kind + ' ' + quoted(name) + '; fix: use one of ' + names.join(', '));
       const problem = problemOf(name, overrides[name]);
-      if (problem) throw new Error('Kit.uiLogic.' + caller + ': `' + name + '` is ' + quoted(overrides[name]) + '. ' + problem);
+      if (problem) throw new Error('Kit.uiLogic.' + caller + ': `' + name + '` is ' + quoted(overrides[name]) + '; fix: ' + problem);
     });
     return Object.freeze({ ...defaults, ...overrides });
   };
@@ -235,9 +260,9 @@
   /** What is wrong with one word a game hands in, or null. */
   const wordProblem = (name, word) => {
     if (typeof word !== 'string' || word.trim() === '' || word.length > PLAN_WORDS_LONGEST)
-      return 'Give plain text of 1 to ' + PLAN_WORDS_LONGEST + ' characters, such as ' + JSON.stringify(PLAN_WORDS[name]) + ', or leave it out for that.';
+      return 'give plain text of 1 to ' + PLAN_WORDS_LONGEST + ' characters, such as ' + JSON.stringify(PLAN_WORDS[name]) + ', or leave it out for that';
     if (COUNT_WORDS.includes(name) && !word.includes(COUNT_PLACEHOLDER))
-      return 'It must hold ' + COUNT_PLACEHOLDER + ' where the number goes, such as ' + JSON.stringify(PLAN_WORDS[name]) + '.';
+      return 'put ' + COUNT_PLACEHOLDER + ' where the number goes, such as ' + JSON.stringify(PLAN_WORDS[name]);
     return null;
   };
 
@@ -256,7 +281,7 @@
   const limitProblem = (name, most) =>
     Number.isInteger(most) && most >= PLAN_LIMITS_LOWEST[name] && most <= PLAN_LIMITS[name]
       ? null
-      : 'Give a whole number from ' + PLAN_LIMITS_LOWEST[name] + ' to ' + PLAN_LIMITS[name] + ': a limit can be lowered for one panel or stepper, not raised.';
+      : 'give a whole number from ' + PLAN_LIMITS_LOWEST[name] + ' to ' + PLAN_LIMITS[name] + ' (a limit can be lowered for one panel or stepper, not raised)';
 
   /**
    * The limits one panel or stepper keeps to: PLAN_LIMITS with a caller's lower ones laid over them.
@@ -280,9 +305,9 @@
    * @throws for an option that is not a table, an unknown option, or bad words or limits
    */
   const drawOptions = (caller, options = {}) => {
-    if (!options || typeof options !== 'object') throw new Error('Kit.uiLogic.' + caller + ': the options must be a table such as { limits: { mostRows: 3 } } but got ' + quoted(options) + '. Leave them out for the kit\'s.');
+    if (!options || typeof options !== 'object') throw new Error('Kit.uiLogic.' + caller + ': the options must be a table such as { limits: { mostRows: 3 } } but got ' + quoted(options) + '; fix: pass a table, or leave them out for the kit\'s');
     Object.keys(options).forEach((name) => {
-      if (!DRAW_OPTIONS.includes(name)) throw new Error('Kit.uiLogic.' + caller + ': unknown option ' + quoted(name) + '. The options are: ' + DRAW_OPTIONS.join(', ') + '.');
+      if (!DRAW_OPTIONS.includes(name)) throw new Error('Kit.uiLogic.' + caller + ': unknown option ' + quoted(name) + '; fix: use one of ' + DRAW_OPTIONS.join(', '));
     });
     return { words: planWords(options.words), limits: planLimits(options.limits) };
   };
@@ -307,48 +332,56 @@
    * @returns {?string}
    */
   const rowProblem = (row) => {
-    if (!row || typeof row !== 'object') return 'is ' + quoted(row) + ', not { amount, label, canChoose }';
-    if (typeof row.amount !== 'number' || !Number.isFinite(row.amount)) return 'has the amount ' + quoted(row.amount) + '; give a number, such as 2';
-    if (!isWords(row.label)) return 'has the label ' + quoted(row.label) + '; give the words the amount is called, such as "2 points"';
-    if (typeof row.canChoose !== 'boolean') return 'has canChoose ' + quoted(row.canChoose) + '; give true or false';
-    if (!isWordsOrAbsent(row.cost)) return 'has the cost ' + quoted(row.cost) + '; give words, such as "2 of 5 points, 3 left", or leave it out';
-    if (!isWordsOrAbsent(row.why)) return 'has the why ' + quoted(row.why) + '; give words, such as "only 5 left", or leave it out';
+    if (!row || typeof row !== 'object') return 'is ' + quoted(row) + '; fix: pass { amount, label, canChoose }';
+    if (typeof row.amount !== 'number' || !Number.isFinite(row.amount)) return 'has the amount ' + quoted(row.amount) + '; fix: give a number, such as 2';
+    if (!isText(row.label)) return 'has the label ' + quoted(row.label) + '; fix: give the text the amount is called, such as "2 points"';
+    if (typeof row.canChoose !== 'boolean') return 'has canChoose ' + quoted(row.canChoose) + '; fix: give true or false';
+    if (!isTextOrAbsent(row.cost)) return 'has the cost ' + quoted(row.cost) + '; fix: give text, such as "2 of 5 points, 3 left", or leave it out';
+    if (!isTextOrAbsent(row.why)) return 'has the why ' + quoted(row.why) + '; fix: give text, such as "only 5 left", or leave it out';
     return null;
   };
 
-  /** A sound row with each text cut to its limit in `limits` (PLAN_LIMITS or a table planLimits made). */
-  const rowCut = (row, limits) => ({
+  /**
+   * A sound row as the kit shows it: each text blank-filled and cut to its limit.
+   * @param {AmountRow} row
+   * @param {Object<string, number>} limits PLAN_LIMITS, or a table planLimits made
+   * @param {Object<string, string>} words PLAN_WORDS, or a table planWords made (for the stand-in for blank text)
+   * @returns {AmountRow}
+   */
+  const rowCut = (row, limits, words) => ({
     ...row,
-    label: cutText(row.label, limits.longestLabel),
-    ...(row.cost === undefined ? {} : { cost: cutText(row.cost, limits.longestCost) }),
-    ...(row.why === undefined ? {} : { why: cutText(row.why, limits.longestReason) }),
+    label: shownText(row.label, limits.longestLabel, words),
+    ...(row.cost === undefined ? {} : { cost: shownText(row.cost, limits.longestCost, words) }),
+    ...(row.why === undefined ? {} : { why: shownText(row.why, limits.longestReason, words) }),
   });
 
   /**
    * Checks the rows a caller handed in, and throws for the first one that is wrong.
    * @param {AmountRow[]} rows
    * @param {string} caller the name of the function the rows were handed to, for the message
-   * @returns {AmountRow[]} new rows, each text cut to its PLAN_LIMITS length with CUT_MARK at its end
+   * @param {Object<string, string>} [words] for the stand-in for blank text; PLAN_WORDS when left out
+   * @param {Object<string, number>} [limits] for each text's length; PLAN_LIMITS when left out
+   * @returns {AmountRow[]} new rows, blank text replaced by words.blankText, each text cut to its limit with CUT_MARK
    * @throws when the rows are not a list, there are more than PLAN_LIMITS.mostRows, a row is malformed, or they are
    *   not lowest amount first
    * @complexity O(rows) time and space; each text costs at most its limit
    */
-  const checkedRows = (rows, caller) => {
-    if (!Array.isArray(rows)) throw new Error('Kit.uiLogic.' + caller + ': `rows` must be a list of { amount, label, canChoose } but got ' + quoted(rows) + '. Pass e.g. [{ amount: 1, label: "1 point", canChoose: true }], or [] for none.');
+  const checkedRows = (rows, caller, words = PLAN_WORDS, limits = PLAN_LIMITS) => {
+    if (!Array.isArray(rows)) throw new Error('Kit.uiLogic.' + caller + ': `rows` must be a list of { amount, label, canChoose } but got ' + quoted(rows) + '; fix: pass e.g. [{ amount: 1, label: "1 point", canChoose: true }], or [] for none');
     checkCount(caller, rows, 'rows', 'mostRows', PLAN_LIMITS);
     rows.forEach((row, index) => {
       const problem = rowProblem(row);
-      if (problem) throw new Error('Kit.uiLogic.' + caller + ': row ' + (index + 1) + ' of `rows` ' + problem + '.');
+      if (problem) throw new Error('Kit.uiLogic.' + caller + ': row ' + (index + 1) + ' of `rows` ' + problem);
       const before = rows[index - 1];
       if (before && row.amount <= before.amount)
-        throw new Error('Kit.uiLogic.' + caller + ': row ' + (index + 1) + ' of `rows` has the amount ' + row.amount + ', which is not above the row before it (' + before.amount + '). Hand the rows in lowest amount first, one row an amount.');
+        throw new Error('Kit.uiLogic.' + caller + ': row ' + (index + 1) + ' of `rows` has the amount ' + row.amount + ', which is not above the row before it (' + before.amount + '); fix: hand the rows in lowest amount first, one row an amount');
     });
-    return rows.map((row) => rowCut(row, PLAN_LIMITS));
+    return rows.map((row) => rowCut(row, limits, words));
   };
 
   /** Throws unless the amount is a finite number. */
   const checkAmount = (amount, caller) => {
-    if (typeof amount !== 'number' || !Number.isFinite(amount)) throw new Error('Kit.uiLogic.' + caller + ': `amount` must be a number but got ' + quoted(amount) + '. Pass the amount now shown, such as 2.');
+    if (typeof amount !== 'number' || !Number.isFinite(amount)) throw new Error('Kit.uiLogic.' + caller + ': `amount` must be a number but got ' + quoted(amount) + '; fix: pass the amount now shown, such as 2');
   };
 
   /** The amounts of the rows that can be chosen, lowest first. */
@@ -398,7 +431,7 @@
   const amountStepped = (rows, amount, direction) => {
     const checked = checkedRows(rows, 'amountStepped');
     checkAmount(amount, 'amountStepped');
-    if (direction !== 1 && direction !== -1) throw new Error('Kit.uiLogic.amountStepped: `direction` must be +1 (up) or -1 (down) but got ' + quoted(direction) + '. Pass +1 or -1.');
+    if (direction !== 1 && direction !== -1) throw new Error('Kit.uiLogic.amountStepped: `direction` must be +1 (up) or -1 (down) but got ' + quoted(direction) + '; fix: pass +1 or -1');
     const beyond = amountsBeyond(checked, amount, direction);
     return beyond.length ? beyond[0] : amount;
   };
@@ -469,10 +502,10 @@
    * @complexity O(rows) time
    */
   const amountRowsDrawn = (rows, options) => {
-    const { limits } = drawOptions('amountRowsDrawn', options);
+    const { words, limits } = drawOptions('amountRowsDrawn', options);
     if (!Array.isArray(rows)) return { rows: checkedRows(rows, 'amountRowsDrawn'), leftOut: 0 };
     const kept = rows.slice(0, limits.mostRows);
-    return { rows: checkedRows(kept, 'amountRowsDrawn').map((row) => rowCut(row, limits)), leftOut: rows.length - kept.length };
+    return { rows: checkedRows(kept, 'amountRowsDrawn', words, limits), leftOut: rows.length - kept.length };
   };
 
   // ---- the plan -----------------------------------------------------------------------------------------------
@@ -480,58 +513,71 @@
   /** Throws for the first thing wrong with one line of a plan. */
   const checkLine = (line, index) => {
     const place = 'Kit.uiLogic.planChecked: line ' + (index + 1) + ' of `lines`';
-    if (!line || typeof line !== 'object') throw new Error(place + ' is ' + quoted(line) + '. Give { label, value }, such as { label: "Reach", value: "2 squares" }.');
-    if (!isWords(line.label)) throw new Error(place + ' has the label ' + quoted(line.label) + '. Give it words, such as "Reach".');
-    if (!isWords(line.value)) throw new Error(place + ' (' + cutText(line.label, PLAN_LIMITS.longestLabel) + ') has the value ' + quoted(line.value) + '. Give it words, such as "2 squares".');
-    if (line.tone !== undefined && !PLAN_TONES.includes(line.tone)) throw new Error(place + ' (' + cutText(line.label, PLAN_LIMITS.longestLabel) + ') has the tone ' + quoted(line.tone) + '. Use one of ' + PLAN_TONES.join(', ') + ', or leave it out for plain.');
+    if (!line || typeof line !== 'object') throw new Error(place + ' is ' + quoted(line) + '; fix: give { label, value }, such as { label: "Reach", value: "2 squares" }');
+    if (!isText(line.label)) throw new Error(place + ' has the label ' + quoted(line.label) + '; fix: give it text, such as "Reach"');
+    if (!isText(line.value)) throw new Error(place + ' (' + quoted(line.label) + ') has the value ' + quoted(line.value) + '; fix: give it text, such as "2 squares"');
+    if (line.tone !== undefined && !PLAN_TONES.includes(line.tone)) throw new Error(place + ' (' + quoted(line.label) + ') has the tone ' + quoted(line.tone) + '; fix: use one of ' + PLAN_TONES.join(', ') + ', or leave it out for plain');
   };
 
-  /** Throws for the first optional words field of a plan that is there but empty or not text. */
-  const checkOptionalWords = (plan, field, example) => {
-    if (!isWordsOrAbsent(plan[field])) throw new Error('Kit.uiLogic.planChecked: `' + field + '` is ' + quoted(plan[field]) + '. Give words, such as ' + JSON.stringify(example) + ', or leave it out.');
+  /** Throws for an optional text field of a plan that is there but not text. */
+  const checkOptionalText = (plan, field, example) => {
+    if (!isTextOrAbsent(plan[field])) throw new Error('Kit.uiLogic.planChecked: `' + field + '` is ' + quoted(plan[field]) + '; fix: give text, such as ' + JSON.stringify(example) + ', or leave it out');
+  };
+
+  /** A button's words as drawn: the kit's own when the plan's are left out or blank, cut to the limit. */
+  const buttonText = (label, fallback, longest) => cutText(label === undefined || label.trim() === '' ? fallback : label, longest);
+
+  /**
+   * A sound plan as the kit shows it: blank text replaced by the stand-in, every text cut to its limit, the tones and
+   * the button words filled in.
+   */
+  const planShown = (plan, blockers, limits, words) => {
+    const { longestTitle, longestLabel, longestValue, longestCost, longestReason, longestButton } = limits;
+    const shownLine = (line) => ({ ...line, label: shownText(line.label, longestLabel, words), value: shownText(line.value, longestValue, words), tone: line.tone || PLAN_DEFAULTS.tone });
+    return {
+      ...plan,
+      title: shownText(plan.title, longestTitle, words),
+      lines: plan.lines.map(shownLine),
+      ...(plan.cost === undefined ? {} : { cost: shownText(plan.cost, longestCost, words) }),
+      blockers: blockers.map((blocker) => shownText(blocker, longestReason, words)),
+      confirmLabel: buttonText(plan.confirmLabel, PLAN_DEFAULTS.confirmLabel, longestButton),
+      cancelLabel: buttonText(plan.cancelLabel, PLAN_DEFAULTS.cancelLabel, longestButton),
+    };
   };
 
   /**
    * Checks a plan and fills its defaults: "Confirm" and "Cancel" for the buttons, a plain tone for each line, and an
    * empty list of blockers.
-   * Every text longer than its PLAN_LIMITS length (or a lower one handed in) is cut, with CUT_MARK at its end.
+   * Every text longer than its PLAN_LIMITS length (or a lower one handed in) is cut, with CUT_MARK at its end. Blank
+   * text (a player may have typed it) becomes words.blankText, and blank button words become the kit's own: neither
+   * is refused, so what a player typed never stops a page. Text that is not text at all is a page's mistake, refused.
    * @param {Plan} plan
    * @param {{words?: Object<string, string>, limits?: Object<string, number>}} [options] `limits`: lower limits, as
-   *   planLimits takes them; `words` is checked and otherwise unused here (planDrawn and planSpoken use it)
+   *   planLimits takes them; `words`: a game's words, as planWords takes them, for the stand-in for blank text
    * @returns {Plan} a new plan; the one handed in is not changed
    * @throws naming the field and the fix, when the title is missing, the lines are not a list of { label, value },
-   *   a tone is unknown, the cost, a blocker or a button's words are not words, or there are more lines or blockers
+   *   a tone is unknown, the cost, a blocker or a button's words are not text, or there are more lines or blockers
    *   than the limits allow (draw such a plan through planDrawn), or for a bad option
    * @complexity O(lines + blockers) time and space; each text costs at most its limit
    * @example planChecked({ title: 'Lift', lines: [] }).confirmLabel // 'Confirm'
    */
   const planChecked = (plan, options) => {
-    const { limits } = drawOptions('planChecked', options);
-    if (!plan || typeof plan !== 'object') throw new Error('Kit.uiLogic.planChecked: the plan is ' + quoted(plan) + '. Pass { title, lines }, such as { title: "Lift", lines: [{ label: "Does", value: "Lifts 2 stones" }] }.');
-    if (!isWords(plan.title)) throw new Error('Kit.uiLogic.planChecked: `title` is ' + quoted(plan.title) + '. Give the act its name, such as "Lift".');
-    if (!Array.isArray(plan.lines)) throw new Error('Kit.uiLogic.planChecked: `lines` must be a list of { label, value } but got ' + quoted(plan.lines) + '. Pass [] for a plan with nothing more to say.');
+    const { words, limits } = drawOptions('planChecked', options);
+    if (!plan || typeof plan !== 'object') throw new Error('Kit.uiLogic.planChecked: the plan is ' + quoted(plan) + '; fix: pass { title, lines }, such as { title: "Lift", lines: [{ label: "Does", value: "Lifts 2 stones" }] }');
+    if (!isText(plan.title)) throw new Error('Kit.uiLogic.planChecked: `title` is ' + quoted(plan.title) + '; fix: give the act its name, such as "Lift"');
+    if (!Array.isArray(plan.lines)) throw new Error('Kit.uiLogic.planChecked: `lines` must be a list of { label, value } but got ' + quoted(plan.lines) + '; fix: pass [] for a plan with nothing more to say');
     checkCount('planChecked', plan.lines, 'lines', 'mostLines', limits);
     plan.lines.forEach(checkLine);
     const blockers = plan.blockers === undefined ? [] : plan.blockers;
-    if (!Array.isArray(blockers)) throw new Error('Kit.uiLogic.planChecked: `blockers` must be a list of words but got ' + quoted(blockers) + '. Pass e.g. ["It needs 6 points and 5 are left."], or leave it out when the plan can be confirmed.');
+    if (!Array.isArray(blockers)) throw new Error('Kit.uiLogic.planChecked: `blockers` must be a list of words but got ' + quoted(blockers) + '; fix: pass e.g. ["It needs 6 points and 5 are left."], or leave it out when the plan can be confirmed');
     checkCount('planChecked', blockers, 'blockers', 'mostBlockers', limits);
     blockers.forEach((blocker, index) => {
-      if (!isWords(blocker)) throw new Error('Kit.uiLogic.planChecked: blocker ' + (index + 1) + ' is ' + quoted(blocker) + '. Give the reason in words, such as "It needs 6 points and 5 are left."');
+      if (!isText(blocker)) throw new Error('Kit.uiLogic.planChecked: blocker ' + (index + 1) + ' is ' + quoted(blocker) + '; fix: give the reason as text, such as "It needs 6 points and 5 are left."');
     });
-    checkOptionalWords(plan, 'cost', '2 of 5 points, 3 left');
-    checkOptionalWords(plan, 'confirmLabel', 'Lift');
-    checkOptionalWords(plan, 'cancelLabel', 'Not now');
-    const { longestTitle, longestLabel, longestValue, longestCost, longestReason, longestButton } = limits;
-    const cost = cutOptional(plan.cost, longestCost);
-    return {
-      ...plan,
-      title: cutText(plan.title, longestTitle),
-      lines: plan.lines.map((line) => ({ ...line, label: cutText(line.label, longestLabel), value: cutText(line.value, longestValue), tone: line.tone || PLAN_DEFAULTS.tone })),
-      ...(cost === undefined ? {} : { cost }),
-      blockers: blockers.map((blocker) => cutText(blocker, longestReason)),
-      confirmLabel: cutText(plan.confirmLabel || PLAN_DEFAULTS.confirmLabel, longestButton),
-      cancelLabel: cutText(plan.cancelLabel || PLAN_DEFAULTS.cancelLabel, longestButton),
-    };
+    checkOptionalText(plan, 'cost', '2 of 5 points, 3 left');
+    checkOptionalText(plan, 'confirmLabel', 'Lift');
+    checkOptionalText(plan, 'cancelLabel', 'Not now');
+    return planShown(plan, blockers, limits, words);
   };
 
   /** A list kept to its most, the last kept place saying how many were left out; a list within its most as it is. */
@@ -555,7 +601,7 @@
     const moreReasons = (count) => counted(words.moreReasons, count);
     const lines = keptWithin(plan.lines, limits.mostLines, moreLines);
     const blockers = Array.isArray(plan.blockers) ? { blockers: keptWithin(plan.blockers, limits.mostBlockers, moreReasons) } : {};
-    return planChecked({ ...plan, lines, ...blockers }, { limits });
+    return planChecked({ ...plan, lines, ...blockers }, { words, limits });
   };
 
   /**
@@ -627,11 +673,11 @@
    */
   const planFlowStart = (options = {}) => {
     Object.keys(options).forEach((name) => {
-      if (!Object.keys(FLOW_OPTIONS).includes(name)) throw new Error('Kit.uiLogic.planFlowStart: unknown option ' + quoted(name) + '. The options are: ' + Object.keys(FLOW_OPTIONS).join(', ') + '.');
+      if (!Object.keys(FLOW_OPTIONS).includes(name)) throw new Error('Kit.uiLogic.planFlowStart: unknown option ' + quoted(name) + '; fix: use one of ' + Object.keys(FLOW_OPTIONS).join(', '));
     });
     const { confirmGuardMs = CONFIRM_GUARD_MS } = options;
     if (typeof confirmGuardMs !== 'number' || !Number.isFinite(confirmGuardMs) || confirmGuardMs < 0)
-      throw new Error('Kit.uiLogic.planFlowStart: confirmGuardMs is ' + quoted(confirmGuardMs) + '. Give a number of milliseconds, 0 or more, or leave it out for ' + CONFIRM_GUARD_MS + '.');
+      throw new Error('Kit.uiLogic.planFlowStart: confirmGuardMs is ' + quoted(confirmGuardMs) + '; fix: give a number of milliseconds, 0 or more, or leave it out for ' + CONFIRM_GUARD_MS);
     return { phase: 'idle', plan: null, shownAt: null, lastPressAt: null, guardMs: confirmGuardMs, refusal: null, words: planWords(options.words) };
   };
 
@@ -701,10 +747,10 @@
    */
   const planFlowStep = (state, event, nowMs) => {
     if (!state || !FLOW_PHASES.includes(state.phase) || typeof state.guardMs !== 'number')
-      throw new Error('Kit.uiLogic.planFlowStep: the state is ' + quoted(state && state.phase) + ' in phase. Pass a state made by planFlowStart() or returned by an earlier planFlowStep.');
+      throw new Error('Kit.uiLogic.planFlowStep: the state is ' + quoted(state && state.phase) + ' in phase; fix: pass a state made by planFlowStart() or returned by an earlier planFlowStep');
     const type = event && event.type;
-    if (!Object.keys(FLOW_STEPS).includes(type)) throw new Error('Kit.uiLogic.planFlowStep: unknown event type ' + quoted(type) + '. Use one of ' + Object.keys(FLOW_STEPS).join(', ') + '.');
-    if (typeof nowMs !== 'number' || !Number.isFinite(nowMs)) throw new Error('Kit.uiLogic.planFlowStep: `nowMs` must be the time now in milliseconds but got ' + quoted(nowMs) + '. Pass performance.now().');
+    if (!Object.keys(FLOW_STEPS).includes(type)) throw new Error('Kit.uiLogic.planFlowStep: unknown event type ' + quoted(type) + '; fix: use one of ' + Object.keys(FLOW_STEPS).join(', '));
+    if (typeof nowMs !== 'number' || !Number.isFinite(nowMs)) throw new Error('Kit.uiLogic.planFlowStep: `nowMs` must be the time now in milliseconds but got ' + quoted(nowMs) + '; fix: pass performance.now()');
     return FLOW_STEPS[type](state, event, nowMs);
   };
 
@@ -715,6 +761,7 @@
     CUT_MARK,
     PLAN_WORDS,
     PLAN_WORDS_LONGEST,
+    PLAN_ERROR_VALUE_MOST,
     planWords,
     planLimits,
     amountsLeftOut,

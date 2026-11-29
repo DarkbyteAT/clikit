@@ -177,7 +177,7 @@ const ROW_REFUSALS = [
   ['rows', /amountStart: .*rows.* must be a list/, 'not a list'],
   [[{ amount: 1, label: '1', canChoose: 'yes' }], /amountStart: row 1 .*canChoose.*true or false/, 'canChoose is not a boolean'],
   [[{ amount: '1', label: '1', canChoose: true }], /amountStart: row 1 .*amount/, 'an amount that is text'],
-  [[{ amount: 1, label: '', canChoose: true }], /amountStart: row 1 .*label/, 'an empty label'],
+  [[{ amount: 1, label: 3, canChoose: true }], /amountStart: row 1 .*label/, 'a label that is not text'],
   [[row(2, true), row(1, true)], /amountStart: row 2 .*lowest amount first/, 'rows out of order'],
   [[row(2, true), row(2, true)], /amountStart: row 2 .*lowest amount first/, 'two rows of one amount'],
   [[{ amount: 1, label: '1', canChoose: true, cost: 3 }], /amountStart: row 1 .*cost/, 'a cost that is not words'],
@@ -228,9 +228,9 @@ test('planChecked: refuses a malformed plan, naming the field and the fix', () =
   throwsNaming(() => logic.planChecked({ title: 'Go', lines: [{ label: 'Does' }] }), /planChecked: line 1 .*value/, 'a line with no value');
   throwsNaming(() => logic.planChecked({ title: 'Go', lines: [{ label: 'Does', value: 'x', tone: 'red' }] }), /planChecked: line 1 .*tone.*"red".*plain, good, warn, bad/, 'an unknown tone');
   throwsNaming(() => logic.planChecked({ title: 'Go', lines: [], blockers: 'stuck' }), /planChecked: .*blockers.*list/, 'blockers that are not a list');
-  throwsNaming(() => logic.planChecked({ title: 'Go', lines: [], blockers: [''] }), /planChecked: blocker 1 .*words/, 'an empty blocker');
+  throwsNaming(() => logic.planChecked({ title: 'Go', lines: [], blockers: [7] }), /planChecked: blocker 1 .*text/, 'a blocker that is not text');
   throwsNaming(() => logic.planChecked({ title: 'Go', lines: [], cost: 3 }), /planChecked: .*cost/, 'a cost that is not words');
-  throwsNaming(() => logic.planChecked({ title: 'Go', lines: [], confirmLabel: '' }), /planChecked: .*confirmLabel/, 'an empty confirm label');
+  throwsNaming(() => logic.planChecked({ title: 'Go', lines: [], confirmLabel: false }), /planChecked: .*confirmLabel/, 'a confirm label that is not text');
 });
 
 test('planSpoken: one sentence with the title, every line, the cost and whether it can be confirmed', () => {
@@ -491,7 +491,7 @@ test('a cut never splits a character made of two units', () => {
 
 /** Each list with a limit: [limit name, the thing at a count, the check that refuses one over, the error]. */
 const COUNT_LIMITS = [
-  ['mostLines', (count) => ({ title: 'Lift', lines: Array.from({ length: count }, (_, index) => ({ label: 'Line ' + index, value: 'v' })) }), logic.planChecked, /planChecked: `lines` holds \d+, more than the most of \d+ \(PLAN_LIMITS.mostLines\)\. Sum them up.*planDrawn/],
+  ['mostLines', (count) => ({ title: 'Lift', lines: Array.from({ length: count }, (_, index) => ({ label: 'Line ' + index, value: 'v' })) }), logic.planChecked, /planChecked: `lines` holds \d+, more than the most of \d+ \(PLAN_LIMITS.mostLines\); fix: sum them up.*planDrawn/],
   ['mostBlockers', (count) => ({ title: 'Lift', lines: [], blockers: Array.from({ length: count }, () => 'The same reason.') }), logic.planChecked, /planChecked: `blockers` holds \d+, more than the most of \d+ \(PLAN_LIMITS.mostBlockers\)/],
   ['mostRows', (count) => Array.from({ length: count }, (_, index) => row(index + 1, true)), logic.amountStart, /amountStart: `rows` holds \d+, more than the most of \d+ \(PLAN_LIMITS.mostRows\).*amountRowsDrawn/],
 ];
@@ -547,7 +547,7 @@ test('the plan in the finding (a 5 MB title, 200,000 lines, a long run of dots) 
 
 test('planFlowStart: an option name only an object inherits is refused like any unknown name', () => {
   ['toString', 'constructor', 'hasOwnProperty'].forEach((name) => {
-    throwsNaming(() => logic.planFlowStart({ [name]: 1 }), new RegExp('planFlowStart: unknown option "' + name + '"\\. The options are: confirmGuardMs'), name);
+    throwsNaming(() => logic.planFlowStart({ [name]: 1 }), new RegExp('planFlowStart: unknown option "' + name + '"; fix: use one of confirmGuardMs'), name);
   });
 });
 
@@ -593,11 +593,11 @@ test('amountsLeftOut: the words for rows left out, one or many, the caller\'s or
 
 /** Words planWords refuses: [the words, the error, what]. */
 const WORD_REFUSALS = [
-  [{ readyy: 'x' }, /planWords: unknown word "readyy"\. The words are: costLabel, /, 'an unknown name'],
+  [{ readyy: 'x' }, /planWords: unknown word "readyy"; fix: use one of blankText, costLabel, /, 'an unknown name'],
   [{ toString: 'x' }, /planWords: unknown word "toString"/, 'a name only an object inherits'],
-  [{ spokenReady: 5 }, /planWords: `spokenReady` is 5\. Give plain text of 1 to \d+ characters/, 'not text'],
+  [{ spokenReady: 5 }, /planWords: `spokenReady` is 5; fix: give plain text of 1 to \d+ characters/, 'not text'],
   [{ spokenReady: '  ' }, /planWords: `spokenReady` is " {2}"/, 'blank'],
-  [{ moreLines: 'some lines hidden' }, /planWords: `moreLines` is "some lines hidden"\. It must hold \{count\} where the number goes/, 'a count with nowhere to go'],
+  [{ moreLines: 'some lines hidden' }, /planWords: `moreLines` is "some lines hidden"; fix: put \{count\} where the number goes/, 'a count with nowhere to go'],
   ['words', /planWords: the words must be a table of names and text but got "words"/, 'not a table'],
 ];
 
@@ -608,7 +608,7 @@ test('planWords: an unknown name, a word that is not plain text, or a count with
 test('planWords: a word at the longest allowed passes, and one character over is refused', () => {
   const longest = logic.PLAN_WORDS_LONGEST;
   assert.strictEqual(logic.planWords({ spokenReady: textOf(longest) }).spokenReady.length, longest, 'at the longest');
-  throwsNaming(() => logic.planWords({ spokenReady: textOf(longest + 1) }), /planWords: `spokenReady` is "w+"\. Give plain text of 1 to \d+ characters/, 'one over');
+  throwsNaming(() => logic.planWords({ spokenReady: textOf(longest + 1) }), /planWords: `spokenReady` is "w+…"; fix: give plain text of 1 to \d+ characters/, 'one over');
 });
 
 test('planLimits: with nothing handed in, the kit\'s limits; a caller lowers one and keeps the rest', () => {
@@ -635,17 +635,139 @@ test('planLimits: each limit from the lowest to the kit\'s passes, and one past 
     const highest = logic.PLAN_LIMITS[name];
     assert.strictEqual(logic.planLimits({ [name]: lowest })[name], lowest, name + ' at its lowest');
     assert.strictEqual(logic.planLimits({ [name]: highest })[name], highest, name + ' at the kit\'s');
-    const refusal = new RegExp('planLimits: `' + name + '` is \\S+\\. Give a whole number from ' + lowest + ' to ' + highest);
+    const refusal = new RegExp('planLimits: `' + name + '` is \\S+; fix: give a whole number from ' + lowest + ' to ' + highest);
     throwsNaming(() => logic.planLimits({ [name]: lowest - 1 }), refusal, name + ' one under');
     throwsNaming(() => logic.planLimits({ [name]: highest + 1 }), refusal, name + ' one over: a limit can be lowered, not raised');
   });
 });
 
 test('planLimits and the drawing options: a fraction, an unknown name or an unknown option is refused', () => {
-  throwsNaming(() => logic.planLimits({ mostRows: 2.5 }), /planLimits: `mostRows` is 2\.5\. Give a whole number/, 'a fraction');
-  throwsNaming(() => logic.planLimits({ toString: 1 }), /planLimits: unknown limit "toString"\. The limits are: mostLines, /, 'an inherited name');
-  throwsNaming(() => logic.planDrawn(FOUR_LINES, { colour: 'red' }), /planDrawn: unknown option "colour"\. The options are: words, limits/, 'an unknown option');
+  throwsNaming(() => logic.planLimits({ mostRows: 2.5 }), /planLimits: `mostRows` is 2\.5; fix: give a whole number/, 'a fraction');
+  throwsNaming(() => logic.planLimits({ toString: 1 }), /planLimits: unknown limit "toString"; fix: use one of mostLines, /, 'an inherited name');
+  throwsNaming(() => logic.planDrawn(FOUR_LINES, { colour: 'red' }), /planDrawn: unknown option "colour"; fix: use one of words, limits/, 'an unknown option');
   throwsNaming(() => logic.planFlowStart({ words: { readyy: 'x' } }), /planWords: unknown word "readyy"/, 'the flow checks its words');
+});
+
+// ---- blank and long text from players, the size of an error, and the kit's form of an error -----------------
+
+/** A value far longer than an error may quote, characters. */
+const HUGE_VALUE_CHARS = 1000000;
+/** Room in an error for its own words around the value it quotes, characters. */
+const ERROR_WORDS_ROOM = 600;
+
+test('blank text a player may have typed gets the stand-in from PLAN_WORDS, and the plan still draws', () => {
+  const blank = logic.PLAN_WORDS.blankText;
+  const plan = logic.planChecked({ title: '  ', lines: [{ label: '', value: ' ' }], cost: '', blockers: [' '], confirmLabel: ' ', cancelLabel: '' });
+  assert.strictEqual(plan.title, blank, 'the title');
+  same(plan.lines[0], { label: blank, value: blank, tone: 'plain' }, 'a line');
+  assert.strictEqual(plan.cost, blank, 'the cost');
+  same(plan.blockers, [blank], 'a reason, so the plan stays blocked');
+  assert.strictEqual(plan.confirmLabel, 'Confirm', 'a blank button keeps the kit\'s word for it');
+  assert.strictEqual(plan.cancelLabel, 'Cancel', 'and so does the other');
+  const blankRow = logic.amountRowOf([{ amount: 1, label: ' ', cost: '', why: '', canChoose: false }], 1);
+  same([blankRow.label, blankRow.cost, blankRow.why], [blank, blank, blank], 'a row\'s label, cost and why');
+});
+
+test('a game\'s own stand-in for blank text is used where it draws', () => {
+  const words = { blankText: 'Nothing said' };
+  assert.strictEqual(logic.planDrawn({ title: 'Lift', lines: [], blockers: [''] }, { words }).blockers[0], 'Nothing said', 'planDrawn');
+  assert.strictEqual(logic.amountRowsDrawn([{ amount: 1, label: '', canChoose: true }], { words }).rows[0].label, 'Nothing said', 'amountRowsDrawn');
+});
+
+test('ordinary text is kept as it was (the accept arm beside the stand-in)', () => {
+  const plan = logic.planChecked(READY);
+  assert.strictEqual(plan.title, READY.title, 'the title');
+  same(plan.lines.map((line) => line.value), READY.lines.map((line) => line.value), 'the values');
+  assert.strictEqual(logic.amountRowOf(POOL, 2).label, '2 points', 'a row label');
+});
+
+/** A developer's mistakes, still refused: [the call, the error, what]. */
+const MISTAKES = [
+  [() => logic.planChecked({ title: 5, lines: [] }), /planChecked: `title` is 5; fix: /, 'a title that is not text'],
+  [() => logic.planChecked({ lines: [] }), /planChecked: `title` is undefined; fix: /, 'no title'],
+  [() => logic.planChecked({ title: 'Go', lines: [{ label: 'Does', value: null }] }), /planChecked: line 1 .*value null; fix: /, 'a value that is not text'],
+  [() => logic.amountStart([{ amount: 1, label: 3, canChoose: true }]), /amountStart: row 1 of `rows` has the label 3; fix: /, 'a row label that is not text'],
+  [() => logic.amountStart([{ amount: 1, label: '1', why: 4, canChoose: false }]), /amountStart: row 1 of `rows` has the why 4; fix: /, 'a why that is not text'],
+];
+
+test('a developer\'s mistake (a wrong type, a missing field) is still refused', () => {
+  MISTAKES.forEach(([call, refusal, what]) => throwsNaming(call, refusal, what));
+});
+
+/** Calls that refuse a value far too long to quote whole: [the call, what]. */
+const HUGE_REFUSALS = [
+  [() => logic.planChecked({ title: 'x', lines: 'a'.repeat(HUGE_VALUE_CHARS) }), 'lines that are a long text'],
+  [() => logic.planWords({ spokenReady: 'a'.repeat(HUGE_VALUE_CHARS) }), 'a word far too long'],
+  [() => logic.amountStart('a'.repeat(HUGE_VALUE_CHARS)), 'rows that are a long text'],
+  [() => logic.planFlowStep(logic.planFlowStart(), { type: 'a'.repeat(HUGE_VALUE_CHARS) }, SHOWN_AT), 'an event type that is a long text'],
+];
+
+/** The message of a call that throws, or null. */
+const messageOf = (call) => {
+  try {
+    call();
+  } catch (error) {
+    return error.message;
+  }
+  return null;
+};
+
+test('an error quotes at most PLAN_ERROR_VALUE_MOST characters of a value, cut with the mark', () => {
+  const most = logic.PLAN_ERROR_VALUE_MOST;
+  HUGE_REFUSALS.forEach(([call, what]) => {
+    const message = messageOf(call);
+    assert.ok(message !== null, what + ': refused');
+    assert.ok(message.length <= most + ERROR_WORDS_ROOM, what + ': the message is ' + message.length + ' characters');
+    assert.ok(message.includes(logic.CUT_MARK), what + ': the quoted value shows it was cut');
+  });
+});
+
+test('a short value is quoted whole in an error (the accept arm)', () => {
+  assert.ok(messageOf(() => logic.planChecked({ title: 'x', lines: 'abc' })).includes('"abc"'), 'the whole value');
+});
+
+/** Every kind of refusal, beside a call that is accepted: [the refused call, the accepted call, what]. */
+const FORMS = [
+  [() => logic.amountStart('rows'), () => logic.amountStart([]), 'rows not a list'],
+  [() => logic.amountStart([row(2, true), row(1, true)]), () => logic.amountStart([row(1, true), row(2, true)]), 'rows out of order'],
+  [() => logic.amountStart([{ amount: 'x', label: '1', canChoose: true }]), () => logic.amountStart([row(1, true)]), 'a row'],
+  [() => logic.amountStart(Array.from({ length: logic.PLAN_LIMITS.mostRows + 1 }, (_, index) => row(index + 1, true))), () => logic.amountStart(POOL), 'too many rows'],
+  [() => logic.amountStepped(POOL, Number.NaN, 1), () => logic.amountStepped(POOL, 1, 1), 'an amount'],
+  [() => logic.amountStepped(POOL, 1, 2), () => logic.amountStepped(POOL, 1, -1), 'a direction'],
+  [() => logic.planChecked(null), () => logic.planChecked(READY), 'no plan'],
+  [() => logic.planChecked({ title: 'Go' }), () => logic.planChecked({ title: 'Go', lines: [] }), 'no lines'],
+  [() => logic.planChecked({ title: 'Go', lines: [3] }), () => logic.planChecked({ title: 'Go', lines: [{ label: 'a', value: 'b' }] }), 'a line'],
+  [() => logic.planChecked({ title: 'Go', lines: [{ label: 'a', value: 'b', tone: 'red' }] }), () => logic.planChecked({ title: 'Go', lines: [{ label: 'a', value: 'b', tone: 'bad' }] }), 'a tone'],
+  [() => logic.planChecked({ title: 'Go', lines: [], blockers: 'x' }), () => logic.planChecked({ title: 'Go', lines: [], blockers: ['x'] }), 'blockers'],
+  [() => logic.planChecked({ title: 'Go', lines: [], cost: 3 }), () => logic.planChecked({ title: 'Go', lines: [], cost: '3' }), 'a cost'],
+  [() => logic.planWords('x'), () => logic.planWords({}), 'words not a table'],
+  [() => logic.planWords({ nope: 'x' }), () => logic.planWords({ costLabel: 'x' }), 'an unknown word'],
+  [() => logic.planWords({ costLabel: 3 }), () => logic.planWords({ costLabel: 'Price' }), 'a word'],
+  [() => logic.planWords({ moreLines: 'many' }), () => logic.planWords({ moreLines: '{count} more' }), 'a count with nowhere to go'],
+  [() => logic.planLimits({ mostRows: 0 }), () => logic.planLimits({ mostRows: 1 }), 'a limit'],
+  [() => logic.planDrawn(READY, { colour: 1 }), () => logic.planDrawn(READY, {}), 'an option'],
+  [() => logic.planDrawn(READY, 'x'), () => logic.planDrawn(READY), 'options not a table'],
+  [() => logic.planFlowStart({ nope: 1 }), () => logic.planFlowStart({}), 'a flow option'],
+  [() => logic.planFlowStart({ confirmGuardMs: -1 }), () => logic.planFlowStart({ confirmGuardMs: 0 }), 'a guard'],
+  [() => logic.planFlowStep({ phase: 'x' }, { type: 'cancel' }, SHOWN_AT), () => logic.planFlowStep(logic.planFlowStart(), { type: 'cancel' }, SHOWN_AT), 'a state'],
+  [() => logic.planFlowStep(logic.planFlowStart(), { type: 'go' }, SHOWN_AT), () => logic.planFlowStep(logic.planFlowStart(), { type: 'cancel' }, SHOWN_AT), 'an event'],
+  [() => logic.planFlowStep(logic.planFlowStart(), { type: 'cancel' }), () => logic.planFlowStep(logic.planFlowStart(), { type: 'cancel' }, SHOWN_AT), 'a time'],
+];
+
+test('every refusal is written the kit\'s way: the function, the cause, then "; fix: " and what to do', () => {
+  FORMS.forEach(([refused, accepted, what]) => {
+    accepted();
+    throwsNaming(refused, /^Kit\.uiLogic\.[A-Za-z]+: [\s\S]*; fix: [a-z]/, what);
+    const message = messageOf(refused);
+    assert.ok(!/\. (Give|Pass|Use|Hand|Sum|Leave|The \w+ are)/.test(message), what + ': no sentence after the cause in the old form: ' + message);
+  });
+});
+
+test('a blocked plan pressed at once says it is blocked, not too soon; a ready plan pressed at once says too soon', () => {
+  const blocked = logic.planFlowStep(logic.planFlowStart(), { type: 'propose', plan: BLOCKED }, SHOWN_AT);
+  assert.strictEqual(logic.planFlowStep(blocked, { type: 'confirm' }, SHOWN_AT).refusal.reason, 'blocked', 'the reason a person can act on comes first');
+  const ready = logic.planFlowStep(logic.planFlowStart(), { type: 'propose', plan: READY }, SHOWN_AT);
+  assert.strictEqual(logic.planFlowStep(ready, { type: 'confirm' }, SHOWN_AT).refusal.reason, 'too-soon', 'the accept arm: with no blocker it is the guard');
 });
 
 // ---- runner --------------------------------------------------------------------------------------------------------

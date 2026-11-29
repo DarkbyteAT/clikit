@@ -3,7 +3,8 @@
  *
  * Owns:  the `plan` screen (open the page with `?play=plan`): a short list of acts with made-up data; picking one
  *        shows its plan in a ConfirmPanel, with an AmountStepper when the act has an amount; Confirm carries it out
- *        (the pools drop and a line is added to a short log), Cancel and Escape change nothing, and an act that
+ *        (the pools drop and a line is added to a short log), Cancel and Escape change nothing and put the focus back
+ *        on the act that was picked, and an act that
  *        cannot be paid says why and cannot be confirmed. A switch moves between two unlike ways of paying, a pool of
  *        points spent in any amount and numbered charges where a higher level is stronger and scarcer, to show that
  *        the components read the rows they are handed and know no rule. It plays the part of a game's page: the
@@ -258,11 +259,20 @@
       return html`<span class="plan-show-act"><b>${act.name}</b><small>${summary}${isUnpayable ? ', cannot be paid now' : ''}</small></span>`;
     };
 
+    /**
+     * The act in the list, as an element, so the focus can go back to it after a Cancel takes the panel away. The list
+     * draws its acts in order, one option each.
+     */
+    const actOptionOf = (act) => () => {
+      const options = document.querySelectorAll('.plan-show-acts [role="option"]');
+      return options[way.value.acts.indexOf(act)] || null;
+    };
+
     /** The panel for the act picked, or what to do first. A new act draws a new panel (keyed), so its live region speaks. */
     const panelView = () => {
       if (!picked.value || flow.value.phase !== 'planned') return html`<${Empty} title="Nothing planned" text="Pick an act to see what it will do and what it costs." />`;
       const hasAmount = rows.value.length > 1;
-      return html`<${ConfirmPanel} key=${wayId.value + '-' + picked.value.id} class="plan-show-panel" plan=${flow.value.plan} onConfirm=${confirm} onCancel=${cancel}>
+      return html`<${ConfirmPanel} key=${wayId.value + '-' + picked.value.id} class="plan-show-panel" plan=${flow.value.plan} onConfirm=${confirm} onCancel=${cancel} returnFocus=${actOptionOf(picked.value)}>
         ${hasAmount ? html`<${AmountStepper} label=${way.value.stepperLabel} rows=${rows.value} amount=${amount.value} onAmount=${changeAmount} />` : null}
       <//>`;
     };

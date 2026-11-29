@@ -5,7 +5,9 @@
  * Owns:  the checks of the `plan` screen: picking an act shows its plan; the stepper steps by key and by button and
  *        stops at its ends with the reason in words; a digit picks an amount; Confirm and Enter carry a plan out and
  *        the log says so; Cancel and Escape change nothing; a blocked plan cannot be confirmed by button or by Enter;
- *        a press too soon after a plan is shown does not confirm, and a double press confirms once; one choosable
+ *        a press too soon after a plan is shown does not confirm, and a double press confirms once; Enter on Cancel
+ *        cancels, and after a Cancel the focus is back on the act; the focus stays in the stepper at its end; left and
+ *        right step and a held modifier key is the browser's; one choosable
  *        row shows no buttons; every button is a finger wide; nothing is wider than the window; an oversize plan
  *        (a 5 MB title, 200,000 lines, too many rows, two identical blockers) draws within the kit's limits.
  * Does not own: the browser, the window sizes or the counting (tools/test-pages.js), or the pure rules
@@ -38,6 +40,9 @@ const DRAW_WITHIN_MS = 1000;
 /** The most characters the oversize plan may be read out in: what PLAN_LIMITS allows, summed, with room for the joining words. */
 const SPOKEN_MOST_CHARS = 5000;
 
+/** The most characters of the focused element's text the checks keep: enough to name an act, never the whole page. */
+const FOCUS_TEXT_MOST = 60;
+
 /** Everything the checks read from the screen, as plain data. */
 const FACTS = `(() => {
   const one = (selector) => document.querySelector('.plan-show ' + selector);
@@ -64,6 +69,9 @@ const FACTS = `(() => {
     pools: all('.plan-show-pools [role="img"]').map((pool) => pool.getAttribute('aria-label')),
     status: words('.plan-show-status'),
     spoken: words('.ui-plan .ui-visually-hidden'),
+    focusedRole: document.activeElement ? document.activeElement.getAttribute('role') : null,
+    focusedClass: document.activeElement ? String(document.activeElement.className) : null,
+    focusedText: document.activeElement ? document.activeElement.textContent.replace(/\\s+/g, ' ').trim().slice(0, ${FOCUS_TEXT_MOST}) : null,
   };
 })()`;
 
@@ -269,22 +277,73 @@ async function checkStepping({ page, check, shot, settle }, presses) {
   const byUnpayableDigit = await facts();
   check('a digit key picks that amount', byDigit.amount === LIFT.byDigit, byDigit.amount);
   check('a digit naming an amount that cannot be paid changes nothing', byUnpayableDigit.amount === LIFT.byDigit, byUnpayableDigit.amount);
+
+  await checkStepperFocusAndKeys({ page, check, settle }, presses);
+}
+
+/** The focus stays in the stepper when a press reaches its end, left and right step, and a held modifier is the browser's. */
+async function checkStepperFocusAndKeys({ page, check, settle }, presses) {
+  const { facts, keys, spin } = presses;
+  const plusButton = page.locator('.plan-show .ui-stepper-up');
+  await spin.focus();
+  await keys('Home');
+  for (let press = 1; press < LIFT.mostPayable - 1; press += 1) await plusButton.click();
+  await settle();
+  const beforeEnd = await facts();
+  await plusButton.click();
+  await settle();
+  const atEnd = await facts();
+  check('a press of plus that does not reach the end leaves the focus on plus', beforeEnd.amount === LIFT.mostPayable - 1 && /ui-stepper-up/.test(beforeEnd.focusedClass || ''), beforeEnd);
+  check('a press of plus that reaches the end, disabling plus, moves the focus to the amount', atEnd.amount === LIFT.mostPayable && atEnd.upDisabled === true && atEnd.focusedRole === 'spinbutton', atEnd);
+
+  // Each check below starts from the amount, so it does not hang on where the press above left the focus.
+  await spin.focus();
+  await keys('ArrowLeft');
+  const afterLeft = await facts();
+  await keys('ArrowRight');
+  const afterRight = await facts();
+  check('ArrowLeft steps down one and ArrowRight up one', afterLeft.amount === LIFT.mostPayable - 1 && afterRight.amount === LIFT.mostPayable, [afterLeft.amount, afterRight.amount]);
+
+  await spin.focus();
+  await keys('Control+Home', 'Alt+ArrowDown', 'Meta+ArrowDown');
+  const afterModified = await facts();
+  await keys('ArrowDown');
+  const afterPlain = await facts();
+  check('a key held with Ctrl, Alt or Meta is left to the browser: the amount stays', afterModified.amount === LIFT.mostPayable, afterModified.amount);
+  check('and the same key without one steps (the accept arm)', afterPlain.amount === LIFT.mostPayable - 1, afterPlain.amount);
 }
 
 /** Cancel and Escape drop the plan and spend nothing. */
 async function checkCancelling({ page, check, settle }, presses) {
-  const { facts, pick, keys, confirmButton } = presses;
-  await page.locator('.plan-show .ui-plan-cancel').click();
+  const { facts, pick, keys, confirmButton, waitPastGuard } = presses;
+  const cancelButton = page.locator('.plan-show .ui-plan-cancel');
+  await cancelButton.click();
   await settle();
   const cancelled = await facts();
   check('Cancel drops the plan and spends nothing', cancelled.isEmpty && cancelled.pools[0] === 'Points: 5 of 7' && cancelled.log.length === 0, cancelled);
+  check('after Cancel the focus is on the act that was picked', isOnAct(cancelled, 'Lift'), focusOf(cancelled));
+
+  await pick('Lift');
+  await cancelButton.focus();
+  await waitPastGuard();
+  await keys('Enter');
+  const enteredOnCancel = await facts();
+  check('Enter on Cancel, past the guard, cancels: nothing is spent and nothing is logged', enteredOnCancel.isEmpty && enteredOnCancel.pools[0] === 'Points: 5 of 7' && enteredOnCancel.log.length === 0, enteredOnCancel);
+  check('and the focus goes back to the act that was picked, not to the page', isOnAct(enteredOnCancel, 'Lift'), focusOf(enteredOnCancel));
 
   await pick('Mend');
   await confirmButton.focus();
   await keys('Escape');
   const escaped = await facts();
   check('Escape with the focus in the panel cancels and spends nothing', escaped.isEmpty && escaped.pools[0] === 'Points: 5 of 7' && escaped.log.length === 0, escaped);
+  check('after Escape the focus is on the act that was picked', isOnAct(escaped, 'Mend'), focusOf(escaped));
 }
+
+/** Is the focus on the option of this act in the list of acts? */
+const isOnAct = (seen, actName) => seen.focusedRole === 'option' && (seen.focusedText || '').startsWith(actName);
+
+/** Where the focus is, for a failed check's evidence. */
+const focusOf = (seen) => ({ role: seen.focusedRole, class: seen.focusedClass, text: seen.focusedText });
 
 /** Confirm carries a plan out; a press too soon after a plan is shown does not; a double press confirms once. */
 async function checkConfirming({ page, check, shot, settle }, presses, guardMs) {

@@ -2,9 +2,13 @@
  * Kit ui plan: the confirm panel and the amount stepper.
  *
  * Owns:  `Kit.ui.ConfirmPanel` (what an act will do and cost, the reasons it cannot be done yet, and Confirm and Cancel;
- *        Enter confirms and Escape cancels while the focus is inside it) and `Kit.ui.AmountStepper` (a minus button, the
+ *        Enter confirms and Escape cancels while the focus is inside it, but Enter on Cancel or on another control that
+ *        owns its Enter does that control's own act; after a Cancel it can hand the focus back to the control the
+ *        page names, such as the act that was picked) and `Kit.ui.AmountStepper` (a minus button, the
  *        amount with its cost, a plus button; arrow keys, + and -, a digit, Home and End; the reason the next amount
- *        cannot be chosen, in words).
+ *        cannot be chosen, in words; when a press of a button reaches the end, so that button is disabled, the focus
+ *        moves to the amount rather than being lost). A key held with Ctrl, Alt or Meta is left to the browser and the
+ *        system in both (Alt+ArrowLeft goes back a page; Ctrl+End stays the browser's).
  * Does not own: what an amount costs or whether a plan can be done (the caller hands in rows and plans that already
  *        say so), the rules of stepping, of a plan and of the confirm flow (kit/ui/plan-logic.js), or what a confirm
  *        does. A page that wants the guard against a double tap runs each press through Kit.uiLogic.planFlowStep
@@ -74,6 +78,19 @@
   };
 
   /**
+   * Puts the focus on what `find` returns, once the page has drawn the change a press made. A page redraws on the
+   * next turn of its work (Preact batches renders), so asking at once would find the panel still there and the
+   * element the page names not yet drawn; a timer of 0 runs after that redraw.
+   * @param {function(): ?HTMLElement} find
+   */
+  const focusAfterRedraw = (find) => {
+    setTimeout(() => {
+      const target = find();
+      if (target) target.focus();
+    }, 0);
+  };
+
+  /**
    * What an act will do and what it costs, before it happens, with Confirm and Cancel.
    *
    * It shows the title, each line as a label and a value, the cost, and every reason it cannot be confirmed yet in
@@ -86,6 +103,9 @@
    * @param {function(): void} [props.onCancel] called on Cancel or Escape
    * @param {boolean} [props.busy] the confirm is under way: Confirm shows it and ignores presses
    * @param {boolean} [props.autoFocus] put the focus in the panel when it appears
+   * @param {function(): ?HTMLElement} [props.returnFocus] after Cancel or Escape, the panel calls this once the page has
+   *   drawn what onCancel changed, and puts the focus on what it returns (the act that was picked, say). A page that
+   *   takes the panel away on Cancel passes it, so a keyboard user does not start again from the top of the page.
    * @param {Object<string, string>} [props.words] a game's own words for what the panel adds (costLabel, blockedHeading,
    *   spokenCost, spokenReady, spokenBlocked, moreLinesLabel, moreLines, moreReasons), laid over Kit.uiLogic.PLAN_WORDS
    * @param {Object<string, number>} [props.limits] lower limits for this panel, laid over Kit.uiLogic.PLAN_LIMITS
@@ -98,7 +118,7 @@
    *   <${AmountStepper} label="Points" rows=${rows} amount=${amount} onAmount=${(next) => (amount.value = next)} />
    * <//>`
    */
-  const ConfirmPanel = ({ plan, onConfirm, onCancel, busy, autoFocus, words: ownWords, limits, class: className, children }) => {
+  const ConfirmPanel = ({ plan, onConfirm, onCancel, busy, autoFocus, returnFocus, words: ownWords, limits, class: className, children }) => {
     const drawing = { words: read(ownWords), limits: read(limits) };
     const words = planWords(drawing.words);
     const checked = planDrawn(read(plan), drawing);
@@ -123,6 +143,7 @@
     };
     const cancel = () => {
       if (onCancel) onCancel();
+      if (returnFocus) focusAfterRedraw(returnFocus);
     };
     const onKeyDown = (event) => {
       if (isModified(event)) return;
