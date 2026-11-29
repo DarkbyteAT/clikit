@@ -4842,6 +4842,12 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     const tipWidth = Math.max(...corners.filter((corner) => corner.z < -4.6).map((corner) => corner.x)) - Math.min(...corners.filter((corner) => corner.z < -4.6).map((corner) => corner.x));
     const baseWidth = Math.max(...corners.filter((corner) => corner.z > -4.6).map((corner) => corner.x)) - Math.min(...corners.filter((corner) => corner.z > -4.6).map((corner) => corner.x));
     assert.ok(tipWidth < baseWidth / 4, `an arrow points down the lane: tip ${tipWidth}, base ${baseWidth}`);
+    const glossRamps = [];
+    Kit.stadium.floor(Kit.paint.book((ramp) => (glossRamps.push(ramp), 0)), { ...Kit.stadium.FLOOR, planks: { ...Kit.stadium.FLOOR.planks, count: 1 }, sheen: [{ x: 0, width: 0.1, from: -2, to: 0 }, { x: 0.2, width: 0.05, from: -2, to: 0, ramp: 'gloss' }] });
+    assert.deepStrictEqual(glossRamps, ['wood', 'wood', 'gloss'], 'a streak is the wood unless it names a ramp');
+    const markRamps = [];
+    Kit.stadium.floor(Kit.paint.book((ramp) => (markRamps.push(ramp), 0)), { ...Kit.stadium.FLOOR, planks: { ...Kit.stadium.FLOOR.planks, count: 1 }, marks: [{ rect: [0, 0.1, 0, 0.1] }, { arrow: { x: 0, z: -4, width: 0.1, length: 0.3 }, ramp: 'bright' }] });
+    assert.deepStrictEqual(markRamps, ['wood', 'mark', 'bright'], 'a mark is in the mark ramp unless it names one');
     const view = Kit.stadium.backdrop(bookOf(), { edge: -20, toward: 1 });
     assert.ok([...used].every((ramp) => named.has(ramp)), `unnamed ramps: ${[...used].filter((ramp) => !named.has(ramp))}`);
     assert.ok(view.quads() > 300 && view.quads() < 1000, `${view.quads()} quads`);

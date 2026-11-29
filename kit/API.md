@@ -17731,7 +17731,8 @@ bob in two-frame steps of `bob` metres (about a texel at a stand's distance), th
 
 A polished floor of boards: a bowling lane, a court, a deck, a shuffleboard table. Boards run along z and
 take the ramps of `planks.pattern` in turn; a `sheen` is a lighter streak of the wood where it mirrors the
-light (painted, not reflected); `marks` are painted on top: an `arrow` (a narrow triangle whose tip points
+light (painted, not reflected), in the wood's ramp unless it names another (a pale ramp reads as gloss);
+a mark is in the `mark` ramp unless it names another (bright targeting arrows on a lane seen from far back); `marks` are painted on top: an `arrow` (a narrow triangle whose tip points
 along `points`, -1 for -z), a `dot`, or a `rect` (a line). Heights are layers above the boards, metres.
 
 ### `Kit.stadium.BACKDROP`

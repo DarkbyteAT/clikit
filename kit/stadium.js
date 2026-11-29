@@ -313,7 +313,8 @@
   /**
    * A polished floor of boards: a bowling lane, a court, a deck, a shuffleboard table. Boards run along z and
    * take the ramps of `planks.pattern` in turn; a `sheen` is a lighter streak of the wood where it mirrors the
-   * light (painted, not reflected); `marks` are painted on top: an `arrow` (a narrow triangle whose tip points
+   * light (painted, not reflected), in the wood's ramp unless it names another (a pale ramp reads as gloss);
+   * a mark is in the `mark` ramp unless it names another (bright targeting arrows on a lane seen from far back); `marks` are painted on top: an `arrow` (a narrow triangle whose tip points
    * along `points`, -1 for -z), a `dot`, or a `rect` (a line). Heights are layers above the boards, metres.
    */
   const FLOOR = Object.freeze({
@@ -322,8 +323,8 @@
     from: -18.3, // z of its far end
     to: 0,
     planks: { count: 9, pattern: ['wood', 'grain'], tone: TONE.base },
-    sheen: [], // { x, width, from, to, tone? }: a streak, x from the floor's middle
-    marks: [], // { arrow: { x, z, width, length, points? } } | { dot: { x, z, radius, sides? } } | { rect: [fromX, toX, fromZ, toZ] }, each with an optional tone; x from the floor's middle
+    sheen: [], // { x, width, from, to, tone?, ramp? }: a streak, x from the floor's middle; `ramp` defaults to 'wood'
+    marks: [], // { arrow: { x, z, width, length, points? } } | { dot: { x, z, radius, sides? } } | { rect: [fromX, toX, fromZ, toZ] }, each with an optional tone and ramp (default 'mark'); x from the floor's middle
     markTone: TONE.base,
     dotSides: 8,
     tipShare: 0.12, // an arrow's tip is this share of its base's width, so it reads as a point without a sliver quad
@@ -363,21 +364,22 @@
       const fromX = centre - spec.halfWidth + board * boardWidth;
       book.floor(fromX, fromX + boardWidth, spec.from, spec.to, layer.wood, planks.pattern[board % planks.pattern.length], planks.tone);
     }
-    spec.sheen.forEach(({ x, width, from, to, tone = TONE.light }) => book.floor(centre + x - width / 2, centre + x + width / 2, from, to, layer.sheen, 'wood', tone));
+    spec.sheen.forEach(({ x, width, from, to, tone = TONE.light, ramp = 'wood' }) => book.floor(centre + x - width / 2, centre + x + width / 2, from, to, layer.sheen, ramp, tone));
     spec.marks.forEach((mark) => {
       const tone = mark.tone === undefined ? spec.markTone : mark.tone;
+      const ramp = mark.ramp || 'mark';
       if (mark.rect) {
         const [fromX, toX, fromZ, toZ] = mark.rect;
-        return book.floor(centre + fromX, centre + toX, fromZ, toZ, layer.mark, 'mark', tone);
+        return book.floor(centre + fromX, centre + toX, fromZ, toZ, layer.mark, ramp, tone);
       }
       if (mark.dot) {
         const { x, z, radius, sides = spec.dotSides } = mark.dot;
-        return book.disc({ x: centre + x, y: layer.mark, z, rings: [[radius, 'mark', tone]], sides });
+        return book.disc({ x: centre + x, y: layer.mark, z, rings: [[radius, ramp, tone]], sides });
       }
       const { x, z, width, length, points = -1 } = mark.arrow;
       const [baseZ, tipZ] = [z - (points * length) / 2, z + (points * length) / 2];
       const [baseHalf, tipHalf] = [width / 2, (width * spec.tipShare) / 2];
-      return book.quad([[centre + x - baseHalf, layer.mark, baseZ], [centre + x + baseHalf, layer.mark, baseZ], [centre + x + tipHalf, layer.mark, tipZ], [centre + x - tipHalf, layer.mark, tipZ]], 'mark', tone);
+      return book.quad([[centre + x - baseHalf, layer.mark, baseZ], [centre + x + baseHalf, layer.mark, baseZ], [centre + x + tipHalf, layer.mark, tipZ], [centre + x - tipHalf, layer.mark, tipZ]], ramp, tone);
     });
     return book;
   };
