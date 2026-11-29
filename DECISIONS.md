@@ -2628,3 +2628,17 @@ not give each player of a co-operative game a colour, and an added tone drew not
 is a choice that does nothing. **Rejected:** the logic file naming the fallback colour itself (it is logic and
 does not need the theme; the tokens gate caught it). **Cost.** The full board's reach overlay still has its own
 single colour.
+
+## The map maker's Play sends views, and a viewer's light is built from the lights that viewer is shown
+
+**Decision.** In the map maker's Play, what each one looking is handed comes from `Kit.viewerView.of`, not from
+cutting done by the screen, and a viewer's light map is built only from the lights that viewer is shown. A door
+is owned by whoever holds its key. **Why.** The page check added with the change (an edit where a viewer has
+never seen leaves that viewer's bytes equal) went red on its first run: the light map was built from every
+light, so a lantern in a room the viewer had never seen lit a wall cell the viewer could see, and putting it
+out changed the viewer's bytes. The viewer view's header names this as the caller's to mind; the screen now
+minds it. **Rejected:** the screen's own cutting with `Kit.boardPicture.cut` (two ways to decide what a viewer
+is handed, and only one of them tested for bytes). **Cost.** A lamp round a corner gives no glow to a viewer
+who has not seen the lamp; a game that wants the glow hands in the whole light map and accepts what it tells.
+A wall kind that stops a step but not sight (a window, a rail) is drawn by the full board as one thin line and
+is hard to see on stone; the board's look is approved, so it is reported, not changed here.
