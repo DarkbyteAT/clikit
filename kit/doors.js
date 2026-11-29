@@ -5,7 +5,8 @@
  *        own rows and rule laid over them (configured); what an actor may do to a door now (choices); a door after
  *        an act (acted); the rows doors add to Kit.edges (edgeRows) and the doors that fill a cell (cellDoors);
  *        finding a door named from either side of its boundary (at); cleaning a door read from saved data
- *        (cleaned); and the rule for ids and plain text that the map files share (isId, isPlainText).
+ *        (cleaned, and cleanedOrWhy to say why one is refused); and the rules the map files share for ids, plain
+ *        text and showing a value in a message (isId, isPlainText, quoted).
  * Does not own: what a key is or who holds one (the caller hands in the actor's keys), whether an actor stands
  *        near enough to a door or may touch it at all (the caller's "allows" rule), drawing, or sight and movement
  *        themselves: Kit.edges, Kit.sight and Kit.measure read the rows this file makes.
@@ -110,30 +111,68 @@
   const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
   /** Characters that would start markup if a page ever used the text as HTML. */
   const MARKUP_CHARACTERS = /[<>]/;
-  /** Character codes below this are control characters (a tab, a new line, an escape). */
-  const FIRST_PRINTABLE_CODE = 32;
-  /** The one control character above them. */
-  const DELETE_CODE = 127;
+  /**
+   * Characters plain text never holds, by their Unicode class:
+   *   Cc             control characters: a tab, a new line, an escape, delete, and the C1 controls after it
+   *   Cs             half of a surrogate pair standing alone: not a character, and drawn as a box or dropped
+   *   Zl, Zp         the line and paragraph separators, which break a line where a page expects one
+   *   Bidi_Control   the marks that turn the direction of text (as U+202E does), so a label can read differently
+   *                  from the characters it holds
+   */
+  const NOT_PLAIN_CHARACTERS = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}]/u;
+  /** Characters of a text a message quotes; a longer or odd text is described instead, so no message is huge. */
+  const QUOTE_LENGTH = 40;
 
   /**
-   * Is this an id: a string of letters, digits, "-" and "_", starting with a letter or digit?
+   * Is this an id: a string of ASCII letters, digits, "-" and "_", starting with a letter or digit, at most
+   * maxLength long?
+   *
+   * Safe for: a key in a Map or a Set, a file name, a CSS class or data attribute, a URL path part, and text drawn
+   *   on a page, as it holds nothing but those characters. "__proto__" is not an id (it starts with "_").
+   * Not safe for: a plain object's key read with obj[id] and no own-key test, since "constructor" and "toString"
+   *   are ids: the kit reads every table with an own-key test (hasOwn). Nor a name that must differ from another
+   *   in more than case ("Cellar" and "cellar" are two ids).
    * @param {*} value
-   * @param {number} [maxLength]  characters; default LIMITS.ID_LENGTH
-   * @returns {boolean}
+   * @param {number} [maxLength]  characters; default LIMITS.ID_LENGTH. Not a number: nothing is an id
+   * @returns {boolean} false for anything that is not a string (a number, a String object, null)
+   * @complexity O(length of the text)
    */
   const isId = (value, maxLength = LIMITS.ID_LENGTH) => typeof value === 'string' && value.length <= maxLength && ID_PATTERN.test(value);
 
-  const isControlCharacter = (character) => character.charCodeAt(0) < FIRST_PRINTABLE_CODE || character.charCodeAt(0) === DELETE_CODE;
-
   /**
-   * Is this short plain text, with nothing that could start markup ("<", ">") and no control characters?
+   * Is this short plain text: at most maxLength UTF-16 units (an emoji counts two), with no "<" or ">" and none of
+   * NOT_PLAIN_CHARACTERS? Empty text is plain text.
+   *
+   * Safe for: drawing as text (a text node, textContent, a canvas fillText, an aria-label set as a property), where
+   *   it shows as the characters it holds, on one line, in the direction they run.
+   * Not safe for: HTML or an attribute written as a string ("&", quotes and "=" pass), a URL, a file path, a CSS
+   *   value, a shell or a query. Nor for telling two names apart by eye: letters that look alike from two scripts,
+   *   and characters that draw as nothing (a zero-width space, a joiner an emoji or a script needs), pass.
    * @param {*} value
-   * @param {number} maxLength  characters
-   * @returns {boolean}
+   * @param {number} maxLength  UTF-16 units. Not a number: nothing is plain text
+   * @returns {boolean} false for anything that is not a string
    * @complexity O(length of the text)
    */
   const isPlainText = (value, maxLength) =>
-    typeof value === 'string' && value.length <= maxLength && !MARKUP_CHARACTERS.test(value) && ![...value].some(isControlCharacter);
+    typeof value === 'string' && value.length <= maxLength && !MARKUP_CHARACTERS.test(value) && !NOT_PLAIN_CHARACTERS.test(value);
+
+  /**
+   * A value as a message shows it: plain text of at most QUOTE_LENGTH in double quotes; a number, true, false,
+   * null or undefined as itself; anything else (longer or odd text, a list, an object) described by its kind and
+   * size. So a message about a hostile value is short, and is plain text when its own words are.
+   * @param {*} value
+   * @returns {string}
+   * @complexity O(length of a text value)
+   */
+  const quoted = (value) => {
+    if (typeof value === 'string') {
+      if (isPlainText(value, QUOTE_LENGTH)) return '"' + value + '"';
+      return 'a text of ' + value.length + ' characters' + (isPlainText(value, value.length) ? '' : ' that is not plain text');
+    }
+    if (typeof value === 'number' || typeof value === 'boolean' || value === null || value === undefined) return String(value);
+    if (Array.isArray(value)) return 'a list of ' + value.length;
+    return typeof value === 'object' ? 'an object' : 'a ' + typeof value;
+  };
 
   // ---- checks ------------------------------------------------------------------------------------------------------
 
@@ -154,7 +193,7 @@
   const hasOwn = (table, key) => typeof key === 'string' && Object.getOwnPropertyDescriptor(table, key) !== undefined;
   const isPlainObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
   const isCellNumber = (value, most) => Number.isInteger(value) && value >= 0 && value <= most;
-  const shown = (value) => (value === null ? 'null' : typeof value === 'string' ? '"' + value + '"' : typeof value);
+  const shown = quoted;
 
   /** @param {string} where @param {string} message @returns {never} */
   function fail(where, message) {
@@ -170,7 +209,7 @@
   function doorProblem(door, states) {
     if (!isPlainObject(door)) return 'the door is ' + shown(door) + '; fix: pass { id, x, y, side, state }';
     if (!isId(door.id)) return 'door id ' + shown(door.id) + ' is not an id; fix: use up to ' + LIMITS.ID_LENGTH + ' letters, digits, "-" or "_"';
-    if (!isCellNumber(door.x, LIMITS.COORDINATE_MAX) || !isCellNumber(door.y, LIMITS.COORDINATE_MAX)) return 'door "' + door.id + '" is at (' + door.x + ', ' + door.y + '); fix: give its cell as whole numbers from 0';
+    if (!isCellNumber(door.x, LIMITS.COORDINATE_MAX) || !isCellNumber(door.y, LIMITS.COORDINATE_MAX)) return 'door "' + door.id + '" is at (' + quoted(door.x) + ', ' + quoted(door.y) + '); fix: give its cell as whole numbers from 0';
     if (door.side !== null && !SIDES.includes(door.side)) return 'door "' + door.id + '" has side ' + shown(door.side) + '; fix: use "north", "east", "south", "west", or null for a door that fills its cell';
     if (!hasOwn(states, door.state)) return 'door "' + door.id + '" is in state ' + shown(door.state) + '; fix: use one of ' + Object.keys(states).join(', ') + ', or add the state with Kit.doors.configured({ states })';
     if (door.key !== undefined && door.key !== null && typeof door.key !== 'string') return 'door "' + door.id + '" has key ' + shown(door.key) + '; fix: give the key as text, or null for no lock';
@@ -378,23 +417,50 @@
     };
 
     /**
-     * A door read from saved data, checked: a copy holding only the known fields, or null when any is bad.
+     * Why a door read from saved data is refused, or null: its row (doorProblem), then the bounds on its texts and
+     * its cell.
+     * @param {*} untrusted
+     * @param {Object} bounds   LIMITS with a map's own laid over them
+     * @returns {string|null} the cause and the fix, in words a person can act on
+     */
+    const savedDoorProblem = (untrusted, bounds) => {
+      const problem = doorProblem(untrusted, states);
+      if (problem !== null) return problem;
+      const { id, x, y, key, label } = untrusted;
+      const name = 'door ' + quoted(id);
+      if (!isId(id, bounds.ID_LENGTH)) return 'door id ' + quoted(id) + ' is longer than ' + bounds.ID_LENGTH + ' characters (ID_LENGTH); fix: a shorter id';
+      if (x > bounds.COORDINATE_MAX || y > bounds.COORDINATE_MAX) return name + ' is at (' + x + ', ' + y + '), past column or row ' + bounds.COORDINATE_MAX + '; fix: put it on the map';
+      if (key !== undefined && key !== null && !isPlainText(key, bounds.KEY_LENGTH)) return name + ' has key ' + quoted(key) + '; fix: plain text of at most ' + bounds.KEY_LENGTH + ' characters (KEY_LENGTH), or null for no lock';
+      if (label !== undefined && !isPlainText(label, bounds.LABEL_LENGTH)) return name + ' has label ' + quoted(label) + '; fix: plain text of at most ' + bounds.LABEL_LENGTH + ' characters (LABEL_LENGTH), with no angle brackets or control characters';
+      return null;
+    };
+
+    /**
+     * A door read from saved data, checked, saying why when it is refused.
+     * @param {*} untrusted
+     * @param {Object} [limits]  LIMITS, or a map's own bounds (COORDINATE_MAX: its largest column or row)
+     * @returns {{ok: true, door: DoorRow, why: null} | {ok: false, door: null, why: string}} the door a copy holding
+     *   only the known fields; why the cause and the fix, plain text a page may draw as text
+     * @complexity O(length of its texts)
+     */
+    const cleanedOrWhy = (untrusted, limits = LIMITS) => {
+      const bounds = { ...LIMITS, ...(isPlainObject(limits) ? limits : {}) };
+      const why = savedDoorProblem(untrusted, bounds);
+      if (why !== null) return { ok: false, door: null, why };
+      const { id, x, y, side, state, key, label } = untrusted;
+      const door = { id, x, y, side, state };
+      return { ok: true, door: { ...door, ...(key === undefined ? {} : { key }), ...(label === undefined ? {} : { label }) }, why: null };
+    };
+
+    /**
+     * A door read from saved data, checked: a copy holding only the known fields, or null when any is bad. To
+     * say why, use cleanedOrWhy.
      * @param {*} untrusted
      * @param {Object} [limits]  LIMITS, or a map's own bounds (COORDINATE_MAX: its largest column or row)
      * @returns {DoorRow|null}
      * @complexity O(length of its texts)
      */
-    const cleaned = (untrusted, limits = LIMITS) => {
-      const bounds = { ...LIMITS, ...(isPlainObject(limits) ? limits : {}) };
-      if (doorProblem(untrusted, states) !== null) return null;
-      const { id, x, y, side, state, key, label } = untrusted;
-      const isKeyGood = key === undefined || key === null || isPlainText(key, bounds.KEY_LENGTH);
-      const isLabelGood = label === undefined || isPlainText(label, bounds.LABEL_LENGTH);
-      const isInBounds = isId(id, bounds.ID_LENGTH) && x <= bounds.COORDINATE_MAX && y <= bounds.COORDINATE_MAX;
-      if (!isKeyGood || !isLabelGood || !isInBounds) return null;
-      const door = { id, x, y, side, state };
-      return { ...door, ...(key === undefined ? {} : { key }), ...(label === undefined ? {} : { label }) };
-    };
+    const cleaned = (untrusted, limits = LIMITS) => cleanedOrWhy(untrusted, limits).door;
 
     /**
      * The same functions with a caller's rows laid over these ones.
@@ -417,7 +483,7 @@
      */
     const problemOf = (door) => doorProblem(door, states);
 
-    return { STATES: states, ACTS: acts, WORDS, LIMITS, SIDES, choices, acted, edgeRows, cellDoors, at, cleaned, configured, problemOf, isId, isPlainText };
+    return { STATES: states, ACTS: acts, WORDS, LIMITS, SIDES, choices, acted, edgeRows, cellDoors, at, cleaned, cleanedOrWhy, configured, problemOf, isId, isPlainText, quoted };
   }
 
   Kit.doors = doorsOver({ states: STATES, acts: ACTS, allows: null });

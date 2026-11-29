@@ -7,7 +7,7 @@
  *        edits (each returns a new map and throws an Error naming the fix on a bad cell, id or size; the paint
  *        bucket's reach is a row of FILL_REACHES, by default the room), the rooms of
  *        a map (rooms, roomRegions), the ground as a board (boardOf), and cleaning a map read from saved data
- *        (cleaned, LIMITS).
+ *        (cleaned, LIMITS), saying why one is refused (cleanedOrWhy).
  * Does not own: what a door's states and acts are (Kit.doors), light and sight (Kit.light, Kit.sight), routes and
  *        distances (Kit.measure, over boardOf), undo (Kit.history over whole maps), drawing, or any game rule: what
  *        a tile costs to cross or what a wall stops are rows the caller can replace. Squares only.
@@ -133,8 +133,36 @@
     LIGHT_REACH_MAX: 64,
   });
 
-  /** The forms a picture's address may take: a plain path, an https address, or a picture written into the data. */
-  const SOURCE_FORMS = Object.freeze([/^[A-Za-z0-9_.][A-Za-z0-9_./-]*$/, /^https:\/\/[A-Za-z0-9_.~:/?#=&%+@!$,;*-]+$/, /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/]);
+  /** A path to a picture beside the page: letters, digits, "_", ".", "-" and "/", not starting with "/". */
+  const PATH_FORM = /^[A-Za-z0-9_.][A-Za-z0-9_./-]*$/;
+  /** An https address: "https://" (in small letters) and the characters an address may hold unescaped. */
+  const HTTPS_FORM = /^https:\/\/[A-Za-z0-9_.~:/?#=&%+@!$,;*-]+$/;
+  /** A picture written into the data: a png, jpeg, webp or gif as base64. Not svg, which can hold a script. */
+  const PICTURE_DATA_FORM = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+  /** The part of an https address that names the server: up to the first "/", "?" or "#" after "https://". */
+  const serverOf = (address) => address.slice('https://'.length).split(/[/?#]/)[0];
+
+  /**
+   * The forms a picture's address may take, each a test of the whole address.
+   *   path      a path beside the page, with no ".." part, so it cannot climb out of the page's own folder
+   *   https     an https address naming a server, with no name or password before an "@" (which can make
+   *             "https://good.example@other.example/" look like the first server when it is the second)
+   *   picture   a png, jpeg, webp or gif written into the data
+   */
+  const SOURCE_FORMS = Object.freeze({
+    path: (address) => PATH_FORM.test(address) && !address.split('/').includes('..'),
+    https: (address) => HTTPS_FORM.test(address) && serverOf(address).length > 0 && !serverOf(address).includes('@'),
+    picture: (address) => PICTURE_DATA_FORM.test(address),
+  });
+
+  /**
+   * The forms a light's colour may take: "#" and 3, 4, 6 or 8 hex digits; a palette key (a letter, then letters,
+   * digits, "-" or "_"); or a CSS variable's name ("--" and a palette key). Nothing else, so a colour written into
+   * a style can never carry a second rule or an address.
+   */
+  const COLOUR_FORMS = Object.freeze([/^#(?:[0-9A-Fa-f]{3,4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$/, /^(?:--)?[A-Za-z][A-Za-z0-9_-]*$/]);
+  /** COLOUR_FORMS in words, for a fix. */
+  const COLOUR_WORDS = 'a colour as "#" and 3, 4, 6 or 8 hex digits, a palette key such as "amber", or a CSS variable such as "--board-accent"';
 
   /** How Kit.ui.Board draws a door that fills a cell: its terrain looks for a door that blocks something, and one that blocks nothing. */
   const DOOR_LOOKS = Object.freeze({ blocking: 'door', open: 'door-open' });
@@ -143,7 +171,7 @@
   const SIDE_DIRECTIONS = Object.freeze({ east: 0, south: 1, west: 2, north: 3 });
 
   /** The options configured() reads, by name. */
-  const OPTION_NAMES = ['tiles', 'wallKinds', 'doors'];
+  const OPTION_NAMES = ['tiles', 'wallKinds', 'doors', 'light'];
 
   /**
    * How far the paint bucket (filled) spreads, by the value of its "within" option.
@@ -181,6 +209,10 @@
   const isWholeBetween = (value, low, high) => Number.isInteger(value) && value >= low && value <= high;
   const isBetween = (value, low, high) => Number.isFinite(value) && value >= low && value <= high;
   const shown = (value) => (value === undefined ? 'undefined' : JSON.stringify(value));
+  /** A value in a reason a page may show: short plain text quoted, anything else described (Kit.doors.quoted). */
+  const quoted = (value) => Kit.doors.quoted(value);
+  /** Is this a light colour of at most that length (COLOUR_FORMS)? */
+  const isColour = (value, maxLength) => typeof value === 'string' && value.length <= maxLength && COLOUR_FORMS.some((form) => form.test(value));
 
   /** @param {string} where @param {string} message @returns {never} */
   function fail(where, message) {
@@ -247,6 +279,7 @@
    * @property {Object<string, TileKind>} tiles
    * @property {Object<string, WallKind>} wallKinds
    * @property {Object} doors   a set of Kit.doors functions
+   * @property {Object} light   a set of Kit.light functions: the light levels a light's ranges may give
    */
 
   /**
@@ -256,6 +289,7 @@
    */
   function mapMakeOver(tables) {
     const { tiles, wallKinds, doors } = tables;
+    const lightSet = tables.light;
 
     const checkTile = (tileId, where) => {
       if (!hasOwn(tiles, tileId)) fail(where, 'unknown tile ' + shown(tileId) + '; fix: use one of ' + Object.keys(tiles).join(', ') + ', or add it with Kit.mapMake.configured({ tiles })');
@@ -451,12 +485,21 @@
 
     /** Throw unless a light row is good and fits on this map. */
     const checkLight = (map, light, where) => {
-      const problem = Kit.light.problemOf(light);
+      const problem = lightSet.problemOf(light);
       if (problem) fail(where, problem);
       checkId(light.id, where, 'the light');
       checkCell(map, light, where, 'light "' + light.id + '"');
       if (light.bright > LIMITS.LIGHT_REACH_MAX || light.dim > LIMITS.LIGHT_REACH_MAX) fail(where, 'light "' + light.id + '" reaches ' + light.bright + ' and ' + light.dim + ' cells; fix: at most ' + LIMITS.LIGHT_REACH_MAX + ' each');
-      if (light.colour !== undefined) checkText(light.colour, LIMITS.COLOUR_LENGTH, where, 'the light\'s colour');
+      if (light.colour === undefined) return;
+      checkText(light.colour, LIMITS.COLOUR_LENGTH, where, 'the light\'s colour');
+      if (!isColour(light.colour, LIMITS.COLOUR_LENGTH)) fail(where, 'the light\'s colour is ' + quoted(light.colour) + '; fix: ' + COLOUR_WORDS);
+    };
+
+    /** A light row's known fields, copied: the levels its ranges give only when it names them. */
+    const lightCopy = (light) => {
+      const placed = { id: light.id, x: light.x, y: light.y, bright: light.bright, dim: light.dim };
+      const gives = light.gives === undefined ? {} : { gives: Object.fromEntries(['bright', 'dim'].filter((range) => light.gives[range] !== undefined).map((range) => [range, light.gives[range]])) };
+      return { ...placed, ...(light.colour === undefined ? {} : { colour: light.colour }), ...(light.isOn === undefined ? {} : { isOn: light.isOn }), ...gives };
     };
 
     /**
@@ -471,6 +514,24 @@
       checkLight(map, light, 'lightAdded');
       checkFreeId(map.lights, light.id, 'lightAdded', 'light');
       return { ...map, lights: [...map.lights, { ...light }] };
+    };
+
+    /**
+     * The map with one light lit or put out, keeping its place in the list, so the order lights are listed and
+     * drawn in stays the same.
+     * @param {MapData} map
+     * @param {string} id
+     * @param {boolean} isOn   true lights it, false puts it out
+     * @returns {MapData}
+     * @throws when no light has that id or isOn is not true or false
+     * @complexity O(lights)
+     * @example Kit.mapMake.lightSwitched(map, 'hall-lamp', false)
+     */
+    const lightSwitched = (map, id, isOn) => {
+      checkMap(map, 'lightSwitched');
+      const index = indexOfId(map.lights, id, 'lightSwitched', 'light');
+      if (typeof isOn !== 'boolean') fail('lightSwitched', 'isOn is ' + shown(isOn) + '; fix: true to light it, false to put it out');
+      return { ...map, lights: map.lights.map((light, at) => (at === index ? { ...light, isOn } : light)) };
     };
 
     /**
@@ -538,11 +599,13 @@
      */
     const artProblem = (map, art, limits) => {
       if (!isPlainObject(art) || !Kit.doors.isId(art.id, limits.ID_LENGTH)) return 'the picture is ' + shown(art) + '; fix: pass { id, src, x, y, w, h, opacity? } with an id of letters, digits, "-" or "_"';
-      const isSource = Kit.doors.isPlainText(art.src, limits.SOURCE_LENGTH) && SOURCE_FORMS.some((form) => form.test(art.src));
-      if (!isSource) return 'picture "' + art.id + '" has src ' + shown(art.src) + '; fix: a path, an https address or a data:image address, at most ' + limits.SOURCE_LENGTH + ' characters';
-      const isPlaced = isBetween(art.x, 0, map.w) && isBetween(art.y, 0, map.h) && isBetween(art.w, 0, map.w) && isBetween(art.h, 0, map.h) && art.w > 0 && art.h > 0;
-      if (!isPlaced) return 'picture "' + art.id + '" lies at (' + art.x + ', ' + art.y + ') and is ' + art.w + ' by ' + art.h + '; fix: place it on the map, in cells, no larger than the map';
-      if (art.opacity !== undefined && !isBetween(art.opacity, 0, 1)) return 'picture "' + art.id + '" has opacity ' + art.opacity + '; fix: a number from 0 to 1, or leave it out';
+      const isSource = Kit.doors.isPlainText(art.src, limits.SOURCE_LENGTH) && Object.values(SOURCE_FORMS).some((isForm) => isForm(art.src));
+      if (!isSource) return 'picture "' + art.id + '" has src ' + quoted(art.src) + '; fix: a path, an https address or a data:image address, at most ' + limits.SOURCE_LENGTH + ' characters (SOURCE_LENGTH), with no ".." part and no name before an "@"';
+      const isSized = isBetween(art.w, 0, map.w) && isBetween(art.h, 0, map.h) && art.w > 0 && art.h > 0;
+      // The far edges are checked as sums: a picture lies wholly on the map, so it never draws past the board.
+      const isPlaced = isSized && isBetween(art.x, 0, map.w - art.w) && isBetween(art.y, 0, map.h - art.h);
+      if (!isPlaced) return 'picture "' + art.id + '" lies at (' + quoted(art.x) + ', ' + quoted(art.y) + ') and is ' + quoted(art.w) + ' by ' + quoted(art.h) + '; fix: place it wholly on the map ' + map.w + ' by ' + map.h + ', in cells';
+      if (art.opacity !== undefined && !isBetween(art.opacity, 0, 1)) return 'picture "' + art.id + '" has opacity ' + quoted(art.opacity) + '; fix: a number from 0 to 1, or leave it out';
       return null;
     };
     const artCopy = (art) => {
@@ -719,39 +782,147 @@
 
     // ---- cleaning a saved map -----------------------------------------------------------------------------------
 
-    /** A list cleaned row by row, or null when it is not a list, is too long, or any row fails. */
-    const cleanList = (list, most, cleanOne) => {
-      if (!Array.isArray(list) || list.length > most) return null;
-      const rows = list.map(cleanOne);
-      return rows.every((row) => row !== null) ? rows : null;
-    };
-    const hasUniqueIds = (rows) => new Set(rows.map((row) => row.id)).size === rows.length;
+    /** A row read from saved data: its clean copy, or why it is refused. */
+    const kept = (row) => ({ row, why: null });
+    const refused = (why) => ({ row: null, why });
     const isOnMap = (map, cell) => isPlainObject(cell) && isWholeBetween(cell.x, 0, map.w - 1) && isWholeBetween(cell.y, 0, map.h - 1);
+    const offMapWords = (map, what, cell) => what + ' is at (' + quoted(cell.x) + ', ' + quoted(cell.y) + '), off a map ' + map.w + ' by ' + map.h + '; fix: x from 0 to ' + (map.w - 1) + ' and y from 0 to ' + (map.h - 1);
+    const idWords = (what, id, limits) => what + ' id ' + quoted(id) + ' is not an id; fix: up to ' + limits.ID_LENGTH + ' letters, digits, "-" or "_" (ID_LENGTH), starting with a letter or digit';
 
+    /**
+     * @typedef {Object} PartRule   how one list of a saved map is read
+     * @property {string} part                 its field in the map
+     * @property {number} most                 the most rows it may hold
+     * @property {string} mostName             what that bound is, for the reason: a LIMITS name
+     * @property {boolean} [isExact]           it must hold exactly "most" rows (the tiles: one a cell)
+     * @property {function(*, number): {row: *, why: string|null}} cleanOne   (row, index) -> its copy, or why not
+     */
+
+    /**
+     * A list read from saved data, cleaned row by row, or why not: the first row refused, by its place in the list.
+     * A hole in the list is read as undefined, so it is refused like any other missing row.
+     * @param {*} list
+     * @param {PartRule} rule
+     * @returns {{rows: Array|null, why: string|null}}
+     * @complexity O(rows)
+     */
+    const cleanList = (list, rule) => {
+      const { part, most, mostName } = rule;
+      if (!Array.isArray(list)) return { rows: null, why: part + ' is ' + quoted(list) + '; fix: a list of rows, empty for none' };
+      if (list.length > most || (rule.isExact && list.length !== most)) return { rows: null, why: part + ' holds ' + list.length + ' rows; fix: ' + (rule.isExact ? 'exactly ' : 'at most ') + most + ' (' + mostName + ')' };
+      const results = Array.from(list, rule.cleanOne);
+      const failedAt = results.findIndex((result) => result.why !== null);
+      if (failedAt >= 0) return { rows: null, why: part + '[' + failedAt + ']: ' + results[failedAt].why };
+      return { rows: results.map((result) => result.row), why: null };
+    };
+
+    const cleanTile = (map) => (tileId, index) => {
+      if (hasOwn(tiles, tileId)) return kept(tileId);
+      const cell = '(' + (index % map.w) + ', ' + Math.floor(index / map.w) + ')';
+      return refused('cell ' + cell + ' holds ' + quoted(tileId) + ', which is not a tile in force; fix: use one of ' + Object.keys(tiles).join(', ') + ', or read it with a maker configured with that tile');
+    };
     const cleanWall = (map) => (wall) => {
-      const isGood = isOnMap(map, wall) && Kit.doors.SIDES.includes(wall.side) && hasOwn(wallKinds, wall.kind);
-      return isGood ? { x: wall.x, y: wall.y, side: wall.side, kind: wall.kind } : null;
+      if (!isPlainObject(wall)) return refused('the wall is ' + quoted(wall) + '; fix: give { x, y, side, kind }');
+      if (!isOnMap(map, wall)) return refused(offMapWords(map, 'the wall', wall));
+      if (!Kit.doors.SIDES.includes(wall.side)) return refused('the wall at (' + wall.x + ', ' + wall.y + ') has side ' + quoted(wall.side) + '; fix: use ' + Kit.doors.SIDES.join(', '));
+      if (!hasOwn(wallKinds, wall.kind)) return refused('the wall at (' + wall.x + ', ' + wall.y + ') is of kind ' + quoted(wall.kind) + ', which is not a wall kind in force; fix: use one of ' + Object.keys(wallKinds).join(', '));
+      return kept({ x: wall.x, y: wall.y, side: wall.side, kind: wall.kind });
     };
     const cleanDoor = (map, limits) => (door) => {
       const bounds = { ID_LENGTH: limits.ID_LENGTH, LABEL_LENGTH: limits.LABEL_LENGTH, KEY_LENGTH: limits.KEY_LENGTH, COORDINATE_MAX: Math.max(map.w, map.h) - 1 };
-      const clean = doors.cleaned(door, bounds);
-      return clean && isOnMap(map, clean) ? clean : null;
+      const result = doors.cleanedOrWhy(door, bounds);
+      if (!result.ok) return refused(result.why);
+      return isOnMap(map, result.door) ? kept(result.door) : refused(offMapWords(map, 'door "' + result.door.id + '"', result.door));
     };
     const cleanLight = (map, limits) => (light) => {
-      const isGood = Kit.light.problemOf(light) === null && Kit.doors.isId(light.id, limits.ID_LENGTH) && isOnMap(map, light) &&
-        light.bright <= limits.LIGHT_REACH_MAX && light.dim <= limits.LIGHT_REACH_MAX && (light.colour === undefined || Kit.doors.isPlainText(light.colour, limits.COLOUR_LENGTH));
-      if (!isGood) return null;
-      const placed = { id: light.id, x: light.x, y: light.y, bright: light.bright, dim: light.dim };
-      return { ...placed, ...(light.colour === undefined ? {} : { colour: light.colour }), ...(light.isOn === undefined ? {} : { isOn: light.isOn }) };
+      const problem = lightSet.problemOf(light);
+      if (problem !== null) return refused(problem);
+      if (!Kit.doors.isId(light.id, limits.ID_LENGTH)) return refused(idWords('the light', light.id, limits));
+      const name = 'light "' + light.id + '"';
+      if (!isOnMap(map, light)) return refused(offMapWords(map, name, light));
+      if (light.bright > limits.LIGHT_REACH_MAX || light.dim > limits.LIGHT_REACH_MAX) return refused(name + ' reaches ' + light.bright + ' and ' + light.dim + ' cells; fix: at most ' + limits.LIGHT_REACH_MAX + ' each (LIGHT_REACH_MAX)');
+      if (light.colour !== undefined && !isColour(light.colour, limits.COLOUR_LENGTH)) return refused(name + ' has colour ' + quoted(light.colour) + '; fix: ' + COLOUR_WORDS + ', at most ' + limits.COLOUR_LENGTH + ' characters (COLOUR_LENGTH)');
+      return kept(lightCopy(light));
+    };
+    /** Why a region's cells are refused, or null: a list of cells on the map, at most one a cell of it. Repeats pass, as regionSet lets them. */
+    const regionCellsProblem = (map, name, cells) => {
+      if (!Array.isArray(cells) || cells.length > map.w * map.h) return name + ' has cells ' + quoted(cells) + '; fix: a list of { x, y }, at most one a cell of the map (' + map.w * map.h + ')';
+      const offAt = Array.from(cells, (cell) => isOnMap(map, cell)).indexOf(false);
+      if (offAt < 0) return null;
+      const cell = cells[offAt];
+      return name + ', cells[' + offAt + ']: ' + (isPlainObject(cell) ? offMapWords(map, 'the cell', cell) : 'is ' + quoted(cell) + '; fix: give { x, y }');
     };
     const cleanRegion = (map, limits) => (region) => {
-      const isGood = isPlainObject(region) && Kit.doors.isId(region.id, limits.ID_LENGTH) && Kit.doors.isPlainText(region.label, limits.LABEL_LENGTH) &&
-        Array.isArray(region.cells) && region.cells.length <= map.w * map.h && region.cells.every((cell) => isOnMap(map, cell)) && (region.look === undefined || Kit.doors.isId(region.look, limits.ID_LENGTH));
-      if (!isGood) return null;
-      const row = { id: region.id, label: region.label, cells: region.cells.map((cell) => ({ x: cell.x, y: cell.y })) };
-      return region.look === undefined ? row : { ...row, look: region.look };
+      if (!isPlainObject(region)) return refused('the region is ' + quoted(region) + '; fix: give { id, label, cells, look? }');
+      if (!Kit.doors.isId(region.id, limits.ID_LENGTH)) return refused(idWords('the region', region.id, limits));
+      const name = 'region "' + region.id + '"';
+      if (!Kit.doors.isPlainText(region.label, limits.LABEL_LENGTH)) return refused(name + ' has label ' + quoted(region.label) + '; fix: plain text of at most ' + limits.LABEL_LENGTH + ' characters (LABEL_LENGTH), with no angle brackets or control characters');
+      const cellsWhy = regionCellsProblem(map, name, region.cells);
+      if (cellsWhy !== null) return refused(cellsWhy);
+      if (region.look !== undefined && !Kit.doors.isId(region.look, limits.ID_LENGTH)) return refused(name + ' has look ' + quoted(region.look) + '; fix: the id of one of the Board\'s region looks, or leave it out');
+      const row = { id: region.id, label: region.label, cells: Array.from(region.cells, (cell) => ({ x: cell.x, y: cell.y })) };
+      return kept(region.look === undefined ? row : { ...row, look: region.look });
     };
-    const cleanArt = (map, limits) => (art) => (artProblem(map, art, limits) === null ? artCopy(art) : null);
+    const cleanArt = (map, limits) => (art) => {
+      const problem = artProblem(map, art, limits);
+      return problem === null ? kept(artCopy(art)) : refused(problem);
+    };
+
+    /** How each list of a saved map is read, in the order a map holds them. */
+    const partRules = (map, bounds) => [
+      { part: 'tiles', most: map.w * map.h, mostName: 'one a cell of a map ' + map.w + ' by ' + map.h, isExact: true, cleanOne: cleanTile(map) },
+      { part: 'walls', most: bounds.WALLS_MAX, mostName: 'WALLS_MAX', cleanOne: cleanWall(map) },
+      { part: 'doors', most: bounds.DOORS_MAX, mostName: 'DOORS_MAX', cleanOne: cleanDoor(map, bounds) },
+      { part: 'lights', most: bounds.LIGHTS_MAX, mostName: 'LIGHTS_MAX', cleanOne: cleanLight(map, bounds) },
+      { part: 'regions', most: bounds.REGIONS_MAX, mostName: 'REGIONS_MAX', cleanOne: cleanRegion(map, bounds) },
+      { part: 'art', most: bounds.ART_MAX, mostName: 'ART_MAX', cleanOne: cleanArt(map, bounds) },
+    ];
+
+    /**
+     * The first pair of rows in a list that share a key, or null.
+     * @param {Object[]} rows
+     * @param {function(Object): string} keyOf
+     * @returns {{index: number, firstIndex: number}|null} the later row and the row before it with the same key
+     * @complexity O(rows)
+     */
+    const firstRepeat = (rows, keyOf) => {
+      const firstAt = new Map();
+      for (let index = 0; index < rows.length; index++) {
+        const key = keyOf(rows[index]);
+        if (firstAt.has(key)) return { index, firstIndex: firstAt.get(key) };
+        firstAt.set(key, index);
+      }
+      return null;
+    };
+
+    /** One name for a boundary, whichever cell beside it names it: the west side of (4, 2) is the east side of (3, 2). */
+    const boundaryKey = (x, y, side) => {
+      if (side === 'west') return (x - 1) + ',' + y + ',east';
+      if (side === 'north') return x + ',' + (y - 1) + ',south';
+      return x + ',' + y + ',' + side;
+    };
+    const doorPlaceKey = (door) => (door.side === null ? 'cell ' + door.x + ',' + door.y : boundaryKey(door.x, door.y, door.side));
+
+    /** Why a cleaned map breaks a rule of the edits (one id a row, one wall a boundary, one door a place), or null. */
+    const repeatProblem = (map) => {
+      const idLists = [['doors', 'door'], ['lights', 'light'], ['regions', 'region'], ['art', 'picture']];
+      for (const [part, what] of idLists) {
+        const repeat = firstRepeat(map[part], (row) => row.id);
+        if (repeat) return part + '[' + repeat.index + ']: id "' + map[part][repeat.index].id + '" is the id of ' + part + '[' + repeat.firstIndex + '] too; fix: give each ' + what + ' its own id';
+      }
+      const wallRepeat = firstRepeat(map.walls, (wall) => boundaryKey(wall.x, wall.y, wall.side));
+      if (wallRepeat) return 'walls[' + wallRepeat.index + ']: stands on the boundary walls[' + wallRepeat.firstIndex + '] stands on; fix: one wall a boundary, so leave one out';
+      const doorRepeat = firstRepeat(map.doors, doorPlaceKey);
+      if (doorRepeat) return 'doors[' + doorRepeat.index + ']: stands where doors[' + doorRepeat.firstIndex + '] stands; fix: one door a boundary or cell, so move or leave one out';
+      return null;
+    };
+
+    /** Why a saved map is not an object with a size in bounds, or null. */
+    const savedSizeProblem = (untrusted, bounds) => {
+      if (!isPlainObject(untrusted)) return 'the map is ' + quoted(untrusted) + '; fix: a saved map is an object { w, h, tiles, walls, doors, lights, regions, art }';
+      const isSized = isWholeBetween(untrusted.w, 1, bounds.SIDE_MAX) && isWholeBetween(untrusted.h, 1, bounds.SIDE_MAX);
+      return isSized ? null : 'the map is ' + quoted(untrusted.w) + ' by ' + quoted(untrusted.h) + ' cells; fix: whole numbers from 1 to ' + bounds.SIDE_MAX + ' (SIDE_MAX)';
+    };
 
     /** LIMITS with a caller's laid over them, each a whole number above 0. */
     const limitsOver = (given) => {
@@ -763,41 +934,57 @@
     };
 
     /**
+     * A map read from saved or pasted data, checked, saying why when it is refused. The rules are those of cleaned.
+     * @param {*} untrusted
+     * @param {Object<string, number>} [limits]   rows laid over LIMITS
+     * @returns {{ok: true, map: MapData, why: null} | {ok: false, map: null, why: string}} why: the first thing
+     *   refused, in reading order, naming the part and row ("lights[3]: ..."), the value (quoted short, else
+     *   described), the bound with its LIMITS name, and the fix. It is plain text (Kit.doors.isPlainText) of a few
+     *   hundred characters at most whatever the file holds, so a page may draw it as text.
+     * @throws only when the limits themselves are malformed (they are the caller's, not the file's)
+     * @complexity O(cells + rows + their text) time and space; sizes are checked before anything is walked
+     * @example
+     * const read = Kit.mapMake.cleanedOrWhy(JSON.parse(pasted));
+     * if (!read.ok) status.textContent = 'Not loaded: ' + read.why;
+     */
+    const cleanedOrWhy = (untrusted, limits = {}) => {
+      const bounds = limitsOver(limits);
+      const sizeWhy = savedSizeProblem(untrusted, bounds);
+      if (sizeWhy !== null) return { ok: false, map: null, why: sizeWhy };
+      const map = /** @type {Object} */ ({ w: untrusted.w, h: untrusted.h });
+      for (const rule of partRules(map, bounds)) {
+        const result = cleanList(untrusted[rule.part], rule);
+        if (result.why !== null) return { ok: false, map: null, why: result.why };
+        map[rule.part] = result.rows;
+      }
+      const repeatWhy = repeatProblem(map);
+      return repeatWhy === null ? { ok: true, map, why: null } : { ok: false, map: null, why: repeatWhy };
+    };
+
+    /**
      * A map read from saved data, checked: a copy holding only the known fields, or null when anything is out of
      * bounds. Sizes, counts and text lengths are held to LIMITS (or the caller's own), every id is an id, every tile
-     * and wall kind is one in force, every row stands on the map, ids are not repeated, and no text holds "<", ">"
-     * or a control character. So a hostile file cannot make a huge board or carry markup.
-     * @param {*} untrusted
+     * and wall kind is one in force, every row stands on the map, ids are not repeated in a list, no boundary holds
+     * two walls and no place two doors, every light colour is a colour (COLOUR_WORDS), every picture address is one
+     * of SOURCE_FORMS, and every text is plain text (Kit.doors.isPlainText). So a hostile file cannot make a huge
+     * board or carry markup. To say why a map is refused, use cleanedOrWhy: this is its map, or null.
+     * @param {*} untrusted   data as JSON.parse or structuredClone gives it (an object whose fields run code is not)
      * @param {Object<string, number>} [limits]   rows laid over LIMITS
      * @returns {MapData|null}
      * @throws only when the limits themselves are malformed (they are the caller's, not the file's)
      * @complexity O(cells + rows + their text) time and space; sizes are checked before anything is walked
      */
-    const cleaned = (untrusted, limits = {}) => {
-      const bounds = limitsOver(limits);
-      if (!isPlainObject(untrusted)) return null;
-      const size = { w: untrusted.w, h: untrusted.h };
-      if (!isWholeBetween(size.w, 1, bounds.SIDE_MAX) || !isWholeBetween(size.h, 1, bounds.SIDE_MAX)) return null;
-      const tileIds = cleanList(untrusted.tiles, size.w * size.h, (tileId) => (hasOwn(tiles, tileId) ? tileId : null));
-      const walls = cleanList(untrusted.walls, bounds.WALLS_MAX, cleanWall(size));
-      const doorRows = cleanList(untrusted.doors, bounds.DOORS_MAX, cleanDoor(size, bounds));
-      const lights = cleanList(untrusted.lights, bounds.LIGHTS_MAX, cleanLight(size, bounds));
-      const regions = cleanList(untrusted.regions, bounds.REGIONS_MAX, cleanRegion(size, bounds));
-      const art = cleanList(untrusted.art, bounds.ART_MAX, cleanArt(size, bounds));
-      const parts = [tileIds, walls, doorRows, lights, regions, art];
-      if (parts.some((part) => part === null) || tileIds.length !== size.w * size.h) return null;
-      if (![doorRows, lights, regions, art].every(hasUniqueIds)) return null;
-      return { w: size.w, h: size.h, tiles: tileIds, walls, doors: doorRows, lights, regions, art };
-    };
+    const cleaned = (untrusted, limits = {}) => cleanedOrWhy(untrusted, limits).map;
 
     // ---- laying a caller's rows over these ------------------------------------------------------------------------
 
     /**
      * The same functions with a caller's rows laid over these tables, as Kit.boardPicture.tablesFor lays a product's
      * rows over the kit's: a row of the same id replaces the kit's whole, and every other row stays.
-     * @param {{tiles?: Object<string, Object>, wallKinds?: Object<string, WallKind>, doors?: Object}} [options]
+     * @param {{tiles?: Object<string, Object>, wallKinds?: Object<string, WallKind>, doors?: Object, light?: Object}} [options]
      *   tiles: TileKind rows by id (the id is taken from the key); wallKinds: WallKind rows by id; doors: the options
-     *   of Kit.doors.configured (states, acts, allows), laid over the doors in force here
+     *   of Kit.doors.configured (states, acts, allows), laid over the doors in force here; light: the options of
+     *   Kit.light.configured (levels), laid over the light in force here, so a light may give a game's own level
      * @returns {Object} the members of Kit.mapMake, over the merged tables
      * @throws when an option is unknown or a row is malformed
      * @example
@@ -808,7 +995,7 @@
      * });
      */
     const configured = (options = {}) => {
-      if (!isPlainObject(options)) fail('configured', 'options are ' + shown(options) + '; fix: pass { tiles?, wallKinds?, doors? }');
+      if (!isPlainObject(options)) fail('configured', 'options are ' + shown(options) + '; fix: pass { tiles?, wallKinds?, doors?, light? }');
       const unknown = Object.keys(options).find((name) => !OPTION_NAMES.includes(name));
       if (unknown !== undefined) fail('configured', 'unknown option "' + unknown + '"; fix: the options are ' + OPTION_NAMES.join(', '));
       const givenTiles = options.tiles === undefined ? {} : options.tiles;
@@ -822,14 +1009,15 @@
         tiles: freezeRows({ ...tiles, ...tileRows }),
         wallKinds: freezeRows({ ...wallKinds, ...wallRows }),
         doors: options.doors === undefined ? doors : doors.configured(options.doors),
+        light: options.light === undefined ? lightSet : lightSet.configured(options.light),
       });
     };
 
     return {
-      TILES: tiles, WALL_KINDS: wallKinds, LIMITS, FILL_REACHES, doors, configured, blank, painted, filled, boxed, wallSet, doorAdded, doorRemoved, doorActed,
-      lightAdded, lightMoved, lightRemoved, regionSet, regionRemoved, artPlaced, artRemoved, rooms, roomRegions, boardOf, cleaned,
+      TILES: tiles, WALL_KINDS: wallKinds, LIMITS, FILL_REACHES, doors, light: lightSet, configured, blank, painted, filled, boxed, wallSet, doorAdded, doorRemoved, doorActed,
+      lightAdded, lightMoved, lightSwitched, lightRemoved, regionSet, regionRemoved, artPlaced, artRemoved, rooms, roomRegions, boardOf, cleaned, cleanedOrWhy,
     };
   }
 
-  Kit.mapMake = mapMakeOver({ tiles: TILES, wallKinds: WALL_KINDS, doors: Kit.doors });
+  Kit.mapMake = mapMakeOver({ tiles: TILES, wallKinds: WALL_KINDS, doors: Kit.doors, light: Kit.light });
 })();

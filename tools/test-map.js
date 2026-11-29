@@ -721,6 +721,359 @@ test('configured: a game\'s own tiles, wall kinds and doors, over the kit\'s', (
   throwsNaming(() => mapMake.configured({ tiles: { ice: { label: 'Ice', blocksMove: false, blocksSight: false, moveCost: 0 } } }), /tile "ice" .*fix: .*moveCost: a number above 0/, 'a tile that costs nothing to cross');
 });
 
+// ---- light levels as rows -------------------------------------------------------------------------------------------
+
+/** A game's own levels: moonlight between dark and dim, and a darkness below dark that night eyes do not see in. */
+const GAME_LEVELS = {
+  levels: {
+    moonlight: { label: 'Moonlight', rank: 0.5, seen: 0.6 },
+    deepDark: { label: 'Magical darkness', rank: -1, seen: 0.4 },
+  },
+};
+/** That game's senses: eyes that see by moonlight, and a sense that sees in the magical darkness. */
+const GAME_SENSES = {
+  moonEyes: { id: 'moon-eyes', label: 'Eyes used to the moon', needs: 'moonlight', range: null },
+  devilSight: { id: 'devil-sight', label: 'Sight through magical darkness', needs: 'deepDark', range: 12 },
+};
+/**
+ * A corridor with a glowing stone at its west end: bright for its own cell and the next, then moonlight for three
+ * more, and the last cell beyond its reach. The eye stands in that last cell.
+ */
+const MOON_HALL = {
+  rows: ['......'],
+  stone: { id: 'stone', x: 0, y: 0, bright: 1, dim: 3, gives: { dim: 'moonlight' } },
+  eye: { x: 5, y: 0 },
+};
+/** One more level than a cell's byte holds, as rows laid over the kit's three. */
+const LEVELS_PAST_A_BYTE = 254;
+
+/** The levels and what some eyes see in the moonlit corridor, under the game's levels. */
+function moonHallSight(eyeSenses, ambient) {
+  const maker = mapMake.configured({ light: GAME_LEVELS });
+  const map = maker.lightAdded(mapFrom(MOON_HALL.rows), MOON_HALL.stone);
+  const board = maker.boardOf(map);
+  const lit = maker.light.levels(board, map.lights, { blocksSight, edges: board.edges, ambient });
+  const seen = maker.light.seen(board, [{ ...MOON_HALL.eye, senses: eyeSenses }], lit, { blocksSight, edges: board.edges });
+  return { maker, map, lit: Array.from(lit).join(''), seen: Array.from(seen).join(''), rawLit: lit, rawSeen: seen };
+}
+
+test('light: the levels are rows, and a caller who configures nothing gets what it always got', () => {
+  same(light.LEVEL_ROWS, { dark: { label: 'Dark', rank: 0, seen: 0.5 }, dim: { label: 'Dim light', rank: 1, seen: 0.7 }, bright: { label: 'Bright light', rank: 2, seen: 1 } }, 'the kit\'s three rows');
+  same([light.BRIGHTNESS.seenDark, light.BRIGHTNESS.seenDim, light.BRIGHTNESS.seenBright], [light.LEVEL_ROWS.dark.seen, light.LEVEL_ROWS.dim.seen, light.LEVEL_ROWS.bright.seen], 'BRIGHTNESS has each row\'s value');
+  const again = light.configured();
+  same([again.LEVELS, again.LEVEL_NAMES, again.BRIGHTNESS], [light.LEVELS, light.LEVEL_NAMES, light.BRIGHTNESS], 'configured with nothing: the same tables');
+  const map = mapMake.lightAdded(mapFrom(['..#....', '..#....', '..#....']), { ...HALVES.torch, dim: HALVES.torch.bright });
+  const board = mapMake.boardOf(map);
+  const options = { blocksSight, edges: board.edges };
+  const kitLit = light.levels(board, map.lights, options);
+  same(Array.from(again.levels(board, map.lights, options)), Array.from(kitLit), 'the same light');
+  same(Array.from(light.levels(board, [{ ...map.lights[0], gives: { bright: 'bright', dim: 'dim' } }], options)), Array.from(kitLit), 'a light naming the levels it gives today gives the same light');
+});
+
+test('light: a game lays its own levels over the kit\'s: moonlight, and a darkness night eyes do not see through', () => {
+  const { maker, lit, rawLit } = moonHallSight(EYES, 'deepDark');
+  same(maker.light.LEVELS, { deepDark: 0, dark: 1, moonlight: 2, dim: 3, bright: 4 }, 'each level by its place in rank order');
+  same(light.LEVELS, { dark: 0, dim: 1, bright: 2 }, 'and the kit\'s own table is unchanged');
+  same(lit, '442220', 'bright near the stone, moonlight further, magical darkness beyond its reach');
+  same(moonHallSight(EYES).lit, '442221', 'ambient dark by default');
+  same(moonHallSight(EYES, 'deepDark').seen, '110000', 'eyes see only the bright cells, not by moonlight');
+  same(moonHallSight([GAME_SENSES.moonEyes], 'deepDark').seen, '111110', 'eyes used to the moon see by moonlight');
+  same(moonHallSight([light.SENSES.nightEyes], 'deepDark').seen, '111110', 'night eyes do not see the magical darkness they stand in');
+  same(moonHallSight([GAME_SENSES.devilSight], 'deepDark').seen, '111111', 'a sense that needs that darkness sees it');
+  const shown = Array.from(maker.light.boardLight(new Uint8Array(rawLit.length).fill(1), null, rawLit));
+  const levels = GAME_LEVELS.levels;
+  same(shown, Array.from(Float32Array.from([1, 1, levels.moonlight.seen, levels.moonlight.seen, levels.moonlight.seen, levels.deepDark.seen])), 'the Board draws each level by its own row');
+  same(Object.keys(maker.light.BRIGHTNESS), ['seenBright', 'seenDim', 'seenMoonlight', 'seenDark', 'seenDeepDark', 'remembered', 'unseen'], 'BRIGHTNESS has a row a level');
+});
+
+test('light: configured and the light rows refuse a level that is not in force, naming the fix', () => {
+  throwsNaming(() => light.configured({ level: {} }), /Kit\.light\.configured: unknown option "level"; fix: the options are levels/, 'a misspelt option');
+  throwsNaming(() => light.configured({ levels: 'all' }), /Kit\.light\.configured: levels is "all"; fix: pass a table of rows by id/, 'levels that are not a table');
+  throwsNaming(() => light.configured({ levels: { dusk: { label: 'Dusk', rank: 1, seen: 0.6 } } }), /level "dim" has rank 1, as another level does; fix: give each level its own rank/, 'two levels of one rank');
+  throwsNaming(() => light.configured({ levels: { murk: { label: 'Murk', rank: -1, seen: 0.2 } } }), /level "murk" is .*fix: .*seen: a number above 0\.35/, 'a level drawn fainter than memory');
+  throwsNaming(() => light.configured({ levels: { 'two words': GAME_LEVELS.levels.moonlight } }), /level "two words" is .*fix: .*under an id/, 'a level whose id is not an id');
+  throwsNaming(() => light.configured({ levels: { moonlight: { ...GAME_LEVELS.levels.moonlight, label: '<b>Moon</b>' } } }), /level "moonlight" is .*label a text of/, 'markup in a label');
+  const tooMany = Object.fromEntries(Array.from({ length: LEVELS_PAST_A_BYTE }, (_unused, index) => ['level-' + index, { label: 'Level', rank: index + light.LEVEL_NAMES.length, seen: 1 }]));
+  throwsNaming(() => light.configured({ levels: tooMany }), /there are 257 levels; fix: at most 256, as a cell's level is one byte/, 'more levels than a byte holds');
+  const board = mapMake.boardOf(mapFrom(MOON_HALL.rows));
+  throwsNaming(() => light.levels(board, [MOON_HALL.stone], { blocksSight }), /Kit\.light\.levels: light "stone" gives level "moonlight" in its dim range; fix: use one of dark, dim, bright, or add the level with Kit\.light\.configured/, 'a level the kit does not know');
+  throwsNaming(() => light.levels(board, [{ ...MOON_HALL.stone, gives: { glow: 'bright' } }], { blocksSight }), /gives a level to "glow", which is not one of its ranges; fix:/, 'a range a light does not have');
+  throwsNaming(() => light.glows([{ ...MOON_HALL.stone, gives: 'moonlight' }]), /light "stone" gives "moonlight"; fix: give \{ bright\?: a level id, dim\?: a level id \}/, 'gives that is not a table');
+  throwsNaming(() => light.seen(board, [{ ...MOON_HALL.eye, senses: [GAME_SENSES.moonEyes] }], new Uint8Array(board.w), { blocksSight }), /a sense is .*needs "moonlight".*fix: give \{ id, label, needs: "dark"\|"dim"\|"bright"/, 'a sense needing a level the kit does not know');
+  throwsNaming(() => light.configured(GAME_LEVELS).levels(board, [], { blocksSight, ambient: 'dusk' }), /ambient is "dusk"; fix: use "deepDark", "dark", "moonlight", "dim" or "bright"/, 'an ambient level not in force');
+});
+
+test('configured: a game\'s own light levels reach the map maker, and the kit alone says why it refuses them', () => {
+  const { maker, map } = moonHallSight(EYES);
+  same(map.lights, [MOON_HALL.stone], 'the maker keeps the level the light gives');
+  throwsNaming(() => mapMake.lightAdded(mapFrom(MOON_HALL.rows), MOON_HALL.stone), /Kit\.mapMake\.lightAdded: light "stone" gives level "moonlight" in its dim range; fix:/, 'the kit alone refuses it');
+  same(maker.cleaned(JSON.parse(JSON.stringify(map))), map, 'the game\'s maker reads it back');
+  const read = mapMake.cleanedOrWhy(JSON.parse(JSON.stringify(map)));
+  same([read.ok, read.map], [false, null], 'the kit alone refuses it');
+  assert.match(read.why, /^lights\[0\]: light "stone" gives level "moonlight" in its dim range; fix: use one of dark, dim, bright/, 'and says why');
+  throwsNaming(() => mapMake.configured({ light: { levels: 'none' } }), /Kit\.light\.configured: levels is "none"/, 'the light options are checked as Kit.light checks them');
+});
+
+// ---- switching a light ------------------------------------------------------------------------------------------------
+
+/** Three lamps down a corridor, the middle one coloured. */
+const LAMPS = {
+  rows: ['.....'],
+  list: [
+    { id: 'hall', x: 0, y: 0, bright: 0, dim: 0 },
+    { id: 'store', x: 2, y: 0, bright: 1, dim: 0, colour: 'amber' },
+    { id: 'yard', x: 4, y: 0, bright: 0, dim: 0 },
+  ],
+};
+
+test('map: lightSwitched puts a light out and lights it again, keeping its place', () => {
+  const map = deepFreeze(LAMPS.list.reduce((lit, lamp) => mapMake.lightAdded(lit, lamp), mapFrom(LAMPS.rows)));
+  const out = mapMake.lightSwitched(map, 'store', false);
+  same(out.lights.map((lamp) => lamp.id), ['hall', 'store', 'yard'], 'the same order');
+  same(out.lights[1], { ...LAMPS.list[1], isOn: false }, 'put out, and nothing else changed');
+  assert.ok(out.lights[0] === map.lights[0] && out.lights[2] === map.lights[2], 'the other lights are the same rows');
+  assert.strictEqual(map.lights[1].isOn, undefined, 'the map handed in is unchanged');
+  const lampCell = LAMPS.list[1].x;
+  same([at(sightOn(map, []).lit, map, lampCell, 0), at(sightOn(out, []).lit, out, lampCell, 0)], [light.LEVELS.bright, light.LEVELS.dark], 'its cell goes dark');
+  const back = mapMake.lightSwitched(out, 'store', true);
+  same([back.lights.map((lamp) => lamp.id), back.lights[1].isOn], [['hall', 'store', 'yard'], true], 'lit again, still in its place');
+  same(mapMake.lightAdded(mapMake.lightRemoved(map, 'store'), { ...LAMPS.list[1], isOn: false }).lights.map((lamp) => lamp.id), ['hall', 'yard', 'store'], 'where removing and adding it would have moved it to the end');
+  throwsNaming(() => mapMake.lightSwitched(map, 'cellar', false), /Kit\.mapMake\.lightSwitched: no light has id "cellar"; fix: use one of hall, store, yard/, 'an unknown light');
+  throwsNaming(() => mapMake.lightSwitched(map, 'store', 'off'), /Kit\.mapMake\.lightSwitched: isOn is "off"; fix: true to light it, false to put it out/, 'isOn that is not true or false');
+});
+
+// ---- plain text, ids and quoted values --------------------------------------------------------------------------------
+
+/** Unusual characters a saved or pasted text could hold, each made from its code point. */
+const ODD = {
+  NUL: String.fromCodePoint(0x0),
+  TAB: String.fromCodePoint(0x9),
+  NEW_LINE: String.fromCodePoint(0xa),
+  DELETE: String.fromCodePoint(0x7f),
+  /** A C1 control character: the old "next line". */
+  NEXT_LINE: String.fromCodePoint(0x85),
+  NO_BREAK_SPACE: String.fromCodePoint(0xa0),
+  E_ACUTE: String.fromCodePoint(0xe9),
+  CYRILLIC_A: String.fromCodePoint(0x430),
+  ZERO_WIDTH_SPACE: String.fromCodePoint(0x200b),
+  RIGHT_TO_LEFT_MARK: String.fromCodePoint(0x200f),
+  LINE_SEPARATOR: String.fromCodePoint(0x2028),
+  PARAGRAPH_SEPARATOR: String.fromCodePoint(0x2029),
+  /** Turns the text after it to run right to left, so "cellar" can read as another word. */
+  RIGHT_TO_LEFT_OVERRIDE: String.fromCodePoint(0x202e),
+  FIRST_STRONG_ISOLATE: String.fromCodePoint(0x2068),
+  /** Half of a surrogate pair, alone: not a character. */
+  LONE_HIGH_SURROGATE: String.fromCodePoint(0xd800),
+  FULLWIDTH_A: String.fromCodePoint(0xff21),
+  /** "Cellar" in Chinese, three characters. */
+  CJK_CELLAR: String.fromCodePoint(0x5730, 0x4e0b, 0x5ba4),
+  /** A family emoji: three people joined by zero-width joiners, one picture drawn from five code points. */
+  FAMILY: String.fromCodePoint(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467),
+};
+/** The longest label the tests hand in: the kit's LABEL_LENGTH. */
+const TEXT_MOST = doors.LIMITS.LABEL_LENGTH;
+/** The most characters a reason for refusing a map may run to, whatever the file holds. */
+const REASON_MOST = 400;
+/** A text far longer than any limit. */
+const HUGE = 'x'.repeat(1000000);
+
+test('doors: isPlainText lets through text safe to draw and refuses what is not', () => {
+  const plain = ['', 'The cellar', 'Caf' + ODD.E_ACUTE, ODD.CJK_CELLAR, ODD.FAMILY, 'Tom & Jerry', 'say "hi" = \'hi\'', 'x'.repeat(TEXT_MOST), 'a' + ODD.NO_BREAK_SPACE + 'b', ODD.CYRILLIC_A + 'b', 'a' + ODD.ZERO_WIDTH_SPACE + 'b'];
+  plain.forEach((text, index) => assert.strictEqual(doors.isPlainText(text, TEXT_MOST), true, 'plain text ' + index));
+  const notPlain = {
+    nul: 'a' + ODD.NUL, tab: 'a' + ODD.TAB + 'b', newLine: 'a' + ODD.NEW_LINE + 'b', delete: 'a' + ODD.DELETE, nextLine: 'a' + ODD.NEXT_LINE,
+    lineSeparator: 'a' + ODD.LINE_SEPARATOR + 'b', paragraphSeparator: 'a' + ODD.PARAGRAPH_SEPARATOR, override: ODD.RIGHT_TO_LEFT_OVERRIDE + 'rallec',
+    mark: 'a' + ODD.RIGHT_TO_LEFT_MARK, isolate: ODD.FIRST_STRONG_ISOLATE + 'a', loneSurrogate: 'a' + ODD.LONE_HIGH_SURROGATE + 'b',
+    markupOpen: '<b>bold', markupClose: 'a > b', tooLong: 'x'.repeat(TEXT_MOST + 1),
+  };
+  Object.entries(notPlain).forEach(([what, text]) => assert.strictEqual(doors.isPlainText(text, TEXT_MOST), false, what));
+  [null, undefined, BELL_CODE, Object('text'), ['text'], { text: 'text' }].forEach((value, index) => assert.strictEqual(doors.isPlainText(value, TEXT_MOST), false, 'not a string ' + index));
+  assert.strictEqual(doors.isPlainText('text', Number.NaN), false, 'a length that is not a number lets nothing through');
+  assert.strictEqual(doors.isPlainText('text', undefined), false, 'nor does no length');
+});
+
+test('doors: isId lets through ASCII ids only, and words like "constructor" too', () => {
+  const ids = ['a', 'A-b_9', '9lives', 'constructor', 'toString', 'x'.repeat(doors.LIMITS.ID_LENGTH)];
+  ids.forEach((id) => assert.strictEqual(doors.isId(id), true, id));
+  const notIds = ['', '-a', '_a', '__proto__', 'two words', 'a.b', 'a/b', 'a:b', 'caf' + ODD.E_ACUTE, ODD.CYRILLIC_A, ODD.FULLWIDTH_A, 'a' + ODD.NEW_LINE, 'a' + ODD.ZERO_WIDTH_SPACE, 'x'.repeat(doors.LIMITS.ID_LENGTH + 1)];
+  notIds.forEach((id, index) => assert.strictEqual(doors.isId(id), false, 'not an id ' + index));
+  [null, undefined, BELL_CODE, Object('a'), ['a']].forEach((value, index) => assert.strictEqual(doors.isId(value), false, 'not a string ' + index));
+  assert.strictEqual(doors.isId('abc', 2), false, 'longer than the length asked for');
+  assert.strictEqual(doors.isId('a', Number.NaN), false, 'a length that is not a number lets nothing through');
+});
+
+test('doors: quoted shows short plain text and describes anything else', () => {
+  same(doors.quoted('cellar'), '"cellar"', 'short plain text, quoted');
+  same(doors.quoted('x'.repeat(TEXT_MOST)), 'a text of ' + TEXT_MOST + ' characters', 'long text, described');
+  same(doors.quoted(ODD.RIGHT_TO_LEFT_OVERRIDE + 'a'), 'a text of 2 characters that is not plain text', 'odd text, described');
+  same([doors.quoted(-0), doors.quoted(Number.NaN), doors.quoted(true), doors.quoted(null), doors.quoted(undefined)], ['0', 'NaN', 'true', 'null', 'undefined'], 'numbers and the rest as themselves');
+  same([doors.quoted([1, 2]), doors.quoted({ a: 1 }), doors.quoted(() => 1)], ['a list of 2', 'an object', 'a function'], 'lists, objects and functions described');
+});
+
+// ---- saved maps: reasons and unusual input ----------------------------------------------------------------------------
+
+/** The map FULL builds, through JSON, as a saved file gives it. */
+const savedFull = () => JSON.parse(JSON.stringify(fullMap()));
+
+test('cleanedOrWhy: a map it keeps comes back with ok, and cleaned is its map', () => {
+  const saved = savedFull();
+  const read = mapMake.cleanedOrWhy(saved);
+  same([read.ok, read.why], [true, null], 'kept');
+  same(read.map, fullMap(), 'the same map');
+  same(mapMake.cleaned(saved), read.map, 'cleaned gives the same map');
+  const refusedRead = mapMake.cleanedOrWhy({ ...saved, tiles: saved.tiles.slice(1) });
+  same([refusedRead.ok, refusedRead.map], [false, null], 'refused');
+  assert.strictEqual(mapMake.cleaned({ ...saved, tiles: saved.tiles.slice(1) }), null, 'and cleaned gives null, as it always has');
+});
+
+test('cleanedOrWhy: each refusal names the part, the row, the bound and the fix', () => {
+  const saved = savedFull();
+  const { LIMITS } = mapMake;
+  const lamp = saved.lights[0];
+  const tooMany = (count, row) => Array.from({ length: count }, (_unused, index) => ({ ...row, id: 'row-' + index }));
+  const withLava = saved.tiles.map((tile, index) => (index === saved.w + 1 ? 'lava' : tile));
+  [
+    ['a board over the largest side', { w: LIMITS.SIDE_MAX + 1 }, /^the map is 129 by 6 cells; fix: whole numbers from 1 to 128 \(SIDE_MAX\)$/],
+    ['tiles that do not fill the board', { tiles: saved.tiles.slice(1) }, /^tiles holds 47 rows; fix: exactly 48 \(one a cell of a map 8 by 6\)$/],
+    ['an unknown tile', { tiles: withLava }, /^tiles\[9\]: cell \(1, 1\) holds "lava", which is not a tile in force; fix: use one of floor, wall, rough, water, pit/],
+    ['an unknown wall kind', { walls: [{ x: 1, y: 1, side: 'north', kind: 'hedge' }] }, /^walls\[0\]: the wall at \(1, 1\) is of kind "hedge", which is not a wall kind in force; fix: use one of wall, window, curtain, rail$/],
+    ['a wall off the board', { walls: [{ x: saved.w, y: 1, side: 'west', kind: 'wall' }] }, /^walls\[0\]: the wall is at \(8, 1\), off a map 8 by 6; fix: x from 0 to 7 and y from 0 to 5$/],
+    ['a door id with a space', { doors: [shutDoor({ id: 'two words' })] }, /^doors\[0\]: door id "two words" is not an id; fix:/],
+    ['markup in a door label', { doors: [shutDoor({ label: '<b>open me</b>' })] }, /^doors\[0\]: door "cellar" has label a text of 14 characters that is not plain text; fix: plain text of at most 60 characters \(LABEL_LENGTH\)/],
+    ['more lights than the limit', { lights: tooMany(LIMITS.LIGHTS_MAX + 1, lamp) }, /^lights holds 257 rows; fix: at most 256 \(LIGHTS_MAX\)$/],
+    ['a light reaching too far', { lights: [{ ...lamp, bright: LIMITS.LIGHT_REACH_MAX + 1 }] }, /^lights\[0\]: light "lamp" reaches 65 and 3 cells; fix: at most 64 each \(LIGHT_REACH_MAX\)$/],
+    ['a region label that is too long', { regions: [{ ...saved.regions[0], label: 'x'.repeat(LIMITS.LABEL_LENGTH + 1) }] }, /^regions\[0\]: region "store" has label a text of 61 characters; fix: .*\(LABEL_LENGTH\)/],
+    ['a region cell off the board', { regions: [{ ...saved.regions[0], cells: [{ x: -1, y: 0 }] }] }, /^regions\[0\]: region "store", cells\[0\]: the cell is at \(-1, 0\), off a map 8 by 6/],
+    ['a script address for a picture', { art: [{ ...saved.art[0], src: 'javascript:alert(1)' }] }, /^art\[0\]: picture "plan" has src "javascript:alert\(1\)"; fix: a path, an https address or a data:image address/],
+    ['two doors with one id', { doors: [shutDoor(), shutDoor({ x: 1 })] }, /^doors\[1\]: id "cellar" is the id of doors\[0\] too; fix: give each door its own id$/],
+    ['no lights list', { lights: undefined }, /^lights is undefined; fix: a list of rows, empty for none$/],
+  ].forEach(([what, overrides, reason]) => {
+    const read = mapMake.cleanedOrWhy({ ...saved, ...overrides });
+    assert.strictEqual(read.ok, false, what);
+    assert.match(read.why, reason, what);
+  });
+  assert.match(mapMake.cleanedOrWhy(saved, { SIDE_MAX: saved.w - 1 }).why, /^the map is 8 by 6 cells; fix: whole numbers from 1 to 7 \(SIDE_MAX\)$/, 'a caller\'s own smaller limit is named with its value');
+});
+
+test('cleanedOrWhy: a reason is short plain text, whatever the file holds', () => {
+  const saved = savedFull();
+  const lamp = saved.lights[0];
+  const hostile = [
+    HUGE,
+    [saved],
+    { ...saved, w: HUGE },
+    { ...saved, tiles: [HUGE, ...saved.tiles.slice(1)] },
+    { ...saved, lights: [{ ...lamp, id: HUGE }] },
+    { ...saved, lights: [{ ...lamp, x: HUGE }] },
+    { ...saved, lights: [{ ...lamp, isOn: HUGE }] },
+    { ...saved, lights: [{ ...lamp, colour: ODD.RIGHT_TO_LEFT_OVERRIDE + HUGE }] },
+    { ...saved, lights: [{ ...lamp, gives: { dim: HUGE } }] },
+    { ...saved, doors: [shutDoor({ id: HUGE })] },
+    { ...saved, doors: [shutDoor({ x: HUGE })] },
+    { ...saved, doors: [shutDoor({ state: ODD.NEW_LINE + HUGE })] },
+    { ...saved, regions: [{ ...saved.regions[0], label: ODD.LINE_SEPARATOR + '<script>' }] },
+    { ...saved, art: [{ ...saved.art[0], src: 'https://' + HUGE }] },
+    { ...saved, art: [{ ...saved.art[0], x: HUGE }] },
+    { ...saved, walls: [{ x: 0, y: 0, side: HUGE, kind: 'wall' }] },
+  ];
+  hostile.forEach((value, index) => {
+    const read = mapMake.cleanedOrWhy(value);
+    assert.strictEqual(read.ok, false, 'refused ' + index);
+    assert.ok(doors.isPlainText(read.why, REASON_MOST), 'reason ' + index + ' is plain text of at most ' + REASON_MOST + ' characters: ' + read.why.slice(0, REASON_MOST));
+  });
+});
+
+/** A saved map's lists with one row changed, for the unusual-input table. */
+const withRow = (saved, part, changes) => ({ ...saved, [part]: [{ ...saved[part][0], ...changes }, ...saved[part].slice(1)] });
+/** Picture addresses: those a saved map may hold, and those it may not. */
+const PICTURE_ADDRESSES = {
+  kept: ['art/cellar.png', 'art/./cellar.png', 'art/..png', 'https://example.org/plan.png?size=2#top', 'https://example.org:8443/plan.png', 'data:image/png;base64,iVBORw0KGgo='],
+  refused: [
+    '../secret.png', 'art/../../secret.png', '..', '/etc/plan.png', 'https://good.example@other.example/plan.png', 'HTTPS://example.org/plan.png',
+    'http://example.org/plan.png', '//example.org/plan.png', 'https:///plan.png', 'data:image/svg+xml;base64,PHN2Zz4=', 'data:text/html;base64,PGI+',
+    'art/plan .png', 'art/plan.png' + ODD.NEW_LINE, 'x'.repeat(mapMake.LIMITS.SOURCE_LENGTH + 1),
+  ],
+};
+/** Light colours: those a saved map may hold, and those it may not. */
+const LIGHT_COLOURS = {
+  kept: ['#abc', '#abcd', '#a1b2c3', '#a1b2c3d4', 'amber', 'seat-blue', '--board-accent'],
+  refused: ['', 'red;background:url(x)', 'rgb(1, 2, 3)', '#12345', '#ggg', '-amber', 'amber' + ODD.ZERO_WIDTH_SPACE],
+};
+/** Where the picture of FULL may lie: wholly on the map, in cells, fractions and all. */
+const PICTURE_PLACES = { inside: { x: 0.5, y: 0.25, w: 7.5, h: 5.75 }, overhanging: { x: 1, w: 8 }, beyond: { x: 8, w: 0.5 } };
+
+test('cleaned: unusual input of every kind a saved or pasted map could hold', () => {
+  const saved = savedFull();
+  const lamp = saved.lights[0];
+  const holes = new Array(saved.tiles.length);
+  holes[0] = 'floor';
+  const prototypeKey = JSON.parse(JSON.stringify(saved).replace('{', '{"__proto__":{"isPolluted":true},'));
+  const refusals = [
+    // odd numbers
+    ['w as text', { ...saved, w: '8' }, /^the map is "8" by 6 cells/],
+    ['w with a fraction', { ...saved, w: 8.5 }, /^the map is 8\.5 by 6 cells/],
+    ['w that is not a number', { ...saved, w: Number.NaN }, /^the map is NaN by 6/],
+    ['h of infinity', { ...saved, h: Number.POSITIVE_INFINITY }, /^the map is 8 by Infinity/],
+    ['a light reach that is not a number', withRow(saved, 'lights', { bright: Number.NaN }), /^lights\[0\]: light "lamp" has bright NaN and dim 3; fix: give each as cells, 0 or more$/],
+    ['a light at a fraction of a cell', withRow(saved, 'lights', { x: 1.5 }), /^lights\[0\]: light "lamp" is at \(1\.5, 2\); fix: give the cell it stands on as whole numbers$/],
+    ['a light far off the map', withRow(saved, 'lights', { x: 1e21 }), /^lights\[0\]: light "lamp" is at \(1e\+21, 2\), off a map 8 by 6/],
+    ['a door column as text', { ...saved, doors: [shutDoor({ x: '3' })] }, /^doors\[0\]: door "cellar" is at \("3", /],
+    ['a door past any column of the map', { ...saved, doors: [shutDoor({ x: 100 })] }, /^doors\[0\]: door "cellar" is at \(100, \d+\), past column or row 7; fix: put it on the map$/],
+    ['a picture more than opaque', withRow(saved, 'art', { opacity: 1.5 }), /^art\[0\]: picture "plan" has opacity 1\.5; fix: a number from 0 to 1/],
+    // odd shapes
+    ['the map as a list', [saved], /^the map is a list of 1; fix: a saved map is an object/],
+    ['the map as its own JSON text', JSON.stringify(saved), /^the map is a text of \d+ characters/],
+    ['tiles as an object with a length', { ...saved, tiles: { length: saved.tiles.length, 0: 'floor' } }, /^tiles is an object; fix: a list of rows/],
+    ['tiles with holes', { ...saved, tiles: holes }, /^tiles\[1\]: cell \(1, 0\) holds undefined, which is not a tile in force/],
+    ['a tile named like a member of every object', { ...saved, tiles: ['constructor', ...saved.tiles.slice(1)] }, /^tiles\[0\]: cell \(0, 0\) holds "constructor", which is not a tile in force/],
+    ['a door that is a list', { ...saved, doors: [['cellar']] }, /^doors\[0\]: the door is a list of 1; fix: pass \{ id, x, y, side, state \}/],
+    ['region cells that are not a list', withRow(saved, 'regions', { cells: 'all' }), /^regions\[0\]: region "store" has cells "all"; fix: a list of \{ x, y \}/],
+    ['a region cell that is null', withRow(saved, 'regions', { cells: [null] }), /^regions\[0\]: region "store", cells\[0\]: is null; fix: give \{ x, y \}/],
+    ['the levels a light gives as a list', withRow(saved, 'lights', { gives: ['bright'] }), /^lights\[0\]: light "lamp" gives a list of 1; fix:/],
+    // repeats
+    ['one boundary with two walls, named from either side', { ...saved, walls: [{ x: 3, y: 2, side: 'east', kind: 'curtain' }, { x: 4, y: 2, side: 'west', kind: 'wall' }] }, /^walls\[1\]: stands on the boundary walls\[0\] stands on; fix: one wall a boundary/],
+    ['two doors in one place', { ...saved, doors: [shutDoor(), shutDoor({ id: 'cellar-2' })] }, /^doors\[1\]: stands where doors\[0\] stands; fix: one door a boundary or cell/],
+    ['two lights with one id', { ...saved, lights: [lamp, { ...lamp, x: 1 }] }, /^lights\[1\]: id "lamp" is the id of lights\[0\] too; fix: give each light its own id$/],
+    ['two pictures with one id', { ...saved, art: [saved.art[0], saved.art[0]] }, /^art\[1\]: id "plan" is the id of art\[0\] too; fix: give each picture its own id$/],
+    // off the map
+    ['a wall above the map', { ...saved, walls: [{ x: 1, y: -1, side: 'south', kind: 'wall' }] }, /^walls\[0\]: the wall is at \(1, -1\), off a map 8 by 6/],
+    ['a door below the map', { ...saved, doors: [shutDoor({ y: saved.h })] }, /^doors\[0\]: door "cellar" is at \(\d+, 6\), off a map 8 by 6/],
+    ['a light left of the map', withRow(saved, 'lights', { x: -1 }), /^lights\[0\]: light "lamp" is at \(-1, 2\), off a map 8 by 6/],
+    ['a picture hanging over the edge', withRow(saved, 'art', PICTURE_PLACES.overhanging), /^art\[0\]: picture "plan" lies at \(1, 0\) and is 8 by 6; fix: place it wholly on the map 8 by 6, in cells$/],
+    ['a picture beyond the edge', withRow(saved, 'art', PICTURE_PLACES.beyond), /^art\[0\]: picture "plan" lies at \(8, 0\)/],
+    // odd text and ids
+    ['a label that turns its text round', withRow(saved, 'regions', { label: ODD.RIGHT_TO_LEFT_OVERRIDE + 'erots' }), /^regions\[0\]: region "store" has label a text of 6 characters that is not plain text/],
+    ['a label with a line separator', withRow(saved, 'regions', { label: 'The' + ODD.LINE_SEPARATOR + 'store' }), /that is not plain text/],
+    ['a label with half a character', withRow(saved, 'regions', { label: 'The store' + ODD.LONE_HIGH_SURROGATE }), /that is not plain text/],
+    ['a label with a C1 control', withRow(saved, 'regions', { label: 'The store' + ODD.NEXT_LINE }), /that is not plain text/],
+    ['a door key with a new line', { ...saved, doors: [shutDoor({ key: 'iron' + ODD.NEW_LINE + 'key' })] }, /^doors\[0\]: door "cellar" has key a text of 8 characters that is not plain text; fix: plain text of at most 40 characters \(KEY_LENGTH\)/],
+    ['a light id with an accent', withRow(saved, 'lights', { id: 'caf' + ODD.E_ACUTE }), /^lights\[0\]: the light id ".+" is not an id; fix: up to 40 letters, digits/],
+    ['a light id in another script that looks the same', withRow(saved, 'lights', { id: ODD.CYRILLIC_A + 'mber' }), /^lights\[0\]: the light id ".+" is not an id/],
+    ['a door id named like the object prototype', { ...saved, doors: [shutDoor({ id: '__proto__' })] }, /^doors\[0\]: door id "__proto__" is not an id/],
+  ];
+  refusals.forEach(([what, value, reason]) => {
+    const read = mapMake.cleanedOrWhy(value);
+    assert.strictEqual(read.ok, false, what);
+    assert.match(read.why, reason, what);
+    assert.strictEqual(mapMake.cleaned(value), null, what + ': cleaned gives null');
+  });
+  PICTURE_ADDRESSES.refused.forEach((src) => assert.match(mapMake.cleanedOrWhy(withRow(saved, 'art', { src })).why || '', /^art\[0\]: picture "plan" has src .*; fix: a path, an https address/, 'refused picture address ' + src.slice(0, TEXT_MOST)));
+  PICTURE_ADDRESSES.kept.forEach((src) => same(mapMake.cleaned(withRow(saved, 'art', { src })).art[0].src, src, 'kept picture address ' + src));
+  LIGHT_COLOURS.refused.forEach((colour) => assert.match(mapMake.cleanedOrWhy(withRow(saved, 'lights', { colour })).why || '', /^lights\[0\]: light "lamp" has colour .*; fix: a colour as "#"/, 'refused colour ' + colour));
+  LIGHT_COLOURS.kept.forEach((colour) => same(mapMake.cleaned(withRow(saved, 'lights', { colour })).lights[0].colour, colour, 'kept colour ' + colour));
+  // What is kept, and how.
+  same(mapMake.cleaned(withRow(saved, 'lights', { x: -0 })).lights[0].x, 0, 'minus nought is the column 0');
+  same(mapMake.cleaned(withRow(saved, 'art', PICTURE_PLACES.inside)).art[0], { ...saved.art[0], ...PICTURE_PLACES.inside }, 'a picture at fractions of a cell, wholly on the map');
+  const repeatedCells = [saved.regions[0].cells[0], saved.regions[0].cells[0]];
+  same(mapMake.cleaned(withRow(saved, 'regions', { cells: repeatedCells })).regions[0].cells, repeatedCells, 'a region cell named twice is kept as regionSet keeps it');
+  same(mapMake.cleaned(withRow(saved, 'regions', { cells: [{ ...repeatedCells[0], z: 1, onclick: 'x' }] })).regions[0].cells, [repeatedCells[0]], 'fields a cell does not have are dropped');
+  ['The store ' + ODD.FAMILY, ODD.CJK_CELLAR, 'Tom & Jerry', 'Caf' + ODD.E_ACUTE].forEach((label) => same(mapMake.cleaned(withRow(saved, 'regions', { label })).regions[0].label, label, 'a label in any script: ' + label));
+  const keptPrototype = mapMake.cleaned(prototypeKey);
+  same(keptPrototype, saved, 'a "__proto__" key in the file is dropped like any unknown field');
+  assert.ok(Object.getOwnPropertyDescriptor(keptPrototype, '__proto__') === undefined && keptPrototype.isPolluted === undefined && ({}).isPolluted === undefined, 'and changes no prototype');
+  same(mapMake.cleaned(withRow(saved, 'lights', { gives: { bright: 'dim' } })).lights[0].gives, { bright: 'dim' }, 'the levels a light gives are kept');
+});
+
 // ---- runner --------------------------------------------------------------------------------------------------------
 
 let failed = 0;

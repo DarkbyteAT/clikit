@@ -1,18 +1,21 @@
 /**
  * Kit light: lights on a square board, how brightly each cell is lit, and what each viewer sees by that light.
  *
- * Owns:  Kit.light - the light row (LightRow) and the sense row (SenseRow) as plain data; the named light levels
- *        (LEVELS); the level of every cell from a list of lights (levels); the cells a set of viewers sees now
- *        through their senses (seen); what has ever been seen (remembered); the brightness Kit.ui.Board draws each
- *        cell at (boardLight, by the BRIGHTNESS table); the Board's pools of light for lights that are on (glows);
- *        and a few plain example senses (SENSES).
+ * Owns:  Kit.light - the light row (LightRow), the sense row (SenseRow) and the level row (LevelRow) as plain data;
+ *        the light levels as an ordered table (LEVEL_ROWS, darkest first by rank), each level's place in that order
+ *        (LEVELS: the whole number a cell's level is) and a game's own levels laid over the kit's (configured); the
+ *        level of every cell from a list of lights (levels); the cells a set of viewers sees now through their
+ *        senses (seen); what has ever been seen (remembered); the brightness Kit.ui.Board draws each cell at
+ *        (boardLight, by the BRIGHTNESS table, one row a level); the Board's pools of light for lights that are on
+ *        (glows); and a few plain example senses (SENSES).
  * Does not own: lines of sight. Kit.sight.fov draws every line here, so a light and an eye are stopped by the same
  *        walls and doors, and sight stays the same from either end. Nor what blocks sight (the caller's blocksSight
- *        and edges), what a sense is in a game (a caller writes its own rows), or drawing. Squares only, as
- *        Kit.sight is.
+ *        and edges), what a sense or a level is in a game (a caller writes its own rows), darkness that beats light
+ *        (a light only ever raises a cell, so a spell that darkens lit ground is the caller's own pass over the
+ *        levels this file returns), or drawing. Squares only, as Kit.sight is.
  *
  * @layer models
- * @needs core sight
+ * @needs core sight doors
  */
 (() => {
   // ---- tables ------------------------------------------------------------------------------------------------------
@@ -22,8 +25,10 @@
    * @property {string} id
    * @property {number} x               column of the cell it stands on
    * @property {number} y               row of that cell
-   * @property {number} bright          how many cells out it lights brightly; 0 lights nothing brightly
-   * @property {number} dim             how many cells further it lights dimly
+   * @property {number} bright          how many cells out its inner range reaches; 0: it has none
+   * @property {number} dim             how many cells further its outer range reaches
+   * @property {{bright?: string, dim?: string}} [gives]   the level each range gives, by level id; absent (or a range
+   *                                    left out): the inner range gives "bright" and the outer "dim"
    * @property {string} [colour]        for the Board's pool of light: a CSS colour or a palette key
    * @property {boolean} [isOn]         default true
    */
@@ -31,8 +36,23 @@
    * @typedef {Object} SenseRow   one way of seeing
    * @property {string} id
    * @property {string} label
-   * @property {'dark'|'dim'|'bright'} needs   the least light a cell needs to be seen this way
-   * @property {number|null} [range]           how many cells out it reaches; null or absent: no limit of its own
+   * @property {string} needs           the id of the least light level a cell needs to be seen this way
+   * @property {number|null} [range]    how many cells out it reaches; null or absent: no limit of its own
+   */
+  /**
+   * @typedef {Object} LevelRow   one level of light
+   * @property {string} label    what a page calls it ("Dim light")
+   * @property {number} rank     its place among the levels: a darker level has a lower rank, and no two share one
+   * @property {number} seen     how brightly Kit.ui.Board draws a cell seen at this level: above
+   *                             MEMORY_BRIGHTNESS.remembered and at most 1, so memory never looks like sight
+   */
+  /**
+   * @typedef {Object} LevelSet   the levels in force, and what is worked out from them once
+   * @property {Object<string, LevelRow>} rows
+   * @property {ReadonlyArray<string>} names       the level ids, darkest first
+   * @property {Object<string, number>} indexOf    each level's place in names: the number a cell's level is
+   * @property {ReadonlyArray<string>} seenKeys    the BRIGHTNESS key of a cell seen at each level, in names' order
+   * @property {Object<string, number>} brightness  BRIGHTNESS: one seen row a level, then remembered and unseen
    */
   /**
    * @typedef {Object} Eye   one viewer: where they stand and how they see
@@ -47,12 +67,45 @@
    */
 
   /**
-   * Light levels, darkest first. A cell's level is a whole number so a mask of them is one byte a cell.
-   * @type {{dark: number, dim: number, bright: number}}
+   * Freeze a table and each of its rows, so no caller changes the kit's rows by accident.
+   * @template T
+   * @param {T} table
+   * @returns {T} the same table, frozen
    */
-  const LEVELS = Object.freeze({ dark: 0, dim: 1, bright: 2 });
-  /** The names of the levels, in order: LEVEL_NAMES[level] is the name of that level. */
-  const LEVEL_NAMES = Object.freeze(Object.keys(LEVELS).sort((first, second) => LEVELS[first] - LEVELS[second]));
+  function freezeRows(table) {
+    Object.values(table).forEach((row) => Object.freeze(row));
+    return Object.freeze(table);
+  }
+
+  /**
+   * The kit's light levels, by id. A game lays its own over them with configured({ levels }): moonlight between
+   * dark and dim (rank 0.5), or a darkness that night eyes do not see through (a rank below dark's, with a sense
+   * of the game's own that needs it). A cell's level is its level's place in rank order, so these three keep the
+   * numbers 0, 1 and 2.
+   * @type {Object<string, LevelRow>}
+   */
+  const LEVEL_ROWS = freezeRows({
+    dark: { label: 'Dark', rank: 0, seen: 0.5 },
+    dim: { label: 'Dim light', rank: 1, seen: 0.7 },
+    bright: { label: 'Bright light', rank: 2, seen: 1 },
+  });
+
+  /** How brightly Kit.ui.Board draws a cell seen before and not now (fainter than any seen level), and one never seen (0: fog). */
+  const MEMORY_BRIGHTNESS = Object.freeze({ remembered: 0.35, unseen: 0 });
+
+  /** The most levels a table may hold: a cell's level is one byte. */
+  const LEVELS_MOST = 256;
+
+  /** The level each range of a light gives when the light does not say. */
+  const DEFAULT_GIVES = Object.freeze({ bright: 'bright', dim: 'dim' });
+  /** A light's ranges, inner first. */
+  const RANGE_NAMES = Object.freeze(Object.keys(DEFAULT_GIVES));
+
+  /** The level of a cell no light reaches, when the caller does not say. */
+  const DEFAULT_AMBIENT = 'dark';
+
+  /** The options configured() reads, by name. */
+  const OPTION_NAMES = ['levels'];
 
   /**
    * Plain examples of senses. A game writes its own rows; nothing in this file reads these ids.
@@ -63,16 +116,6 @@
     nightEyes: Object.freeze({ id: 'night-eyes', label: 'Eyes that see in the dark', needs: 'dark', range: 12 }),
     touch: Object.freeze({ id: 'touch', label: 'Feeling the way', needs: 'dark', range: 1 }),
   });
-
-  /**
-   * How brightly Kit.ui.Board draws a cell, 0 to 1 (0 is drawn as fog). Seen cells are told apart by their light, so
-   * a viewer can tell a lit room from one they make out in the dark; what was seen before and is not now is fainter
-   * than any of them, so memory never looks like sight.
-   * @type {{seenBright: number, seenDim: number, seenDark: number, remembered: number, unseen: number}}
-   */
-  const BRIGHTNESS = Object.freeze({ seenBright: 1, seenDim: 0.7, seenDark: 0.5, remembered: 0.35, unseen: 0 });
-  /** The BRIGHTNESS key for a seen cell at each level. */
-  const SEEN_BRIGHTNESS_KEYS = Object.freeze(['seenDark', 'seenDim', 'seenBright']);
 
   /**
    * Half a cell. A light's reach, like a sight radius in Kit.sight.fov, ends at the rim of its last cell, half a cell
@@ -90,6 +133,30 @@
   const isPlainObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
   const hasOwn = (table, key) => typeof key === 'string' && Object.getOwnPropertyDescriptor(table, key) !== undefined;
   const isReach = (value) => Number.isFinite(value) && value >= 0;
+  /** A value in a message: short plain text quoted, anything else described, so a hostile value cannot fill a page. */
+  const quoted = (value) => Kit.doors.quoted(value);
+  /** Names as a reader says them: "dark", "dim" or "bright". */
+  const eitherOf = (names) => {
+    const said = names.map((name) => '"' + name + '"');
+    return said.length < 2 ? said.join('') : said.slice(0, -1).join(', ') + ' or ' + said[said.length - 1];
+  };
+
+  /** The BRIGHTNESS key of a cell seen at a level: "seen" and the level's id with a capital, as seenDim. */
+  const seenKeyOf = (levelId) => 'seen' + levelId.charAt(0).toUpperCase() + levelId.slice(1);
+
+  /**
+   * What is worked out once from a table of levels.
+   * @param {Object<string, LevelRow>} rows
+   * @returns {LevelSet}
+   * @complexity O(levels x log levels)
+   */
+  function levelSetOf(rows) {
+    const names = Object.keys(rows).sort((first, second) => rows[first].rank - rows[second].rank);
+    const indexOf = Object.freeze(Object.fromEntries(names.map((name, index) => [name, index])));
+    // Brightest first, as the kit's table has always been written.
+    const seenRows = Object.fromEntries([...names].reverse().map((name) => [seenKeyOf(name), rows[name].seen]));
+    return { rows, names: Object.freeze(names), indexOf, seenKeys: Object.freeze(names.map(seenKeyOf)), brightness: Object.freeze({ ...seenRows, ...MEMORY_BRIGHTNESS }) };
+  }
 
   /** Throw unless this is something Kit.sight.fov can look across. */
   function checkGrid(grid, where) {
@@ -106,49 +173,111 @@
   }
 
   /**
-   * What is wrong with a light row, if anything.
+   * What is wrong with the levels a light says its ranges give, if anything.
+   * @param {*} gives          the light's gives field
+   * @param {string} name      the light, as a message names it
+   * @param {LevelSet} set
+   * @returns {string|null}
+   */
+  function givesProblem(gives, name, set) {
+    if (gives === undefined) return null;
+    const fix = '; fix: give { bright?: a level id, dim?: a level id }, or leave it out for "bright" and "dim"';
+    if (!isPlainObject(gives)) return name + ' gives ' + quoted(gives) + fix;
+    const stray = Object.keys(gives).find((range) => !RANGE_NAMES.includes(range));
+    if (stray !== undefined) return name + ' gives a level to ' + quoted(stray) + ', which is not one of its ranges' + fix;
+    const unknownRange = RANGE_NAMES.find((range) => gives[range] !== undefined && !hasOwn(set.indexOf, gives[range]));
+    if (unknownRange === undefined) return null;
+    return name + ' gives level ' + quoted(gives[unknownRange]) + ' in its ' + unknownRange + ' range; fix: use one of ' + set.names.join(', ') + ', or add the level with Kit.light.configured({ levels })';
+  }
+
+  /**
+   * What is wrong with a light row under these levels, if anything.
    * @param {*} light
+   * @param {LevelSet} set
    * @returns {string|null} the cause and the fix, or null for a good row
    */
-  function problemOf(light) {
-    if (!isPlainObject(light)) return 'a light is ' + (light === null ? 'null' : typeof light) + '; fix: pass { id, x, y, bright, dim }';
-    if (typeof light.id !== 'string' || light.id.length === 0) return 'a light has id ' + JSON.stringify(light.id) + '; fix: give each light an id';
-    if (!Number.isInteger(light.x) || !Number.isInteger(light.y)) return 'light "' + light.id + '" is at (' + light.x + ', ' + light.y + '); fix: give the cell it stands on as whole numbers';
-    if (!isReach(light.bright) || !isReach(light.dim)) return 'light "' + light.id + '" has bright ' + light.bright + ' and dim ' + light.dim + '; fix: give each as cells, 0 or more';
-    if (light.isOn !== undefined && typeof light.isOn !== 'boolean') return 'light "' + light.id + '" has isOn ' + JSON.stringify(light.isOn) + '; fix: true, false, or leave it out';
-    if (light.colour !== undefined && typeof light.colour !== 'string') return 'light "' + light.id + '" has colour ' + JSON.stringify(light.colour) + '; fix: a CSS colour or palette key as text, or leave it out';
-    return null;
+  function lightProblem(light, set) {
+    if (!isPlainObject(light)) return 'a light is ' + quoted(light) + '; fix: pass { id, x, y, bright, dim }';
+    if (typeof light.id !== 'string' || light.id.length === 0) return 'a light has id ' + quoted(light.id) + '; fix: give each light an id';
+    const name = 'light ' + quoted(light.id);
+    if (!Number.isInteger(light.x) || !Number.isInteger(light.y)) return name + ' is at (' + quoted(light.x) + ', ' + quoted(light.y) + '); fix: give the cell it stands on as whole numbers';
+    if (!isReach(light.bright) || !isReach(light.dim)) return name + ' has bright ' + quoted(light.bright) + ' and dim ' + quoted(light.dim) + '; fix: give each as cells, 0 or more';
+    if (light.isOn !== undefined && typeof light.isOn !== 'boolean') return name + ' has isOn ' + quoted(light.isOn) + '; fix: true, false, or leave it out';
+    if (light.colour !== undefined && typeof light.colour !== 'string') return name + ' has colour ' + quoted(light.colour) + '; fix: a CSS colour or palette key as text, or leave it out';
+    return givesProblem(light.gives, name, set);
   }
 
   /** Throw unless every light is a good row standing on the board. */
-  function checkLights(lights, grid, where) {
+  function checkLights(lights, grid, where, set) {
     if (!Array.isArray(lights)) fail(where, 'needs a list of lights; fix: pass an array, empty for none');
     lights.forEach((light) => {
-      const problem = problemOf(light);
+      const problem = lightProblem(light, set);
       if (problem) fail(where, problem);
-      if (!grid.inside(light.x, light.y)) fail(where, 'light "' + light.id + '" stands at (' + light.x + ', ' + light.y + '), off a board ' + grid.w + ' by ' + grid.h + '; fix: move it onto the board or leave it out');
+      if (!grid.inside(light.x, light.y)) fail(where, 'light ' + quoted(light.id) + ' stands at (' + light.x + ', ' + light.y + '), off a board ' + grid.w + ' by ' + grid.h + '; fix: move it onto the board or leave it out');
     });
   }
 
-  /** Throw unless a sense row is good. */
-  function checkSense(sense, where) {
-    const isRange = sense && (sense.range === undefined || sense.range === null || isReach(sense.range));
-    if (!isPlainObject(sense) || !hasOwn(LEVELS, sense.needs) || !isRange) fail(where, 'a sense is ' + JSON.stringify(sense) + '; fix: give { id, label, needs: "dark"|"dim"|"bright", range?: cells or null }');
+  /** Throw unless a sense row is good under these levels. */
+  function checkSense(sense, where, set) {
+    const isRange = isPlainObject(sense) && (sense.range === undefined || sense.range === null || isReach(sense.range));
+    if (isRange && hasOwn(set.indexOf, sense.needs)) return;
+    const words = isPlainObject(sense) ? '{ id ' + quoted(sense.id) + ', needs ' + quoted(sense.needs) + ', range ' + quoted(sense.range) + ' }' : quoted(sense);
+    fail(where, 'a sense is ' + words + '; fix: give { id, label, needs: ' + set.names.map((name) => '"' + name + '"').join('|') + ', range?: cells or null }');
   }
 
   /** Throw unless every eye stands on the board with a list of good senses. */
-  function checkEyes(eyes, grid, where) {
+  function checkEyes(eyes, grid, where, set) {
     if (!Array.isArray(eyes)) fail(where, 'needs a list of eyes; fix: pass [{ x, y, senses: [Kit.light.SENSES.eyes] }], empty for none');
     eyes.forEach((eye, index) => {
-      if (!isPlainObject(eye) || !Number.isInteger(eye.x) || !Number.isInteger(eye.y) || !Array.isArray(eye.senses)) fail(where, 'eye ' + index + ' is ' + JSON.stringify(eye) + '; fix: give { x, y, senses: [...] }');
+      if (!isPlainObject(eye) || !Number.isInteger(eye.x) || !Number.isInteger(eye.y) || !Array.isArray(eye.senses)) fail(where, 'eye ' + index + ' is ' + quoted(eye) + '; fix: give { x, y, senses: [...] }');
       if (!grid.inside(eye.x, eye.y)) fail(where, 'eye ' + index + ' stands at (' + eye.x + ', ' + eye.y + '), off a board ' + grid.w + ' by ' + grid.h + '; fix: leave out eyes that are not on this board');
-      eye.senses.forEach((sense) => checkSense(sense, where));
+      eye.senses.forEach((sense) => checkSense(sense, where, set));
     });
   }
 
   /** Throw unless a mask has one entry a cell. */
   function checkMask(mask, cellCount, name, where) {
-    if (!mask || typeof mask.length !== 'number' || mask.length !== cellCount) fail(where, name + ' has ' + (mask ? mask.length : mask) + ' entries; fix: pass one entry a cell (' + cellCount + '), index y * w + x');
+    if (!mask || typeof mask.length !== 'number' || mask.length !== cellCount) fail(where, name + ' has ' + (mask ? quoted(mask.length) : mask) + ' entries; fix: pass one entry a cell (' + cellCount + '), index y * w + x');
+  }
+
+  // ---- a game's own levels -------------------------------------------------------------------------------------------
+
+  /** Check one level row a caller lays over the kit's. */
+  function checkLevelRow(id, row) {
+    const fix = '; fix: give { label: text, rank: a number (darker is lower), seen: a number above ' + MEMORY_BRIGHTNESS.remembered + ' and at most 1 } under an id of letters, digits, "-" or "_"';
+    const isSeen = isPlainObject(row) && Number.isFinite(row.seen) && row.seen > MEMORY_BRIGHTNESS.remembered && row.seen <= 1;
+    const isGood = Kit.doors.isId(id) && isSeen && Kit.doors.isPlainText(row.label, Kit.doors.LIMITS.LABEL_LENGTH) && Number.isFinite(row.rank);
+    if (isGood) return;
+    const words = isPlainObject(row) ? '{ label ' + quoted(row.label) + ', rank ' + quoted(row.rank) + ', seen ' + quoted(row.seen) + ' }' : quoted(row);
+    fail('configured', 'level ' + quoted(id) + ' is ' + words + fix);
+  }
+
+  /** Throw unless the levels are few enough for a byte and no two share a rank. */
+  function checkLevelOrder(rows) {
+    const ids = Object.keys(rows);
+    if (ids.length > LEVELS_MOST) fail('configured', 'there are ' + ids.length + ' levels; fix: at most ' + LEVELS_MOST + ', as a cell\'s level is one byte');
+    const tied = ids.find((id, index) => ids.slice(index + 1).some((other) => rows[other].rank === rows[id].rank));
+    if (tied !== undefined) fail('configured', 'level "' + tied + '" has rank ' + rows[tied].rank + ', as another level does; fix: give each level its own rank');
+  }
+
+  /**
+   * The level rows a caller's options lay over a table of levels: a row of the same id replaces the old one whole,
+   * and every other row stays.
+   * @param {Object<string, LevelRow>} base
+   * @param {*} options
+   * @returns {Object<string, LevelRow>}
+   */
+  function levelRowsOver(base, options) {
+    if (!isPlainObject(options)) fail('configured', 'options are ' + quoted(options) + '; fix: pass { levels? }');
+    const unknown = Object.keys(options).find((name) => !OPTION_NAMES.includes(name));
+    if (unknown !== undefined) fail('configured', 'unknown option ' + quoted(unknown) + '; fix: the options are ' + OPTION_NAMES.join(', '));
+    const given = options.levels === undefined ? {} : options.levels;
+    if (!isPlainObject(given)) fail('configured', 'levels is ' + quoted(given) + '; fix: pass a table of rows by id, such as { moonlight: { label: "Moonlight", rank: 0.5, seen: 0.6 } }');
+    Object.entries(given).forEach(([id, row]) => checkLevelRow(id, row));
+    const copies = Object.fromEntries(Object.entries(given).map(([id, row]) => [id, { label: row.label, rank: row.rank, seen: row.seen }]));
+    const rows = { ...base, ...copies };
+    checkLevelOrder(rows);
+    return freezeRows(rows);
   }
 
   // ---- lighting ----------------------------------------------------------------------------------------------------
@@ -165,18 +294,27 @@
     return { x0: Math.max(0, x - span), y0: Math.max(0, y - span), x1: Math.min(grid.w - 1, x + span), y1: Math.min(grid.h - 1, y + span) };
   };
 
+  /** The level (its place in rank order) one range of a light gives. */
+  const levelOfRange = (light, range, set) => {
+    const levelId = isPlainObject(light.gives) && light.gives[range] !== undefined ? light.gives[range] : DEFAULT_GIVES[range];
+    return set.indexOf[levelId];
+  };
+
   /**
    * Raise each cell one light reaches to the level that light gives it.
    * @param {Object} grid
    * @param {LightRow} light
    * @param {SightOptions} sight
    * @param {Uint8Array} lit   the levels so far; raised in place (it is this file's own scratch array)
+   * @param {LevelSet} set
    */
-  function addLight(grid, light, sight, lit) {
+  function addLight(grid, light, sight, lit, set) {
     const reach = light.bright + light.dim;
     if (reach <= 0) return;
     const reached = Kit.sight.fov(grid, light.x, light.y, { radius: reach, blocks: sight.blocksSight, edges: sight.edges || undefined });
     const brightRim = light.bright > 0 ? squaredRim(light.bright) : -1;
+    const innerLevel = levelOfRange(light, 'bright', set);
+    const outerLevel = levelOfRange(light, 'dim', set);
     const box = boxAround(grid, light.x, light.y, reach);
     // Hot path (every light, every time a door moves): index loops over the light's own square only.
     for (let y = box.y0; y <= box.y1; y++) {
@@ -184,7 +322,7 @@
         const index = y * grid.w + x;
         if (!reached[index]) continue;
         const offsetX = x - light.x, offsetY = y - light.y;
-        const level = offsetX * offsetX + offsetY * offsetY <= brightRim ? LEVELS.bright : LEVELS.dim;
+        const level = offsetX * offsetX + offsetY * offsetY <= brightRim ? innerLevel : outerLevel;
         if (level > lit[index]) lit[index] = level;
       }
     }
@@ -192,14 +330,17 @@
 
   /**
    * The light level of every cell. A light lights only what a line from its cell reaches, so it does not pass a
-   * wall or a shut door: each line is Kit.sight.fov's. A cell is bright within "bright" cells of the light, dim
-   * within "bright + dim", and otherwise at the ambient level; where lights overlap the brightest wins. A cell
-   * that blocks sight (a wall) is lit when it faces a light, as fov sees it.
+   * wall or a shut door: each line is Kit.sight.fov's. A cell within "bright" cells of a light gets the level its
+   * inner range gives (bright, unless the light's "gives" says another), a cell within "bright + dim" the level its
+   * outer range gives (dim, unless it says another), and any other cell the ambient level; where lights overlap the
+   * brightest wins, and no light makes a cell darker than the ambient level. A cell that blocks sight (a wall) is
+   * lit when it faces a light, as fov sees it.
    * @param {Object} grid                 a Kit.grid, Kit.mapMake.boardOf(map), or anything with w, h, get and inside
    * @param {LightRow[]} lights           those with isOn false give no light
-   * @param {SightOptions & {ambient?: 'dark'|'dim'|'bright'}} options   ambient: the level of a cell no light reaches;
-   *                                      default 'dark', 'bright' for daylight
-   * @returns {Uint8Array} one level a cell (Kit.light.LEVELS), index y * grid.w + x
+   * @param {SightOptions & {ambient?: string}} options   ambient: the id of the level of a cell no light reaches;
+   *                                      default "dark", "bright" for daylight
+   * @param {LevelSet} set                the levels in force
+   * @returns {Uint8Array} one level a cell (its place in LEVEL_NAMES: Kit.light.LEVELS), index y * grid.w + x
    * @throws when the board, a light or an option is malformed, or a light stands off the board
    * @complexity O(cells + lights x (bright + dim)^2) time without edges; with edges that block sight each lit cell
    *   also walks its line to the light, O(lights x (bright + dim)^3) at worst, and every light takes one scratch mask
@@ -209,14 +350,14 @@
    * const board = Kit.mapMake.boardOf(map);
    * const lit = Kit.light.levels(board, map.lights, { blocksSight: (tile) => tile.blocksSight, edges: board.edges });
    */
-  function levels(grid, lights, options) {
+  function lightLevels(grid, lights, options, set) {
     checkGrid(grid, 'levels');
     const sight = sightOptions(options, 'levels');
-    const ambient = options.ambient === undefined ? 'dark' : options.ambient;
-    if (!hasOwn(LEVELS, ambient)) fail('levels', 'ambient is ' + JSON.stringify(ambient) + '; fix: use "dark", "dim" or "bright"');
-    checkLights(lights, grid, 'levels');
-    const lit = new Uint8Array(grid.w * grid.h).fill(LEVELS[ambient]);
-    lights.filter((light) => light.isOn !== false).forEach((light) => addLight(grid, light, sight, lit));
+    const ambient = options.ambient === undefined ? DEFAULT_AMBIENT : options.ambient;
+    if (!hasOwn(set.indexOf, ambient)) fail('levels', 'ambient is ' + quoted(ambient) + '; fix: use ' + eitherOf(set.names));
+    checkLights(lights, grid, 'levels', set);
+    const lit = new Uint8Array(grid.w * grid.h).fill(set.indexOf[ambient]);
+    lights.filter((light) => light.isOn !== false).forEach((light) => addLight(grid, light, sight, lit, set));
     return lit;
   }
 
@@ -241,13 +382,14 @@
    * @param {SightOptions} sight
    * @param {number} mostRange        cells: the reach of a sense with no range of its own
    * @param {Uint8Array} seenNow      raised in place (this file's own scratch array)
+   * @param {LevelSet} set
    */
-  function seeWithEye(grid, eye, lightLevels, sight, mostRange, seenNow) {
+  function seeWithEye(grid, eye, lightLevels, sight, mostRange, seenNow, set) {
     if (eye.senses.length === 0) return;
     const reaches = eye.senses.map((sense) => reachOf(sense, mostRange));
     const edges = sight.edges || undefined;
     const inView = Kit.sight.fov(grid, eye.x, eye.y, { radius: Math.max(...reaches), blocks: sight.blocksSight, edges });
-    eye.senses.forEach((sense, index) => seeWith(grid, eye, inView, { reach: reaches[index], needed: LEVELS[sense.needs] }, lightLevels, sight, seenNow));
+    eye.senses.forEach((sense, index) => seeWith(grid, eye, inView, { reach: reaches[index], needed: set.indexOf[sense.needs] }, lightLevels, sight, seenNow));
   }
 
   /**
@@ -312,15 +454,16 @@
   }
 
   /**
-   * The cells some eyes see now. A sense sees a cell when the cell's light is at least what the sense needs, the
-   * cell is within the sense's range, and a line of sight reaches it (Kit.sight.fov). A cell that blocks sight (a
-   * wall) is seen when it bounds a cell the same eye sees, on the side facing the eye.
+   * The cells some eyes see now. A sense sees a cell when the cell's light is at least the level the sense needs,
+   * the cell is within the sense's range, and a line of sight reaches it (Kit.sight.fov). A cell that blocks sight
+   * (a wall) is seen when it bounds a cell the same eye sees, on the side facing the eye.
    * @param {Object} grid                     as levels takes it
-   * @param {Eye[]} eyes
+   * @param {Eye[]} eyes                      each sense needing a level in force
    * @param {ArrayLike<number>} lightLevels   from levels(), one level a cell
    * @param {SightOptions & {mostRange?: number}} options   mostRange: cells, how far a sense with no range of its own
    *                                          reaches, so the work stays bounded on a large board; default the
    *                                          board's longer side
+   * @param {LevelSet} set                    the levels in force
    * @returns {Uint8Array} 1 where at least one eye sees the cell through at least one sense, index y * grid.w + x
    * @throws when the board, an eye, a sense, the light levels or an option is malformed
    * @complexity One Kit.sight.fov an eye, out to its furthest sense: O(eyes x (R^2 + senses x (r^2 + cells))) time
@@ -332,15 +475,15 @@
    * @example
    * const now = Kit.light.seen(board, [{ x: 2, y: 3, senses: [Kit.light.SENSES.eyes] }], lit, { blocksSight, edges: board.edges });
    */
-  function seen(grid, eyes, lightLevels, options) {
+  function seenBy(grid, eyes, lightLevels, options, set) {
     checkGrid(grid, 'seen');
     const sight = sightOptions(options, 'seen');
-    checkEyes(eyes, grid, 'seen');
+    checkEyes(eyes, grid, 'seen', set);
     checkMask(lightLevels, grid.w * grid.h, 'lightLevels', 'seen');
     const mostRange = options.mostRange === undefined ? Math.max(grid.w, grid.h) : options.mostRange;
-    if (!isReach(mostRange)) fail('seen', 'mostRange is ' + mostRange + '; fix: give cells, 0 or more, or leave it out');
+    if (!isReach(mostRange)) fail('seen', 'mostRange is ' + quoted(mostRange) + '; fix: give cells, 0 or more, or leave it out');
     const seenNow = new Uint8Array(grid.w * grid.h);
-    eyes.forEach((eye) => seeWithEye(grid, eye, lightLevels, sight, mostRange, seenNow));
+    eyes.forEach((eye) => seeWithEye(grid, eye, lightLevels, sight, mostRange, seenNow, set));
     return seenNow;
   }
 
@@ -359,48 +502,52 @@
   }
 
   /**
-   * The brightness Kit.ui.Board draws each cell at (its "light" prop): seen cells by their light, remembered cells
-   * fainter, cells never seen 0, which the Board draws as fog.
+   * The brightness Kit.ui.Board draws each cell at (its "light" prop): a seen cell by its level's row of
+   * BRIGHTNESS, a remembered cell fainter, a cell never seen 0, which the Board draws as fog. A level past the
+   * brightest in force is drawn as the brightest.
    * @param {ArrayLike<number>} seenNow               from seen()
    * @param {ArrayLike<number>|null} everSeen         from remembered(); null: nothing remembered
    * @param {ArrayLike<number>} lightLevels           from levels()
-   * @param {Object<string, number>} [brightness]     rows laid over BRIGHTNESS, each 0 to 1
+   * @param {Object<string, number>} brightness       rows laid over BRIGHTNESS, each 0 to 1
+   * @param {LevelSet} set                            the levels in force
    * @returns {Float32Array} one brightness a cell
    * @throws when the masks differ in length or a brightness is not 0 to 1
    * @complexity O(cells)
    */
-  function boardLight(seenNow, everSeen, lightLevels, brightness = {}) {
+  function boardLightOf(seenNow, everSeen, lightLevels, brightness, set) {
     if (!seenNow || typeof seenNow.length !== 'number') fail('boardLight', 'seenNow is not a mask; fix: pass what Kit.light.seen returned');
     checkMask(lightLevels, seenNow.length, 'lightLevels', 'boardLight');
     if (everSeen !== null && everSeen !== undefined) checkMask(everSeen, seenNow.length, 'everSeen', 'boardLight');
-    const table = brightnessTable(brightness);
+    const table = brightnessTable(brightness, set);
+    const brightest = set.names.length - 1;
     return Float32Array.from(seenNow, (isSeen, index) => {
-      if (isSeen) return table[SEEN_BRIGHTNESS_KEYS[Math.min(lightLevels[index], LEVELS.bright)]];
+      if (isSeen) return table[set.seenKeys[Math.min(lightLevels[index], brightest)]];
       return everSeen && everSeen[index] ? table.remembered : table.unseen;
     });
   }
 
   /** BRIGHTNESS with a caller's rows laid over it, checked. */
-  function brightnessTable(brightness) {
+  function brightnessTable(brightness, set) {
     if (!isPlainObject(brightness)) fail('boardLight', 'brightness is not a table; fix: pass rows such as { remembered: 0.25 }, or leave it out');
     Object.entries(brightness).forEach(([name, value]) => {
-      if (!hasOwn(BRIGHTNESS, name)) fail('boardLight', 'unknown brightness "' + name + '"; fix: the rows are ' + Object.keys(BRIGHTNESS).join(', '));
-      if (!Number.isFinite(value) || value < 0 || value > 1) fail('boardLight', 'brightness ' + name + ' is ' + value + '; fix: give a number from 0 to 1');
+      if (!hasOwn(set.brightness, name)) fail('boardLight', 'unknown brightness ' + quoted(name) + '; fix: the rows are ' + Object.keys(set.brightness).join(', '));
+      if (!Number.isFinite(value) || value < 0 || value > 1) fail('boardLight', 'brightness ' + name + ' is ' + quoted(value) + '; fix: give a number from 0 to 1');
     });
-    return { ...BRIGHTNESS, ...brightness };
+    return { ...set.brightness, ...brightness };
   }
 
   /**
    * Rows for the Board's "glows" prop: a pool of light round each light that is on, as wide as it reaches.
    * @param {LightRow[]} lights
+   * @param {LevelSet} set
    * @returns {Array<{id: string, x: number, y: number, radius: number, colour?: string}>} centres in cells
    * @throws when a light is malformed
    * @complexity O(lights)
    */
-  function glows(lights) {
+  function glowsOf(lights, set) {
     if (!Array.isArray(lights)) fail('glows', 'needs a list of lights; fix: pass an array, empty for none');
     lights.forEach((light) => {
-      const problem = problemOf(light);
+      const problem = lightProblem(light, set);
       if (problem) fail('glows', problem);
     });
     return lights.filter((light) => light.isOn !== false && light.bright + light.dim > 0).map((light) => {
@@ -409,5 +556,49 @@
     });
   }
 
-  Kit.light = { LEVELS, LEVEL_NAMES, SENSES, BRIGHTNESS, levels, seen, remembered, boardLight, glows, problemOf };
+  // ---- the functions over one table of levels ------------------------------------------------------------------------
+
+  /**
+   * The members of Kit.light over one table of levels.
+   * @param {Object<string, LevelRow>} levelRows
+   * @returns {Object} the members of Kit.light
+   * @complexity O(levels x log levels) once
+   */
+  function lightOver(levelRows) {
+    const set = levelSetOf(levelRows);
+    return {
+      LEVEL_ROWS: levelRows,
+      LEVELS: set.indexOf,
+      LEVEL_NAMES: set.names,
+      SENSES,
+      BRIGHTNESS: set.brightness,
+      levels: (grid, lights, options) => lightLevels(grid, lights, options, set),
+      seen: (grid, eyes, lightLevels, options) => seenBy(grid, eyes, lightLevels, options, set),
+      remembered,
+      boardLight: (seenNow, everSeen, lightLevels, brightness = {}) => boardLightOf(seenNow, everSeen, lightLevels, brightness, set),
+      glows: (lights) => glowsOf(lights, set),
+      /**
+       * What is wrong with a light row under these levels, or null.
+       * @param {*} light
+       * @returns {string|null} the cause and the fix
+       */
+      problemOf: (light) => lightProblem(light, set),
+      /**
+       * The same functions with a game's own levels laid over these: a row of the same id replaces the old one
+       * whole, and every other row stays, so "dark", "dim" and "bright" are always there.
+       * @param {{levels?: Object<string, LevelRow>}} [options]
+       * @returns {Object} the members of Kit.light over the merged levels
+       * @throws when an option is unknown, a row is malformed, two levels share a rank, or there are more than 256
+       * @example
+       * const light = Kit.light.configured({ levels: {
+       *   moonlight: { label: 'Moonlight', rank: 0.5, seen: 0.6 },
+       *   deepDark: { label: 'Magical darkness', rank: -1, seen: 0.4 },
+       * } });
+       * // light.LEVELS is { deepDark: 0, dark: 1, moonlight: 2, dim: 3, bright: 4 }; a sense needs: 'deepDark' sees in it
+       */
+      configured: (options = {}) => lightOver(levelRowsOver(levelRows, options)),
+    };
+  }
+
+  Kit.light = lightOver(LEVEL_ROWS);
 })();
