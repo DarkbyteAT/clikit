@@ -6,9 +6,11 @@
  * the flat cards each spectator is made of, come as plain data for an instanced mesh.
  *
  * Owns:  `Kit.stadium.RAMPS` (the ramp names a ground's palette must have), `Kit.stadium.END`,
- *        `Kit.stadium.SURFACE` and `Kit.stadium.CROWD` (the default rows), `Kit.stadium.end` (paint an end,
- *        return its seats), `Kit.stadium.surface` (paint a pitch, court or track), `Kit.stadium.cards` (a
- *        spectator as cards) and `Kit.stadium.lift` (how a spectator bobs and jumps).
+ *        `Kit.stadium.SURFACE`, `Kit.stadium.CROWD`, `Kit.stadium.FLOOR` and `Kit.stadium.BACKDROP` (the default
+ *        rows), `Kit.stadium.end` (paint an end, return its seats), `Kit.stadium.surface` (paint a pitch, court or
+ *        track), `Kit.stadium.floor` (paint polished boards with their marks), `Kit.stadium.backdrop` (paint the sky,
+ *        hills, trees and lawn beyond a ground with no stand), `Kit.stadium.strung` (where things hang on a sagging
+ *        cord), `Kit.stadium.cards` (a spectator as cards) and `Kit.stadium.lift` (how a spectator bobs and jumps).
  * Does not own: paint itself (kit/paint.js), colour (a game's palette, under the names of `RAMPS`), the meshes
  *        (the caller makes one from each book with `Kit.paint.geometry`, and an instanced quad for the crowd),
  *        lit things that stand on the ground (goals, balls, people), or the rules of any sport.
@@ -37,6 +39,8 @@
     surface: ['grass', 'stripe', 'worn', 'line'],
     end: ['stand', 'step', 'rail', 'roof', 'board', 'boardAlt', 'flag', 'sky', 'haze', 'cloud', 'glow', 'lamp'],
     crowd: ['skin', 'hair', 'crowd', 'scarf'],
+    floor: ['wood', 'grain', 'mark'],
+    backdrop: ['sky', 'haze', 'cloud', 'hill', 'tree', 'trunk'],
   });
 
   /**
@@ -113,6 +117,36 @@
    */
 
   /**
+   * Paints a sky: bands from the horizon up, a dithered row where two meet, and flat-bottomed clouds. Shared by
+   * an end and a backdrop, so every ground's sky is painted one way.
+   * @param {Object} book a `Kit.paint.book`
+   * @param {number} skyZ the z of the sky's wall
+   * @param {number} toward 1 when the surface (and the viewer) lies towards +z of it, -1 for -z
+   * @param {Object} sky a row shaped like `END.sky`
+   * @param {number} proud how far each layer stands off the one behind it, metres
+   * @returns {void}
+   * @complexity O(bands x dither blocks + clouds)
+   */
+  const paintSky = (book, skyZ, toward, sky, proud) => {
+    sky.bands.forEach(([top, ramp, tone], index) => {
+      const from = index === 0 ? sky.floor : sky.bands[index - 1][0];
+      book.wall(-sky.halfWidth, sky.halfWidth, from, top, skyZ, ramp, tone);
+      if (index === 0 || index > sky.dither.upTo) return;
+      for (let x = -sky.halfWidth; x < sky.halfWidth; x += sky.dither.block * 2) book.wall(x, x + sky.dither.block, from - sky.dither.height, from, skyZ + toward * proud, ramp, tone);
+    });
+    const cloudZ = skyZ + toward * proud * 2;
+    sky.clouds.forEach(([x, underside, width]) => {
+      const centre = x * toward;
+      const { height, bump } = sky.cloud;
+      book.wall(centre - width / 2, centre + width / 2, underside, underside + height * 0.5, cloudZ, 'cloud', TONE.base);
+      book.wall(centre - width * 0.42, centre + width * 0.4, underside + height * 0.5, underside + height, cloudZ, 'cloud', TONE.light);
+      book.wall(centre - width * 0.3, centre - width * 0.02, underside + height, underside + height * (1 + bump), cloudZ, 'cloud', TONE.light);
+      book.wall(centre + width * 0.08, centre + width * 0.28, underside + height, underside + height * (1 + bump * 0.6), cloudZ, 'cloud', TONE.light);
+    });
+
+  };
+
+  /**
    * Paints an end into a book, farthest things first, and says who could sit in it.
    * @param {Object} book a `Kit.paint.book`
    * @param {{edge: number, toward: number, turn?: number}} place `edge`: z of the surface's edge; `toward`: 1 when
@@ -133,23 +167,7 @@
     const backZ = zOf(stand.behind + stand.tiers * stand.run);
     const roofY = standTop + roof.lift;
 
-    // Sky: bands, a dithered row where two meet, and flat-bottomed clouds.
-    const skyZ = zOf(sky.behind);
-    sky.bands.forEach(([top, ramp, tone], index) => {
-      const from = index === 0 ? sky.floor : sky.bands[index - 1][0];
-      book.wall(-sky.halfWidth, sky.halfWidth, from, top, skyZ, ramp, tone);
-      if (index === 0 || index > sky.dither.upTo) return;
-      for (let x = -sky.halfWidth; x < sky.halfWidth; x += sky.dither.block * 2) book.wall(x, x + sky.dither.block, from - sky.dither.height, from, skyZ + toward * proud, ramp, tone);
-    });
-    const cloudZ = skyZ + toward * proud * 2;
-    sky.clouds.forEach(([x, underside, width]) => {
-      const centre = x * toward;
-      const { height, bump } = sky.cloud;
-      book.wall(centre - width / 2, centre + width / 2, underside, underside + height * 0.5, cloudZ, 'cloud', TONE.base);
-      book.wall(centre - width * 0.42, centre + width * 0.4, underside + height * 0.5, underside + height, cloudZ, 'cloud', TONE.light);
-      book.wall(centre - width * 0.3, centre - width * 0.02, underside + height, underside + height * (1 + bump), cloudZ, 'cloud', TONE.light);
-      book.wall(centre + width * 0.08, centre + width * 0.28, underside + height, underside + height * (1 + bump * 0.6), cloudZ, 'cloud', TONE.light);
-    });
+    paintSky(book, zOf(sky.behind), toward, sky, proud);
 
     // Floodlights behind the stand: a halo that is only there by palette, a mast, a dark head and a grid of bulbs.
     const lampZ = zOf(stand.behind + stand.tiers * stand.run + lamp.behind);
@@ -293,6 +311,143 @@
   };
 
   /**
+   * A polished floor of boards: a bowling lane, a court, a deck, a shuffleboard table. Boards run along z and
+   * take the ramps of `planks.pattern` in turn; a `sheen` is a lighter streak of the wood where it mirrors the
+   * light (painted, not reflected); `marks` are painted on top: an `arrow` (a narrow triangle whose tip points
+   * along `points`, -1 for -z), a `dot`, or a `rect` (a line). Heights are layers above the boards, metres.
+   */
+  const FLOOR = Object.freeze({
+    centre: 0, // x of the floor's middle
+    halfWidth: 0.525,
+    from: -18.3, // z of its far end
+    to: 0,
+    planks: { count: 9, pattern: ['wood', 'grain'], tone: TONE.base },
+    sheen: [], // { x, width, from, to, tone? }: a streak, x from the floor's middle
+    marks: [], // { arrow: { x, z, width, length, points? } } | { dot: { x, z, radius, sides? } } | { rect: [fromX, toX, fromZ, toZ] }, each with an optional tone; x from the floor's middle
+    markTone: TONE.base,
+    dotSides: 8,
+    tipShare: 0.12, // an arrow's tip is this share of its base's width, so it reads as a point without a sliver quad
+    layer: { wood: 0, sheen: 0.003, mark: 0.006 },
+  });
+
+  /**
+   * A backdrop: what is seen beyond a ground that has no stand. A sky (the row of `END.sky`), a band of distant
+   * hills at the horizon, a hedge of round tops, trees each a trunk and a crown with a lit side, and the lawn
+   * from the horizon to `ground.to` metres in front of the edge, mown in stripes. `behind` distances are from
+   * the edge, away from the surface; a tree is `[x, behind, trunk height, crown radius]`.
+   */
+  const BACKDROP = Object.freeze({
+    sky: END.sky,
+    hills: { behind: 30, height: 1.4, halfWidth: 80, bumps: [[-34, 2.6, 9], [-12, 2.2, 7], [9, 2.8, 10], [30, 2.3, 8]] }, // a bump: [x, top, half width]
+    hedge: { behind: 22, height: 0.9, halfWidth: 40, crown: 0.9, every: 2, sides: 6 },
+    trees: [[-16, 20, 1.6, 1.9], [-8.5, 24, 1.9, 2.3], [7.5, 21, 1.5, 1.8], [15, 25, 2.1, 2.5], [23, 19, 1.4, 1.7]],
+    crownLight: { share: 0.62, lift: 0.25, across: -0.22 }, // the lit side of a crown: a smaller circle up and towards the light
+    treeShape: { trunkWidth: 0.12, trunkInCrown: 0.4 }, // a trunk's half width, and how far it reaches into the crown, as shares of the crown's radius
+    ground: { to: 30, halfWidth: 60, stripeDepth: 3, layer: -0.02 },
+    proud: 0.02,
+  });
+
+  /**
+   * Paints a polished floor into a book.
+   * @param {Object} book a `Kit.paint.book`
+   * @param {Object} [spec=FLOOR] a row shaped like `FLOOR` (spread `FLOOR` and state what differs)
+   * @returns {Object} the book
+   * @complexity O(planks + sheen streaks + marks x sides)
+   * @example
+   * Kit.stadium.floor(book, { ...Kit.stadium.FLOOR, marks: [{ rect: [-0.525, 0.525, -0.01, 0.01] }, { arrow: { x: 0, z: -4.6, width: 0.07, length: 0.2 } }] });
+   */
+  const floor = (book, spec = FLOOR) => {
+    const { planks, layer, centre } = spec;
+    const boardWidth = (spec.halfWidth * 2) / planks.count;
+    for (let board = 0; board < planks.count; board++) {
+      const fromX = centre - spec.halfWidth + board * boardWidth;
+      book.floor(fromX, fromX + boardWidth, spec.from, spec.to, layer.wood, planks.pattern[board % planks.pattern.length], planks.tone);
+    }
+    spec.sheen.forEach(({ x, width, from, to, tone = TONE.light }) => book.floor(centre + x - width / 2, centre + x + width / 2, from, to, layer.sheen, 'wood', tone));
+    spec.marks.forEach((mark) => {
+      const tone = mark.tone === undefined ? spec.markTone : mark.tone;
+      if (mark.rect) {
+        const [fromX, toX, fromZ, toZ] = mark.rect;
+        return book.floor(centre + fromX, centre + toX, fromZ, toZ, layer.mark, 'mark', tone);
+      }
+      if (mark.dot) {
+        const { x, z, radius, sides = spec.dotSides } = mark.dot;
+        return book.disc({ x: centre + x, y: layer.mark, z, rings: [[radius, 'mark', tone]], sides });
+      }
+      const { x, z, width, length, points = -1 } = mark.arrow;
+      const [baseZ, tipZ] = [z - (points * length) / 2, z + (points * length) / 2];
+      const [baseHalf, tipHalf] = [width / 2, (width * spec.tipShare) / 2];
+      return book.quad([[centre + x - baseHalf, layer.mark, baseZ], [centre + x + baseHalf, layer.mark, baseZ], [centre + x + tipHalf, layer.mark, tipZ], [centre + x - tipHalf, layer.mark, tipZ]], 'mark', tone);
+    });
+    return book;
+  };
+
+  /**
+   * Paints a backdrop into a book, farthest things first: the sky, the hills, the trees, the hedge and the lawn.
+   * @param {Object} book a `Kit.paint.book`
+   * @param {{edge: number, toward: number}} place as for `end`: `edge` is the z the backdrop stands behind,
+   *   `toward` 1 when the surface lies towards +z of it, -1 for -z
+   * @param {Object} [spec=BACKDROP] a row shaped like `BACKDROP`
+   * @returns {Object} the book
+   * @complexity O(sky blocks + bumps + hedge crowns + trees + lawn stripes); about 650 quads for `BACKDROP`
+   * @example
+   * Kit.stadium.backdrop(book, { edge: -20, toward: 1 });
+   */
+  const backdrop = (book, place, spec = BACKDROP) => {
+    const { hills, hedge, trees, crownLight, treeShape, ground, proud } = spec;
+    const { toward } = place;
+    const zOf = (behind) => place.edge - toward * behind;
+    paintSky(book, zOf(spec.sky.behind), toward, spec.sky, proud);
+
+    // Hills: a band along the horizon with round tops rising from it, in the lawn's colour turned deep by distance.
+    const hillZ = zOf(hills.behind);
+    book.wall(-hills.halfWidth, hills.halfWidth, ground.layer, hills.height, hillZ, 'hill', TONE.shade);
+    hills.bumps.forEach(([x, top, halfWidth]) => book.circle({ x: x * toward, y: hills.height, z: hillZ + toward * proud, radius: halfWidth, squash: (top - hills.height) / halfWidth, ramp: 'hill', tone: TONE.shade }));
+
+    // Trees: a trunk, a crown and its lit side.
+    trees.forEach(([x, behind, trunk, crown]) => {
+      const treeZ = zOf(behind);
+      const treeX = x * toward;
+      book.wall(treeX - crown * treeShape.trunkWidth, treeX + crown * treeShape.trunkWidth, ground.layer, trunk + crown * treeShape.trunkInCrown, treeZ, 'trunk', TONE.base);
+      book.circle({ x: treeX, y: trunk + crown, z: treeZ + toward * proud, radius: crown, ramp: 'tree', tone: TONE.base });
+      book.circle({ x: treeX + crown * crownLight.across * toward, y: trunk + crown * (1 + crownLight.lift), z: treeZ + toward * proud * 2, radius: crown * crownLight.share, ramp: 'tree', tone: TONE.light });
+    });
+
+    // The hedge: a band with a round crown every few metres along its top.
+    const hedgeZ = zOf(hedge.behind);
+    book.wall(-hedge.halfWidth, hedge.halfWidth, ground.layer, hedge.height, hedgeZ, 'tree', TONE.shade);
+    for (let x = -hedge.halfWidth; x <= hedge.halfWidth; x += hedge.every) book.circle({ x, y: hedge.height, z: hedgeZ + toward * proud, radius: hedge.crown, squash: 0.6, ramp: 'tree', tone: TONE.shade, sides: hedge.sides });
+
+    // The lawn, mown in stripes across the view, from the horizon to in front of the edge.
+    const [farZ, nearZ] = [zOf(hills.behind), zOf(-ground.to)];
+    const stripes = Math.ceil(Math.abs(nearZ - farZ) / ground.stripeDepth - EPSILON);
+    for (let stripe = 0; stripe < stripes; stripe++) {
+      const [fromZ, toZ] = [farZ + toward * stripe * ground.stripeDepth, farZ + toward * Math.min((stripe + 1) * ground.stripeDepth, Math.abs(nearZ - farZ))];
+      book.floor(-ground.halfWidth, ground.halfWidth, Math.min(fromZ, toZ), Math.max(fromZ, toZ), ground.layer, 'hill', stripe % 2 ? TONE.shade : TONE.base);
+    }
+    return book;
+  };
+
+  /**
+   * Points along a cord hung between two posts, sagging under its own weight (a parabola, close to the true
+   * catenary at these sags): where to place lanterns, bunting or fairy lights, or the joints of the cord itself.
+   * @param {{from: number[], to: number[], count: number, sag: number, ends?: boolean}} cord `from` and `to`:
+   *   [x, y, z] of the tie points, metres; `count` points; `sag`: metres the middle hangs below the straight
+   *   line; `ends`: true to include both tie points (for the cord's joints), false to space them inside it (for
+   *   things hung from it)
+   * @returns {Array<{x: number, y: number, z: number}>}
+   * @complexity O(count)
+   * @example Kit.stadium.strung({ from: [-4, 2.8, 0], to: [-4, 2.8, -6], count: 5, sag: 0.4 })
+   */
+  const strung = ({ from, to, count, sag, ends = false }) =>
+    Array.from({ length: count }, (_unused, index) => {
+      const along = ends ? (count === 1 ? 0.5 : index / (count - 1)) : (index + 0.5) / count;
+      // 4 t (1 - t) is 1 at the middle and 0 at both ends.
+      const drop = sag * 4 * along * (1 - along);
+      return { x: lerp(from[0], to[0], along), y: lerp(from[1], to[1], along) - drop, z: lerp(from[2], to[2], along) };
+    });
+
+  /**
    * The cards a spectator is made of.
    * @param {Spectator} member
    * @returns {Array<{card: number[], run: string, index: number}>} each card's `[width, height, lift, proud]`, and
@@ -320,5 +475,5 @@
     return Math.max(bob, jump);
   };
 
-  Kit.stadium = { RAMPS, END, SURFACE, CROWD, end, surface, cards, lift };
+  Kit.stadium = { RAMPS, END, SURFACE, CROWD, FLOOR, BACKDROP, end, surface, floor, backdrop, strung, cards, lift };
 })();

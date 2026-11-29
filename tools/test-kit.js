@@ -4823,6 +4823,54 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     const pitch = Kit.stadium.surface(bookOf(), { ...Kit.stadium.SURFACE, worn: [{ x: 0, z: 0, across: 0.5, deep: 0.3 }], lines: [{ rect: [-1, 1, 0, 0.1] }, { arc: { x: 0, z: 0, radius: 3, from: -0.5, to: 0.5, steps: 8 } }] });
     assert.strictEqual(pitch.quads(), 25 + 300 + 7 + 1 + 8, 'stripes, dashes, a worn patch, a line and an arc');
   });
+  test('stadium: a floor, a backdrop and a strung cord are painted from data in the ramps the module names', () => {
+    const named = new Set([...Kit.stadium.RAMPS.floor, ...Kit.stadium.RAMPS.backdrop]);
+    const used = new Set();
+    const bookOf = () => Kit.paint.book((ramp) => (used.add(ramp), 0));
+    const lane = Kit.stadium.floor(bookOf(), {
+      ...Kit.stadium.FLOOR,
+      centre: 2,
+      sheen: [{ x: 0, width: 0.2, from: -18, to: 0 }],
+      marks: [{ rect: [-0.5, 0.5, -0.01, 0.01] }, { dot: { x: 0.1, z: -2, radius: 0.02 } }, { arrow: { x: 0, z: -4.6, width: 0.07, length: 0.2 } }],
+    });
+    assert.strictEqual(lane.quads(), Kit.stadium.FLOOR.planks.count + 1 + 1 + Kit.stadium.FLOOR.dotSides + 1, 'boards, a streak, a line, a dot and an arrow');
+    const laneXs = lane.arrays().positions.filter((_value, index) => index % 3 === 0);
+    assert.ok(Math.abs(Math.min(...laneXs) - (2 - Kit.stadium.FLOOR.halfWidth)) < 1e-9 && Math.abs(Math.max(...laneXs) - (2 + Kit.stadium.FLOOR.halfWidth)) < 1e-9, 'the boards span the floor about its centre');
+    // The arrow's tip is its far end: the corners at the smaller z are the narrow ones.
+    const arrow = lane.arrays().positions.slice(-6 * 3);
+    const corners = Array.from({ length: 6 }, (_unused, index) => ({ x: arrow[index * 3], z: arrow[index * 3 + 2] }));
+    const tipWidth = Math.max(...corners.filter((corner) => corner.z < -4.6).map((corner) => corner.x)) - Math.min(...corners.filter((corner) => corner.z < -4.6).map((corner) => corner.x));
+    const baseWidth = Math.max(...corners.filter((corner) => corner.z > -4.6).map((corner) => corner.x)) - Math.min(...corners.filter((corner) => corner.z > -4.6).map((corner) => corner.x));
+    assert.ok(tipWidth < baseWidth / 4, `an arrow points down the lane: tip ${tipWidth}, base ${baseWidth}`);
+    const view = Kit.stadium.backdrop(bookOf(), { edge: -20, toward: 1 });
+    assert.ok([...used].every((ramp) => named.has(ramp)), `unnamed ramps: ${[...used].filter((ramp) => !named.has(ramp))}`);
+    assert.ok(view.quads() > 300 && view.quads() < 1000, `${view.quads()} quads`);
+    const walls = view.arrays().positions.filter((_value, index) => index % 3 === 2);
+    assert.ok(Math.max(...walls) <= -20 + Kit.stadium.BACKDROP.ground.to + 1e-9 && Math.min(...walls) >= -20 - Kit.stadium.BACKDROP.sky.behind - 1e-9, 'the backdrop stays between its sky and the near edge of its lawn');
+    const again = Kit.stadium.backdrop(bookOf(), { edge: -20, toward: 1 }).arrays().positions;
+    assert.deepStrictEqual(plain(again), plain(view.arrays().positions), 'the same every time');
+    const hung = Kit.stadium.strung({ from: [0, 3, 0], to: [0, 3, -8], count: 5, sag: 0.4 });
+    assert.strictEqual(hung.length, 5);
+    assert.ok(Math.abs(hung[2].y - (3 - 0.4)) < 1e-9 && Math.abs(hung[2].z + 4) < 1e-9, 'the middle hangs lowest, by the sag');
+    assert.ok(hung.every((point) => point.y < 3 && point.z < 0 && point.z > -8), 'hung things sit inside the cord, below its ties');
+    const joints = Kit.stadium.strung({ from: [0, 3, 0], to: [0, 3, -8], count: 3, sag: 0.4, ends: true });
+    assert.deepStrictEqual(plain(joints.map((point) => point.y)), [3, 2.6, 3], 'with ends, the tie points are the first and last');
+  });
+  test('paint: an upright circle is a fan of its sides, and a burst takes its paints in turn', () => {
+    const slots = { sun: 1, white: 2 };
+    const circle = Kit.paint.book((ramp) => slots[ramp]).circle({ x: 1, y: 2, z: -3, radius: 0.5, ramp: 'sun', tone: 0.5, sides: 10 });
+    assert.strictEqual(circle.quads(), 10);
+    const ys = circle.arrays().positions.filter((_value, index) => index % 3 === 1);
+    // Ten sides: the rim's highest and lowest points are a vertex at 72 degrees, sin 72 = 0.951 of the radius.
+    assert.ok(Math.abs(Math.max(...ys) - 2.476) < 0.002 && Math.abs(Math.min(...ys) - 1.524) < 0.002, `it stands upright about its centre: ${Math.min(...ys)}..${Math.max(...ys)}`);
+    assert.ok(circle.arrays().positions.filter((_value, index) => index % 3 === 2).every((z) => z === -3), 'on its wall');
+    const burst = Kit.paint.book((ramp) => slots[ramp]).burst({ x: 0, y: 0, z: 0, inner: 0.2, outer: 2, rays: 6, paints: [['sun', 0.5], ['white', 0.8]] });
+    assert.strictEqual(burst.quads(), 6);
+    const raySlots = burst.arrays().paints.filter((_value, index) => index % 24 === 0);
+    assert.deepStrictEqual(plain(raySlots), [1, 2, 1, 2, 1, 2], 'the paints alternate ray by ray');
+    assert.ok(burst.arrays().positions.filter((_value, index) => index % 3 === 1).every((y) => y >= -1e-9), 'by default the rays fill the half above the point');
+    assert.throws(() => Kit.paint.book(() => 0).burst({ x: 0, y: 0, z: 0, inner: 0, outer: 1, rays: 3, paints: [] }), /at least one/);
+  });
   test('spot kick stage: the grid is whole pixels on every screen and the default grain is a step finer than chunky', () => {
     ['games/penalty-stage.js'].forEach(loadKitFile);
     const STAGE = sandbox.SPOT_KICK_STAGE;
