@@ -1,3 +1,4 @@
+<meta charset="utf-8">
 <title>Pocket Loop Lab</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=IBM+Plex+Sans:wght@400;600&display=swap">
@@ -31,6 +32,9 @@
     --display: "Chakra Petch", "Trebuchet MS", system-ui, sans-serif;
     --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   }
+  /* An element the shell hides stays hidden whatever display its own rule gives it (.safe is a flex box): without
+     this the HUD of the last game showed over the menu on a page served as it is, outside the host's wrapper. */
+  [hidden] { display: none !important; }
   html, body { height: 100%; }
   body {
     background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 15px;

@@ -2517,6 +2517,18 @@ one task, is often not read at all. Rejected: each game blurring its own opener 
 copy it); moving focus onto the canvas (a canvas that takes focus shows a ring over the game and joins the tab
 order); Escape on every banner (a result card must be answered).
 
+## The page stands on its own when served as it is
+
+**Decision.** index.html declares its own encoding (`<meta charset="utf-8">`) and hides any element marked `hidden`
+whatever display its own rule gives it (`[hidden] { display: none !important; }`).
+
+**Why.** Served by `python3 -m http.server`, which names no charset, the page and its scripts were read as Latin-1,
+so every "·" showed as "Â·"; and `.safe` made the HUD a flex box, so the shell's `hud.hidden` did nothing and the
+top bar and the last game's HUD showed over the menu. The host's wrapper page, and the wrapper the dev tools serve,
+supplied both rules, which is why no test saw either. `tools/test-bowl-ui.js` now also loads the page from python's
+own server, at a phone and a desktop size. Rejected: ASCII-only text in scripts (it would forbid "·", "←" and the
+pace bar's cells) and fixing the server (the page must work however it is served).
+
 ## A tap is timed by its events' own times: `Kit.input`
 
 **Decision.** Whether a press and lift is a tap is decided from the times the browser gave the two events, not from
