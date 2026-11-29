@@ -163,12 +163,14 @@
    * @param {Object} tiling                     a Kit.tiling
    * @param {Cell} from
    * @param {{of: StepCost, rhythm: number}} rule
-   * @param {{inside: function(Cell): boolean, mostCost: number, to: (Cell|null)}} bounds
+   * @param {{inside: function(Cell): boolean, mostCost: number, mostCells: number, hasEdge: boolean, to: (Cell|null)}} bounds
+   *   mostCells: how many cells (times the rule's rhythm) the search may settle before it stops with an error;
+   *   hasEdge: whether the caller gave the board an edge, so the error names the fix that is left
    * @returns {{states: Map<string, {cell: Cell, phase: number, total: number, cost: number, cameFrom: (string|null)}>, endKey: (string|null)}}
    *   every state reached, by key, and the key of the cheapest state on the destination (null when it was not reached)
    * @complexity O(n log n) time and O(n) space, n = states cheaper to reach than the destination or than mostCost
    */
-  function spread(tiling, from, rule, { inside, mostCost, to }) {
+  function spread(tiling, from, rule, { inside, mostCost, mostCells, hasEdge, to }) {
     const stateKey = (cell, phase) => Kit.tiling.keyOf(cell) + '|' + phase;
     const startKey = stateKey(from, 0);
     const states = new Map([[startKey, { cell: from, phase: 0, total: 0, cost: 0, cameFrom: null }]]);
@@ -182,7 +184,7 @@
       const key = queue.pop();
       if (settled.has(key)) continue;
       settled.add(key);
-      if (settled.size > MOST_STATES_SEARCHED) fail('the search looked at more than ' + MOST_STATES_SEARCHED + ' cells without ending; fix: pass inside (the board\'s edge), or a budget or mostCost, and make sure open ground costs more than 0');
+      if (settled.size > mostCells) fail(searchTooWide(mostCells, hasEdge));
       const here = states.get(key);
       if (to && here.cell.x === to.x && here.cell.y === to.y) return { states, endKey: key };
       tiling.neighbours(here.cell).forEach((neighbour) => {
@@ -226,6 +228,19 @@
     };
   };
 
+  /**
+   * The words of the error when a search has looked at more cells than it may. The fix it names depends on what the
+   * caller already gave: a board with an edge that is simply larger than the limit needs the limit raised.
+   * @param {number} mostCells
+   * @param {boolean} hasEdge   the caller passed inside
+   * @returns {string}
+   */
+  const searchTooWide = (mostCells, hasEdge) => {
+    const start = 'the search looked at more than ' + mostCells + ' cells without ending; fix: ';
+    if (hasEdge) return start + 'pass a budget or mostCost to stop it sooner, or raise mostCells if the board is larger than that, and make sure open ground costs more than 0';
+    return start + 'pass inside (the board\'s edge), or a budget or mostCost, and make sure open ground costs more than 0';
+  };
+
   /** Throws unless the caller handed in options: every search needs at least a cost. */
   const requireOptions = (options, caller) => {
     if (!options || typeof options !== 'object') fail(caller + ' needs options; fix: pass { cost: Kit.walk.flat(1) }, another ready cost, or your own function (step) => number');
@@ -236,7 +251,9 @@
     const { inside, budget, mostCost } = options;
     if (inside !== undefined && typeof inside !== 'function') fail(caller + ': inside is not a function; fix: pass (cell) => boolean, true for cells on the board');
     if (budget !== undefined && budget !== null && (typeof budget !== 'number' || Number.isNaN(budget) || budget < 0)) fail(caller + ': budget is ' + budget + '; fix: pass 0 or more, in the unit the cost uses');
-    return { inside: inside || (() => true), mostCost: typeof mostCost === 'number' ? mostCost : Infinity };
+    const mostCells = options.mostCells === undefined ? MOST_STATES_SEARCHED : options.mostCells;
+    if (!Number.isInteger(mostCells) || mostCells < 1) fail(caller + ': mostCells is ' + options.mostCells + '; fix: pass a whole number, 1 or more (the default is ' + MOST_STATES_SEARCHED + ')');
+    return { inside: inside || (() => true), mostCost: typeof mostCost === 'number' ? mostCost : Infinity, mostCells, hasEdge: typeof inside === 'function' };
   };
 
   /**
@@ -251,6 +268,8 @@
    * @param {function(Cell): boolean} [options.inside]  true for cells on the board; without it the board has no edge
    * @param {number} [options.budget]              how much the walker has to spend. The walk may cost more: its steps say where it runs out
    * @param {number} [options.mostCost]            give up beyond this cost. Pass the budget here too when a walk past the budget is of no use
+   * @param {number} [options.mostCells]           how many cells the search may look at before it stops with an error (default
+   *   MOST_STATES_SEARCHED, 200,000): raise it for a board larger than that, lower it to keep a search short
    * @returns {WalkPlan|null} null when there is no way (or none within mostCost)
    * @throws when a cell is not a cell, the cost is missing or answers with something that is not a cost, or the search cannot end
    * @complexity O(n log n) time and O(n) space, n = cells cheaper to reach than the destination, times the cost's rhythm
@@ -313,7 +332,7 @@
    * within the budget.
    * @param {Object} tiling
    * @param {Cell} from                     where the walk starts; not listed
-   * @param {{cost: (CostRule|StepCost), budget: number, inside?: function(Cell): boolean}} options
+   * @param {{cost: (CostRule|StepCost), budget: number, inside?: function(Cell): boolean, mostCells?: number}} options
    * @returns {Array<{x: number, y: number, cost: number}>} nearest first, then row by row
    * @throws when no budget is given: without one the search would not end
    * @complexity O(n log n) time and O(n) space, n = cells within the budget, times the cost's rhythm
@@ -325,7 +344,7 @@
     const rule = ruleOf(options.cost, 'reach');
     const bounds = boundsOf(options, 'reach');
     if (typeof options.budget !== 'number') fail('reach needs a budget; fix: pass { budget } in the unit the cost uses');
-    const { states } = spread(tiling, from, rule, { inside: bounds.inside, mostCost: options.budget, to: null });
+    const { states } = spread(tiling, from, rule, { ...bounds, mostCost: options.budget, to: null });
     const cheapest = new Map();
     states.forEach((state) => {
       const key = Kit.tiling.keyOf(state.cell);
@@ -456,7 +475,7 @@
    * @param {Array<{x: number, y: number, text: string, isOverBudget?: boolean}>} [stepLabels]
    * @returns {number|null} a place in cells; null for a path within its budget
    * @complexity O(cells + labels)
-   * @example Kit.walk.pastFrom(Kit.walk.plan(tiling, from, to, { budget: 3 }).steps)   // 4 on open ground: the fifth cell costs 4
+   * @example Kit.walk.pastFrom(Kit.walk.plan(Kit.tiling.square(), { x: 0, y: 0 }, { x: 6, y: 0 }, { cost: Kit.walk.flat(1), budget: 3 }).steps)   // 4: the fifth cell costs 4
    */
   function pastFrom(cells, stepLabels) {
     const saidByCell = cells.findIndex((cell) => !!cell && cell.isOverBudget === true);

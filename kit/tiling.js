@@ -326,7 +326,7 @@
    * @param {string} id  a key of Kit.tiling.KINDS
    * @returns {Tiling}
    * @throws when no tiling has that name, listing the names there are
-   * @example Kit.tiling.of(map.tiling).neighbours({ x: 4, y: 4 })
+   * @example Kit.tiling.of('hex-flat').neighbours({ x: 4, y: 4 })   // the six cells round it
    */
   const of = (id) => (isKeyOf(KINDS, id) ? KINDS[id]() : fail('of("' + id + '"): no such tiling; fix: use one of ' + Object.keys(KINDS).join(', ')));
 

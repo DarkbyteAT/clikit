@@ -37,6 +37,8 @@ const FINE_SAMPLES = 96;
 /** A cell whose finely measured share is this close to one half may fall either side at 16 points a side, so it is not compared. */
 const NEAR_HALF = 0.03;
 
+/** A search limit far below a small board's cells, to see the search stop. */
+const FEW_CELLS = 5;
 /** A walk this many cells long against a budget of fewer: it passes its budget part of the way. */
 const PAST_BUDGET_WALK = 6;
 const PAST_BUDGET = 3;
@@ -394,6 +396,13 @@ test('walk: a mistake at the entry is refused with its fix', () => {
   // A wall right round the destination on a board with no edge: the search must stop and say why.
   const sealed = walk.through(walk.flat(1), { enters: (cell) => Math.max(Math.abs(cell.x - 50), Math.abs(cell.y)) !== 1 });
   throwsNaming(() => walk.plan(squares, { x: 0, y: 0 }, { x: 50, y: 0 }, { cost: sealed }), /without ending.*inside/, 'a search with no end');
+  // The limit is the caller's to set, and the error names the fix that is left once the board has an edge.
+  const onSmallBoard = (cell) => cell.x >= 0 && cell.y >= 0 && cell.x < BOARD_SIDE && cell.y < BOARD_SIDE;
+  const acrossBoard = { cost: walk.flat(1), inside: onSmallBoard };
+  throwsNaming(() => walk.plan(squares, { x: 0, y: 0 }, { x: BOARD_SIDE - 1, y: BOARD_SIDE - 1 }, { ...acrossBoard, mostCells: FEW_CELLS }), /more than 5 cells without ending; fix: pass a budget or mostCost to stop it sooner, or raise mostCells/, 'a board with an edge that is larger than the limit');
+  assert.ok(walk.plan(squares, { x: 0, y: 0 }, { x: BOARD_SIDE - 1, y: BOARD_SIDE - 1 }, { ...acrossBoard, mostCells: BOARD_SIDE * BOARD_SIDE }), 'the same walk with room to search the whole board');
+  throwsNaming(() => walk.reach(squares, { x: 0, y: 0 }, { ...acrossBoard, budget: BOARD_SIDE, mostCells: FEW_CELLS }), /more than 5 cells without ending/, 'reach keeps to the limit too');
+  throwsNaming(() => walk.plan(squares, { x: 0, y: 0 }, { x: 1, y: 0 }, { ...acrossBoard, mostCells: 0 }), /mostCells is 0; fix: pass a whole number, 1 or more/, 'a limit of no cells');
   assert.strictEqual(walk.plan(squares, { x: 0, y: 0 }, { x: 50, y: 0 }, { cost: sealed, mostCost: 60 }), null, 'the same search with a bound ends with no walk');
   assert.strictEqual(walk.plan(squares, { x: 0, y: 0 }, { x: 9, y: 9 }, { cost: walk.flat(1), inside: insideBoard(5) }), null, 'a destination off the board');
 });

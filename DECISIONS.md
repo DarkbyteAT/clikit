@@ -2655,3 +2655,18 @@ There are no words for one line or one reason left out, because a list kept to i
 more. **Why.** A review found the words fixed in English, and the class of the left-out line could not be
 promised because the gallery could not draw it. **Rejected:** a words function for each message (it cannot be
 checked as text) and raising limits (no use found). **Cost.** A flow's state now carries its words.
+
+## Two walk sums stay, and under 'alternating' they differ at the edge of a budget
+
+**Decision.** `Kit.measure` (older than this branch) and `Kit.walk` both stay, and the documents now say that
+they answer differently under the rule both call 'alternating': `Kit.measure`'s search charges every diagonal
+step 1.5, the average of the real 1 and 2 (its own header says so), and `Kit.walk` charges 1, then 2, in turn.
+A walk measured along a ruler agrees in both (a test holds that); the cells within a budget do not: from one
+cell on open ground `Kit.walk.reach` holds 36 cells at a budget of 3 and `Kit.measure.reach` 28. A game uses
+one of the two for both its reach and its walk. **Why not one sum now.** `Kit.measure` is read by
+`Kit.tabletop`, the board sample and the board's own drag preview, all approved and owned outside this
+branch; changing what they count changes where pieces may move on screens this branch does not own.
+**Rejected:** renaming `Kit.measure`'s rule here (the same outside callers pass its name). **Cost.** One rule
+name with two answers until the board's owner moves `Kit.measure` onto `Kit.walk`'s price on squares; it is
+reported to the director for that owner. Also: a search's limit of cells is now an option (`mostCells`), and
+its error names the fix that is left when the board already has an edge.
