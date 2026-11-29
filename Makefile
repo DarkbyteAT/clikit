@@ -12,8 +12,8 @@ help: ## List every target
 setup: ## Install the dev tools the checks use (Biome, TypeScript); the page itself needs nothing
 	@npm install --no-audit --no-fund
 
-test: ## Unit tests for the pure kit modules, the dev tools, importing part of the kit and the dice odds
-	@$(RUN) tools/test-kit.js && $(RUN) tools/test-dev.js && $(RUN) tools/test-modules.js --no-page && $(RUN) tools/test-odds.js
+test: ## Unit tests for the pure kit modules, the dev tools, importing part of the kit, the dice odds, and the tabletop and map models
+	@$(RUN) tools/test-kit.js && $(RUN) tools/test-dev.js && $(RUN) tools/test-modules.js --no-page && $(RUN) tools/test-odds.js && $(RUN) tools/test-tiling.js && $(RUN) tools/test-viewer-view.js && $(RUN) tools/test-map.js && $(RUN) tools/test-plan.js
 
 smoke: ## Play one game headlessly: make smoke GAME=miner SECS=10
 	@$(RUN) tools/smoke.js $(GAME) --secs $(SECS)

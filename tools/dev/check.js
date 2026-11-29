@@ -31,6 +31,8 @@ const SMOKE_TIMEOUT_MS_PER_TARGET = 150000;
 const PAGE_TESTS = [
   { script: 'test-board.js', screen: 'board', timeoutMs: 900000 },
   { script: 'test-ui.js', screen: 'gallery', timeoutMs: 900000 },
+  // One browser for every screen that has a file in tools/pages/ (plan, viewers, walk, areas, mapmaker). To run one of them alone: node tools/test-pages.js --only <screen>.
+  { script: 'test-pages.js', screen: 'pages', timeoutMs: 900000 },
 ];
 const DETAIL_WIDTH = 100;
 const MOST_FILES_NAMED = 3;
@@ -124,7 +126,7 @@ function scopedRows(name, problems, inScope, passDetail) {
   ];
 }
 
-/** Unit tests: the kit's, the dev tools' own, importing part of the kit, and the dice odds. */
+/** Unit tests: the kit's, the dev tools' own, importing part of the kit, the dice odds, and the tabletop and map models (each in a file of its own, run when the file is there). */
 const unitTestRows = () =>
   [
     ['test-kit.js', []],
@@ -132,6 +134,12 @@ const unitTestRows = () =>
     // The page half of the module tests needs a browser; the static checks here must not.
     ['test-modules.js', ['--no-page']],
     ['test-odds.js', []],
+    ['test-tiling.js', []],
+    ['test-viewer-view.js', []],
+    ['test-map.js', []],
+    ['test-plan.js', []],
+    ['test-grid.js', []],
+    ['test-palette.js', []],
   ]
     .filter(([script]) => fs.existsSync(path.join(ROOT, 'tools', script)))
     .map(([script, args]) => {

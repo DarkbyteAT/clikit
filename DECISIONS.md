@@ -2369,3 +2369,65 @@ with it and its rule (centre inside) is a row of `Kit.area.COUNTS` for a page th
 
 **Cost.** `Kit.walk` keeps a queue of its own, as `Kit.sight` does (see the friction log in METRICS.md). A
 search with no board edge and no budget stops with an error after 200,000 cells instead of running on.
+
+## Plan, then confirm: rows from the page, a flow that is a pure function, and the approved double-tap rule
+
+**Decision.** `Kit.ui.ConfirmPanel` and `Kit.ui.AmountStepper` show what an act will do and cost before it
+happens. The page hands in rows that already say what each amount costs and whether it can be chosen; the kit
+never works out a cost. The plan-then-confirm flow is a pure function (`Kit.uiLogic.planFlowStep`) that the page
+runs each press through. A confirm is refused while the plan has a blocker, when nothing is planned, and when it
+comes sooner than `CONFIRM_GUARD_MS` (500) after the later of "the plan was shown or changed" and "the press
+before this one, whether or not it counted".
+
+**Why.** Costs differ by rule system (a pool spent in any amount, numbered charges, cards discarded), so the only
+thing the components can share is the shape of a row. The guard is the rule already approved for the second tap
+of an accidental double tap; counting from the last press as well as from the plan means the third tap of a
+triple tap does not confirm either. **Rejected:** the guard inside `ConfirmPanel` (time and state hidden in a
+component, not testable in node; the cost is that a page which skips the flow has no guard). A stepper with one
+choosable row drawn as a spinbutton (a tab stop that does nothing; it is shown as text). Showing why for every
+row that cannot be chosen (too long on a phone; the row in hand and its neighbours are explained).
+
+## What each viewer is sent: made only from what it may see, by rule rows, as canonical bytes
+
+**Decision.** `Kit.viewerView.of(scene, viewer, { rules, memory })` builds one viewer's view from the parts of a
+scene that viewer may see and from nothing else. Who may see what is rule rows by kind of thing (`cellsOf`,
+`shown`, `fields`, `ownedFields`, `ownerOf`, `remembers`); a kind with no row is not sent. `bytes(view)` is
+canonical JSON, so two scenes that differ only in what a viewer may not see give that viewer equal bytes, and
+equal length. A viewer's memory is built only from the views it was sent.
+
+**Why.** The board draws whatever it is handed, so keeping a secret is the page's job, and every page was doing it
+by hand for one fixed scene. A view made by cutting a copy of the scene leaks through whatever the cut forgot (a
+count, a gap in a list, the order of a list, a field left as null); a view made only from what is seen has
+nothing to forget. The test that holds it makes every kind of hidden change, generated from the rule rows, over
+220 seeded scenes and two viewers each, and asserts equal bytes; beside it, a change the viewer may see must
+change the bytes, so a function that returned nothing would fail.
+
+**Rejected.** Thing ids in `owns` (owner names such as a side or a seat are what games have; mixing both can
+clash). Sending only the kinds a scene holds (whether a scene has any doors at all would then be told). A
+`remembered: true` flag on each remembered thing (it could clash with a caller's own field; they go in their own
+section, `lastSeen`). Two kinds for one card, face up and face down (a turned card would change kind; a rule's
+`fields` may be a function of the thing and the viewer instead). **The caller must still mind:** ids that say
+what a thing is, the time a view takes to build, and that whoever holds the scene sees all of it; the file's
+header lists these.
+
+## Doors, light and the map as plain data
+
+**Decision.** A door is a row; its states and acts are tables a game lays its own rows over
+(`Kit.doors.configured`). A door with no key cannot be locked. A caller's `allows` rule that gives no words
+refuses with "Not allowed now". Light is a level for each cell from light rows, and sight is what a set of
+eyes sees through sense rows; every line of sight, for a light and for an eye, is drawn by `Kit.sight.fov`. A
+map (`Kit.mapMake`) is plain JSON and every edit is a function from a map to a new map. `cleaned` refuses a
+saved map whole on any bad row. The paint bucket fills the room by default and all joined ground of one tile
+when asked (`within`).
+
+**Why.** A game's doors differ (a bar, a portcullis that blocks movement only, a lock anyone can slide), so states
+and acts are rows. One line-of-sight routine means a light and an eye are stopped by the same walls and doors and
+sight stays the same from either end. A wall cell is seen when the open cell in front of it is seen, not by its
+own light, because its own light can come from a lamp on its far side and tell a viewer the lamp is there.
+Dropping the bad rows of a saved map would quietly change a map that was tampered with. **Rejected:** storing a
+wall only in its north and west form (a wall on the east rim would name a cell off the map; walls are kept as
+named and `Kit.edges` says which names are one boundary). Deleting a wall when a door is put on it (the door
+wins in `boardOf` and the wall comes back when the door goes). One line of sight per sense (twice the cost for
+eyes with two senses; one per eye, each sense cut to its own reach). A yes-or-no flag for the bucket (it does not
+say which way is which and leaves no room for a third reach). **Cost.** `Kit.light` and `rooms` are squares
+only, as `Kit.sight` is; a hexagon map can use `Kit.doors` and the map's data shape, not its light.
