@@ -537,19 +537,9 @@
     dressed('ball', ballGeometry, 'ballPanel', { instanceRamp: true, inkGroup: 4 }, ballGroup);
     // Every shadow on the turf (the ball's and each character's) is an instance of one disc: a dark core in a softer rim.
     const SHADOWS = Object.freeze({ ball: 0, firstFigure: 1, count: 5 });
-    const shadowBook = Kit.paint.book(slotOf).disc({ rings: [[BALL.shadow.core, 'shade', Kit.paint.TONE.dark], [1, 'shade', Kit.paint.TONE.base]], sides: BALL.shadow.sides });
-    const shadows = new THREE.InstancedMesh(Kit.paint.geometry(shadowBook), undefined, SHADOWS.count);
-    shadows.name = 'shadows';
-    shadows.frustumCulled = false;
-    view.scene.add(shadows);
-    view.shading.dress(shadows, { ramp: rows.shade, stamps: true, blockRow: rows[WORLD_RAMPS[0]], inkGroup: 0 });
-    shadows.material[0].side = THREE.DoubleSide;
+    const shadows = Kit.paint.shadows(view, { slotOf, blockRow: rows[WORLD_RAMPS[0]], ramp: 'shade', count: SHADOWS.count, sides: BALL.shadow.sides, core: BALL.shadow.core, layer: SHADOW_LAYER });
+    const placeShadow = shadows.place;
     const hiddenMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
-    const placeShadow = (index, x, z, across, deep) => {
-      shadows.setMatrixAt(index, across > 0 ? scratchMatrix.makeScale(across, 1, deep).setPosition(x, SHADOW_LAYER, z) : hiddenMatrix);
-      shadows.instanceMatrix.needsUpdate = true;
-    };
-    Array.from({ length: SHADOWS.count }, (_unused, index) => placeShadow(index, 0, 0, 0, 0));
     const trail = dressedInstances('ball trail', new THREE.OctahedronGeometry(BALL.trail.size, 0), BALL.trail.dots, 'ballPanel', { emissive: true });
     trail.count = 0;
     const trailPoints = [];
