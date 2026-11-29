@@ -391,6 +391,166 @@ test('planFlowStep: refuses a bad event, a bad plan or a bad time, naming the fi
   throwsNaming(() => logic.planFlowStep({ phase: 'done' }, { type: 'confirm' }, SHOWN_AT), /planFlowStep: .*state.*planFlowStart/, 'a state not made by planFlowStart');
 });
 
+// ---- the limits: words from other players cannot freeze a page -------------------------------------------------
+
+/** A run of dots that does not end the text, as long as the one that froze a page for 3.3 seconds with a pattern. */
+const DOT_RUN = 40000;
+/** How long trimming that text may take, milliseconds: a walk from the end takes well under one; the pattern took 3,300. */
+const TRIM_WITHIN_MS = 50;
+/** The most characters planSpoken may say for any plan drawn within PLAN_LIMITS: their lengths summed, with room for the joining words. */
+const SPOKEN_MOST_CHARS = 5000;
+/** The size of the plan in the security finding: a title of 5 MB and 200,000 lines. */
+const HUGE = { titleChars: 5000000, lines: 200000 };
+/** Rows handed to one stepper in the finding's spirit: far over the limit. */
+const HUGE_ROWS = 100000;
+/** The code point of a face character, which JavaScript stores as two units, and the range of the first of those two units. */
+const TWO_UNIT_CHARACTER = 0x1f600;
+const FIRST_HALF_CODES = { lowest: 0xd800, highest: 0xdbff };
+
+/** withoutFullStops: [words, trimmed, what]. The accept arm: ordinary words come out right. */
+const TRIM_CASES = [
+  ['Lifts 3 stones.', 'Lifts 3 stones', 'one full stop'],
+  ['Wait...', 'Wait', 'several full stops'],
+  ['  Spaced out.  ', 'Spaced out', 'spaces around'],
+  ['a. b', 'a. b', 'a full stop inside is kept'],
+  ['v1.2', 'v1.2', 'a dot in a number is kept'],
+  ['No stop', 'No stop', 'nothing to trim'],
+  ['...', '', 'only dots'],
+];
+
+test('withoutFullStops: ordinary words lose only their closing full stops (the accept arm)', () => {
+  TRIM_CASES.forEach(([words, trimmed, what]) => assert.strictEqual(logic.withoutFullStops(words), trimmed, what));
+});
+
+test('withoutFullStops: a long run of dots that does not end the text is trimmed in time in line with its length', () => {
+  const words = '.'.repeat(DOT_RUN) + 'x';
+  const startedAt = Date.now();
+  const trimmed = logic.withoutFullStops(words);
+  const tookMs = Date.now() - startedAt;
+  assert.strictEqual(trimmed, words, 'nothing is trimmed: the text does not end in a dot');
+  assert.ok(tookMs <= TRIM_WITHIN_MS, 'trimming ' + (DOT_RUN + 1) + ' characters took ' + tookMs + ' ms, more than ' + TRIM_WITHIN_MS);
+});
+
+test('the limits are a frozen table of whole numbers above 0, with the mark a cut text ends in', () => {
+  const limits = logic.PLAN_LIMITS;
+  assert.ok(Object.isFrozen(limits), 'a page cannot change them');
+  Object.keys(limits).forEach((name) => assert.ok(Number.isInteger(limits[name]) && limits[name] > 0, name + ' is ' + limits[name]));
+  assert.ok(typeof logic.CUT_MARK === 'string' && logic.CUT_MARK.length > 0, 'the mark is some words');
+});
+
+/** Text of an exact length. */
+const textOf = (length) => 'w'.repeat(length);
+
+/** Each text a plan carries: [limit name, the plan with that text, how to read it back from planChecked]. */
+const PLAN_TEXTS = [
+  ['longestTitle', (words) => ({ title: words, lines: [] }), (plan) => plan.title],
+  ['longestLabel', (words) => ({ title: 'Lift', lines: [{ label: words, value: 'Lifts 2 stones' }] }), (plan) => plan.lines[0].label],
+  ['longestValue', (words) => ({ title: 'Lift', lines: [{ label: 'Does', value: words }] }), (plan) => plan.lines[0].value],
+  ['longestCost', (words) => ({ title: 'Lift', lines: [], cost: words }), (plan) => plan.cost],
+  ['longestReason', (words) => ({ title: 'Lift', lines: [], blockers: [words] }), (plan) => plan.blockers[0]],
+  ['longestButton', (words) => ({ title: 'Lift', lines: [], confirmLabel: words }), (plan) => plan.confirmLabel],
+  ['longestButton', (words) => ({ title: 'Lift', lines: [], cancelLabel: words }), (plan) => plan.cancelLabel],
+];
+
+/** Each text a stepper row carries: [limit name, a row with that text, how to read it back]. */
+const ROW_TEXTS = [
+  ['longestLabel', (words) => ({ amount: 1, label: words, canChoose: true }), (each) => each.label],
+  ['longestCost', (words) => ({ amount: 1, label: '1 point', cost: words, canChoose: true }), (each) => each.cost],
+  ['longestReason', (words) => ({ amount: 1, label: '1 point', why: words, canChoose: false }), (each) => each.why],
+];
+
+/** Asserts a text at its limit is kept whole and one over is cut to the limit, ending in the mark. */
+const keptAtAndCutOver = (limitName, readBack, what) => {
+  const most = logic.PLAN_LIMITS[limitName];
+  assert.strictEqual(readBack(textOf(most)), textOf(most), what + ' at ' + limitName + ' is kept whole');
+  const over = readBack(textOf(most + 1));
+  assert.strictEqual(over.length, most, what + ' one over ' + limitName + ' is cut to the limit');
+  assert.ok(over.endsWith(logic.CUT_MARK), what + ' one over ' + limitName + ' ends in the mark, so a reader sees it was cut');
+};
+
+test('planChecked: each text at its limit is kept, and one character over is cut with the mark', () => {
+  PLAN_TEXTS.forEach(([limitName, planWith, readBack], index) => {
+    keptAtAndCutOver(limitName, (words) => readBack(logic.planChecked(planWith(words))), 'plan text ' + (index + 1));
+  });
+});
+
+test('the amount rules: each text of a row at its limit is kept, and one character over is cut with the mark', () => {
+  ROW_TEXTS.forEach(([limitName, rowWith, readBack], index) => {
+    keptAtAndCutOver(limitName, (words) => readBack(logic.amountRowOf([rowWith(words)], 1)), 'row text ' + (index + 1));
+  });
+});
+
+test('a cut never splits a character made of two units', () => {
+  const most = logic.PLAN_LIMITS.longestTitle;
+  const title = logic.planChecked({ title: 'ww' + String.fromCodePoint(TWO_UNIT_CHARACTER).repeat(most), lines: [] }).title;
+  assert.ok(title.length <= most, 'within the limit');
+  const beforeMark = title.slice(0, -logic.CUT_MARK.length);
+  const lastCode = beforeMark.charCodeAt(beforeMark.length - 1);
+  assert.ok(lastCode < FIRST_HALF_CODES.lowest || lastCode > FIRST_HALF_CODES.highest, 'no half character before the mark');
+});
+
+/** Each list with a limit: [limit name, the thing at a count, the check that refuses one over, the error]. */
+const COUNT_LIMITS = [
+  ['mostLines', (count) => ({ title: 'Lift', lines: Array.from({ length: count }, (_, index) => ({ label: 'Line ' + index, value: 'v' })) }), logic.planChecked, /planChecked: `lines` holds \d+, more than the most of \d+ \(PLAN_LIMITS.mostLines\)\. Sum them up.*planDrawn/],
+  ['mostBlockers', (count) => ({ title: 'Lift', lines: [], blockers: Array.from({ length: count }, () => 'The same reason.') }), logic.planChecked, /planChecked: `blockers` holds \d+, more than the most of \d+ \(PLAN_LIMITS.mostBlockers\)/],
+  ['mostRows', (count) => Array.from({ length: count }, (_, index) => row(index + 1, true)), logic.amountStart, /amountStart: `rows` holds \d+, more than the most of \d+ \(PLAN_LIMITS.mostRows\).*amountRowsDrawn/],
+];
+
+test('the checks a page calls: each list at its limit passes, and one over is refused naming the limit and the fix', () => {
+  COUNT_LIMITS.forEach(([limitName, atCount, checkOf, refusal]) => {
+    const most = logic.PLAN_LIMITS[limitName];
+    checkOf(atCount(most));
+    throwsNaming(() => checkOf(atCount(most + 1)), refusal, limitName + ' one over');
+  });
+});
+
+test('planDrawn: too many lines or blockers are kept to the limit, saying how many were left out; at the limit nothing changes', () => {
+  const { mostLines, mostBlockers } = logic.PLAN_LIMITS;
+  const [linesLimit, blockersLimit] = COUNT_LIMITS;
+  same(logic.planDrawn(linesLimit[1](mostLines)), logic.planChecked(linesLimit[1](mostLines)), 'lines at the limit');
+  const lines = logic.planDrawn(linesLimit[1](mostLines + 2)).lines;
+  assert.strictEqual(lines.length, mostLines, 'lines kept to the limit');
+  same(lines[mostLines - 1], { label: 'More', value: '3 more lines not shown', tone: 'plain' }, 'the last line says how many were left out');
+  const blocked = logic.planDrawn(blockersLimit[1](mostBlockers + 1));
+  assert.strictEqual(blocked.blockers.length, mostBlockers, 'blockers kept to the limit');
+  assert.strictEqual(blocked.blockers[mostBlockers - 1], 'And 2 more reasons.', 'the last blocker says how many were left out');
+  assert.strictEqual(logic.planCanConfirm(blocked), false, 'a plan with too many blockers stays blocked');
+});
+
+test('amountRowsDrawn: too many rows are kept to the limit, saying how many were left out; at the limit nothing is left out', () => {
+  const { mostRows } = logic.PLAN_LIMITS;
+  const rowsAt = (count) => COUNT_LIMITS[2][1](count);
+  same(logic.amountRowsDrawn(rowsAt(mostRows)), { rows: rowsAt(mostRows), leftOut: 0 }, 'rows at the limit');
+  const drawn = logic.amountRowsDrawn(rowsAt(mostRows + 1));
+  assert.strictEqual(drawn.rows.length, mostRows, 'rows kept to the limit');
+  assert.strictEqual(drawn.leftOut, 1, 'one left out');
+  assert.strictEqual(logic.amountLast(drawn.rows), mostRows, 'the rows drawn are the lowest, and the amount rules take them');
+});
+
+test('the plan in the finding (a 5 MB title, 200,000 lines, a long run of dots) is drawn and spoken in bounded size', () => {
+  const huge = {
+    title: textOf(HUGE.titleChars),
+    lines: Array.from({ length: HUGE.lines }, () => ({ label: 'Line', value: '.'.repeat(DOT_RUN) + 'x' })),
+    blockers: ['.'.repeat(DOT_RUN) + 'x'],
+  };
+  const drawn = logic.planDrawn(huge);
+  assert.strictEqual(drawn.title.length, logic.PLAN_LIMITS.longestTitle, 'the title is cut');
+  assert.strictEqual(drawn.lines.length, logic.PLAN_LIMITS.mostLines, 'the lines are kept to the limit');
+  const spoken = logic.planSpoken(drawn);
+  assert.ok(spoken.length <= SPOKEN_MOST_CHARS, 'the spoken text is ' + spoken.length + ' characters');
+  const shown = logic.planFlowStep(logic.planFlowStart(), { type: 'propose', plan: drawn }, SHOWN_AT);
+  const pressed = logic.planFlowStep(shown, { type: 'confirm' }, LONG_AFTER_MS);
+  assert.ok(pressed.refusal.words.length <= SPOKEN_MOST_CHARS, 'the refusal says the long blocker, cut');
+  const manyRows = logic.amountRowsDrawn(COUNT_LIMITS[2][1](HUGE_ROWS));
+  assert.strictEqual(manyRows.leftOut, HUGE_ROWS - logic.PLAN_LIMITS.mostRows, 'the rows past the limit are counted');
+});
+
+test('planFlowStart: an option name only an object inherits is refused like any unknown name', () => {
+  ['toString', 'constructor', 'hasOwnProperty'].forEach((name) => {
+    throwsNaming(() => logic.planFlowStart({ [name]: 1 }), new RegExp('planFlowStart: unknown option "' + name + '"\\. The options are: confirmGuardMs'), name);
+  });
+});
+
 // ---- runner --------------------------------------------------------------------------------------------------------
 
 let failed = 0;

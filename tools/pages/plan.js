@@ -6,7 +6,8 @@
  *        stops at its ends with the reason in words; a digit picks an amount; Confirm and Enter carry a plan out and
  *        the log says so; Cancel and Escape change nothing; a blocked plan cannot be confirmed by button or by Enter;
  *        a press too soon after a plan is shown does not confirm, and a double press confirms once; one choosable
- *        row shows no buttons; every button is a finger wide; nothing is wider than the window.
+ *        row shows no buttons; every button is a finger wide; nothing is wider than the window; an oversize plan
+ *        (a 5 MB title, 200,000 lines, too many rows, two identical blockers) draws within the kit's limits.
  * Does not own: the browser, the window sizes or the counting (tools/test-pages.js), or the pure rules
  *        (tools/test-plan.js).
  *
@@ -27,6 +28,15 @@ const LIFT = { mostPayable: 5, byDigit: 4 };
 const FORCED_PRESS_MS = 2000;
 /** How much longer than the confirm guard to wait before a press that should confirm, milliseconds: a loaded machine is slow to draw. */
 const GUARD_MARGIN_MS = 300;
+/**
+ * The oversize plan the page draws, as in the security finding: a title of 5 MB, 200,000 lines whose values are a long
+ * run of dots that does not end the text, and a stepper with 150 rows (50 over the kit's most of 100).
+ */
+const OVERSIZE = { titleChars: 5000000, lines: 200000, dotRun: 40000, rows: 150 };
+/** How long drawing that plan may take, milliseconds: within the limits it is a small panel; before them it froze the page. */
+const DRAW_WITHIN_MS = 1000;
+/** The most characters the oversize plan may be read out in: what PLAN_LIMITS allows, summed, with room for the joining words. */
+const SPOKEN_MOST_CHARS = 5000;
 
 /** Everything the checks read from the screen, as plain data. */
 const FACTS = `(() => {
@@ -91,6 +101,58 @@ const pickThenPressAtOnce = async (actName) => {
   const confirmButton = document.querySelector('.plan-show .ui-plan-confirm');
   if (confirmButton) confirmButton.click();
   return { foundConfirm: Boolean(confirmButton), wasDisabled: confirmButton ? confirmButton.disabled : null, gapMs: performance.now() - startedAt };
+};
+
+/**
+ * Draws a ConfirmPanel holding an oversize plan and an AmountStepper holding too many rows, off to one side of the
+ * screen, then changes its two identical blockers to three, and reads back what was drawn. It runs in the page
+ * (page.evaluate). The drawn panel stays until removeOversize, so a picture can be taken of it.
+ * @param {{titleChars: number, lines: number, dotRun: number, rows: number}} sizes
+ */
+const drawOversize = async (sizes) => {
+  const { html, mount, signal, ConfirmPanel, AmountStepper } = Kit.ui;
+  const sameReason = 'The same reason.';
+  const dots = '.'.repeat(sizes.dotRun) + 'x';
+  const plan = signal({
+    title: 'w'.repeat(sizes.titleChars),
+    lines: Array.from({ length: sizes.lines }, () => ({ label: 'Line', value: dots })),
+    blockers: [sameReason, sameReason],
+  });
+  const rows = Array.from({ length: sizes.rows }, (_, index) => ({ amount: index + 1, label: index + 1 + ' points', canChoose: true }));
+  const box = document.createElement('div');
+  box.className = 'plan-oversize-probe';
+  box.style.cssText = 'position: fixed; top: 0; left: 0; z-index: 10; width: min(360px, 100vw); max-height: 100vh; overflow: auto;';
+  document.body.appendChild(box);
+  const startedAt = performance.now();
+  let error = null;
+  try {
+    window.planOversizeView = mount(html`<${ConfirmPanel} plan=${plan}><${AmountStepper} label="Points" rows=${rows} amount=${1} /><//>`, box);
+  } catch (thrown) {
+    error = String(thrown && thrown.message);
+  }
+  const drawMs = performance.now() - startedAt;
+  const texts = (selector) => [...box.querySelectorAll(selector)].map((each) => each.textContent.trim());
+  const afterAFrame = () => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+  await afterAFrame();
+  const drawn = {
+    title: texts('.ui-plan-title')[0] || '',
+    lines: texts('.ui-plan-line dd'),
+    blockers: texts('.ui-plan-blockers li'),
+    leftOut: texts('.ui-stepper-left-out')[0] || null,
+    spoken: texts('[aria-live]')[0] || '',
+  };
+  plan.value = { ...plan.value, blockers: [sameReason, sameReason, 'Another reason.'] };
+  await afterAFrame();
+  return { error, drawMs, drawn, blockersAfter: texts('.ui-plan-blockers li') };
+};
+
+/** Takes away what drawOversize drew, and says whether it is gone. It runs in the page (page.evaluate). */
+const removeOversize = () => {
+  if (window.planOversizeView) window.planOversizeView.dispose();
+  delete window.planOversizeView;
+  const box = document.querySelector('.plan-oversize-probe');
+  if (box) box.remove();
+  return !document.querySelector('.plan-oversize-probe');
 };
 
 /**
@@ -270,6 +332,24 @@ async function checkCharges({ page, check, shot, settle, read }, presses) {
   await shot('charges-confirmed');
 }
 
+/** An oversize plan from other players is drawn within the kit's limits, without throwing or freezing the page. */
+async function checkOversize({ page, check, shot, read }) {
+  const limits = await read('Kit.uiLogic.PLAN_LIMITS');
+  const cutMark = await read('Kit.uiLogic.CUT_MARK');
+  const { error, drawMs, drawn, blockersAfter } = await page.evaluate(drawOversize, OVERSIZE);
+  check('a panel handed a 5 MB title and 200,000 lines of dots draws without throwing', error === null, error);
+  check('and draws within ' + DRAW_WITHIN_MS + ' ms', drawMs <= DRAW_WITHIN_MS, drawMs);
+  check('the title is cut to its limit and ends in the mark', drawn.title.length === limits.longestTitle && drawn.title.endsWith(cutMark), drawn.title.length);
+  check('the lines are kept to their limit, the last saying how many were left out', drawn.lines.length === limits.mostLines && drawn.lines[limits.mostLines - 1] === OVERSIZE.lines - limits.mostLines + 1 + ' more lines not shown', drawn.lines.slice(-1));
+  check('each long value is cut to its limit', drawn.lines.slice(0, -1).every((value) => value.length === limits.longestValue && value.endsWith(cutMark)), drawn.lines.length);
+  check('the stepper says how many rows were left out', drawn.leftOut === OVERSIZE.rows - limits.mostRows + ' more amounts are not shown.', drawn.leftOut);
+  check('the plan is read out in bounded words', drawn.spoken.length > 0 && drawn.spoken.length <= SPOKEN_MOST_CHARS, drawn.spoken.length);
+  check('two blockers with the same words are both drawn', JSON.stringify(drawn.blockers) === JSON.stringify(['The same reason.', 'The same reason.']), drawn.blockers);
+  check('and when a third is added all three are drawn, in order', JSON.stringify(blockersAfter) === JSON.stringify(['The same reason.', 'The same reason.', 'Another reason.']), blockersAfter);
+  await shot('oversize');
+  check('the oversize panel is taken away again', await page.evaluate(removeOversize), null);
+}
+
 module.exports = {
   screen: 'plan',
   checks: async (harness) => {
@@ -281,5 +361,6 @@ module.exports = {
     await checkConfirming(harness, presses, guardMs);
     await checkBlocked(harness, presses);
     await checkCharges(harness, presses);
+    await checkOversize(harness);
   },
 };

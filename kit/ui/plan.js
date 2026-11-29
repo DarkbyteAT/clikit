@@ -10,6 +10,10 @@
  *        does. A page that wants the guard against a double tap runs each press through Kit.uiLogic.planFlowStep
  *        before it carries the plan out, as kit/plan-show.js does.
  *
+ * Both draw what they are handed within Kit.uiLogic.PLAN_LIMITS: a long text is cut with a mark, and too many lines,
+ * blockers or rows are kept to the limit with a note of how many were left out, so what another player typed never
+ * makes them throw. A page that wants too many refused calls Kit.uiLogic.planChecked when it builds the plan.
+ *
  * Any prop may be a plain value or a signal. Both components draw from the theme tokens and Button, so a page
  * restyles them the way it restyles every component (see "Restyling a component" in kit/README.md).
  *
@@ -20,13 +24,16 @@
   if (!Kit.ui.html) return;
   const { html, read, classes, css, uid, useRef, useEffect, useSignal } = Kit.ui;
   const { Button } = Kit.ui;
-  const { planChecked, planSpoken, amountStart, amountLast, amountStepped, amountForKey, amountEnds, amountRowOf, amountReasons } = Kit.uiLogic;
+  const { planDrawn, planSpoken, amountRowsDrawn, amountStart, amountLast, amountStepped, amountForKey, amountEnds, amountRowOf, amountReasons } = Kit.uiLogic;
 
   /** The words the panel itself adds: the cost's label and the heading of the reasons it cannot be confirmed. */
   const PANEL_WORDS = Object.freeze({ cost: 'Cost', blocked: 'Cannot confirm yet' });
 
   /** The words the stepper itself adds: its two buttons' names and the reason shown for a row whose own is missing. */
-  const STEPPER_WORDS = Object.freeze({ down: 'step down', up: 'step up', noWhy: 'cannot be chosen now', nothing: 'Nothing can be chosen.' });
+  const STEPPER_WORDS = Object.freeze({
+    down: 'step down', up: 'step up', noWhy: 'cannot be chosen now', nothing: 'Nothing can be chosen.',
+    leftOut: (count) => (count === 1 ? '1 more amount is not shown.' : count + ' more amounts are not shown.'),
+  });
 
   /**
    * Elements that do their own thing with Enter, so the panel leaves it to them: a button presses itself (Confirm
@@ -51,11 +58,14 @@
   /** One line of the plan: its label and its value, shaded by its tone. */
   const PlanLineView = ({ line }) => html`<div class="ui-plan-line" data-tone=${line.tone}><dt>${line.label}</dt><dd>${line.value}</dd></div>`;
 
-  /** The reasons a plan cannot be confirmed, each in words, under a heading that says so. */
+  /**
+   * The reasons a plan cannot be confirmed, each in words, under a heading that says so. Each is keyed by its place:
+   * two players can give the same reason, and words are not a key.
+   */
   const Blockers = ({ blockers }) =>
     html`<div class="ui-plan-blockers">
       <span class="ui-label">${PANEL_WORDS.blocked}</span>
-      <ul>${blockers.map((blocker) => html`<li key=${blocker}>${blocker}</li>`)}</ul>
+      <ul>${blockers.map((blocker, index) => html`<li key=${index}>${blocker}</li>`)}</ul>
     </div>`;
 
   /**
@@ -84,14 +94,15 @@
    * @param {boolean} [props.autoFocus] put the focus in the panel when it appears
    * @param {string} [props.class] extra CSS classes
    * @param {*} [props.children] drawn between the lines and the buttons: an AmountStepper goes here
-   * @throws as Kit.uiLogic.planChecked does, naming the field of a malformed plan and the fix
+   * @throws as Kit.uiLogic.planDrawn does, naming the field of a malformed plan (no title, a line with no words) and
+   *   the fix; never for a text that is too long or a list that is too long
    * @example
    * html`<${ConfirmPanel} plan=${plan} onConfirm=${confirm} onCancel=${cancel}>
    *   <${AmountStepper} label="Points" rows=${rows} amount=${amount} onAmount=${(next) => (amount.value = next)} />
    * <//>`
    */
   const ConfirmPanel = ({ plan, onConfirm, onCancel, busy, autoFocus, class: className, children }) => {
-    const checked = planChecked(read(plan));
+    const checked = planDrawn(read(plan));
     const isBusy = Boolean(read(busy));
     const canConfirm = checked.blockers.length === 0;
     const titleId = useRef(uid('ui-plan')).current;
@@ -226,12 +237,14 @@
    * @param {function(number): void} props.onAmount called with the amount a press or a key asks for; the caller sets `amount`
    * @param {string} props.label what the amount is, for the stepper's name: "Points", "Level"
    * @param {string} [props.class] extra CSS classes
-   * @throws as the amount rules of Kit.uiLogic do, naming a malformed row and the fix
+   * Rows past Kit.uiLogic.PLAN_LIMITS.mostRows are left out with a note saying how many, and long texts are cut.
+   * @throws as the amount rules of Kit.uiLogic do, naming a malformed row and the fix; never for too many rows
    * @complexity O(rows) per render
    * @example html`<${AmountStepper} label="Points" rows=${rows} amount=${amount} onAmount=${(next) => (amount.value = next)} />`
    */
   const AmountStepper = ({ rows, amount, onAmount, label, class: className }) => {
-    const rowList = read(rows);
+    const drawn = amountRowsDrawn(read(rows));
+    const rowList = drawn.rows;
     const current = read(amount);
     const name = read(label);
     const ids = useRef({ label: uid('ui-stepper'), why: uid('ui-stepper-why') }).current;
@@ -282,6 +295,7 @@
         ${isSingle ? single : [stepButton(-1, ends.canStepDown), spin, stepButton(1, ends.canStepUp)]}
       </div>
       <${Reasons} id=${ids.why} reasons=${reasons} />
+      ${drawn.leftOut ? html`<p class="ui-stepper-left-out">${STEPPER_WORDS.leftOut(drawn.leftOut)}</p>` : null}
     </div>`;
   };
 
@@ -318,6 +332,7 @@
     .ui-stepper-amount { font: 700 var(--ui-title-size)/1.2 var(--display); font-variant-numeric: tabular-nums; }
     .ui-stepper-cost { font-size: var(--ui-note-size); color: var(--dim); font-variant-numeric: tabular-nums; }
     .ui-stepper-why { margin: 0; padding: 0; list-style: none; font-size: var(--ui-note-size); line-height: 1.35; color: var(--dim); }
+    .ui-stepper-left-out { margin: 0; font-size: var(--ui-note-size); line-height: 1.35; color: var(--dim); }
   `, { lowSpecificity: true });
 
   // Written as an object literal so a bundle's type declarations follow each name to its docstring.

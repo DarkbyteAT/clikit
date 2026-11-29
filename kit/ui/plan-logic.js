@@ -13,10 +13,14 @@
  * Every refusal of a bad argument names the function, what was wrong and the fix, because the person reading it is
  * a developer who has just written the wrong call.
  *
+ * Text a plan or a row carries may come from other players (a name, a note), so its size is bounded: see PLAN_LIMITS.
+ *
  * @layer models
- * @needs core ui/logic
+ * @needs core ui/logic ui/form-logic
  */
 (() => {
+  const { limitText } = Kit.uiLogic;
+
   /**
    * One amount a person may pick, as the caller hands it in. Rows come lowest amount first.
    * @typedef {Object} AmountRow
@@ -81,6 +85,44 @@
   /** A key that is one digit, 0 to 9. */
   const DIGIT_KEY_PATTERN = /^[0-9]$/;
 
+  /**
+   * How much a plan and a stepper may hold. Words in a plan or a row can come from other players, so one very long
+   * text must not freeze every viewer's page. Lengths are in characters as JavaScript counts them (UTF-16 units).
+   *
+   * Text longer than its limit is cut, with CUT_MARK at its end, wherever the kit reads it (planChecked, planDrawn and
+   * the amount rules). A cut keeps the plan usable and shows that something was left out; a refusal would let one
+   * player's words stop another player's act.
+   *
+   * A list longer than its limit (lines, blockers, rows) is refused by planChecked and the amount rules, with an
+   * error naming the fix. A page builds those lists itself, so too many is a mistake in the page, and the fix is to
+   * sum them up. The panel and the stepper draw through planDrawn and amountRowsDrawn instead, which keep the list to
+   * its limit and say how many were left out, so drawing never throws because of what someone typed.
+   *
+   * No option raises these: no use found needs more, and a page that did would be showing more than a person reads.
+   * @type {Readonly<{mostLines: number, mostBlockers: number, mostRows: number, longestTitle: number, longestLabel: number, longestValue: number, longestCost: number, longestReason: number, longestButton: number}>}
+   */
+  const PLAN_LIMITS = Object.freeze({
+    mostLines: 12, // lines of a plan: about what a phone 320 CSS pixels wide shows above the buttons, and more than a person weighs before deciding
+    mostBlockers: 6, // reasons a plan cannot be confirmed: a person acts on the first few; more is a list to sum up
+    mostRows: 100, // amounts one stepper holds: a pool of 100 points stepped one at a time; a stepper with more is the wrong control
+    longestTitle: 80, // characters of a plan's title: two lines of the title on a phone
+    longestLabel: 40, // characters of a line's label and of a row's label: a few words
+    longestValue: 160, // characters of a line's value: two or three lines on a phone
+    longestCost: 160, // characters of a plan's cost and of a row's cost: as long as a value
+    longestReason: 240, // characters of a blocker and of a row's why: a sentence or two
+    longestButton: 32, // characters of the confirm and cancel words: both share one row on a phone
+  });
+
+  /** What ends a text that was cut to its limit, so a reader sees that something was left out. */
+  const CUT_MARK = '…';
+
+  /** The words added when planDrawn or amountRowsDrawn leave some of a list out. */
+  const LEFT_OUT_WORDS = Object.freeze({
+    lineLabel: 'More',
+    lines: (count) => count + (count === 1 ? ' more line not shown' : ' more lines not shown'),
+    blockers: (count) => 'And ' + count + (count === 1 ? ' more reason.' : ' more reasons.'),
+  });
+
   // ---- shared: naming a value in a message, and checking words ---------------------------------------------
 
   /** A value as a message quotes it: text in quotes, anything else as it prints (`undefined`, `NaN`, `2.5`). */
@@ -91,6 +133,26 @@
 
   /** Is this words or left out? */
   const isWordsOrAbsent = (value) => value === undefined || isWords(value);
+
+  /**
+   * Text cut to a length, with CUT_MARK at its end when anything was left out. It never splits a character made of
+   * two units (an emoji): limitText (kit/ui/form-logic.js) drops the whole character instead.
+   * @param {string} text
+   * @param {number} longest the most characters the result may have, CUT_MARK included
+   * @returns {string}
+   * @complexity O(longest) time and space, whatever the length of the text
+   */
+  const cutText = (text, longest) => (text.length <= longest ? text : limitText(text, longest - CUT_MARK.length).text + CUT_MARK);
+
+  /** Optional text cut to a length; left out stays left out. */
+  const cutOptional = (text, longest) => (text === undefined ? undefined : cutText(text, longest));
+
+  /** Throws when a list holds more than its limit, naming the limit and the fix. */
+  const checkCount = (caller, list, field, limitName) => {
+    const most = PLAN_LIMITS[limitName];
+    if (list.length > most)
+      throw new Error('Kit.uiLogic.' + caller + ': `' + field + '` holds ' + list.length + ', more than the most of ' + most + ' (PLAN_LIMITS.' + limitName + '). Sum them up into fewer, or draw through ' + (field === 'rows' ? 'amountRowsDrawn' : 'planDrawn') + ', which keeps ' + most + ' and says how many were left out.');
+  };
 
   // ---- the amount stepper ------------------------------------------------------------------------------------
 
@@ -109,16 +171,26 @@
     return null;
   };
 
+  /** A sound row with each text cut to its limit. */
+  const rowCut = (row) => ({
+    ...row,
+    label: cutText(row.label, PLAN_LIMITS.longestLabel),
+    ...(row.cost === undefined ? {} : { cost: cutText(row.cost, PLAN_LIMITS.longestCost) }),
+    ...(row.why === undefined ? {} : { why: cutText(row.why, PLAN_LIMITS.longestReason) }),
+  });
+
   /**
    * Checks the rows a caller handed in, and throws for the first one that is wrong.
    * @param {AmountRow[]} rows
    * @param {string} caller the name of the function the rows were handed to, for the message
-   * @returns {AmountRow[]} the same rows
-   * @throws when the rows are not a list, a row is malformed, or they are not lowest amount first
-   * @complexity O(rows) time, O(1) space
+   * @returns {AmountRow[]} new rows, each text cut to its PLAN_LIMITS length with CUT_MARK at its end
+   * @throws when the rows are not a list, there are more than PLAN_LIMITS.mostRows, a row is malformed, or they are
+   *   not lowest amount first
+   * @complexity O(rows) time and space; each text costs at most its limit
    */
   const checkedRows = (rows, caller) => {
     if (!Array.isArray(rows)) throw new Error('Kit.uiLogic.' + caller + ': `rows` must be a list of { amount, label, canChoose } but got ' + quoted(rows) + '. Pass e.g. [{ amount: 1, label: "1 point", canChoose: true }], or [] for none.');
+    checkCount(caller, rows, 'rows', 'mostRows');
     rows.forEach((row, index) => {
       const problem = rowProblem(row);
       if (problem) throw new Error('Kit.uiLogic.' + caller + ': row ' + (index + 1) + ' of `rows` ' + problem + '.');
@@ -126,7 +198,7 @@
       if (before && row.amount <= before.amount)
         throw new Error('Kit.uiLogic.' + caller + ': row ' + (index + 1) + ' of `rows` has the amount ' + row.amount + ', which is not above the row before it (' + before.amount + '). Hand the rows in lowest amount first, one row an amount.');
     });
-    return rows;
+    return rows.map(rowCut);
   };
 
   /** Throws unless the amount is a finite number. */
@@ -179,10 +251,10 @@
    * @example amountStepped(rows, 1, 1) // 3, when level 2 cannot be chosen
    */
   const amountStepped = (rows, amount, direction) => {
-    checkedRows(rows, 'amountStepped');
+    const checked = checkedRows(rows, 'amountStepped');
     checkAmount(amount, 'amountStepped');
     if (direction !== 1 && direction !== -1) throw new Error('Kit.uiLogic.amountStepped: `direction` must be +1 (up) or -1 (down) but got ' + quoted(direction) + '. Pass +1 or -1.');
-    const beyond = amountsBeyond(rows, amount, direction);
+    const beyond = amountsBeyond(checked, amount, direction);
     return beyond.length ? beyond[0] : amount;
   };
 
@@ -195,9 +267,9 @@
    * @example amountForKey(rows, '3') // 3
    */
   const amountForKey = (rows, key) => {
-    checkedRows(rows, 'amountForKey');
+    const checked = checkedRows(rows, 'amountForKey');
     if (!DIGIT_KEY_PATTERN.test(String(key))) return null;
-    const named = rows.find((row) => row.amount === Number(key));
+    const named = checked.find((row) => row.amount === Number(key));
     return named && named.canChoose ? named.amount : null;
   };
 
@@ -209,16 +281,16 @@
    * @complexity O(rows) time
    */
   const amountEnds = (rows, amount) => {
-    checkedRows(rows, 'amountEnds');
+    const checked = checkedRows(rows, 'amountEnds');
     checkAmount(amount, 'amountEnds');
-    return { canStepDown: amountsBeyond(rows, amount, -1).length > 0, canStepUp: amountsBeyond(rows, amount, 1).length > 0 };
+    return { canStepDown: amountsBeyond(checked, amount, -1).length > 0, canStepUp: amountsBeyond(checked, amount, 1).length > 0 };
   };
 
   /**
    * The row of an amount.
    * @param {AmountRow[]} rows
    * @param {number} amount
-   * @returns {?AmountRow} null when no row has that amount
+   * @returns {?AmountRow} null when no row has that amount; its texts cut to their limits
    * @complexity O(rows) time
    */
   const amountRowOf = (rows, amount) => checkedRows(rows, 'amountRowOf').find((row) => row.amount === amount) || null;
@@ -233,12 +305,26 @@
    * @complexity O(rows) time
    */
   const amountReasons = (rows, amount) => {
-    checkedRows(rows, 'amountReasons');
+    const checked = checkedRows(rows, 'amountReasons');
     checkAmount(amount, 'amountReasons');
-    const below = rows.filter((row) => row.amount < amount).slice(-1);
-    const itself = rows.filter((row) => row.amount === amount);
-    const above = rows.filter((row) => row.amount > amount).slice(0, 1);
+    const below = checked.filter((row) => row.amount < amount).slice(-1);
+    const itself = checked.filter((row) => row.amount === amount);
+    const above = checked.filter((row) => row.amount > amount).slice(0, 1);
     return [...below, ...itself, ...above].filter((row) => !row.canChoose);
+  };
+
+  /**
+   * The rows a stepper draws: the lowest PLAN_LIMITS.mostRows of them, checked and with each text cut, and how many
+   * were left out. Unlike the amount rules it does not refuse too many rows, so a stepper never throws while drawing.
+   * @param {AmountRow[]} rows lowest amount first
+   * @returns {{rows: AmountRow[], leftOut: number}}
+   * @throws as the amount rules do for rows that are malformed or out of order
+   * @complexity O(rows) time
+   */
+  const amountRowsDrawn = (rows) => {
+    if (!Array.isArray(rows)) return { rows: checkedRows(rows, 'amountRowsDrawn'), leftOut: 0 };
+    const kept = rows.slice(0, PLAN_LIMITS.mostRows);
+    return { rows: checkedRows(kept, 'amountRowsDrawn'), leftOut: rows.length - kept.length };
   };
 
   // ---- the plan -----------------------------------------------------------------------------------------------
@@ -248,8 +334,8 @@
     const place = 'Kit.uiLogic.planChecked: line ' + (index + 1) + ' of `lines`';
     if (!line || typeof line !== 'object') throw new Error(place + ' is ' + quoted(line) + '. Give { label, value }, such as { label: "Reach", value: "2 squares" }.');
     if (!isWords(line.label)) throw new Error(place + ' has the label ' + quoted(line.label) + '. Give it words, such as "Reach".');
-    if (!isWords(line.value)) throw new Error(place + ' (' + line.label + ') has the value ' + quoted(line.value) + '. Give it words, such as "2 squares".');
-    if (line.tone !== undefined && !PLAN_TONES.includes(line.tone)) throw new Error(place + ' (' + line.label + ') has the tone ' + quoted(line.tone) + '. Use one of ' + PLAN_TONES.join(', ') + ', or leave it out for plain.');
+    if (!isWords(line.value)) throw new Error(place + ' (' + cutText(line.label, PLAN_LIMITS.longestLabel) + ') has the value ' + quoted(line.value) + '. Give it words, such as "2 squares".');
+    if (line.tone !== undefined && !PLAN_TONES.includes(line.tone)) throw new Error(place + ' (' + cutText(line.label, PLAN_LIMITS.longestLabel) + ') has the tone ' + quoted(line.tone) + '. Use one of ' + PLAN_TONES.join(', ') + ', or leave it out for plain.');
   };
 
   /** Throws for the first optional words field of a plan that is there but empty or not text. */
@@ -260,33 +346,60 @@
   /**
    * Checks a plan and fills its defaults: "Confirm" and "Cancel" for the buttons, a plain tone for each line, and an
    * empty list of blockers.
+   * Every text longer than its PLAN_LIMITS length is cut, with CUT_MARK at its end.
    * @param {Plan} plan
    * @returns {Plan} a new plan; the one handed in is not changed
    * @throws naming the field and the fix, when the title is missing, the lines are not a list of { label, value },
-   *   a tone is unknown, or the cost, a blocker or a button's words are not words
-   * @complexity O(lines + blockers) time and space
+   *   a tone is unknown, the cost, a blocker or a button's words are not words, or there are more lines or blockers
+   *   than PLAN_LIMITS allows (draw such a plan through planDrawn)
+   * @complexity O(lines + blockers) time and space; each text costs at most its limit
    * @example planChecked({ title: 'Lift', lines: [] }).confirmLabel // 'Confirm'
    */
   const planChecked = (plan) => {
     if (!plan || typeof plan !== 'object') throw new Error('Kit.uiLogic.planChecked: the plan is ' + quoted(plan) + '. Pass { title, lines }, such as { title: "Lift", lines: [{ label: "Does", value: "Lifts 2 stones" }] }.');
     if (!isWords(plan.title)) throw new Error('Kit.uiLogic.planChecked: `title` is ' + quoted(plan.title) + '. Give the act its name, such as "Lift".');
     if (!Array.isArray(plan.lines)) throw new Error('Kit.uiLogic.planChecked: `lines` must be a list of { label, value } but got ' + quoted(plan.lines) + '. Pass [] for a plan with nothing more to say.');
+    checkCount('planChecked', plan.lines, 'lines', 'mostLines');
     plan.lines.forEach(checkLine);
     const blockers = plan.blockers === undefined ? [] : plan.blockers;
     if (!Array.isArray(blockers)) throw new Error('Kit.uiLogic.planChecked: `blockers` must be a list of words but got ' + quoted(blockers) + '. Pass e.g. ["It needs 6 points and 5 are left."], or leave it out when the plan can be confirmed.');
+    checkCount('planChecked', blockers, 'blockers', 'mostBlockers');
     blockers.forEach((blocker, index) => {
       if (!isWords(blocker)) throw new Error('Kit.uiLogic.planChecked: blocker ' + (index + 1) + ' is ' + quoted(blocker) + '. Give the reason in words, such as "It needs 6 points and 5 are left."');
     });
     checkOptionalWords(plan, 'cost', '2 of 5 points, 3 left');
     checkOptionalWords(plan, 'confirmLabel', 'Lift');
     checkOptionalWords(plan, 'cancelLabel', 'Not now');
+    const { longestTitle, longestLabel, longestValue, longestCost, longestReason, longestButton } = PLAN_LIMITS;
+    const cost = cutOptional(plan.cost, longestCost);
     return {
       ...plan,
-      lines: plan.lines.map((line) => ({ ...line, tone: line.tone || PLAN_DEFAULTS.tone })),
-      blockers: [...blockers],
-      confirmLabel: plan.confirmLabel || PLAN_DEFAULTS.confirmLabel,
-      cancelLabel: plan.cancelLabel || PLAN_DEFAULTS.cancelLabel,
+      title: cutText(plan.title, longestTitle),
+      lines: plan.lines.map((line) => ({ ...line, label: cutText(line.label, longestLabel), value: cutText(line.value, longestValue), tone: line.tone || PLAN_DEFAULTS.tone })),
+      ...(cost === undefined ? {} : { cost }),
+      blockers: blockers.map((blocker) => cutText(blocker, longestReason)),
+      confirmLabel: cutText(plan.confirmLabel || PLAN_DEFAULTS.confirmLabel, longestButton),
+      cancelLabel: cutText(plan.cancelLabel || PLAN_DEFAULTS.cancelLabel, longestButton),
     };
+  };
+
+  /** A list kept to its most, the last kept place saying how many were left out; a list within its most as it is. */
+  const keptWithin = (list, most, leftOutItem) => (list.length <= most ? list : [...list.slice(0, most - 1), leftOutItem(list.length - most + 1)]);
+
+  /**
+   * The plan a panel draws: planChecked's plan, but with too many lines or blockers kept to PLAN_LIMITS instead of
+   * refused. The last line kept says how many lines were left out, and the last blocker kept how many reasons, so a
+   * blocked plan stays blocked. A panel draws through this so it never throws because of the size of what it is handed.
+   * @param {Plan} plan
+   * @returns {Plan}
+   * @throws as planChecked does for a plan that is malformed (no title, lines that are not a list)
+   * @complexity O(lines + blockers) time
+   */
+  const planDrawn = (plan) => {
+    if (!plan || typeof plan !== 'object' || !Array.isArray(plan.lines)) return planChecked(plan);
+    const lines = keptWithin(plan.lines, PLAN_LIMITS.mostLines, (count) => ({ label: LEFT_OUT_WORDS.lineLabel, value: LEFT_OUT_WORDS.lines(count) }));
+    const blockers = Array.isArray(plan.blockers) ? { blockers: keptWithin(plan.blockers, PLAN_LIMITS.mostBlockers, LEFT_OUT_WORDS.blockers) } : {};
+    return planChecked({ ...plan, lines, ...blockers });
   };
 
   /**
@@ -297,16 +410,32 @@
    */
   const planCanConfirm = (plan) => planChecked(plan).blockers.length === 0;
 
-  /** Words with the full stop at their end taken off, so several can sit inside one sentence. */
-  const withoutFullStop = (words) => words.trim().replace(/\.+$/, '');
+  /**
+   * Words with the full stops at their end taken off, and the spaces around them, so several can sit inside one
+   * sentence. It walks back from the end one character at a time. A pattern for "dots at the end" would try again
+   * from every dot in a long run of dots that does not end the text, which takes time that grows with the square of
+   * its length: forty thousand dots and a letter froze a page for seconds.
+   * @param {string} words
+   * @returns {string}
+   * @complexity O(length) time
+   * @example withoutFullStops('Lifts 3 stones.') // 'Lifts 3 stones'
+   */
+  const withoutFullStops = (words) => {
+    const trimmed = words.trim();
+    let end = trimmed.length;
+    // A loop, not a pattern, for the reason above.
+    while (end > 0 && trimmed[end - 1] === '.') end -= 1;
+    return trimmed.slice(0, end).trim();
+  };
+  const withoutFullStop = withoutFullStops;
 
   /**
    * The one sentence a screen reader says for the whole plan: its title, each line, the cost, and whether it can be
    * confirmed or why not.
    * @param {Plan} plan
    * @returns {string}
-   * @throws as planChecked does, for a malformed plan
-   * @complexity O(lines + blockers) time
+   * @throws as planChecked does, for a malformed plan, or for too many lines or blockers (speak planDrawn(plan) then)
+   * @complexity O(lines + blockers) time; the sentence is bounded by PLAN_LIMITS
    * @example planSpoken({ title: 'Lift', lines: [{ label: 'Does', value: 'Lifts 3 stones' }], cost: '3 points' })
    *   // 'Lift: Does, Lifts 3 stones; cost, 3 points; ready to confirm.'
    */
@@ -334,7 +463,7 @@
    */
   const planFlowStart = (options = {}) => {
     Object.keys(options).forEach((name) => {
-      if (!(name in FLOW_OPTIONS)) throw new Error('Kit.uiLogic.planFlowStart: unknown option ' + quoted(name) + '. The options are: ' + Object.keys(FLOW_OPTIONS).join(', ') + '.');
+      if (!Object.keys(FLOW_OPTIONS).includes(name)) throw new Error('Kit.uiLogic.planFlowStart: unknown option ' + quoted(name) + '. The options are: ' + Object.keys(FLOW_OPTIONS).join(', ') + '.');
     });
     const { confirmGuardMs = CONFIRM_GUARD_MS } = options;
     if (typeof confirmGuardMs !== 'number' || !Number.isFinite(confirmGuardMs) || confirmGuardMs < 0)
@@ -417,6 +546,8 @@
 
   Object.assign(Kit.uiLogic, {
     CONFIRM_GUARD_MS,
+    PLAN_LIMITS,
+    CUT_MARK,
     amountStart,
     amountLast,
     amountStepped,
@@ -424,7 +555,10 @@
     amountEnds,
     amountRowOf,
     amountReasons,
+    amountRowsDrawn,
     planChecked,
+    planDrawn,
+    withoutFullStops,
     planCanConfirm,
     planSpoken,
     planFlowStart,
