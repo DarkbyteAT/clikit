@@ -18,7 +18,7 @@
 (() => {
   if (!Kit.ui.html) return;
   const { html, signal, computed, css } = Kit.ui;
-  const { ScrollPane, Button, Cluster, Slider, GridView, Board } = Kit.ui;
+  const { ScrollPane, Button, Cluster, Slider, Toggle, GridView, Board } = Kit.ui;
   const { gridCellWords, gridIsOnBoard } = Kit.uiLogic;
 
   const BACKDROP_COLOR = 0x0e1218;
@@ -62,28 +62,52 @@
   /** A step counts as up the board when it ends at least this much higher, in cells: more than rounding, less than any real step. */
   const RISE_LEAST = 1e-6;
 
-  /** The four grids, in the order the switch shows them. */
-  const GRIDS = [
-    { id: 'square', label: 'Squares' },
-    { id: 'square-sides', label: 'Squares, sides only' },
-    { id: 'hex-pointy', label: 'Hexagons, points up' },
-    { id: 'hex-flat', label: 'Hexagons, flat up' },
-  ];
+  /** Every grid Kit.tiling has, in its order, named in its own words; a grid with no words is named by its key. */
+  const GRIDS = Object.keys(Kit.tiling.KINDS).map((id) => ({ id, label: Kit.tiling.LABELS[id] || id }));
+  /** A heavier grid line every this many cells, when the person asks for one: a common map scale. */
+  const MAJOR_EVERY = 5;
   /** The grids the kit's full board can draw: it is a board of squares. */
   const SQUARE_GRIDS = ['square', 'square-sides'];
 
   /** Whether a step ends higher on the board than it starts. */
   const isUphill = (tiling, step) => tiling.centre(step.to).y < tiling.centre(step.from).y - RISE_LEAST;
 
+  /** A cell away from every edge, for asking a tiling which steps it has. */
+  const INNER_CELL = { x: 1, y: 1 };
+  /** Whether a tiling has diagonal steps: a step that passes between two cells (Kit.tiling's beside). */
+  const hasDiagonals = (tiling) => tiling.neighbours(INNER_CELL).some((next) => tiling.beside(INNER_CELL, next).length > 0);
+
   /**
    * The costs the switch offers: what a step over open ground costs, as a row handed to Kit.walk. The third is
-   * written here as a function, to show that the cost is the caller's.
-   * @type {Array<{id: string, label: string, note: string, openGround: function(Object): Object}>}
+   * written here as a function, to show that the cost is the caller's. Each note has words for a grid with
+   * diagonal steps and for one without, so the words always fit the grid chosen.
+   * @type {Array<{id: string, label: string, notes: {diagonals: string, none: string}, openGround: function(Object): Object}>}
    */
   const COSTS = [
-    { id: 'even', label: 'Every step costs 1', note: 'Every step costs one pace, a diagonal one too.', openGround: () => Kit.walk.flat(1) },
-    { id: 'alternating', label: 'Diagonals 1, then 2', note: 'On squares, the first diagonal step costs one pace, the second two, and so on. Hexagons have no diagonals.', openGround: () => Kit.walk.alternating(1) },
-    { id: 'uphill', label: 'Uphill costs 2', note: 'The yard rises to the north: a step that ends higher up the board costs ' + UPHILL_COST + ' paces.', openGround: (tiling) => ({ rhythm: 1, of: (step) => (isUphill(tiling, step) ? UPHILL_COST : 1) }) },
+    {
+      id: 'even',
+      label: 'Every step costs 1',
+      notes: { diagonals: 'Every step costs one pace, a diagonal one too.', none: 'Every step costs one pace.' },
+      openGround: () => Kit.walk.flat(1),
+    },
+    {
+      id: 'alternating',
+      label: 'Diagonals 1, then 2',
+      notes: {
+        diagonals: 'The first diagonal step costs one pace, the second two, and so on; a step along a side costs one.',
+        none: 'This grid has no diagonal steps, so every step costs one pace.',
+      },
+      openGround: () => Kit.walk.alternating(1),
+    },
+    {
+      id: 'uphill',
+      label: 'Uphill costs 2',
+      notes: {
+        diagonals: 'The yard rises to the north: a step that ends higher up the board costs ' + UPHILL_COST + ' paces.',
+        none: 'The yard rises to the north: a step that ends higher up the board costs ' + UPHILL_COST + ' paces.',
+      },
+      openGround: (tiling) => ({ rhythm: 1, of: (step) => (isUphill(tiling, step) ? UPHILL_COST : 1) }),
+    },
   ];
 
   /** Who may draw the yard while it is on squares. */
@@ -141,7 +165,7 @@
     .walk-show-box h3 { margin: 0; font: 700 11px var(--body); letter-spacing: var(--label-spacing); text-transform: var(--label-case); color: var(--dim); }
     .walk-show-plan { margin: 0; font: 700 16px var(--display); font-variant-numeric: tabular-nums; min-height: 1.4em; }
     .walk-show-status { margin: 0; min-height: 1.4em; font-size: 14px; line-height: 1.4; color: var(--dim); }
-    .walk-show-full { position: relative; height: min(64vh, 560px); min-height: 300px; border-radius: var(--radius-lg); overflow: hidden; }
+    .walk-show-full { position: relative; width: 100%; aspect-ratio: ${COLUMNS} / ${ROWS}; border-radius: var(--radius-lg); overflow: hidden; }
     @media (min-width: 880px) {
       .walk-show-inner { grid-template-columns: minmax(0, 1fr) minmax(0, 340px); align-items: start; padding-inline: 20px; }
     }
@@ -156,10 +180,13 @@
     const costId = signal(COSTS[0].id);
     const budget = signal(BUDGET.start);
     const drawnWith = signal(DRAWINGS[0].id);
+    const isMajorShown = signal(false);
     const piece = signal(SCOUT.start);
     const target = signal(null);
     const cursor = signal(null);
-    const status = signal('');
+    // The status tells the last act, and only while the board still shows what that act left: it is kept with the
+    // state it was said about, and is not shown once the plan, the piece, the grid, the cost or the budget changes.
+    const status = signal({ text: '', about: null });
     // Whether the cell a finger lands on was already the planned one: a touch press then walks when it lifts.
     let wasPlannedWhenTouched = false;
     let boardHandle = null;
@@ -174,6 +201,13 @@
     const reach = computed(() => Kit.walk.reach(tiling.value, piece.value, options()));
     const plan = computed(() => (target.value ? planTo(target.value) : null));
     const labels = computed(() => (plan.value ? Kit.walk.labels(plan.value) : []));
+    /** What the board shows now, as one text: a status said about anything else is no longer shown. */
+    const shownState = computed(() => [gridId.value, costId.value, budget.value, Kit.tiling.keyOf(piece.value), target.value ? Kit.tiling.keyOf(target.value) : ''].join('|'));
+    const say = (text) => {
+      status.value = { text, about: shownState.value };
+    };
+    const statusWords = computed(() => (status.value.about === shownState.value ? status.value.text : ''));
+    const costNote = computed(() => (hasDiagonals(tiling.value) ? costRow.value.notes.diagonals : costRow.value.notes.none));
 
     const describeCell = (cell) => gridCellWords(cell) + ', ' + groundAt(cell).label + '. ' + wordsOf(planTo(cell), cell);
 
@@ -182,20 +216,20 @@
       const walk = planTo(cell);
       const where = gridCellWords(cell).toLowerCase();
       if (!walk) {
-        status.value = 'No way to ' + where + ': walls close it off. The ' + SCOUT.name + ' stays.';
+        say('No way to ' + where + ': walls close it off. The ' + SCOUT.name + ' stays.');
         return;
       }
       if (walk.steps.length === 1) {
-        status.value = 'The ' + SCOUT.name + ' is already there.';
+        say('The ' + SCOUT.name + ' is already there.');
         return;
       }
       if (!walk.isWithinBudget) {
-        status.value = 'Too far: that walk costs ' + pacesOf(walk.total) + ' and the ' + SCOUT.name + ' has ' + pacesOf(walk.budget) + '. The ' + SCOUT.name + ' stays.';
+        say('Too far: that walk costs ' + pacesOf(walk.total) + ' and the ' + SCOUT.name + ' has ' + pacesOf(walk.budget) + '. The ' + SCOUT.name + ' stays.');
         return;
       }
       piece.value = { x: cell.x, y: cell.y };
       target.value = null;
-      status.value = 'The ' + SCOUT.name + ' walked ' + countOf(walk.steps.length - 1, 'step', 'steps') + ' to ' + where + ' for ' + pacesOf(walk.total) + '.';
+      say('The ' + SCOUT.name + ' walked ' + countOf(walk.steps.length - 1, 'step', 'steps') + ' to ' + where + ' for ' + pacesOf(walk.total) + '.');
     };
 
     /** The person points at a cell: its walk is planned and shown. A finger's landing is noted for its lifting. */
@@ -213,7 +247,7 @@
       const isSecondPress = isTouch ? wasPlannedWhenTouched : isSameCell(target.value, cell);
       target.value = cell;
       if (isSecondPress) walkTo(cell);
-      else status.value = isTouch ? 'Tap the cell again to walk there.' : 'Press the cell again to walk there.';
+      else say(isTouch ? 'Tap the cell again to walk there.' : 'Press the cell again to walk there.');
     };
 
     const moveCursor = (cell) => {
@@ -225,7 +259,6 @@
       if (change.gridId) gridId.value = change.gridId;
       if (change.costId) costId.value = change.costId;
       if (change.drawnWith) drawnWith.value = change.drawnWith;
-      status.value = '';
     };
 
     /** What the kit's full board reports, answered the way the grid view's reports are. */
@@ -249,6 +282,7 @@
       tints=${[{ id: 'reach', cells: reach.value, tone: 'reach', label: 'Within reach of the ' + SCOUT.name }]}
       path=${plan.value ? { steps: plan.value.steps, labels: labels.value } : null}
       markers=${[{ id: SCOUT.id, x: piece.value.x, y: piece.value.y, label: SCOUT.name }]}
+      majorEvery=${isMajorShown.value ? MAJOR_EVERY : 0}
       cursor=${cursor.value}
       onCursorMoved=${moveCursor}
       onCellPointed=${pointAt}
@@ -284,17 +318,18 @@
             </header>
             ${usesBoard.value ? html`<${BoardDrawing} />` : html`<${GridDrawing} />`}
             <p class="walk-show-plan">${wordsOf(plan.value, target.value)}</p>
-            <p class="walk-show-status" role="status">${status.value}</p>
+            <p class="walk-show-status" role="status">${statusWords.value}</p>
           </div>
           <div class="walk-show-column">
             <section class="walk-show-box" aria-label="Grid">
               <h3>Grid</h3>
               ${switchView(GRIDS, gridId.value, 'walk-grid-', (id) => set({ gridId: id }))}
+              ${isSquares.value && !usesBoard.value ? html`<${Toggle} id="walk-major" label=${'A heavier line every ' + MAJOR_EVERY + ' cells'} checked=${isMajorShown} />` : null}
             </section>
             <section class="walk-show-box" aria-label="Cost">
               <h3>What a step costs</h3>
               ${switchView(COSTS, costId.value, 'walk-cost-', (id) => set({ costId: id }))}
-              <p class="walk-show-note">${costRow.value.note}</p>
+              <p class="walk-show-note">${costNote.value}</p>
             </section>
             <section class="walk-show-box" aria-label="Budget">
               <${Slider} id="walk-budget" label=${'The ' + SCOUT.name + ' has'} value=${budget} min=${BUDGET.least} max=${BUDGET.most} step=${1} format=${pacesOf} />

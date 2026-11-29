@@ -19,6 +19,11 @@ const ROUNDING_PX = 0.5;
 const PRESS_NEAR_CORNER = { x: 6.2, y: 5.15 };
 /** The counts a circle of radius 4 from a grid corner covers on squares, by rule: tools/test-tiling.js proves them. */
 const SQUARE_COUNTS = { half: 52, any: 60, whole: 32 };
+/** The faintest counted cell is drawn at least this share as strong as the strongest: a counted cell is never lost. */
+const LEAST_TINT_RATIO = 1 / 3;
+/** Room for rounding when one drawn box is held inside another, in cells. */
+const BOX_SLACK = 0.01;
+const GRID_IDS = ['square', 'square-sides', 'hex-pointy', 'hex-flat'];
 
 /** Everything the checks read from the screen, as plain data. */
 const FACTS = `(() => {
@@ -33,6 +38,10 @@ const FACTS = `(() => {
     origin: origin ? [Number(origin.getAttribute('cx')), Number(origin.getAttribute('cy'))] : null,
     tiling: one('.ui-grid') ? one('.ui-grid').getAttribute('data-tiling') : null,
     hasDirection: Boolean(one('#area-direction')),
+    tintStrengths: [...root.querySelectorAll('.ui-grid-tint[data-tint="area"] polygon')].map((polygon) => Number(getComputedStyle(polygon).fillOpacity)),
+    rings: root.querySelectorAll('.ui-grid-pointed, polygon.ui-grid-cursor').length,
+    pointMarkers: [...root.querySelectorAll('.ui-grid-marker[data-at="point"]')].map((marker) => marker.getAttribute('data-marker') + '@' + marker.getAttribute('cx') + ',' + marker.getAttribute('cy')),
+    lastMarker: root.querySelector('.ui-grid-markers') && root.querySelector('.ui-grid-markers').lastElementChild ? root.querySelector('.ui-grid-markers').lastElementChild.getAttribute('data-marker') : null,
   };
 })()`;
 
@@ -47,6 +56,17 @@ const EDGES = `((rounding) => {
     .map(({ element, box }) => (element.getAttribute('class') || element.tagName) + ' ' + Math.round(box.left) + '..' + Math.round(box.right));
   return { outside, pageWidth: document.scrollingElement.scrollWidth, windowWidth: innerWidth };
 })(${ROUNDING_PX})`;
+
+/** The outline's box and the cells' box, in cells, to see whether the shape lies whole on the board. */
+const SHAPE_ON_BOARD = `(() => {
+  const root = document.querySelector('.area-show');
+  const boxOf = (element) => {
+    const box = element.getBBox();
+    return { x0: box.x, y0: box.y, x1: box.x + box.width, y1: box.y + box.height };
+  };
+  return { outline: boxOf(root.querySelector('.ui-grid-outline')), cells: boxOf(root.querySelector('.ui-grid-cells')) };
+})()`;
+const isWithin = (inner, outer) => inner.x0 >= outer.x0 - BOX_SLACK && inner.y0 >= outer.y0 - BOX_SLACK && inner.x1 <= outer.x1 + BOX_SLACK && inner.y1 <= outer.y1 + BOX_SLACK;
 
 /** The number of cells the line of words gives ("52 cells: ..."), or null. */
 const countInWords = (count) => {
@@ -86,18 +106,35 @@ const pressesFor = ({ page, settle, read }) => {
   };
 };
 
+/** Before any press: the first shape lies whole on the board on every grid. */
+async function checkFirstShape({ check, shot, read }, presses) {
+  const misfits = [];
+  for (const id of GRID_IDS) {
+    await presses.choose('area-grid-' + id);
+    const boxes = await read(SHAPE_ON_BOARD);
+    if (!isWithin(boxes.outline, boxes.cells)) misfits.push({ id, ...boxes });
+    if (id === 'hex-pointy') await shot('first-hexagons');
+  }
+  check('before any press the first shape lies whole on the board on all four grids', misfits.length === 0, misfits);
+  await presses.choose('area-grid-square');
+}
+
 /** The circle on squares under each rule, laid by a press near a corner. */
 async function checkCounting({ check, shot }, presses) {
   const { facts, pressAt, chooseOption } = presses;
   await pressAt(PRESS_NEAR_CORNER);
   const half = await facts();
   check('a press near a corner places the area on that corner', JSON.stringify(half.origin) === '[6,5]', half.origin);
+  check('the origin is one clear mark drawn over everything else, and no cell is ringed when a press chose a point', half.rings === 0 && half.pointMarkers.length === 1 && half.lastMarker === 'origin', { rings: half.rings, markers: half.pointMarkers, last: half.lastMarker });
   check('a circle of size 4 from a corner on squares counts 52 cells under the half rule', half.count === SQUARE_COUNTS.half + ' cells: at least half of a cell covered' && half.tinted === SQUARE_COUNTS.half, half);
   await shot('half');
 
   await chooseOption('area-count', 'any');
   const any = await facts();
   check('the same circle counts 60 cells when any part of a cell is enough', any.count === SQUARE_COUNTS.any + ' cells: any part of a cell covered' && any.tinted === SQUARE_COUNTS.any, any);
+  const faintest = Math.min(...any.tintStrengths);
+  const strongest = Math.max(...any.tintStrengths);
+  check('under "any part of a cell" the faintest counted cell is still at least a third as strong as a covered one', any.tintStrengths.length === SQUARE_COUNTS.any && faintest >= strongest * LEAST_TINT_RATIO && faintest > 0, { faintest, strongest });
   check('changing only the counting rule leaves the outline and the origin where they were', any.outline === half.outline && JSON.stringify(any.origin) === JSON.stringify(half.origin), { before: half.origin, after: any.origin });
   await shot('any');
 
@@ -152,6 +189,7 @@ module.exports = {
   checks: async (harness) => {
     const presses = pressesFor(harness);
     // Each section starts where the one before left the screen, so they run in this order.
+    await checkFirstShape(harness, presses);
     await checkCounting(harness, presses);
     await checkOtherShapes(harness, presses);
     await checkEdges(harness);

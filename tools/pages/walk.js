@@ -55,6 +55,8 @@ const FACTS = `(() => {
     scout: marker ? marker.getAttribute('data-cell') : null,
     tiling: one('.ui-grid') ? one('.ui-grid').getAttribute('data-tiling') : null,
     said: words('.ui-grid-said'),
+    note: words('.walk-show-note'),
+    majors: [...root.querySelectorAll('.ui-grid-major')].map((line) => line.getAttribute('data-line')),
     hasBoard: Boolean(one('.ui-board')),
   };
 })()`;
@@ -85,6 +87,21 @@ const SIZES_AND_EDGES = `((least, rounding) => {
   const isOverlapping = boardColumn.left < switchColumn.right && switchColumn.left < boardColumn.right && boardColumn.top < switchColumn.bottom && switchColumn.top < boardColumn.bottom;
   return { small, outside, pageWidth: document.scrollingElement.scrollWidth, windowWidth: innerWidth, isOverlapping };
 })(${MIN_HIT_PX}, ${ROUNDING_PX})`;
+
+/** Where the full board's frame is and where the board's first and last cell centres are drawn, in window pixels. */
+const FULL_BOARD_FRAME = `(() => {
+  const frame = document.querySelector('.walk-show-full').getBoundingClientRect();
+  return { top: frame.top, height: frame.height };
+})()`;
+/** The frame round the kit's full board may be at most this many times the board's own height. */
+const MOST_FRAME_SHARE = 1.25;
+/** The yard's rows: the last row's index is one fewer. */
+const YARD_ROWS = 9;
+/** The heavier lines the yard of 12 by 9 cells takes every 5 cells. */
+const YARD_MAJORS = ['column 5', 'column 10', 'row 5'];
+/** Words that say a diagonal step costs something: on a grid without diagonals no note may say them. */
+const DIAGONAL_COST_WORDS = /diagonal one too|diagonal step costs/;
+const COST_IDS = ['even', 'alternating', 'uphill'];
 
 /** The figure the line of words gives as the walk's total ("6 steps, 35 of 30 paces: ..."), or null. */
 const totalInWords = (plan) => {
@@ -131,6 +148,22 @@ const pressesFor = ({ page, settle, read }) => {
     },
     choose: async (id) => {
       await page.locator('#' + id).click();
+      await settle();
+    },
+    /** The note under the costs, for each cost in turn, on the grid now chosen. */
+    notesOfCosts: async () => {
+      const notes = {};
+      for (const id of COST_IDS) {
+        await page.locator('#walk-cost-' + id).click();
+        await settle();
+        notes[id] = (await read(FACTS)).note;
+      }
+      await page.locator('#walk-cost-' + COST_IDS[0]).click();
+      await settle();
+      return notes;
+    },
+    flip: async (id) => {
+      await page.locator('label:has(#' + id + ')').click();
       await settle();
     },
   };
@@ -196,16 +229,38 @@ async function checkKeyboard({ page, check, shot }, presses) {
   const planned = await facts();
   check('the first arrow puts the cursor on the board and its cell is read out', onWall.said === 'Row 5, column 6, Wall. No way there: walls close it off.', onWall.said);
   check('an arrow moves the cursor and plans the walk to its cell, read out politely', /^2 steps, 2 of 8 paces/.test(planned.plan || '') && /^Row 5, column 5, Open ground\. 2 steps/.test(planned.said || ''), planned);
+  check('once a new walk is planned, the status line no longer tells the walk before it', onWall.status === '' && planned.status === '', { onWall: onWall.status, planned: planned.status });
   await shot('keyboard');
   await keys('Enter');
   const walked = await facts();
   check('Enter walks to the cursor\'s cell', walked.scout === CELLS.near.x + ',' + CELLS.near.y, walked);
+  check('and the status line then tells that walk', /^The Scout walked 2 steps to row 5, column 5 for 2 paces\.$/.test(walked.status || ''), walked.status);
+}
+
+/** The heavier line every 5 cells: drawn when asked, on the boundaries it should be, and gone when not. */
+async function checkMajorLines({ check, shot }, presses) {
+  const { facts, flip } = presses;
+  const before = await facts();
+  await flip('walk-major');
+  const shown = await facts();
+  check('asking for a heavier line every 5 cells draws one on each boundary 5 cells apart, and none before', before.majors.length === 0 && JSON.stringify(shown.majors) === JSON.stringify(YARD_MAJORS), { before: before.majors, shown: shown.majors });
+  await shot('major-lines');
+  await flip('walk-major');
+  const hidden = await facts();
+  check('turning it off takes the heavier lines away', hidden.majors.length === 0, hidden.majors);
 }
 
 /** Hexagons: the same screen plans a walk on another tiling. */
 async function checkHexagons({ check, shot }, presses) {
   const { facts, point, choose } = presses;
+  const onSquares = await presses.notesOfCosts();
+  await choose('walk-grid-square-sides');
+  const onSides = await presses.notesOfCosts();
   await choose('walk-grid-hex-pointy');
+  const onHexes = await presses.notesOfCosts();
+  const saysNoDiagonalCost = (notes) => Object.values(notes).every((note) => note && !DIAGONAL_COST_WORDS.test(note));
+  check('on squares the costs say what a diagonal step costs', DIAGONAL_COST_WORDS.test(onSquares.even || '') && DIAGONAL_COST_WORDS.test(onSquares.alternating || ''), onSquares);
+  check('on squares by sides and on hexagons no cost says a diagonal step costs anything, and the diagonal cost says the grid has none', saysNoDiagonalCost(onSides) && saysNoDiagonalCost(onHexes) && /no diagonal/.test(onHexes.alternating || ''), { onSides, onHexes });
   await point(CELLS.hexagon);
   const hexes = await facts();
   check('on hexagons a walk is still planned, and its labels end on the figure in the words', hexes.tiling === 'hex-pointy' && hexes.labels.length > 0 && isSameFigure(hexes), hexes);
@@ -235,6 +290,12 @@ async function checkFullBoard({ page, check, shot, settle, read }, presses) {
   await settle();
   const byBoard = await facts();
   check('pointing at the same cell of the full board gives the same line of words', byBoard.plan === byGrid.plan, { grid: byGrid.plan, board: byBoard.plan });
+  const frame = await read(FULL_BOARD_FRAME);
+  const firstRow = await read(`Kit.walkShow.boardClientOf({ x: 0, y: 0 })`);
+  const lastRow = await read(`Kit.walkShow.boardClientOf({ x: 0, y: ${YARD_ROWS - 1} })`);
+  // From the first row's centre to the last's is one row fewer than the board is tall.
+  const boardHeight = ((lastRow.y - firstRow.y) * YARD_ROWS) / (YARD_ROWS - 1);
+  check('the frame round the full board fits the board, not twice its height', frame.height <= boardHeight * MOST_FRAME_SHARE, { frame: Math.round(frame.height), board: Math.round(boardHeight) });
   await shot('full-board');
 }
 
@@ -255,6 +316,7 @@ module.exports = {
     await checkPointing(harness, presses);
     await checkTapping(harness, presses);
     await checkKeyboard(harness, presses);
+    await checkMajorLines(harness, presses);
     await checkHexagons(harness, presses);
     await checkFullBoard(harness, presses);
     await checkEdges(harness, presses);

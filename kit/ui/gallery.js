@@ -10,12 +10,12 @@
  * `bun tools/smoke.js gallery` and the play tools reach it like any other.
  *
  * @layer screens
- * @needs core theme ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover ui/plan
+ * @needs core theme tiling ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover ui/plan ui/grid-view
  */
 (() => {
   if (!Kit.ui.html) return;
   const { html, signal, computed, css } = Kit.ui;
-  const { ScrollPane, Button, Stack, Cluster, Empty, Meter, Progress, Stat, Pips, Tabs, Card, List, Grid, TextField, TextArea, Select, FileField, Toggle, Slider, Banner, Disclosure, Dialog, Sheet, Popover, Tooltip, ConfirmPanel, AmountStepper } = Kit.ui;
+  const { ScrollPane, Button, Stack, Cluster, Empty, Meter, Progress, Stat, Pips, Tabs, Card, List, Grid, TextField, TextArea, Select, FileField, Toggle, Slider, Banner, Disclosure, Dialog, Sheet, Popover, Tooltip, ConfirmPanel, AmountStepper, GridView } = Kit.ui;
 
   const BACKDROP_COLOR = 0x1b2440;
   const DEMO_ROW_COUNT = 14;
@@ -72,6 +72,37 @@
     blockers: ['The hill is not in sight.', 'It is not your turn.'],
   };
 
+  /** The grid view's demo: a small square yard (open ground, rough ground, walls) and a small field of hexagons. */
+  const DEMO_YARD = ['..........', '.##...,,..', '.#....,,..', '.#..##....', '..........', '...,,.....'];
+  const DEMO_YARD_KINDS = {
+    open: { label: 'Open ground' },
+    rough: { label: 'Rough ground', fill: '--accent-soft', pattern: 'dots' },
+    wall: { label: 'Wall', fill: '--line', pattern: 'hatch' },
+  };
+  const DEMO_YARD_GROUND = { '.': 'open', ',': 'rough', '#': 'wall' };
+  /** A heavier line every this many cells on the yard. */
+  const DEMO_MAJOR_EVERY = 5;
+  /** A walk along the fifth row of 4 paces, so its fifth step is past the budget. */
+  const DEMO_WALK_BUDGET = 4;
+  const DEMO_WALK = [0, 1, 2, 3, 4, 5].map((x) => ({ x, y: 4, isOverBudget: x > DEMO_WALK_BUDGET }));
+  const DEMO_WALK_LABELS = DEMO_WALK.slice(1).map((step) => ({ x: step.x, y: step.y, text: String(step.x), isOverBudget: step.isOverBudget }));
+  const DEMO_REACH = [
+    { x: 0, y: 3 },
+    { x: 0, y: 5 },
+    { x: 1, y: 5 },
+    { x: 2, y: 5 },
+  ];
+  /** The hexagons' demo: cells an area covers by share, the area's outline and where it starts, in cells. */
+  const DEMO_HEX_SIZE = { columns: 7, rows: 4 };
+  const DEMO_AREA_CELLS = [
+    { x: 3, y: 1, share: 1 },
+    { x: 2, y: 1, share: 0.6 },
+    { x: 3, y: 2, share: 0.6 },
+    { x: 4, y: 1, share: 0.15 },
+  ];
+  const DEMO_AREA_ORIGIN = { x: 3.5, y: 0.6 };
+  const DEMO_AREA_EDGE = [DEMO_AREA_ORIGIN, { x: 5, y: 3 }, { x: 2, y: 3 }];
+
   const ORES = [
     { id: 'copper', name: 'Copper', note: 'Soft, common' },
     { id: 'silver', name: 'Silver', note: 'Conducts sparks' },
@@ -125,6 +156,8 @@
     const planAmount = signal(DEMO_POINT_START);
     const planAnswer = signal('nothing yet');
     const galleryPlan = computed(() => pointPlanAt(planAmount.value));
+    const yardCursor = signal({ x: 2, y: 2 });
+    const hexCursor = signal({ x: 5, y: 2 });
     let toastCount = 0;
 
     const wear = (name) => {
@@ -342,6 +375,39 @@
               <${ConfirmPanel} plan=${DEMO_BLOCKED_PLAN} onConfirm=${() => (planAnswer.value = 'confirmed a blocked plan')} onCancel=${() => (planAnswer.value = 'cancelled')}>
                 <${AmountStepper} label="Level" rows=${DEMO_LEVEL_ROWS} amount=${DEMO_LEVEL_ROWS[0].amount} onAmount=${() => {}} />
               <//>
+            <//>
+          <//>
+
+          <${Section} title="Grid view" note="One drawing for any tiling: kinds told apart by a pattern as well as a colour, a tinted reach, a walk whose part past the budget is dashed, an area's cells tinted by how much each is covered, its outline, markers on cells and at points, a heavier line every five cells on squares, and the keyboard cursor. Point at a cell with a mouse to ring it.">
+            <${Demo} caption="Squares: a yard with a walk past its budget, the cursor on a cell">
+              <${GridView}
+                label="A small yard"
+                tiling=${Kit.tiling.of('square')}
+                columns=${DEMO_YARD[0].length}
+                rows=${DEMO_YARD.length}
+                kindOf=${(cell) => DEMO_YARD_GROUND[DEMO_YARD[cell.y][cell.x]]}
+                kinds=${DEMO_YARD_KINDS}
+                majorEvery=${DEMO_MAJOR_EVERY}
+                tints=${[{ id: 'reach', cells: DEMO_REACH, tone: 'reach', label: 'Within reach' }]}
+                path=${{ steps: DEMO_WALK, labels: DEMO_WALK_LABELS }}
+                markers=${[{ id: 'scout', x: 0, y: 4, label: 'Scout' }]}
+                cursor=${yardCursor}
+                onCursorMoved=${(cell) => (yardCursor.value = cell)}
+              />
+            <//>
+            <${Demo} caption="Hexagons: an area laid from a point, its cells tinted by share; the cursor marks a point">
+              <${GridView}
+                label="A small field of hexagons"
+                tiling=${Kit.tiling.of('hex-pointy')}
+                columns=${DEMO_HEX_SIZE.columns}
+                rows=${DEMO_HEX_SIZE.rows}
+                chooses="point"
+                tints=${[{ id: 'area', cells: DEMO_AREA_CELLS, tone: 'area', label: 'Cells the area counts' }]}
+                outlines=${[{ id: 'edge', points: DEMO_AREA_EDGE, tone: 'area' }]}
+                markers=${[{ id: 'origin', x: DEMO_AREA_ORIGIN.x, y: DEMO_AREA_ORIGIN.y, label: 'Where the area starts', tone: 'warn', at: 'point' }]}
+                cursor=${hexCursor}
+                onCursorMoved=${(cell) => (hexCursor.value = cell)}
+              />
             <//>
           <//>
 

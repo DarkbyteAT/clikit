@@ -17,14 +17,12 @@
   if (!Kit.ui.html) return;
   const { html, signal, computed, css } = Kit.ui;
   const { ScrollPane, Button, Cluster, Select, Slider, GridView } = Kit.ui;
-  const { gridCellWords, gridIsOnBoard } = Kit.uiLogic;
+  const { gridCellWords, gridIsOnBoard, gridBox } = Kit.uiLogic;
 
   const BACKDROP_COLOR = 0x0e1218;
   /** The board, in cells: room for a circle of radius 4 laid from its middle corner with a cell to spare all round. */
   const COLUMNS = 12;
   const ROWS = 10;
-  /** Where the area starts before the person presses: the grid corner in the middle of the board, in cells. */
-  const FIRST_ORIGIN = { x: 6, y: 5 };
   /** The size of the area: at the start, and the range the slider gives, in cells. */
   const SIZE = { start: 4, least: 0.5, most: 6, step: 0.5 };
   /** Which way a cone, a line or a square points, in degrees: the slider's range and step. */
@@ -36,21 +34,8 @@
   /** The id of the counting choice that is not a row of Kit.area.COUNTS: a least share the person sets. */
   const OWN_SHARE = 'share';
 
-  /** The four grids, in the order the switch shows them. */
-  const GRIDS = [
-    { id: 'square', label: 'Squares' },
-    { id: 'square-sides', label: 'Squares, sides only' },
-    { id: 'hex-pointy', label: 'Hexagons, points up' },
-    { id: 'hex-flat', label: 'Hexagons, flat up' },
-  ];
-
-  /** The words for each way of counting a cell, by its key in Kit.area.COUNTS. A row the table gains later is named by its key. */
-  const COUNT_WORDS = {
-    half: 'at least half of a cell covered',
-    centre: "a cell's centre covered",
-    any: 'any part of a cell covered',
-    whole: 'the whole cell covered',
-  };
+  /** Every grid Kit.tiling has, in its order, named in its own words; a grid with no words is named by its key. */
+  const GRIDS = Object.keys(Kit.tiling.KINDS).map((id) => ({ id, label: Kit.tiling.LABELS[id] || id }));
   /** The words for each place an area may start, by its key in Kit.area.SNAPS. */
   const SNAP_WORDS = {
     corner: 'A grid corner',
@@ -62,13 +47,24 @@
 
   const wordsOfCount = (countId, leastShare) => {
     if (countId === OWN_SHARE) return 'at least ' + Math.round(leastShare * PERCENT) + '% of a cell covered';
-    return COUNT_WORDS[countId] || 'counted by the rule "' + countId + '"';
+    return Kit.area.COUNT_LABELS[countId] || 'counted by the rule "' + countId + '"';
   };
   const countChoices = () => [...Object.keys(Kit.area.COUNTS).map((id) => ({ id, label: 'Count: ' + wordsOfCount(id) })), { id: OWN_SHARE, label: 'Count: at least a share I set' }];
   const shapeChoices = () => Object.keys(Kit.area.SHAPES).map((id) => ({ id, label: Kit.area.SHAPES[id].label }));
   const snapChoices = () => Object.keys(Kit.area.SNAPS).map((id) => ({ id, label: SNAP_WORDS[id] || id }));
 
   const isOnBoard = (cell) => gridIsOnBoard(COLUMNS, ROWS, cell);
+  /**
+   * The middle of the board on a tiling, in cells: where the area starts until the person presses, pulled to the
+   * grid like a press. Taken from each tiling's own size, so the first shape sits whole on every grid.
+   */
+  const middleOf = (tiling) => {
+    const box = gridBox(tiling, COLUMNS, ROWS);
+    return { x: box.width / 2, y: box.height / 2 };
+  };
+  /** Whether two points are the same place, to the thousandth of a cell the drawing keeps. */
+  const POINT_SLACK = 1e-3;
+  const isSamePoint = (first, second) => Math.abs(first.x - second.x) < POINT_SLACK && Math.abs(first.y - second.y) < POINT_SLACK;
   /** "1 cell", "52 cells". */
   const cellsOf = (count) => count + ' ' + (count === 1 ? 'cell' : 'cells');
 
@@ -99,13 +95,14 @@
     const snapId = signal(Object.keys(Kit.area.SNAPS)[0]);
     const countId = signal(Object.keys(Kit.area.COUNTS)[0]);
     const leastShare = signal(SHARE.start);
-    // Where the person last pressed, before it is pulled to the grid: a new grid or a new way of snapping pulls the same place again.
-    const pressedAt = signal(FIRST_ORIGIN);
+    // Where the person last pressed, before it is pulled to the grid: a new grid or a new way of snapping pulls the
+    // same place again. Null until the first press: the area then starts in the middle of whichever grid is chosen.
+    const pressedAt = signal(null);
     const hoveredAt = signal(null);
     const cursor = signal(null);
 
     const tiling = computed(() => Kit.tiling.of(gridId.value));
-    const origin = computed(() => Kit.area.origin(tiling.value, pressedAt.value, snapId.value));
+    const origin = computed(() => Kit.area.origin(tiling.value, pressedAt.value || middleOf(tiling.value), snapId.value));
     const area = computed(() => ({ shape: shapeId.value, origin: origin.value, size: size.value, direction: (directionDegrees.value * Math.PI) / DEGREES_PER_HALF_TURN }));
     const counts = computed(() => (countId.value === OWN_SHARE ? leastShare.value : countId.value));
     const covered = computed(() => Kit.area.cells(tiling.value, area.value, { counts: counts.value, inside: isOnBoard }));
@@ -118,11 +115,16 @@
     };
     const describeCell = (cell) => gridCellWords(cell) + shareOfCell(cell);
 
+    /**
+     * One clear mark of where the area starts, and a paler one of where a press would start it, shown only when that
+     * is somewhere else. The origin is drawn last, so nothing lies over it.
+     */
     const markers = () => {
       const start = { id: 'origin', x: origin.value.x, y: origin.value.y, label: 'Where the area starts', tone: 'warn', at: 'point' };
       if (!hoveredAt.value) return [start];
       const next = Kit.area.origin(tiling.value, hoveredAt.value, snapId.value);
-      return [start, { id: 'next', x: next.x, y: next.y, label: 'Where a press would start it', tone: 'muted', at: 'point' }];
+      if (isSamePoint(next, start)) return [start];
+      return [{ id: 'next', x: next.x, y: next.y, label: 'Where a press would start it', tone: 'muted', at: 'point' }, start];
     };
 
     const GridDrawing = () => html`<${GridView}
@@ -134,9 +136,12 @@
       tints=${[{ id: 'area', cells: covered.value, tone: 'area', label: 'Cells the area counts' }]}
       outlines=${[{ id: 'edge', points: outline.value, tone: 'area' }]}
       markers=${markers()}
+      chooses="point"
       cursor=${cursor.value}
       onCursorMoved=${(cell) => {
+        // The keyboard aims as a mouse does: where Enter would start the area is shown before it is pressed.
         cursor.value = cell;
+        hoveredAt.value = tiling.value.centre(cell);
       }}
       onPointPressed=${(point) => {
         pressedAt.value = point;

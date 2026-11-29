@@ -324,6 +324,68 @@ test('gridFillOf, gridCellWords and gridIsOnBoard', () => {
   assert.ok(!logic.gridIsOnBoard(columns, rows, { x: 0.5, y: 1 }), 'half a column is not a cell');
 });
 
+// ---- the heavier line every so many cells -------------------------------------------------------------------------
+
+/** The spacings of the heavier line tried on every board: none, every cell, and up to past the widest board. */
+const MOST_EVERY = 13;
+/** Corners a square has, to tell the tilings with straight lines from hexagons. */
+const SQUARE_CORNERS = 4;
+/** The docstring's spacing, and spacings that are not whole numbers of cells 0 or more. */
+const EXAMPLE_EVERY = 5;
+const BELOW_ZERO = -1;
+const HALF_CELL_EVERY = 2.5;
+/** Whether two lengths are equal within the rounding of points text. */
+const close = (actual, expected) => Math.abs(actual - expected) <= TOLERANCE;
+
+test('gridMajorBoundaries: a boundary is major when the cells before it are a whole number of spacings, inside the board', () => {
+  BOARDS.concat([SCREEN]).forEach((board) => {
+    for (let every = 0; every <= MOST_EVERY; every++) {
+      // The witness walks every boundary inside the board and keeps those a spacing divides.
+      const inside = (count) => Array.from({ length: count - 1 }, (_unused, index) => index + 1);
+      const expected = { columns: every ? inside(board.columns).filter((count) => count % every === 0) : [], rows: every ? inside(board.rows).filter((count) => count % every === 0) : [] };
+      same(logic.gridMajorBoundaries(board.columns, board.rows, every), expected, board.columns + 'x' + board.rows + ' every ' + every);
+    }
+  });
+  same(logic.gridMajorBoundaries(SCREEN.columns, SCREEN.rows, EXAMPLE_EVERY), { columns: [EXAMPLE_EVERY, 2 * EXAMPLE_EVERY], rows: [EXAMPLE_EVERY] }, 'the docstring example');
+  throwsNaming(() => logic.gridMajorBoundaries(SCREEN.columns, SCREEN.rows, BELOW_ZERO), /gridMajorBoundaries: every is -1; fix: pass a whole number of cells/, 'below zero');
+  throwsNaming(() => logic.gridMajorBoundaries(SCREEN.columns, SCREEN.rows, HALF_CELL_EVERY), /gridMajorBoundaries: every is 2\.5; fix/, 'half a cell');
+  throwsNaming(() => logic.gridMajorBoundaries(SCREEN.columns, SCREEN.rows, String(EXAMPLE_EVERY)), /gridMajorBoundaries: every is "5"; fix/, 'a text');
+});
+
+test('gridMajorLines: on squares each line runs along the cells\' sides from edge to edge; hexagons get none', () => {
+  TILINGS.forEach((grid) => {
+    const isSquare = grid.corners({ x: 0, y: 0 }).length === SQUARE_CORNERS;
+    BOARDS.concat([SCREEN]).forEach((board) => {
+      for (let every = 0; every <= MOST_EVERY; every++) {
+        const lines = logic.gridMajorLines(grid, board.columns, board.rows, every);
+        const what = grid.id + ' ' + board.columns + 'x' + board.rows + ' every ' + every;
+        if (!isSquare) {
+          same(lines, [], what + ': hexagons draw nothing extra');
+          continue;
+        }
+        const boundaries = logic.gridMajorBoundaries(board.columns, board.rows, every);
+        same(lines.length, boundaries.columns.length + boundaries.rows.length, what + ': one line a boundary');
+        // The witness: the right side of the last cell before the line, and the far sides of the board, from corners.
+        const most = (cell, axis) => Math.max(...grid.corners(cell).map((corner) => corner[axis]));
+        const bottom = most({ x: 0, y: board.rows - 1 }, 'y');
+        const right = most({ x: board.columns - 1, y: 0 }, 'x');
+        boundaries.columns.forEach((count) => {
+          const line = lines.find((each) => each.id === 'column ' + count);
+          const side = most({ x: count - 1, y: 0 }, 'x');
+          assert.ok(line && close(line.x1, side) && close(line.x2, side) && close(line.y1, 0) && close(line.y2, bottom), what + ': column ' + count + ' is ' + JSON.stringify(line));
+        });
+        boundaries.rows.forEach((count) => {
+          const line = lines.find((each) => each.id === 'row ' + count);
+          const side = most({ x: 0, y: count - 1 }, 'y');
+          assert.ok(line && close(line.y1, side) && close(line.y2, side) && close(line.x1, 0) && close(line.x2, right), what + ': row ' + count + ' is ' + JSON.stringify(line));
+        });
+      }
+    });
+  });
+  throwsNaming(() => logic.gridMajorLines(tiling.of('hex-flat'), SCREEN.columns, SCREEN.rows, BELOW_ZERO), /gridMajorBoundaries: every is -1; fix/, 'hexagons still refuse a spacing that is not one');
+  throwsNaming(() => logic.gridMajorLines({}, SCREEN.columns, SCREEN.rows, EXAMPLE_EVERY), /gridMajorLines: the tiling is not a Kit.tiling; fix/, 'not a tiling');
+});
+
 // ---- runner --------------------------------------------------------------------------------------------------------
 
 let failed = 0;

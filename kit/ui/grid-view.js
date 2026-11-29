@@ -3,7 +3,8 @@
  * what the person pointed at and pressed.
  *
  * Owns:  `Kit.ui.GridView` (one inline SVG of the board: what each cell is, tinted sets of cells, a walk with a
- *        label on each step, closed outlines, markers, a pointed cell and a keyboard cursor), and the tables a page
+ *        label on each step, closed outlines, markers, a heavier line every so many cells, a pointed cell and a keyboard
+ *        cursor), and the tables a page
  *        restyles it by: `Kit.ui.GRID_TONES` (the tones a tint, an outline or a marker may take) and
  *        `Kit.ui.GRID_PATTERNS` (the marks that tell one kind of cell from another without colour).
  * Does not own: any game rule (what a cell is, what a step costs, which cells an area covers: the page hands those
@@ -20,7 +21,7 @@
 (() => {
   if (!Kit.ui.html) return;
   const { html, read, css, uid, useRef, useSignal, useEffect, ScrollPane } = Kit.ui;
-  const { gridViewBox, gridViewBoxArea, gridCells, gridPolygon, gridPathPoints, gridOutlinePoints, gridCursorMoved, gridPointOf, gridCellUnder, gridIsOnBoard, gridPathParts, gridFillOf, gridCellWords } = Kit.uiLogic;
+  const { gridViewBox, gridViewBoxArea, gridCells, gridPolygon, gridPathPoints, gridOutlinePoints, gridCursorMoved, gridPointOf, gridCellUnder, gridIsOnBoard, gridPathParts, gridFillOf, gridCellWords, gridMajorLines } = Kit.uiLogic;
 
   /** Room round the board inside the picture, in cells: enough that the cursor's thick outline on an edge cell is not cut off. */
   const GRID_MARGIN = 0.12;
@@ -38,6 +39,28 @@
   const LABEL_DROP = 0.02;
   /** A space or the Enter key presses the cursor's cell. */
   const PRESS_KEYS = ['Enter', ' '];
+  /**
+   * Room round the board, in cells, kept by a grid that is handed outlines (the prop given, even empty). An outline
+   * such as an area's true edge may reach past the cells; a shape that is cut reads as another shape, so it is shown
+   * whole up to this far beyond the board, and only cut past that. The room is always kept, never grown as the shape
+   * moves, so the picture does not change size under the person's hand. Half a cell holds a circle laid from a
+   * corner near the board's middle on every tiling of Kit.tiling.KINDS.
+   */
+  const GRID_OUTLINE_ROOM = 0.5;
+  /**
+   * The least strength of a tinted cell, as a share of a fully covered one (0 to 1). A cell in a tint is always told
+   * from a cell in none, however small its share; the share is read above this floor. A page may set
+   * --ui-grid-tint-least instead.
+   */
+  const GRID_TINT_LEAST = 0.4;
+  /**
+   * What a press of the grid chooses, and so what is marked under the pointer and the keyboard cursor: 'cell' rings
+   * the cell itself; 'point' marks the cursor at the centre of its cell and rings nothing, for a page whose press
+   * means a place on the board (where an area starts) that it marks itself.
+   */
+  const GRID_CHOICES = ['cell', 'point'];
+  /** The keyboard cursor on a grid that chooses points: a ring this far across from its cell's centre, in cells. */
+  const CURSOR_POINT_RADIUS = 0.2;
 
   /**
    * The tones a tint, an outline or a marker may take, each the CSS custom property it is drawn in. A page restyles
@@ -205,6 +228,18 @@
     </g>`;
   };
 
+  /**
+   * The heavier line every so many cells, over the cells and under everything else. Nothing on hexagons (see
+   * Kit.uiLogic.gridMajorLines). @complexity O(columns + rows) elements
+   */
+  const MajorLinesLayer = ({ tiling, columns, rows, every }) => {
+    const lines = gridMajorLines(tiling, columns, rows, every);
+    if (!lines.length) return null;
+    return html`<g class="ui-grid-majors" data-every=${every}>
+      ${lines.map((line) => html`<line key=${line.id} class="ui-grid-major" data-line=${line.id} x1=${line.x1} y1=${line.y1} x2=${line.x2} y2=${line.y2} />`)}
+    </g>`;
+  };
+
   /** How strongly a tinted cell is drawn: its share, kept between 0 and 1. */
   const shareOf = (cell) => (typeof cell.share === 'number' && Number.isFinite(cell.share) ? Math.min(1, Math.max(0, cell.share)) : 1);
 
@@ -270,8 +305,11 @@
     return html`<g class="ui-grid-markers">${list.map(markerView)}</g>`;
   };
 
-  /** An outline on one cell (the cell the mouse is over, or the keyboard cursor), kept in view when the grid scrolls. */
-  const CellRing = ({ tiling, columns, rows, cell, className, keepsInView }) => {
+  /**
+   * An outline on one cell (the cell the mouse is over, or the keyboard cursor), kept in view when the grid scrolls.
+   * At 'point' it is a small ring at the cell's centre instead, so no cell looks chosen.
+   */
+  const CellRing = ({ tiling, columns, rows, cell, className, keepsInView, at }) => {
     const here = read(cell);
     const ring = useRef(null);
     const key = here ? here.x + ',' + here.y : '';
@@ -280,7 +318,11 @@
       if (keepsInView && ring.current && ring.current.scrollIntoView) ring.current.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }, [key]);
     if (!here || !gridIsOnBoard(columns, rows, here)) return null;
-    return html`<polygon ref=${ring} class=${className} data-cell=${key} points=${gridPolygon(tiling, here)} />`;
+    if (at === 'point') {
+      const centre = tiling.centre(here);
+      return html`<circle ref=${ring} class=${className} data-cell=${key} data-at="point" cx=${centre.x} cy=${centre.y} r=${CURSOR_POINT_RADIUS} />`;
+    }
+    return html`<polygon ref=${ring} class=${className} data-cell=${key} data-at="cell" points=${gridPolygon(tiling, here)} />`;
   };
 
   /** The polite line a screen reader reads when the cursor moves. */
@@ -319,7 +361,13 @@
    * Nothing in the grid moves on its own, so reduced motion needs no change.
    *
    * Size: the picture is as wide as its box and never wider, its height set by the board's shape. When cells would
-   * be narrower than GRID_LEAST_CELL_PX, it keeps that width and scrolls sideways in a Kit.ui.ScrollPane.
+   * be narrower than GRID_LEAST_CELL_PX, it keeps that width and scrolls sideways in a Kit.ui.ScrollPane. A grid
+   * handed outlines keeps GRID_OUTLINE_ROOM round the board, so an outline that leaves the board is shown whole
+   * within that room and cut only beyond it.
+   *
+   * What a press chooses (chooses): on 'cell', the default, the pointed cell and the cursor's cell are ringed; on
+   * 'point', nothing is ringed under the pointer and the cursor is a small ring at its cell's centre, because the page
+   * marks the place a press chose (with a marker at a point).
    * @param {Object} props
    * @param {Object} props.tiling                a Kit.tiling
    * @param {number} props.columns
@@ -338,13 +386,20 @@
    * @param {function(Point, HowPointed): void} [props.onPointPressed]
    * @param {function(Point|null, HowPointed): void} [props.onPointPointed]
    * @param {function(Cell): string} [props.describeCell]   what a screen reader says for a cell; default its row, column and kind
+   * @param {string} [props.chooses]           'cell' (default) or 'point': whether a press means the cell or a place on the board
+   * @param {number} [props.majorEvery]        a heavier line every this many cells, counted from the first column and
+   *   row, in --ui-grid-edge-major (the ordinary line stays --ui-grid-edge); 0 or left out: none. On hexagons it is
+   *   taken and draws nothing extra, because no straight line runs between their rows or down their columns: a
+   *   heavier line there would zigzag round cells, which is an outline, not a grid line. A page may so pass the same
+   *   option on every grid.
    * @param {string} [props.class]
    * @returns {*} a template
    * @throws when the tiling, the size or the label is missing, a cell's kind has no row, or a tone, a pattern or a fill is not one it can draw, naming the fix
    * @complexity what a change of each prop costs. tiling, columns, rows, kinds or a cell's kind: every cell is drawn
    *   again, O(cells). Every new render of the grid also asks kindOf for each cell, to see whether one changed:
    *   O(cells) time and no drawing. tints: O(cells in the tints). path: O(steps + labels). outlines: O(points).
-   *   markers: O(markers). cursor: O(1) and one describeCell. None of these draws the cells again.
+   *   markers: O(markers). cursor: O(1) and one describeCell. chooses: O(1). majorEvery: O(columns + rows). None of
+   *   these draws the cells again.
    * @example
    * html`<${GridView} label="The yard" tiling=${Kit.tiling.hex()} columns=${12} rows=${9}
    *   kindOf=${(cell) => ground[cell.y][cell.x]} kinds=${{ open: { label: 'Open ground' }, wall: { label: 'Wall', fill: '--line', pattern: 'hatch' } }}
@@ -360,7 +415,12 @@
     const kinds = read(props.kinds);
     const name = read(props.label);
     if (typeof name !== 'string' || !name) fail('label is missing; fix: pass label="..." (the name a screen reader says for the grid)');
-    const area = gridViewBoxArea(tiling, columns, rows, GRID_MARGIN);
+    const chooses = read(props.chooses) === undefined ? GRID_CHOICES[0] : read(props.chooses);
+    if (!GRID_CHOICES.includes(chooses)) fail('chooses is "' + chooses + '"; fix: use one of ' + GRID_CHOICES.join(', '));
+    const margin = props.outlines === undefined ? GRID_MARGIN : GRID_OUTLINE_ROOM;
+    const majorEvery = read(props.majorEvery) === undefined ? 0 : read(props.majorEvery);
+    if (!Number.isInteger(majorEvery) || majorEvery < 0) fail('majorEvery is ' + JSON.stringify(majorEvery) + '; fix: pass a whole number of cells, 0 or more (0 or left out for no heavier line)');
+    const area = gridViewBoxArea(tiling, columns, rows, margin);
     checkKinds(kinds);
 
     const ids = useRef(null);
@@ -460,7 +520,7 @@
         <svg
           ref=${picture}
           class="ui-grid-board"
-          viewBox=${gridViewBox(tiling, columns, rows, GRID_MARGIN)}
+          viewBox=${gridViewBox(tiling, columns, rows, margin)}
           style=${leastWidth}
           tabindex="0"
           role="application"
@@ -476,13 +536,14 @@
         >
           <g aria-hidden="true">
             ${cellsElement}
+            <${MajorLinesLayer} tiling=${tiling} columns=${columns} rows=${rows} every=${majorEvery} />
             <${TintsLayer} tiling=${tiling} columns=${columns} rows=${rows} tints=${tints} />
             <${OutlinesLayer} outlines=${outlines} />
             <${PathLayer} tiling=${tiling} path=${path} />
             <${MarkersLayer} tiling=${tiling} markers=${markers} />
             <${LabelsLayer} tiling=${tiling} path=${path} />
-            <${CellRing} tiling=${tiling} columns=${columns} rows=${rows} cell=${pointed} className="ui-grid-pointed" keepsInView=${false} />
-            <${CellRing} tiling=${tiling} columns=${columns} rows=${rows} cell=${cursor} className="ui-grid-cursor" keepsInView=${true} />
+            ${chooses === 'cell' ? html`<${CellRing} tiling=${tiling} columns=${columns} rows=${rows} cell=${pointed} className="ui-grid-pointed" keepsInView=${false} at="cell" />` : null}
+            <${CellRing} tiling=${tiling} columns=${columns} rows=${rows} cell=${cursor} className="ui-grid-cursor" keepsInView=${true} at=${chooses} />
           </g>
         </svg>
       <//>
@@ -500,9 +561,10 @@
     .ui-grid-board g, .ui-grid-board text { pointer-events: none; }
     .ui-grid-cell { fill: var(--panel); stroke: var(--ui-grid-edge, var(--line)); stroke-width: 1px; vector-effect: non-scaling-stroke; }
     .ui-grid-mark { pointer-events: none; }
+    .ui-grid-major { stroke: var(--ui-grid-edge-major, color-mix(in srgb, var(--ui-grid-edge, var(--line)) 35%, var(--ink))); stroke-width: 2px; vector-effect: non-scaling-stroke; stroke-linecap: square; }
     .ui-grid-mark-fill { fill: var(--ui-grid-mark, var(--ink)); fill-opacity: 0.4; }
     .ui-grid-mark-line { fill: none; stroke: var(--ui-grid-mark, var(--ink)); stroke-opacity: 0.4; stroke-width: 0.035px; }
-    .ui-grid-tint polygon { fill: var(--ui-grid-tone); fill-opacity: calc(var(--ui-grid-tint-strength, 0.45) * var(--ui-grid-share, 1)); }
+    .ui-grid-tint polygon { fill: var(--ui-grid-tone); fill-opacity: calc(var(--ui-grid-tint-strength, 0.45) * (var(--ui-grid-tint-least, ${GRID_TINT_LEAST}) + (1 - var(--ui-grid-tint-least, ${GRID_TINT_LEAST})) * var(--ui-grid-share, 1))); }
     .ui-grid-outline { fill: none; stroke: var(--ui-grid-tone); stroke-width: 2.5px; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
     .ui-grid [data-tone="reach"] { --ui-grid-tone: var(--ui-grid-reach, var(--ui-good)); }
     .ui-grid [data-tone="area"] { --ui-grid-tone: var(--ui-grid-area, var(--accent)); }

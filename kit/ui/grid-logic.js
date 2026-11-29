@@ -4,7 +4,8 @@
  * Owns:  `Kit.uiLogic` members for a grid drawn as one SVG picture (kit/ui/grid-view.js): the board's size in
  *        cells and its viewBox, every cell of the board, a cell's corners and a walk's centres as SVG points text,
  *        the keyboard cursor's moves, the point and the cell under a pointer, the part of a walk past its budget,
- *        a fill written as a token name or a colour, and the words that name a cell.
+ *        a fill written as a token name or a colour, the words that name a cell, and which boundaries take a
+ *        heavier line every so many cells, with those lines as segments on squares.
  * Does not own: any element or event (kit/ui/grid-view.js applies these to the page), the grid's geometry
  *        (Kit.tiling, which this reads through the tiling it is handed), walks (Kit.walk) or areas (Kit.area).
  *
@@ -319,6 +320,65 @@
    */
   const gridCellWords = (cell) => 'Row ' + (cell.y + 1) + ', column ' + (cell.x + 1);
 
+  /** Corners a square has: a tiling whose cells have this many has straight lines between its rows and its columns. */
+  const SQUARE_CORNER_COUNT = 4;
+
+  /**
+   * Throws unless "every" is a whole number of cells, 0 or more (0: no heavier line).
+   * @param {string} name   the member asking, for the error
+   * @param {*} every
+   */
+  const requireEvery = (name, every) => {
+    if (!Number.isInteger(every) || every < 0) fail(name, 'every is ' + JSON.stringify(every) + '; fix: pass a whole number of cells, 0 or more (0 for no heavier line)');
+  };
+
+  /**
+   * Which boundaries between cells take the heavier line drawn every so many cells: counted from the board's first
+   * column and first row, a boundary after every "every" columns (or rows), inside the board. The board's own edge
+   * is not one: it is the edge, not a line between cells.
+   * @param {number} columns
+   * @param {number} rows
+   * @param {number} every  a whole number of cells; 0 means none
+   * @returns {{columns: number[], rows: number[]}} each the number of columns (rows) that lie before the line
+   * @throws when the size or "every" is not a whole number in range, naming the fix
+   * @complexity O(columns + rows) time and space
+   * @example Kit.uiLogic.gridMajorBoundaries(12, 9, 5)   // { columns: [5, 10], rows: [5] }
+   */
+  const gridMajorBoundaries = (columns, rows, every) => {
+    requireBoard('gridMajorBoundaries', columns, rows);
+    requireEvery('gridMajorBoundaries', every);
+    if (every === 0) return { columns: [], rows: [] };
+    const multiplesBelow = (count) => Array.from({ length: Math.ceil(count / every) - 1 }, (_unused, index) => (index + 1) * every);
+    return { columns: multiplesBelow(columns), rows: multiplesBelow(rows) };
+  };
+
+  /**
+   * The heavier lines as segments in cells, for a tiling whose rows and columns meet in straight lines (squares).
+   * Hexagons have none: a line between two rows of hexagons zigzags along their sides and a column of them is not
+   * straight, so a heavier line there would be a different drawing (an outline of a region), not a grid line. On
+   * hexagons this asks nothing and gives no segments, so a page may pass the same option for every grid.
+   * @param {Object} tiling   a Kit.tiling
+   * @param {number} columns
+   * @param {number} rows
+   * @param {number} every    a whole number of cells; 0 means none
+   * @returns {Array<{id: string, x1: number, y1: number, x2: number, y2: number}>} id names it, "column 5" or "row 5"
+   * @throws when the tiling, the size or "every" is not one it can use, naming the fix
+   * @complexity O(columns + rows) time and space
+   * @example Kit.uiLogic.gridMajorLines(Kit.tiling.square(), 12, 9, 5).length   // 3
+   */
+  const gridMajorLines = (tiling, columns, rows, every) => {
+    requireTiling('gridMajorLines', tiling);
+    const boundaries = gridMajorBoundaries(columns, rows, every);
+    if (tiling.corners({ x: 0, y: 0 }).length !== SQUARE_CORNER_COUNT) return [];
+    // A square's corners give where its sides are, so the lines follow the tiling's own size of cell.
+    const left = (cell) => Math.min(...tiling.corners(cell).map((corner) => corner.x));
+    const top = (cell) => Math.min(...tiling.corners(cell).map((corner) => corner.y));
+    const box = gridBox(tiling, columns, rows);
+    const columnLine = (count) => ({ id: 'column ' + count, x1: left({ x: count, y: 0 }), y1: 0, x2: left({ x: count, y: 0 }), y2: box.height });
+    const rowLine = (count) => ({ id: 'row ' + count, x1: 0, y1: top({ x: 0, y: count }), x2: box.width, y2: top({ x: 0, y: count }) });
+    return [...boundaries.columns.map(columnLine), ...boundaries.rows.map(rowLine)];
+  };
+
   Object.assign(Kit.uiLogic, {
     GRID_CURSOR_KEYS,
     gridIsOnBoard,
@@ -336,5 +396,7 @@
     gridPathParts,
     gridFillOf,
     gridCellWords,
+    gridMajorBoundaries,
+    gridMajorLines,
   });
 })();
