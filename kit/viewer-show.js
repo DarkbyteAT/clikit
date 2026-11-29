@@ -10,10 +10,14 @@
  *        (Kit.sight.fov from the pieces the viewer owns, walls and a shut door stopping sight). That rule is the
  *        screen's: a product writes its own and hands the model the result. Each viewer's owner names are the
  *        screen's own record of who plays what (`owns`), never taken from the viewer.
- * Does not own: what a viewer is sent (kit/viewer-view.js), the board (kit/ui/board.js) or sight (kit/sight.js).
+ *        The cellar is a made map (Kit.mapMake): its scene comes from Kit.mapMake.sceneOf, with the pieces added,
+ *        and every board draws the ground Kit.mapMake.boardOf makes from a view (Kit.mapMake.mapOfView), so the
+ *        screen keeps no table of terrain of its own.
+ * Does not own: what a viewer is sent (kit/viewer-view.js), the map, its tiles and how a door looks on the ground
+ *        (kit/map-make.js, kit/doors.js), the board (kit/ui/board.js) or sight (kit/sight.js).
  *
  * @layer screens
- * @needs core space sight board-picture viewer-view ui/core ui/scroll ui/button ui/board
+ * @needs core sight board-picture viewer-view map-make ui/core ui/scroll ui/button ui/board
  */
 (() => {
   if (!Kit.ui.html) return;
@@ -37,18 +41,8 @@
     '#....#...#',
     '##########',
   ];
-  /** The tile id of each map character, as the scene holds it. */
-  const TILE_OF_CHARACTER = { '.': 'floor', '#': 'wall' };
-  /** What the board draws for each tile id: the shape Kit.tabletop gives terrain. */
-  const TERRAIN = {
-    floor: { id: 'floor', label: 'Floor', blocksSight: false, blocksMove: false },
-    wall: { id: 'wall', label: 'Wall', blocksSight: true, blocksMove: true },
-  };
-  /** A door that fills its cell, shut or open. A shut door stops sight. */
-  const DOOR_TERRAIN = {
-    shut: { id: 'door', label: 'Shut door', blocksSight: true, blocksMove: true, isDoor: true },
-    open: { id: 'door-open', label: 'Open door', blocksSight: false, blocksMove: false, isDoor: true },
-  };
+  /** The map character of a wall tile (Kit.mapMake's 'wall'); every other cell is the blank map's floor. */
+  const WALL_CHARACTER = '#';
   /** How far a piece sees, in cells: across the whole cellar, so only walls and the shut door hide anything. */
   const SIGHT_CELLS = 12;
   /**
@@ -124,13 +118,24 @@
   // ---- the cellar and what changes it ------------------------------------------------------------------------------
 
   /**
-   * The cellar as it starts.
-   * @returns {Object} a Kit.viewerView Scene: board { w, h, tiles } and things { pieces, doors }
+   * The cellar as a made map: a blank map of floor, its walls painted, and its two doors added.
+   * @returns {Object} Kit.mapMake MapData
    */
-  const firstScene = () => ({
-    board: { w: MAP_ROWS[0].length, h: MAP_ROWS.length, tiles: MAP_ROWS.join('').split('').map((character) => TILE_OF_CHARACTER[character]) },
-    things: { pieces: PIECES, doors: DOORS },
-  });
+  const cellarMap = () => {
+    const columns = MAP_ROWS[0].length;
+    const wallCells = MAP_ROWS.flatMap((row, y) => row.split('').flatMap((character, x) => (character === WALL_CHARACTER ? [{ x, y }] : [])));
+    const walled = Kit.mapMake.painted(Kit.mapMake.blank(columns, MAP_ROWS.length), wallCells, 'wall');
+    return DOORS.reduce((map, door) => Kit.mapMake.doorAdded(map, door), walled);
+  };
+
+  /**
+   * The cellar as it starts: the map as a scene (Kit.mapMake.sceneOf), with the pieces added.
+   * @returns {Object} a Kit.viewerView Scene: board { w, h, tiles } and things { walls, doors, lights, regions, art, pieces }
+   */
+  const firstScene = () => {
+    const scene = Kit.mapMake.sceneOf(cellarMap());
+    return { board: scene.board, things: { ...scene.things, pieces: PIECES } };
+  };
 
   /** A piece of a scene by id. */
   const pieceOf = (scene, pieceId) => scene.things.pieces.find((piece) => piece.id === pieceId);
@@ -181,36 +186,25 @@
   // ---- what each viewer sees and is sent ---------------------------------------------------------------------------
 
   /**
-   * Ground to draw and to look across: a Kit.grid of Terrain made from tiles and doors. A null tile is ground that
-   * was not sent; the board draws it as fog.
-   * @param {{w: number, h: number, tiles: Array<string|null>}} board
-   * @param {Array<{x: number, y: number, state: string}>} doors  Kit.doors rows; any state but open stops sight
-   * @returns {Object} a Kit.grid whose cells hold Terrain or null
-   * @complexity O(cells + doors)
+   * Ground to draw and to look across, made from a view alone: Kit.mapMake.boardOf of the view as a map. A cell the
+   * view holds no tile for is null, and the board draws nothing there; a door is drawn and blocks as the state it was
+   * sent says.
+   * @param {Object} view  from Kit.viewerView.of
+   * @returns {Object} a Kit.grid whose cells hold Terrain or null, with its edges
+   * @complexity O(cells + walls + doors)
    */
-  const groundOf = (board, doors) => {
-    const doorAt = new Map(doors.map((door) => [door.y * board.w + door.x, door]));
-    const terrainAt = (x, y) => {
-      const index = y * board.w + x;
-      const tile = board.tiles[index];
-      if (tile === null) return null;
-      const door = doorAt.get(index);
-      if (door) return door.state === 'open' ? DOOR_TERRAIN.open : DOOR_TERRAIN.shut;
-      return TERRAIN[tile] || null;
-    };
-    return Kit.grid(board.w, board.h, { fill: terrainAt });
-  };
+  const groundOfView = (view) => Kit.mapMake.boardOf(Kit.mapMake.mapOfView(view));
 
   /**
    * The screen's rule for what a viewer sees now: every cell in sight of a piece it owns, with walls and a shut door
    * stopping sight.
    * @param {Object} scene
    * @param {{owns: string[]}} row  a row of VIEWERS
+   * @param {Object} ground  the whole cellar's ground, from the referee's view (which holds every tile and door)
    * @returns {Uint8Array} 1 for each cell seen, index y * w + x
    * @complexity O(pieces owned x SIGHT_CELLS^2)
    */
-  const seenBy = (scene, row) => {
-    const ground = groundOf(scene.board, scene.things.doors);
+  const seenBy = (scene, row, ground) => {
     const eyes = scene.things.pieces.filter((piece) => row.owns.includes(piece.owner));
     const blocks = (terrain) => !terrain || terrain.blocksSight;
     const nothingSeen = new Uint8Array(scene.board.w * scene.board.h);
@@ -231,11 +225,12 @@
    * @param {Object} scene
    * @param {{id: string, owns: string[]}} row  a row of VIEWERS
    * @param {Sent|null} earlier
+   * @param {Object} ground  the whole cellar's ground, for sight
    * @returns {Sent}
    */
-  const sentTo = (scene, row, earlier) => {
+  const sentTo = (scene, row, earlier, ground) => {
     const memory = earlier ? earlier.memory : null;
-    const view = Kit.viewerView.of(scene, { id: row.id, owns: row.owns, sees: seenBy(scene, row) }, { memory });
+    const view = Kit.viewerView.of(scene, { id: row.id, owns: row.owns, sees: seenBy(scene, row, ground) }, { memory });
     const bytes = Kit.viewerView.bytes(view);
     const before = earlier ? { view: earlier.view, bytes: earlier.bytes } : null;
     return { view, bytes, digest: Kit.viewerView.digest(bytes), memory: Kit.viewerView.remembered(memory, view), before };
@@ -246,13 +241,15 @@
    * @param {Object|null} previous  the state before, or null at the start
    * @param {Object} scene
    * @param {string} change
-   * @returns {{scene: Object, change: string, sent: Object<string, Sent>, referee: {view: Object, bytes: Uint8Array, digest: string}}}
+   * @returns {{scene: Object, change: string, sent: Object<string, Sent>, referee: {view: Object, bytes: Uint8Array, digest: string, ground: Object}}}
    */
   const stateAfter = (previous, scene, change) => {
-    const sent = Object.fromEntries(VIEWERS.map((row) => [row.id, sentTo(scene, row, previous ? previous.sent[row.id] : null)]));
+    // The referee is sent every tile and every door as it is, so its view gives the whole cellar's ground.
     const refereeView = Kit.viewerView.of(scene, REFEREE);
+    const ground = groundOfView(refereeView);
+    const sent = Object.fromEntries(VIEWERS.map((row) => [row.id, sentTo(scene, row, previous ? previous.sent[row.id] : null, ground)]));
     const refereeBytes = Kit.viewerView.bytes(refereeView);
-    return { scene, change, sent, referee: { view: refereeView, bytes: refereeBytes, digest: Kit.viewerView.digest(refereeBytes) } };
+    return { scene, change, sent, referee: { view: refereeView, bytes: refereeBytes, digest: Kit.viewerView.digest(refereeBytes), ground } };
   };
 
   const isSameBytes = (first, second) => first.length === second.length && first.every((value, index) => value === second[index]);
@@ -272,7 +269,7 @@
     };
     const recalled = view.lastSeen.pieces.map((piece) => ({ ...piece, states: [...(piece.states || []), 'remembered'] }));
     return {
-      ground: groundOf(view.board, [...view.things.doors, ...view.lastSeen.doors]),
+      ground: groundOfView(view),
       light: view.board.tiles.map(levelOf),
       pieces: [...view.things.pieces, ...recalled],
     };
@@ -280,14 +277,14 @@
 
   /**
    * What the referee's board is handed: the referee's view, with the cells the chosen viewer does not see now dimmed.
-   * @param {Object} refereeView
+   * @param {{view: Object, ground: Object}} referee  the referee's view and the ground made from it
    * @param {Object} chosenView  the chosen viewer's view, for the cells it sees
    * @returns {{ground: Object, light: number[], pieces: Array<Object>}}
    */
-  const drawnForReferee = (refereeView, chosenView) => ({
-    ground: groundOf(refereeView.board, refereeView.things.doors),
+  const drawnForReferee = (referee, chosenView) => ({
+    ground: referee.ground,
     light: chosenView.board.seen.map((isSeen) => (isSeen === 1 ? LIGHT.lit : LIGHT.dimmed)),
-    pieces: refereeView.things.pieces,
+    pieces: referee.view.things.pieces,
   });
 
   /** A list in words, naming at most PATHS_SHOWN and counting the rest. */
@@ -356,7 +353,7 @@
       return html`<section class="viewers-part" data-part="referee" aria-label="The referee's board">
         <h3>The referee's board: everything</h3>
         <p class="viewers-change" aria-live="polite">Last change: ${now.change}</p>
-        <${BoardBox} drawn=${drawnForReferee(now.referee.view, chosenView)} label="The referee's board" />
+        <${BoardBox} drawn=${drawnForReferee(now.referee, chosenView)} label="The referee's board" />
         <p>Dimmed: the cells ${chosen.name} does not see now.</p>
         <dl class="viewers-facts">
           <dt>Bytes sent</dt><dd>${now.referee.bytes.length} bytes</dd>

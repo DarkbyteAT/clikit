@@ -1,15 +1,17 @@
 /**
  * Kit viewer view: what one viewer is sent of a scene, made only from what that viewer may see.
  *
- * Owns:  Kit.viewerView: `RULES` (the kit's rule rows for common kinds of thing: pieces, doors, marks, notes,
- *        lights, each with the check of its own fields), `rulesFor` (a caller's rows laid over them), `of` (one
+ * Owns:  Kit.viewerView: `RULES` (the kit's rule rows for common kinds of thing: pieces, doors, walls, regions,
+ *        marks, notes, lights, each with the check of its own fields), `doorsRule` (the doors row over a set of
+ *        door states, Kit.doors or a configured one), `rulesFor` (a caller's rows laid over them), `of` (one
  *        viewer's view of a scene), `remembered` (a viewer's memory, built from the views it was sent), `bytes` (a
  *        view as canonical JSON in UTF-8), `digest` (a short text for showing two byte strings are equal),
  *        `differences` (the paths at which two views differ) and `hiddenFrom` (what a viewer is not sent, for a
  *        referee's screen and for tests).
  * Does not own: sight or light (the caller hands in which cells the viewer sees now, and the light map), any rule
  *        of a game or any list of roles (who may see what is the rule rows and the viewer's owner names), who
- *        owns what (the caller hands in each viewer's owner names), sending, or drawing.
+ *        owns what (the caller hands in each viewer's owner names), door states and how each looks (Kit.doors),
+ *        making a scene from a map or a map from a view (Kit.mapMake), sending, or drawing.
  *
  * The promise. A view is made only from the parts of a scene the viewer may see, so two scenes that differ only
  * in what the viewer may not see give that viewer equal views, and `bytes` gives equal views equal bytes. Equal
@@ -26,7 +28,8 @@
  *   undefined, NaN, Infinity, functions and class instances are refused, never silently changed.
  * - One check for every viewer. Every thing of a kind with a rule is copied as plain data once, and checked by its
  *   row (`check`: the kit's rows refuse a piece, door or light off the board, a mark whose points are not numbers,
- *   an owner that is not a text), and its cells, owner and look are worked out, all before anything about the
+ *   an owner that is not a text), refused when it has cells and none is on the board (as a memory's things are), and
+ *   its cells, owner and look are worked out, all before anything about the
  *   viewer is read. So a bad thing anywhere in the scene, hidden or not, is refused for every viewer in the same
  *   words: it never gives its owner a view and breaks everyone else's. It is refused, not dropped, so the fault is
  *   found where it was made.
@@ -41,8 +44,16 @@
  *   what an owner name owns by choosing that name as its id.
  * - The viewer is read once: its id, sees, owns and seesAll are copied at the entry and only the copy is read; a
  *   rule's functions are handed that copy (frozen), never the object the caller passed.
- * - Doors (the kit's row): a viewer who does not own a door is sent what its state looks like, not what it is: a
- *   locked door is sent as shut (the row's `seenAs`). Only its owner and a referee are sent "locked".
+ * - Doors (the kit's row, doorsRule): a viewer who does not own a door is sent what its state looks like, not what
+ *   it is, as the door states in force say (Kit.doors.lookOf): the kit's locked door is sent as shut. Only its owner
+ *   and a referee are sent "locked". A door whose state is not one of those states is refused, in the same words
+ *   for every viewer, so no state is sent that the states do not say how to show.
+ * - Walls (the kit's row): a thin wall on a side of a cell stands on the cells either side of it, and is shown when
+ *   one of them is seen; it is remembered. A wall has no id field, as a map holds it: its row's `idOf` names it by
+ *   its boundary, and it is sent with only x, y, side and kind.
+ * - Regions (the kit's row): a region is shown when one of its cells is seen now or was sent before, and its cells
+ *   are cut to those cells (`cutCells`), so the shape of a room not yet seen is not told. A cell counts as sent
+ *   before when the viewer's memory holds a tile for it.
  * - Memory is built only from views, so it cannot hold anything the viewer was not sent. A memory names its viewer,
  *   and `of` refuses another viewer's memory. `of` checks a memory's whole shape: only its own keys, one tile a
  *   cell, each a text or null, each kind a list of things with ids of their own, each passing its row's check and
@@ -77,16 +88,29 @@
  *   seen, with its real place and size. A caller that wants it shown only when every cell is seen writes `shown` as
  *   a function.
  * - A door between a seen and an unseen cell is shown (a cell beside it is seen); what lies past it is not.
- * - Door states of a game's own (Kit.doors.configured): the kit's row knows only open, shut and locked, and sends
- *   any other state as "shut" to a viewer who does not own the door. A game with states of its own lays its own
- *   doors row: `{ ...Kit.viewerView.RULES.doors, seenAs: (door) => ({ ...door, state: lookOf(door.state) }) }`.
+ * - Door states of a game's own: configure them (Kit.doors.configured, each state saying what it looks like) and lay
+ *   the doors row over them: `rules: { doors: Kit.viewerView.doorsRule(itsDoors) }`.
+ * - Art: the kit has no row for art. A picture laid over cells shows what is drawn on every cell it covers, cells
+ *   the viewer does not see included, so art is not sent (fail closed). A game that wants art sent adds a row, and
+ *   chooses when a picture may show what it covers, such as `art: { cellsOf: (art) => the cells of its rectangle,
+ *   shown: (art, viewer, isCellSeen) => true when every one of them is seen, fields: ['id', 'src', 'x', 'y', 'w',
+ *   'h', 'opacity'] }`.
+ * - Squares: a piece's size is a square of cells, size by size from its top-left cell, on a square grid. A game on
+ *   hexagons, or with pieces of other shapes, replaces the row's cellsOf: `{ ...Kit.viewerView.RULES.pieces,
+ *   cellsOf: (piece, board) => the cells it covers, cut to the board }`.
+ * - A game with no map (only cards and hands) passes a scene with no board: the view's board is null and no cell is
+ *   seen. It drops the kit's rows for things with a place, `rules: { pieces: null, doors: null, walls: null,
+ *   regions: null, lights: null, marks: null }`; a thing of those kinds is otherwise refused, since it stands on no
+ *   board.
  * - A thing with no place (an empty `cellsOf`) is never in sight: give its kind 'owned', 'always' or a function.
  * - A mark that reaches from seen into unseen cells is sent whole, every point of it.
  * - A remembered tile is what the viewer saw last. When the map changes there, the viewer keeps the old tile until
  *   it sees the cell again; that is the point of memory, but a page that wants changes told must send them.
+ * - A region is sent, with its label and look as they are now, whenever one of its cells is known, seen now or not:
+ *   a region's label or look that changes while the viewer is away is told. Give a region a new id where that matters.
  * - Absent and null: a field missing from one thing and null on another is sent as it is. Where that difference
  *   itself tells something, give every thing the field.
- * - A `shown` function, a `cellsOf`, a `check` and a `seenAs` are the caller's code: whatever they read decides
+ * - A `shown` function, a `cellsOf`, an `idOf`, a `check` and a `seenAs` are the caller's code: whatever they read decides
  *   what is sent, and one that throws for one viewer and not another tells the difference.
  * - `fields` and `ownedFields` may be functions of (thing, viewer), so one kind sends different fields in different
  *   states: a card lying face up sends its face, face down only its back. Which names are sent is itself seen (a
@@ -101,7 +125,7 @@
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-viewer-view.js.
  *
  * @layer models
- * @needs core seeded
+ * @needs core seeded doors
  */
 (() => {
   /**
@@ -113,9 +137,9 @@
    */
   /**
    * @typedef {Object} Scene
-   * @property {SceneBoard} board
+   * @property {SceneBoard|null} [board]     absent or null for a game with no map: no cell is seen
    * @property {Object<string, Array<Object>>} things  lists of things by kind ('pieces', 'doors', ...). Every thing
-   *   has an `id`, a text unique within its kind
+   *   has an `id`, a text unique within its kind, unless its row names it with `idOf`
    */
   /**
    * @typedef {Object} Viewer
@@ -126,13 +150,14 @@
    * @property {boolean} [seesAll]            a referee: sent everything
    */
   /**
-   * @typedef {Object} BoardSize   the board's size, handed to a rule's cellsOf and check
+   * @typedef {Object} BoardSize   the board's size, handed to a rule's cellsOf and check; 0 by 0 for a scene with no board
    * @property {number} w
    * @property {number} h
    */
   /**
-   * @typedef {'inSight'|'owned'|'ownedOrInSight'|'always'|'never'|function(Object, Viewer, function(number, number): boolean): boolean} ShownRule
-   *   when a thing of the kind is sent. A function is asked (thing, viewer, isCellSeen) and returns true to send it
+   * @typedef {'inSight'|'known'|'owned'|'ownedOrInSight'|'always'|'never'|function(Object, Viewer, function(number, number): boolean, function(number, number): boolean): boolean} ShownRule
+   *   when a thing of the kind is sent. 'known': one of its cells is seen now or was sent before. A function is asked
+   *   (thing, viewer, isCellSeen, isCellKnown) and returns true to send it
    */
   /**
    * @typedef {string[]|function(Object, Viewer): string[]} FieldNames   the names of the fields sent: a fixed list, or a
@@ -145,7 +170,7 @@
    *   empty for a thing with no place. When `remembers` is true it is also asked of the thing as it was sent, so it
    *   must work on the fields in `fields`
    * @property {ShownRule} shown
-   * @property {FieldNames} fields            the only fields sent when it is shown (`id` is always sent)
+   * @property {FieldNames} fields            the only fields sent when it is shown (`id` is always sent, unless the row has idOf)
    * @property {FieldNames} [ownedFields]      more fields sent to its owner
    * @property {function(Object): (string|null)} [ownerOf]  the owner name of a thing, or null; absent: nothing is owned
    * @property {boolean} [remembers]          a viewer's memory keeps things of this kind where they were last seen
@@ -154,6 +179,11 @@
    *   the whole scene, and of things in a memory as they were sent, so it must pass the fields in `fields`
    * @property {function(Object): Object} [seenAs]  the thing as it looks to a viewer who does not own it (a locked door
    *   looks shut); it keeps its id. Absent: it looks as it is
+   * @property {function(Object): string} [idOf]  the name of a thing that has no id field (a wall, by its boundary),
+   *   unique within its kind; it is also asked of things as they were sent, so it must work on the fields in `fields`.
+   *   Things of such a kind are sent without an id
+   * @property {string[]} [cutCells]          fields holding lists of cells ({ x, y }) that are cut, for each viewer, to the
+   *   cells it sees now or was sent before (a region's cells)
    */
   /**
    * @typedef {Object} ViewBoard
@@ -166,7 +196,7 @@
   /**
    * @typedef {Object} View   what one viewer is sent: plain data
    * @property {string} viewer                the viewer's id
-   * @property {ViewBoard} board
+   * @property {ViewBoard|null} board         null for a scene with no board
    * @property {Object<string, Array<Object>>} things    for each kind with a rule, the things shown now, cut to their fields, sorted by id
    * @property {Object<string, Array<Object>>} lastSeen  for each kind whose rule remembers, things not shown now as they
    *   were last sent, sorted by id; empty without a memory
@@ -192,6 +222,7 @@
    * @property {Array<{x: number, y: number}>} cells   from its rule's cellsOf
    * @property {string|null} owner             from its rule's ownerOf
    * @property {Object} looks                  the thing as a viewer who does not own it sees it (seenAs)
+   * @property {string} key                    its id, or what its row's idOf names it
    */
 
   const OPTION_NAMES = ['rules', 'memory', 'kindWithoutRule'];
@@ -219,7 +250,9 @@
   const valueWords = (value) => (typeof value === 'string' ? JSON.stringify(value) : typeof value === 'number' || typeof value === 'boolean' ? String(value) : describe(value));
   /** Text order by UTF-16 code units: the same on every machine and in every locale, unlike localeCompare. */
   const byText = (first, second) => (first < second ? -1 : first > second ? 1 : 0);
-  const byId = (first, second) => byText(first.id, second.id);
+  const byKey = (first, second) => byText(first.key, second.key);
+  /** A thing's name within its kind: what its row's idOf gives, or its id. */
+  const keyOf = (rule, thing) => (rule.idOf ? rule.idOf(thing) : thing.id);
   /** Is (x, y) a whole cell of a board of this size? */
   const isCellOf = (board, x, y) => Number.isInteger(x) && Number.isInteger(y) && x >= 0 && y >= 0 && x < board.w && y < board.h;
 
@@ -245,11 +278,14 @@
   };
 
   const ownerProblem = (thing) => (isAbsent(thing.owner) || typeof thing.owner === 'string' ? null : 'has owner ' + valueWords(thing.owner) + '; fix: give an owner name as text, or leave it out');
-  const placeProblem = (thing, board) =>
-    isCellOf(board, thing.x, thing.y) ? null : 'stands at (' + valueWords(thing.x) + ', ' + valueWords(thing.y) + '), off a board ' + board.w + ' by ' + board.h + '; fix: give the cell it stands on as whole numbers on the board';
+  const placeProblem = (thing, board) => {
+    if (isCellOf(board, thing.x, thing.y)) return null;
+    const at = 'stands at (' + valueWords(thing.x) + ', ' + valueWords(thing.y) + ')';
+    if (board.w === 0) return at + ', and the scene has no board; fix: give the scene a board, or remove the kit\'s row for this kind (rules: { kind: null })';
+    return at + ', off a board ' + board.w + ' by ' + board.h + '; fix: give the cell it stands on as whole numbers on the board';
+  };
   const sizeProblem = (piece) => (isAbsent(piece.size) || (Number.isInteger(piece.size) && piece.size >= 1) ? null : 'has size ' + valueWords(piece.size) + '; fix: give a whole number of cells from 1, or leave it out');
   const sideProblem = (door) => (isAbsent(door.side) || SIDES.includes(door.side) ? null : 'has side ' + valueWords(door.side) + '; fix: use ' + SIDES.join(', ') + ', or leave it out for a door that fills its cell');
-  const stateProblem = (door) => (typeof door.state === 'string' && door.state !== '' ? null : 'has state ' + valueWords(door.state) + '; fix: give the state as text, as Kit.doors rows hold it (open, shut, locked or a state of the game\'s own)');
   const isPoint = (point) => isPlainObject(point) && Number.isFinite(point.x) && Number.isFinite(point.y);
   const pointsProblem = (mark) => (Array.isArray(mark.points) && mark.points.every(isPoint) ? null : 'has points that are not a list of { x, y } with finite numbers; fix: give points: [{ x, y }, ...]');
   const isReach = (value) => Number.isFinite(value) && value >= 0;
@@ -274,8 +310,8 @@
   /** The owner of a thing in the kit's rows: its `owner` field when that is a text. */
   const ownerField = (thing) => (typeof thing.owner === 'string' ? thing.owner : null);
   /**
-   * The cells a piece covers on the board: `size` cells a side from its top-left cell (x, y), as Kit.ui.Board places
-   * it, cut to the board before any cell is listed, so a huge size costs no more than the board's own cells.
+   * The cells a piece covers on the board: a square of `size` cells a side from its top-left cell (x, y), on a square
+   * grid, as Kit.ui.Board places it, cut to the board before any cell is listed, so a huge size costs no more than the board's own cells.
    * @param {Object} piece
    * @param {BoardSize} board
    * @returns {Array<{x: number, y: number}>}
@@ -299,13 +335,70 @@
     return across ? [{ x: door.x, y: door.y }, { x: door.x + across.x, y: door.y + across.y }] : [{ x: door.x, y: door.y }];
   };
   /**
-   * What each of the kit's door states (Kit.doors) looks like to someone who does not own the door: a locked door
-   * looks shut. A state not named here is sent as LOOK_OF_ANOTHER_STATE, so a state of a game's own is never told.
+   * The cells a thin wall stands on: the cell (x, y) and the one across its side, cut to the board (a wall on the
+   * board's rim has only the one).
    */
-  const DOOR_LOOKS = Object.freeze({ open: 'open', shut: 'shut', locked: 'shut' });
-  const LOOK_OF_ANOTHER_STATE = 'shut';
-  /** A door as it looks to a viewer who does not own it: its state as it looks, not as it is. */
-  const doorAsSeen = (door) => ({ ...door, state: hasOwn(DOOR_LOOKS, door.state) ? DOOR_LOOKS[door.state] : LOOK_OF_ANOTHER_STATE });
+  const wallCells = (wall, board) => {
+    const across = ownValue(ACROSS, wall.side);
+    const cells = across ? [{ x: wall.x, y: wall.y }, { x: wall.x + across.x, y: wall.y + across.y }] : [{ x: wall.x, y: wall.y }];
+    return cells.filter((cell) => isCellOf(board, cell.x, cell.y));
+  };
+  /**
+   * The side of a boundary a wall is named by, and the step to the cell that names it so: the east side of (3, 2)
+   * is the west side of (4, 2), and the south side of (3, 2) the north side of (3, 3).
+   */
+  const NAMED_FROM = { north: { side: 'north', x: 0, y: 0 }, west: { side: 'west', x: 0, y: 0 }, east: { side: 'west', x: 1, y: 0 }, south: { side: 'north', x: 0, y: 1 } };
+  /**
+   * A wall's name within its kind, from its boundary: the same boundary named from either side gives the same name.
+   * @param {{x: number, y: number, side: string}} wall
+   * @returns {string} such as "wall 4,2 west"
+   */
+  const wallId = (wall) => {
+    const named = ownValue(NAMED_FROM, wall.side);
+    return named ? 'wall ' + (wall.x + named.x) + ',' + (wall.y + named.y) + ' ' + named.side : 'wall ' + wall.x + ',' + wall.y + ' ' + wall.side;
+  };
+  const wallSideProblem = (wall) => (SIDES.includes(wall.side) ? null : 'has side ' + valueWords(wall.side) + '; fix: a wall stands on a side of its cell: ' + SIDES.join(', '));
+  const wallKindProblem = (wall) => (typeof wall.kind === 'string' && wall.kind !== '' ? null : 'has kind ' + valueWords(wall.kind) + '; fix: give the wall kind as text, as Kit.mapMake rows hold it');
+  /** The cells a region covers, as it lists them. Its cells are checked first. */
+  const regionCells = (region) => region.cells;
+  const regionCellsProblem = (region, board) => {
+    const isCell = (cell) => isPlainObject(cell) && isCellOf(board, cell.x, cell.y);
+    return Array.isArray(region.cells) && region.cells.every(isCell) ? null : 'has cells that are not a list of { x, y } on the board; fix: give cells: [{ x, y }, ...], whole numbers on a board ' + board.w + ' by ' + board.h;
+  };
+  const labelProblem = (thing) => (isAbsent(thing.label) || typeof thing.label === 'string' ? null : 'has label ' + valueWords(thing.label) + '; fix: give the label as text, or leave it out');
+  const lookProblem = (thing) => (isAbsent(thing.look) || typeof thing.look === 'string' ? null : 'has look ' + valueWords(thing.look) + '; fix: give the look as text, or leave it out');
+
+  /**
+   * The doors row over a set of door states: Kit.doors, or what Kit.doors.configured gave. A door's state is sent to
+   * a viewer who does not own it as the states say it looks (doors.lookOf: the kit's locked door looks shut), and a
+   * door whose state is not one of these states is refused, in the same words for every viewer.
+   * @param {Object} doors   Kit.doors or a configured one: STATES, and lookOf(stateId) -> the id it looks like
+   * @returns {KindRule}
+   * @throws when doors has no table of STATES
+   * @complexity O(1)
+   * @example rules: { doors: Kit.viewerView.doorsRule(Kit.doors.configured({ states: { ajar: { label: 'Ajar', blocksMove: false, blocksSight: false } } })) }
+   */
+  const doorsRule = (doors) => {
+    if (!doors || typeof doors !== 'object' || !isPlainObject(doors.STATES)) fail('doorsRule', 'needs a set of doors with STATES; fix: pass Kit.doors, or what Kit.doors.configured returned');
+    // Read when a door is checked, not here, so the row can be made before every part of the doors set is in place;
+    // a doors set without lookOf refuses every door rather than send one it cannot say how to show.
+    const lookOf = (stateId) => {
+      if (typeof doors.lookOf !== 'function') fail('doorsRule', 'the doors set has no lookOf, so how a state looks is not known; fix: pass Kit.doors, or what Kit.doors.configured returned');
+      return doors.lookOf(stateId);
+    };
+    const stateProblem = (door) => {
+      if (typeof door.state === 'string' && hasOwn(doors.STATES, door.state) && typeof lookOf(door.state) === 'string') return null;
+      return 'has state ' + valueWords(door.state) + ', which is not a door state in force; fix: use one of ' + Object.keys(doors.STATES).join(', ') + ', or add it with Kit.doors.configured({ states })';
+    };
+    return {
+      cellsOf: doorCells,
+      shown: 'inSight',
+      fields: ['id', 'x', 'y', 'side', 'state', 'label'],
+      remembers: true,
+      check: (door, board) => firstProblem(door, board, [placeProblem, sideProblem, stateProblem]),
+      seenAs: (door) => ({ ...door, state: lookOf(door.state) }),
+    };
+  };
   /** The cells a mark's points lie in: a point (3.5, 2.5) is in cell (3, 2). Its points are checked first. */
   const markCells = (mark) => mark.points.map((point) => ({ x: Math.floor(point.x), y: Math.floor(point.y) }));
   /** The cell a thing stands on, from its x and y. */
@@ -324,7 +417,10 @@
    * @type {Object<string, KindRule>}
    */
   const RULES = {
-    /** A piece is its owner's, and anyone's whose sight reaches a cell it covers. Its bar and notes go to its owner only. */
+    /**
+     * A piece is its owner's, and anyone's whose sight reaches a cell it covers. Its bar and notes go to its owner
+     * only. Its size is a square of cells (see footprintCells); a game on hexagons replaces cellsOf.
+     */
     pieces: {
       cellsOf: footprintCells,
       shown: 'ownedOrInSight',
@@ -336,15 +432,31 @@
     },
     /**
      * A Kit.doors row: on a side of a cell (side set) or filling a cell (no side), shown when a cell beside it is
-     * seen. Its state is sent as it looks (seenAs); its key never.
+     * seen. Its state is sent as it looks under Kit.doors (seenAs); its key never.
      */
-    doors: {
-      cellsOf: doorCells,
+    doors: doorsRule(Kit.doors),
+    /**
+     * A thin wall of a made map (Kit.mapMake): it stands on the cells either side of its boundary and is shown when
+     * one of them is seen. It has no id field; idOf names it by its boundary.
+     */
+    walls: {
+      cellsOf: wallCells,
       shown: 'inSight',
-      fields: ['id', 'x', 'y', 'side', 'state', 'label'],
+      fields: ['x', 'y', 'side', 'kind'],
       remembers: true,
-      check: (door, board) => firstProblem(door, board, [placeProblem, sideProblem, stateProblem]),
-      seenAs: doorAsSeen,
+      idOf: wallId,
+      check: (wall, board) => firstProblem(wall, board, [placeProblem, wallSideProblem, wallKindProblem]),
+    },
+    /**
+     * A named set of cells of a made map (a room). Shown when one of its cells is seen now or was sent before; its
+     * cells are cut to those, so the shape of a room not yet seen is not told.
+     */
+    regions: {
+      cellsOf: regionCells,
+      shown: 'known',
+      fields: ['id', 'label', 'look', 'cells'],
+      cutCells: ['cells'],
+      check: (region, board) => firstProblem(region, board, [regionCellsProblem, labelProblem, lookProblem]),
     },
     /** A drawing on the board (Kit.ui.Board's Mark). */
     marks: {
@@ -366,9 +478,13 @@
     },
   };
 
-  /** How each named `shown` decides, from whether the viewer owns the thing and whether it is in sight now. */
+  /**
+   * How each named `shown` decides, from whether the viewer owns the thing, whether it is in sight now, and whether
+   * one of its cells is known (seen now or sent before).
+   */
   const SHOWN = {
     inSight: (asked) => asked.isInSight(),
+    known: (asked) => asked.isKnown(),
     owned: (asked) => asked.isOwned,
     ownedOrInSight: (asked) => asked.isOwned || asked.isInSight(),
     always: () => true,
@@ -389,14 +505,21 @@
     if (!isPlainObject(row)) fail(caller, where + ' is ' + describe(row) + '; fix: give { cellsOf, shown, fields }, or null to remove the kit\'s row');
     if (typeof row.cellsOf !== 'function') fail(caller, where + ' has no cellsOf function; fix: give cellsOf(thing, board) -> [{ x, y }], () => [] for a thing with no place');
     const isNamedShown = typeof row.shown === 'string' && hasOwn(SHOWN, row.shown);
-    if (!isNamedShown && typeof row.shown !== 'function') fail(caller, where + ' has shown ' + JSON.stringify(row.shown) + '; fix: use ' + Object.keys(SHOWN).join(', ') + ' or a function(thing, viewer, isCellSeen)');
+    if (!isNamedShown && typeof row.shown !== 'function') fail(caller, where + ' has shown ' + JSON.stringify(row.shown) + '; fix: use ' + Object.keys(SHOWN).join(', ') + ' or a function(thing, viewer, isCellSeen, isCellKnown)');
     if (!isFieldNames(row.fields)) fail(caller, where + ' has no list of fields; fix: give fields: [\'id\', ...], the only fields sent, or a function(thing, viewer) that returns them');
     if (row.ownedFields !== undefined && !isFieldNames(row.ownedFields)) fail(caller, where + ' has ownedFields that are not a list of names; fix: give a list of field names or a function(thing, viewer) that returns them, or leave it out');
     if (!isOptionalFunction(row.ownerOf)) fail(caller, where + ' has an ownerOf that is not a function; fix: give ownerOf(thing) -> an owner name or null');
     if (row.remembers !== undefined && typeof row.remembers !== 'boolean') fail(caller, where + ' has remembers ' + JSON.stringify(row.remembers) + '; fix: true or false');
     if (!isOptionalFunction(row.check)) fail(caller, where + ' has a check that is not a function; fix: give check(thing, board) -> words saying what is wrong, or null');
     if (!isOptionalFunction(row.seenAs)) fail(caller, where + ' has a seenAs that is not a function; fix: give seenAs(thing) -> the thing as it looks to a viewer who does not own it');
+    checkNaming(row, where, caller);
     return row;
+  };
+
+  /** Check a row's idOf and cutCells, the parts that name a thing with no id and cut its cells. */
+  const checkNaming = (row, where, caller) => {
+    if (row.idOf !== undefined && typeof row.idOf !== 'function') fail(caller, where + ' has an idOf that is not a function; fix: give idOf(thing) -> its name within the kind, or leave it out for things with an id');
+    if (row.cutCells !== undefined && !isTextList(row.cutCells)) fail(caller, where + ' has cutCells that are not a list of field names; fix: give the names of the fields that hold lists of cells, or leave it out');
   };
 
   /**
@@ -459,14 +582,15 @@
    * @param {string} kind
    * @param {KindRule} rule
    * @param {Object} thing
+   * @param {string} key      its name, for the error
    * @param {BoardSize} board
    * @param {string} caller
    * @returns {Array<{x: number, y: number}>}
    */
-  const cellsOfThing = (kind, rule, thing, board, caller) => {
+  const cellsOfThing = (kind, rule, thing, key, board, caller) => {
     const cells = rule.cellsOf(thing, board);
     const isCellList = Array.isArray(cells) && cells.every((cell) => cell !== null && typeof cell === 'object');
-    if (!isCellList) fail(caller, 'cellsOf for "' + kind + '" gave ' + describe(cells) + ' for "' + thing.id + '"; fix: return a list of { x, y }, empty for a thing with no place');
+    if (!isCellList) fail(caller, 'cellsOf for "' + kind + '" gave ' + describe(cells) + ' for "' + key + '"; fix: return a list of { x, y }, empty for a thing with no place');
     return cells;
   };
 
@@ -487,20 +611,33 @@
   };
 
   /**
-   * One thing of a kind with a rule, read once: a plain copy of it, checked to be a plain object with an id.
+   * One thing of a kind with a rule, read once: a plain copy of it, checked to be a plain object with a name of its
+   * own (its id, or what its row's idOf gives).
    * @param {string} kind
+   * @param {KindRule} rule
    * @param {*} given
    * @param {number} index
    * @param {string} caller
-   * @returns {Object}
+   * @returns {{thing: Object, key: string}}
    */
-  const copiedThing = (kind, given, index, caller) => {
+  const copiedThing = (kind, rule, given, index, caller) => {
     if (!isPlainObject(given)) fail(caller, 'things.' + kind + '[' + index + '] is ' + describe(given) + '; fix: a thing is a plain object with an id');
+    if (rule.idOf) {
+      const thing = plainCopy(given, 'things.' + kind + '[' + index + ']', caller);
+      return { thing, key: checkedKey(kind, rule, thing, 'things.' + kind + '[' + index + ']', caller) };
+    }
     const id = given.id;
     if (typeof id !== 'string' || id === '') fail(caller, 'things.' + kind + '[' + index + '] has no id; fix: give every thing an id, a text unique within its kind');
     const thing = plainCopy(given, 'things.' + kind + '["' + id + '"]', caller);
     if (thing.id !== id) fail(caller, 'things.' + kind + '[' + index + '] gave another id when read again; fix: hold plain data, not getters');
-    return thing;
+    return { thing, key: id };
+  };
+
+  /** What a row's idOf names a thing, checked to be a text. */
+  const checkedKey = (kind, rule, thing, where, caller) => {
+    const key = rule.idOf(thing);
+    if (typeof key !== 'string' || key === '') fail(caller, 'idOf for "' + kind + '" gave ' + describe(key) + ' for ' + where + '; fix: return a text that names the thing within its kind');
+    return key;
   };
 
   /**
@@ -516,23 +653,27 @@
    * @complexity O(size of the things + their cells)
    */
   const placedThings = (kind, rule, list, board, caller) => {
-    const ids = new Set();
+    const keys = new Set();
     return list.map((given, index) => {
-      const thing = copiedThing(kind, given, index, caller);
-      if (ids.has(thing.id)) fail(caller, 'things.' + kind + ' holds the id "' + thing.id + '" twice; fix: give every thing of a kind its own id');
-      ids.add(thing.id);
+      const { thing, key } = copiedThing(kind, rule, given, index, caller);
+      const name = 'things.' + kind + '["' + key + '"]';
+      if (keys.has(key)) fail(caller, 'things.' + kind + ' holds ' + (rule.idOf ? '' : 'the id ') + '"' + key + '" twice; fix: give every thing of a kind its own ' + (rule.idOf ? 'place' : 'id'));
+      keys.add(key);
       const problem = problemOf(kind, rule, thing, board, caller);
-      if (problem !== null) fail(caller, 'things.' + kind + '["' + thing.id + '"] ' + problem);
+      if (problem !== null) fail(caller, name + ' ' + problem);
+      const cells = cellsOfThing(kind, rule, thing, key, board, caller);
+      // The same test a memory's things pass, so nothing is sent that a memory would then refuse.
+      if (cells.length && !cells.some((cell) => isCellOf(board, cell.x, cell.y))) fail(caller, name + ' stands on no cell of the board; fix: put it on the board, or give it no cells (an empty cellsOf) for a thing with no place');
       const owner = rule.ownerOf ? rule.ownerOf(thing) : null;
-      return { thing, cells: cellsOfThing(kind, rule, thing, board, caller), owner: typeof owner === 'string' ? owner : null, looks: looksOf(kind, rule, thing, caller) };
+      return { thing, key, cells, owner: typeof owner === 'string' ? owner : null, looks: looksOf(kind, rule, thing, key, caller) };
     });
   };
 
-  /** A thing as it looks to a viewer who does not own it, from its rule's seenAs, checked to keep its id. */
-  const looksOf = (kind, rule, thing, caller) => {
+  /** A thing as it looks to a viewer who does not own it, from its rule's seenAs, checked to keep its name. */
+  const looksOf = (kind, rule, thing, key, caller) => {
     if (!rule.seenAs) return thing;
-    const looks = plainCopy(rule.seenAs(thing), 'seenAs for "' + kind + '" of "' + thing.id + '"', caller);
-    if (!isPlainObject(looks) || looks.id !== thing.id) fail(caller, 'seenAs for "' + kind + '" gave ' + describe(looks) + ' without the id "' + thing.id + '"; fix: return the thing as it looks, keeping its id');
+    const looks = plainCopy(rule.seenAs(thing), 'seenAs for "' + kind + '" of "' + key + '"', caller);
+    if (!isPlainObject(looks) || keyOf(rule, looks) !== key) fail(caller, 'seenAs for "' + kind + '" gave ' + describe(looks) + ' that is not "' + key + '"; fix: return the thing as it looks, keeping its id');
     return looks;
   };
 
@@ -548,14 +689,15 @@
   };
 
   /**
-   * Check a board and read it once.
+   * Check a board and read it once. A scene with no board (a game with no map) has a board 0 by 0: no cell to see.
    * @param {*} board
    * @param {string} caller
-   * @returns {{w: number, h: number, tiles: Array<string|null>, light: (number[]|null)}}
+   * @returns {{w: number, h: number, tiles: Array<string|null>, light: (number[]|null), hasBoard: boolean}}
    * @complexity O(cells)
    */
   const checkedBoard = (board, caller) => {
-    if (!isPlainObject(board)) fail(caller, 'the scene has no board; fix: give board: { w, h, tiles }');
+    if (isAbsent(board)) return { w: 0, h: 0, tiles: [], light: null, hasBoard: false };
+    if (!isPlainObject(board)) fail(caller, 'the scene\'s board is ' + describe(board) + '; fix: give board: { w, h, tiles }, or leave it out for a game with no map');
     const { w: columns, h: rows, tiles: givenTiles, light: givenLight } = board;
     const isSide = (side) => Number.isInteger(side) && side >= 1;
     if (!isSide(columns) || !isSide(rows)) fail(caller, 'the board is ' + columns + ' by ' + rows + '; fix: give w and h as whole numbers from 1');
@@ -564,11 +706,16 @@
     const tiles = Array.from(givenTiles);
     const badTile = tiles.findIndex((tile) => tile !== null && typeof tile !== 'string');
     if (badTile >= 0) fail(caller, 'tile ' + badTile + ' is ' + describe(tiles[badTile]) + '; fix: a tile is a text id, or null for nothing there');
-    if (isAbsent(givenLight)) return { w: columns, h: rows, tiles, light: null };
+    return { w: columns, h: rows, tiles, light: checkedLight(givenLight, cellCount, caller), hasBoard: true };
+  };
+
+  /** A board's light map read once and checked: null when there is none, else one finite brightness a cell. */
+  const checkedLight = (givenLight, cellCount, caller) => {
+    if (isAbsent(givenLight)) return null;
     const light = isArrayLike(givenLight) ? Array.from(/** @type {ArrayLike<number>} */ (givenLight)) : null;
     if (light === null || light.length !== cellCount) fail(caller, 'the board\'s light has ' + (light ? light.length : 'no') + ' entries for ' + cellCount + ' cells; fix: give one brightness a cell, or no light');
     if (!light.every(Number.isFinite)) fail(caller, 'the board\'s light holds a value that is not a finite number; fix: give a brightness a cell as a number');
-    return { w: columns, h: rows, tiles, light: light.map((level) => (level === 0 ? 0 : level)) };
+    return light.map((level) => (level === 0 ? 0 : level));
   };
 
   /**
@@ -578,7 +725,7 @@
    * @param {Map<string, KindRule>} rules
    * @param {'drop'|'throw'} kindWithoutRule
    * @param {string} caller
-   * @returns {{w: number, h: number, tiles: Array<string|null>, light: (number[]|null), placed: Map<string, Placed[]>, ids: Map<string, string[]>}}
+   * @returns {{w: number, h: number, tiles: Array<string|null>, light: (number[]|null), hasBoard: boolean, placed: Map<string, Placed[]>, ids: Map<string, string[]>}}
    * @complexity O(cells + size of the things + their cells)
    */
   const checkedScene = (scene, rules, kindWithoutRule, caller) => {
@@ -597,7 +744,7 @@
     const size = { w: board.w, h: board.h };
     const ruled = [...lists.keys()].filter((kind) => rules.has(kind));
     const placed = new Map(ruled.map((kind) => [kind, placedThings(kind, rules.get(kind), lists.get(kind), size, caller)]));
-    const idsOf = (kind) => (placed.has(kind) ? placed.get(kind).map((entry) => entry.thing.id) : lists.get(kind).map((thing) => thing.id));
+    const idsOf = (kind) => (placed.has(kind) ? placed.get(kind).map((entry) => entry.key) : lists.get(kind).map((thing) => thing.id));
     const ids = new Map([...lists.keys()].map((kind) => [kind, idsOf(kind)]));
     return { ...board, placed, ids };
   };
@@ -677,20 +824,31 @@
     return copy;
   };
 
-  /** Check the things a memory holds of one kind: plain things with ids of their own, each good by its row and on the board. */
+  /** The name of a thing a memory holds: what its row's idOf gives, or its own id, which it must have. */
+  const rememberedKey = (kind, rule, thing, where, caller) => {
+    if (rule && rule.idOf && isPlainObject(thing)) return checkedKey(kind, rule, thing, where, caller);
+    if (!isPlainObject(thing) || typeof thing.id !== 'string' || thing.id === '') fail(caller, where + ' has no id; fix: a memory holds things as they were sent');
+    return thing.id;
+  };
+
+  /**
+   * Check the things a memory holds of one kind: plain things with names of their own (an id, or what the row's idOf
+   * gives), each good by its row and on the board.
+   */
   const checkRemembered = (kind, list, rule, board, caller) => {
     const where = 'memory.things.' + kind;
     if (!Array.isArray(list)) fail(caller, where + ' is ' + describe(list) + '; fix: a memory holds a list a kind');
-    const ids = new Set();
+    const keys = new Set();
     list.forEach((thing, index) => {
-      if (!isPlainObject(thing) || typeof thing.id !== 'string' || thing.id === '') fail(caller, where + '[' + index + '] has no id; fix: a memory holds things as they were sent');
-      if (ids.has(thing.id)) fail(caller, where + ' holds the id "' + thing.id + '" twice; fix: a memory holds each thing once');
-      ids.add(thing.id);
+      const isNamedByRow = Boolean(rule && rule.idOf) && isPlainObject(thing);
+      const key = rememberedKey(kind, rule, thing, where + '[' + index + ']', caller);
+      if (keys.has(key)) fail(caller, where + ' holds ' + (isNamedByRow ? '' : 'the id ') + '"' + key + '" twice; fix: a memory holds each thing once');
+      keys.add(key);
       if (!rule) return;
       const problem = problemOf(kind, rule, thing, board, caller);
-      if (problem !== null) fail(caller, where + '["' + thing.id + '"] ' + problem);
-      const cells = cellsOfThing(kind, rule, thing, board, caller);
-      if (cells.length && !cells.some((cell) => isCellOf(board, cell.x, cell.y))) fail(caller, where + '["' + thing.id + '"] stands off the board; fix: a memory holds only things that were sent');
+      if (problem !== null) fail(caller, where + '["' + key + '"] ' + problem);
+      const cells = cellsOfThing(kind, rule, thing, key, board, caller);
+      if (cells.length && !cells.some((cell) => isCellOf(board, cell.x, cell.y))) fail(caller, where + '["' + key + '"] stands off the board; fix: a memory holds only things that were sent');
     });
   };
 
@@ -719,12 +877,14 @@
    * @param {Placed} entry
    * @param {Looker} looker
    * @param {function(number, number): boolean} isCellSeen
+   * @param {function(number, number): boolean} isCellKnown  seen now or sent before
    * @returns {boolean}
    */
-  const isShown = (rule, entry, looker, isCellSeen) => {
+  const isShown = (rule, entry, looker, isCellSeen, isCellKnown) => {
     if (looker.seesAll) return true;
-    if (typeof rule.shown === 'function') return rule.shown(entry.thing, looker.viewer, isCellSeen) === true;
-    const asked = { isOwned: isOwnedBy(entry, looker), isInSight: () => entry.cells.some((cell) => isCellSeen(cell.x, cell.y)) };
+    if (typeof rule.shown === 'function') return rule.shown(entry.thing, looker.viewer, isCellSeen, isCellKnown) === true;
+    const isOn = (test) => () => entry.cells.some((cell) => test(cell.x, cell.y));
+    const asked = { isOwned: isOwnedBy(entry, looker), isInSight: isOn(isCellSeen), isKnown: isOn(isCellKnown) };
     return SHOWN[rule.shown](asked);
   };
 
@@ -734,40 +894,54 @@
    * @param {string} which    'fields' or 'ownedFields', for the error
    * @param {FieldNames} given
    * @param {Object} thing
+   * @param {string} key      its name, for the error
    * @param {Viewer} viewer   the frozen copy
    * @param {string} caller
    * @returns {string[]}
    * @throws when a function gives anything but a list of names
    */
-  const fieldNamesOf = (kind, which, given, thing, viewer, caller) => {
+  const fieldNamesOf = (kind, which, given, thing, key, viewer, caller) => {
     const names = typeof given === 'function' ? given(thing, viewer) : given;
-    if (!isTextList(names)) fail(caller, which + ' for "' + kind + '" gave ' + describe(names) + ' for "' + thing.id + '"; fix: return a list of field names');
+    if (!isTextList(names)) fail(caller, which + ' for "' + kind + '" gave ' + describe(names) + ' for "' + key + '"; fix: return a list of field names');
     return names;
   };
 
   /**
    * A shown thing cut to what this viewer is sent of it: every field for a referee; else its owner is sent the
-   * thing as it is, anyone else the thing as it looks, each cut to its rule's fields.
+   * thing as it is, anyone else the thing as it looks, each cut to its rule's fields, and the lists of cells its rule
+   * names in cutCells cut to the cells this viewer knows (sorted by row, then column).
    * @returns {Object}
    */
-  const cutThing = (kind, rule, entry, looker, caller) => {
+  const cutThing = (kind, rule, entry, looker, isCellKnown, caller) => {
     // The entry's thing is this call's own copy, so a referee is handed it as it is.
     if (looker.seesAll) return entry.thing;
     const isOwner = isOwnedBy(entry, looker);
     const source = isOwner ? entry.thing : entry.looks;
-    const shared = fieldNamesOf(kind, 'fields', rule.fields, source, looker.viewer, caller);
-    const owned = isOwner && rule.ownedFields ? fieldNamesOf(kind, 'ownedFields', rule.ownedFields, source, looker.viewer, caller) : [];
-    const names = new Set(['id', ...shared, ...owned]);
+    const shared = fieldNamesOf(kind, 'fields', rule.fields, source, entry.key, looker.viewer, caller);
+    const owned = isOwner && rule.ownedFields ? fieldNamesOf(kind, 'ownedFields', rule.ownedFields, source, entry.key, looker.viewer, caller) : [];
+    // A thing named by its row's idOf has no id field to send.
+    const names = new Set(rule.idOf ? [...shared, ...owned] : ['id', ...shared, ...owned]);
     const kept = [...names].filter((name) => hasOwn(source, name));
-    return Object.fromEntries(kept.map((name) => [name, source[name]]));
+    const cut = rule.cutCells || [];
+    const sentValue = (name) => (cut.includes(name) && Array.isArray(source[name]) ? knownCells(source[name], isCellKnown) : source[name]);
+    return Object.fromEntries(kept.map((name) => [name, sentValue(name)]));
+  };
+
+  /** The cells of a list that the viewer knows, each once, sorted by row then column, so no hidden cell leaves a trace. */
+  const knownCells = (cells, isCellKnown) => {
+    const known = cells.filter((cell) => isPlainObject(cell) && isCellKnown(cell.x, cell.y));
+    const byPlace = (first, second) => first.y - second.y || first.x - second.x;
+    const once = new Map(known.map((cell) => [cell.x + ',' + cell.y, { x: cell.x, y: cell.y }]));
+    return [...once.values()].sort(byPlace);
   };
 
   /**
-   * The board as this viewer is sent it.
-   * @returns {ViewBoard}
+   * The board as this viewer is sent it; null for a scene with no board.
+   * @returns {ViewBoard|null}
    * @complexity O(cells)
    */
   const boardFor = (scene, looker, memory) => {
+    if (!scene.hasBoard) return null;
     const isSeen = (index) => looker.seen[index] === 1;
     const tiles = scene.tiles.map((tile, index) => (isSeen(index) ? tile : memory ? memory.tiles[index] : null));
     const light = scene.light === null ? null : scene.light.map((level, index) => (isSeen(index) ? level : null));
@@ -778,16 +952,16 @@
    * The things of one kind that a memory holds, are not shown now, and are not on a cell the viewer looks at now.
    * @complexity O(remembered things x their cells + shown things)
    */
-  const lastSeenOf = (kind, rule, memory, shownIds, board, isCellSeen, caller) => {
+  const lastSeenOf = (kind, rule, memory, shownKeys, board, isCellSeen, caller) => {
     const given = memory ? ownValue(memory.things, kind) : undefined;
-    const held = Array.isArray(given) ? given : [];
-    const isLookedAt = (thing) => cellsOfThing(kind, rule, thing, board, caller).some((cell) => isCellSeen(cell.x, cell.y));
-    return held.filter((thing) => !shownIds.has(thing.id) && !isLookedAt(thing)).sort(byId);
+    const held = Array.isArray(given) ? given.map((thing) => ({ thing, key: keyOf(rule, thing) })) : [];
+    const isLookedAt = (entry) => cellsOfThing(kind, rule, entry.thing, entry.key, board, caller).some((cell) => isCellSeen(cell.x, cell.y));
+    return held.filter((entry) => !shownKeys.has(entry.key) && !isLookedAt(entry)).sort(byKey).map((entry) => entry.thing);
   };
 
   /**
-   * A view and the checked scene it was made from (hiddenFrom reads both).
-   * @returns {{view: View, checked: Object}}
+   * A view, the checked scene it was made from, and the names of the things sent by kind (hiddenFrom reads them).
+   * @returns {{view: View, checked: Object, sentKeys: Map<string, Set<string>>}}
    */
   const viewAndScene = (scene, viewer, options, caller) => {
     const { rules, memory: givenMemory, kindWithoutRule } = checkedOptions(options, caller);
@@ -796,19 +970,24 @@
     const looker = checkedViewer(viewer, checked.w * checked.h, caller);
     const memory = checkedMemory(givenMemory, checked, rules, looker.id, caller);
     const isCellSeen = seenTest(checked.w, checked.h, looker.seen);
+    // A cell was sent before when the memory holds a tile for it (memory is built only from views).
+    const isCellKnown = (x, y) => isCellSeen(x, y) || (memory !== null && isCellOf(checked, x, y) && memory.tiles[y * checked.w + x] !== null);
     const size = { w: checked.w, h: checked.h };
     const kinds = [...rules.keys()].sort(byText);
-    const sentOf = (kind) => {
+    const shownOf = (kind) => {
       const rule = rules.get(kind);
       const entries = checked.placed.get(kind) || [];
-      return entries.filter((entry) => isShown(rule, entry, looker, isCellSeen)).map((entry) => cutThing(kind, rule, entry, looker, caller)).sort(byId);
+      return entries.filter((entry) => isShown(rule, entry, looker, isCellSeen, isCellKnown)).sort(byKey);
     };
+    const shown = new Map(kinds.map((kind) => [kind, shownOf(kind)]));
+    const sentOf = (kind) => shown.get(kind).map((entry) => cutThing(kind, rules.get(kind), entry, looker, isCellKnown, caller));
     const things = new Map(kinds.map((kind) => [kind, sentOf(kind)]));
+    const sentKeys = new Map(kinds.map((kind) => [kind, new Set(shown.get(kind).map((entry) => entry.key))]));
     const remembering = kinds.filter((kind) => rules.get(kind).remembers === true);
-    const lastSeenOfKind = (kind) => lastSeenOf(kind, rules.get(kind), memory, new Set(things.get(kind).map((thing) => thing.id)), size, isCellSeen, caller);
+    const lastSeenOfKind = (kind) => lastSeenOf(kind, rules.get(kind), memory, sentKeys.get(kind), size, isCellSeen, caller);
     const lastSeen = new Map(remembering.map((kind) => [kind, lastSeenOfKind(kind)]));
     const view = { viewer: looker.id, board: boardFor(checked, looker, memory), things: Object.fromEntries(things), lastSeen: Object.fromEntries(lastSeen) };
-    return { view, checked };
+    return { view, checked, sentKeys };
   };
 
   /**
@@ -831,7 +1010,8 @@
 
   /** Check that a value is a view as `of` makes them. */
   const checkView = (view, caller) => {
-    const isView = isPlainObject(view) && typeof view.viewer === 'string' && isPlainObject(view.board) && Array.isArray(view.board.tiles) && isPlainObject(view.things) && isPlainObject(view.lastSeen);
+    const isBoard = view && (view.board === null || (isPlainObject(view.board) && Array.isArray(view.board.tiles)));
+    const isView = isPlainObject(view) && typeof view.viewer === 'string' && isBoard && isPlainObject(view.things) && isPlainObject(view.lastSeen);
     if (!isView) fail(caller, 'the view is not one; fix: pass what Kit.viewerView.of returned');
   };
 
@@ -853,9 +1033,12 @@
       const list = ownValue(table, kind);
       return Array.isArray(list) ? list : [];
     };
-    const heldOf = (kind) => [...listOf(view.things, kind), ...listOf(view.lastSeen, kind)].sort(byId);
+    // A thing with no id (named by its row's idOf) is placed by its canonical text, so a memory has one order.
+    const sortKey = (thing) => (isPlainObject(thing) && typeof thing.id === 'string' ? thing.id : canonicalText(thing, 'view.things'));
+    const heldOf = (kind) => [...listOf(view.things, kind), ...listOf(view.lastSeen, kind)].map((thing) => ({ thing, key: sortKey(thing) })).sort(byKey).map((entry) => entry.thing);
     const things = Object.fromEntries(kinds.map((kind) => [kind, plainCopy(heldOf(kind), 'view.things.' + kind, 'remembered')]));
-    return { viewer: view.viewer, w: view.board.w, h: view.board.h, tiles: plainCopy(view.board.tiles, 'view.board.tiles', 'remembered'), things };
+    const board = view.board === null ? { w: 0, h: 0, tiles: [] } : view.board;
+    return { viewer: view.viewer, w: board.w, h: board.h, tiles: plainCopy(board.tiles, 'view.board.tiles', 'remembered'), things };
   };
 
   // ---- bytes and comparing -----------------------------------------------------------------------------------------
@@ -966,7 +1149,7 @@
   const differences = (first, second) => collectDifferences(first, second, '', []);
 
   /**
-   * What a viewer is not sent: the ids, by kind, of things not shown now (a thing remembered but not in sight is
+   * What a viewer is not sent: the ids (or idOf names), by kind, of things not shown now (a thing remembered but not in sight is
    * listed, since what is sent of it is the past), every id of a kind with no rule, and the cells not seen now
    * (a remembered tile is the past too). For a referee's screen and for tests; it is never part of a view.
    * @param {Scene} scene
@@ -977,17 +1160,17 @@
    * @example Kit.viewerView.hiddenFrom(scene, { id: 'ref', seesAll: true }) // { things: {}, cells: [] }
    */
   const hiddenFrom = (scene, viewer, options = {}) => {
-    const { view, checked } = viewAndScene(scene, viewer, { ...options, kindWithoutRule: 'drop' }, 'hiddenFrom');
+    const { view, checked, sentKeys } = viewAndScene(scene, viewer, { ...options, kindWithoutRule: 'drop' }, 'hiddenFrom');
     const hiddenOf = (kind) => {
-      const list = ownValue(view.things, kind);
-      const sent = new Set((Array.isArray(list) ? list : []).map((thing) => thing.id));
+      const sent = sentKeys.get(kind) || new Set();
       return checked.ids.get(kind).filter((id) => !sent.has(id)).sort(byText);
     };
     const hidden = [...checked.ids.keys()].sort(byText).map((kind) => [kind, hiddenOf(kind)]).filter((entry) => entry[1].length);
     // A cell not seen now is not sent as it is now: a remembered tile is the past.
-    const cells = view.board.seen.flatMap((isSeen, index) => (isSeen === 1 ? [] : [{ x: index % view.board.w, y: Math.floor(index / view.board.w) }]));
+    const board = view.board === null ? { w: 0, seen: [] } : view.board;
+    const cells = board.seen.flatMap((isSeen, index) => (isSeen === 1 ? [] : [{ x: index % board.w, y: Math.floor(index / board.w) }]));
     return { things: Object.fromEntries(hidden), cells };
   };
 
-  Kit.viewerView = { RULES, SHOWN_RULES: Object.keys(SHOWN), rulesFor, of, remembered, bytes, digest, differences, hiddenFrom };
+  Kit.viewerView = { RULES, SHOWN_RULES: Object.keys(SHOWN), doorsRule, rulesFor, of, remembered, bytes, digest, differences, hiddenFrom };
 })();
