@@ -209,25 +209,27 @@
    */
   const GUTTER_CAUSES = Object.freeze([
     { id: 'gutterAngle', control: 'angle', limit: GUTTER_LIMITS.angle, text: 'Swipe straighter up the lane' },
-    { id: 'gutterStance', control: 'stance', limit: GUTTER_LIMITS.stance, text: 'Start nearer the middle of the lane', byInput: { keys: 'Stand nearer the middle with the left or right arrow', taps: 'Tap nearer the middle of the lane' } },
-    { id: 'gutterCurve', control: 'curve', limit: GUTTER_LIMITS.curve, text: 'Curl less at the end of your swipe', byInput: { keys: 'Less hook: bring Hook back towards 0', taps: 'Less hook: bring Hook back towards 0' } },
+    { id: 'gutterStance', control: 'stance', limit: GUTTER_LIMITS.stance, text: 'Start nearer the middle', byInput: { keys: 'Arrows: stand nearer the middle', taps: 'Tap nearer the middle' } },
+    { id: 'gutterCurve', control: 'curve', limit: GUTTER_LIMITS.curve, text: "Curl less at the swipe's end", byInput: { keys: 'Less hook: bring Hook towards 0', taps: 'Less hook: bring Hook towards 0' } },
   ]);
 
   /**
    * What the coach says after a poor roll: one short imperative line per cause. The lines avoid colour words, so
-   * a player who cannot tell the colours apart still reads them, and stay under 60 characters for a phone. A cue
+   * a player who cannot tell the colours apart still reads them, and fit the hint on one line of a 360 px phone (about
+   * 32 characters; tools/test-bowl-ui.js measures it). A cue
    * about a control a gauge roll sets differently (pace from the gauge; with keys, the stance and hook from the
    * arrows; with taps, the stance from where the finger lands) has `byInput` words for that roll.
    * @type {ReadonlyArray<CoachCue>}
    */
   const COACH_CUES = Object.freeze([
     ...GUTTER_CAUSES.map(({ control: _control, limit: _limit, ...cue }) => cue),
-    { id: 'weak', text: 'Swipe faster for more pace', byInput: { keys: 'Roll when the pace gauge is higher', taps: 'Roll when the pace gauge is higher' } },
-    { id: 'wideLeft', text: 'Crossed left of the head pin: start further right', byInput: { keys: 'Crossed left: press the right arrow to stand further right', taps: 'Crossed left of the head pin: tap further right' } },
-    { id: 'wideRight', text: 'Crossed right of the head pin: start further left', byInput: { keys: 'Crossed right: press the left arrow to stand further left', taps: 'Crossed right of the head pin: tap further left' } },
-    { id: 'tryHook', text: 'Curl the end of your swipe to hook into the pocket', byInput: { keys: 'Add hook with the up or down arrow', taps: 'Swipe, and curl its end, to hook into the pocket' } },
+    { id: 'weak', text: 'Swipe faster for more pace', byInput: { keys: 'Roll when the gauge is higher', taps: 'Roll when the gauge is higher' } },
+    // "Went left": the ball reached the pins left of the head pin.
+    { id: 'wideLeft', text: 'Went left: start further right', byInput: { keys: 'Went left: press the right arrow', taps: 'Went left: tap further right' } },
+    { id: 'wideRight', text: 'Went right: start further left', byInput: { keys: 'Went right: press the left arrow', taps: 'Went right: tap further left' } },
+    { id: 'tryHook', text: "Curl your swipe's end to hook", byInput: { keys: 'Add hook: up or down arrow', taps: 'Swipe and curl it to hook' } },
     // Not about a roll: a swipe too short or slow to let go of the ball, so a first try is never met with silence.
-    { id: 'swipeHarder', text: 'Swipe up a little faster to let go' },
+    { id: 'swipeHarder', text: 'Swipe faster to let go' },
   ]);
 
   // =====================================================================================================================

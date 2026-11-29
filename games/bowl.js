@@ -149,9 +149,10 @@
    * with `ui.covered`: upright (390 x 844 and 360 x 640) the top bar, scorecard and who-is-up line end 139 px down
    * and the corner button with a one-line hint reach 111 px up; on a phone on its side (844 x 390, 640 x 360) the top
    * row ends 91 px down and the bottom reaches 105 px up. Each band keeps 5 to 11 px over that, and counts the hint
-   * whether or not it is up, so the camera does not jump as a hint comes and goes. `framing` checks the picture
-   * against the bands the page actually covers, so a HUD that outgrows these numbers breaks a promise. The bottom band is never more than `bottomShare` of the
-   * screen's height, so on a short screen the bowler keeps room to be drawn whole.
+   * whether or not it is up, so the camera does not jump as a hint comes and goes; every cue fits the hint on one
+   * line of a 360 px phone (tools/test-bowl-ui.js). `framing` checks the picture against the bands the page
+   * actually covers, so a HUD that outgrows these numbers breaks a promise. The bottom band is never more than
+   * `bottomShare` of the screen's height, so on a short screen the bowler keeps room to be drawn whole.
    */
   const HUD_BAND = Object.freeze({ portrait: { top: 150, bottom: 120, bottomShare: 0.31 }, landscape: { top: 100, bottom: 110, bottomShare: 0.3 } });
   /** CSS pixels between the bottom HUD band and the bowler's feet at the address: the shoes reach this far below the foot bones. */
@@ -273,6 +274,9 @@
     ['Keys', '← → stand, ↑ ↓ hook, Space twice to roll'],
   ];
 
+  /** CSS pixels: a phone this narrow or narrower drops the words "is up" from the who-is-up line, so the line fits. */
+  const NARROW_PHONE_PX = 380;
+
   /**
    * Where the game's own HUD pieces sit, CSS pixels. Upright, the scorecard, the who-is-up line, a toast and the
    * hint sit inside the HUD layer (which already starts under the top bar and ends over the action bar) and stack
@@ -280,16 +284,15 @@
    * side the scorecard and the who-is-up line, are fixed to the screen instead: those offsets are from the
    * screen's edge inside the safe area (`keysBottom`, `sideRowTop`, `sideBelowRow`).
    */
-  /** CSS pixels: a phone this narrow or narrower drops the words "is up" from the who-is-up line, so the line fits. */
-  const NARROW_PHONE_PX = 380;
-
   const HUD_PLACE = Object.freeze({
     cardTop: 4, // the scorecard, just under the top bar
     whereTop: 56, // the who-is-up line: under the scorecard (44 px frames, borders and a 6 px gap)
     toastTop: 96, // a toast: under the who-is-up line (about 30 px tall) with a 10 px gap
     hintBottom: 8, // the coaching hint, just above the action bar
     keysBottom: 20, // the keys readout, level with the How to play button in the action bar's row
-    cornerRoom: 200, // width kept clear for the How to play corner button (about 110 px with its margin) and a gap
+    // Width kept clear beside the keys readout: the How to play corner button (about 107 px, 16 px from the edge),
+    // the readout's own 16 px inset and up to 24 px of padding, and an 8 px gap.
+    cornerRoom: 172,
     edgeGap: 8, // least gap between a centred line and the screen's edge; a longer line is cut short
     sideRowTop: 10, // on a phone on its side: the scorecard in the top bar's row, level with its buttons
     sideBelowRow: 64, // on a phone on its side: the who-is-up line under that row (44 px buttons, 10 px gap)
@@ -322,13 +325,18 @@
       & .bowl-marks { display: flex; justify-content: flex-end; gap: 3px; padding: 1px 3px; min-height: 22px; font: 800 17px/1.25 var(--body); color: var(--ink); }
       & .bowl-marks b { font-weight: 900; text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 2px; }
       & .bowl-total { text-align: center; font: 800 16px var(--display); }
+      /* Read by a screen reader, not drawn: the same hiding as the kit's spoken line. */
+      & .bowl-frame-words { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
       /* On a narrow phone three-digit totals in neighbouring frames would run together at 16 px. */
       @media (max-width: 400px) { & .bowl-total { font-size: 14px; } }
       & .bowl-where { position: absolute; left: 50%; top: ${HUD_PLACE.whereTop}px; transform: translateX(-50%); padding: 4px 10px; border-radius: 999px; background: var(--panel); font: 800 14px var(--body); color: var(--ink); pointer-events: none; white-space: nowrap; box-sizing: border-box; max-width: calc(100vw - ${HUD_PLACE.edgeGap * 2}px); overflow: hidden; text-overflow: ellipsis; }
-      /* Beside the How to play button, in the action bar's row, so it never stacks with a coaching hint. */
-      & .bowl-keys { position: fixed; left: max(16px, env(safe-area-inset-left, 0px)); bottom: calc(env(safe-area-inset-bottom, 0px) + ${HUD_PLACE.keysBottom}px); max-width: calc(100vw - ${HUD_PLACE.cornerRoom}px); white-space: normal; padding: 6px 12px; border-radius: 8px; background: var(--panel); font: 700 14px var(--body); color: var(--ink); pointer-events: none; }
+      /* Beside the How to play button, in the action bar's row. At two lines (set close, at 1.2) it clears the
+         coaching hint on a 360 px phone; the pace gauge adds a third, so the hint is taken down when the gauge
+         starts (its words were said aloud). */
+      & .bowl-keys { position: fixed; left: max(16px, env(safe-area-inset-left, 0px)); bottom: calc(env(safe-area-inset-bottom, 0px) + ${HUD_PLACE.keysBottom}px); max-width: calc(100vw - ${HUD_PLACE.cornerRoom}px); white-space: normal; padding: 6px 12px; border-radius: 8px; background: var(--panel); font: 700 14px/1.2 var(--body); color: var(--ink); pointer-events: none; }
       & .bowl-keys[hidden] { display: none; }
       & .bowl-keys-part { white-space: nowrap; }
+      & .bowl-keys-line { display: block; }
       @media (max-width: ${NARROW_PHONE_PX}px) { & .bowl-where-verb { display: none; } }
       & .hint { bottom: ${HUD_PLACE.hintBottom}px; max-width: 82vw; padding: 8px 14px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); font: 800 16px/1.25 var(--body); text-align: center; }
       & .action { min-height: 48px; min-width: 120px; }
@@ -413,8 +421,6 @@
     return h('span', null, mark === '-' ? '\u{2013}' : mark);
   };
 
-  /** Does the player ask for less motion (no shake, no breathing ghost, no sparks, cuts instead of glides)? */
-  const prefersReducedMotion = () => Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
   /**
    * The points of the example roll the ghost line draws: the rules' own roll, so the line is a true one.
@@ -501,9 +507,10 @@
   const create = (ctx) => {
     const { make, input, fx, sfx, ui, save, camera, THREE, renderer } = ctx;
     const models = RULES.createModels(save);
-    // Read live: a player who turns reduced motion on mid-game gets a still camera and no shake from then on.
+    // Does the player ask for less motion (no shake, no breathing ghost, no sparks, cuts instead of glides)? Read
+    // live: a player who turns reduced motion on mid-game gets a still camera and no shake from then on.
     const stillQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
-    let isStill = prefersReducedMotion();
+    let isStill = Boolean(stillQuery && stillQuery.matches);
     const onStillChange = (/** @type {MediaQueryListEvent} */ event) => (isStill = event.matches);
     if (stillQuery) stillQuery.addEventListener('change', onStillChange);
 
@@ -724,13 +731,15 @@
           const frame = scored.frames[index];
           const box = ui.h('div', 'bowl-frame' + (index === nowIndex ? ' is-now' : ''));
           box.setAttribute('role', 'listitem');
-          box.setAttribute('aria-label', spokenFrame(index, frame, index === nowIndex));
+          // The frame in words as the item's own text, not a label: some screen readers read a list item's
+          // content and skip its label, and the marks below are hidden from them.
+          const words = ui.h('span', 'bowl-frame-words', spokenFrame(index, frame, index === nowIndex));
           const marks = ui.h('div', 'bowl-marks');
           marks.setAttribute('aria-hidden', 'true');
           marks.append(...(frame ? frame.marks.map((mark) => markNode(ui.h, mark)) : []));
           const total = ui.h('div', 'bowl-total', frame && frame.total !== null ? String(frame.total) : '');
           total.setAttribute('aria-hidden', 'true');
-          box.append(marks, total);
+          box.append(words, marks, total);
           return box;
         })
       );
@@ -1030,8 +1039,9 @@
     /** The pace gauge for keys and taps: up and down once per KEYS.gaugeSeconds. */
     const gaugePower = () => 1 - Math.abs(((keyAim.gaugeSeconds / KEYS.gaugeSeconds) % 1) * 2 - 1);
     /**
-     * The keys and taps readout: where the bowler stands in words, the hook, and the pace gauge as a bar and a
-     * number. Each part is kept whole on one line, so a narrow screen wraps between parts, not inside one.
+     * The keys and taps readout, on two lines: where the bowler stands in words and the hook; then the pace gauge
+     * as a bar and a number (while it runs) and what Space or a tap does. Each part is kept whole, so a line that
+     * must wrap (only the second, while the gauge runs, when the hint is down) wraps between parts.
      */
     const drawKeys = () => {
       if (keysReadout.hidden) return;
@@ -1040,11 +1050,21 @@
       if (shownAs === keysShownAs) return;
       keysShownAs = shownAs;
       const isCharging = keyAim.gaugeSeconds !== null;
-      const parts = [standWords(keyAim.stance), 'Hook ' + signed(Math.round(keyAim.curve * 100)), ...(isCharging ? [pacePart(gaugePower())] : []), isCharging ? 'Space or tap: roll' : 'Space or tap: start pace'];
-      // A plain space between parts is where a narrow screen may wrap; inside a part it may not. The separator ends
-      // the part before it, so a wrapped line never starts with one.
+      const positionParts = [standWords(keyAim.stance), 'Hook ' + signed(Math.round(keyAim.curve * 100))];
+      const actionParts = [...(isCharging ? [pacePart(gaugePower())] : []), isCharging ? 'Space or tap: roll' : 'Space or tap: start pace'];
+      keysReadout.replaceChildren(readoutLine(positionParts), readoutLine(actionParts));
+    };
+    /**
+     * One line of the readout. A plain space between parts is where a narrow screen may wrap; inside a part it may
+     * not. The separator ends the part before it, so a wrapped line never starts with one.
+     * @param {Array<string|HTMLElement>} parts
+     * @returns {HTMLElement}
+     */
+    const readoutLine = (parts) => {
+      const line = ui.h('span', 'bowl-keys-line');
       const lastIndex = parts.length - 1;
-      keysReadout.replaceChildren(...parts.flatMap((part, index) => [readoutPart(part, index < lastIndex), ...(index < lastIndex ? [' '] : [])]));
+      line.append(...parts.flatMap((part, index) => [readoutPart(part, index < lastIndex), ...(index < lastIndex ? [' '] : [])]));
+      return line;
     };
     /** "Stand middle", or how far left or right of it (hundredths of the widest stance). */
     const standWords = (stance) => {
@@ -1195,6 +1215,8 @@
       if (!thrown.isThrown && isTap) return;
       if (!thrown.isThrown) {
         aimLine.visible = false;
+        // The drag hid the readout; a gauge it left running would roll on the next tap at a pace nobody saw.
+        keyAim.gaugeSeconds = null;
         showCue('swipeHarder');
         ui.say(shownCue);
         return;
@@ -1220,10 +1242,11 @@
       keysReadout.hidden = false;
       if (keyAim.gaugeSeconds === null) {
         keyAim.gaugeSeconds = 0;
+        // The readout grows a line for the gauge, which would reach under the hint.
+        showCue(null);
         return;
       }
       const power = gaugePower();
-      keyAim.gaugeSeconds = null;
       deliver({ power, angle: 0, curve: keyAim.curve, stance: keyAim.stance }, { madeWith: isFromKey ? 'keys' : 'taps' });
     });
 
@@ -1285,6 +1308,7 @@
         /** How the last roll was made (a RULES RollInput), and whether the pace gauge is running now. */
         madeWith: throwMadeWith,
         isGaugeRunning: keyAim.gaugeSeconds !== null,
+        isStill,
         isCoachQuiet: coach.isQuiet,
         teamSettled: team.every((member) => member.figure.isSettled()),
         // The aiming seat's promises while watched: frames checked, frames each was broken in, where each first broke.

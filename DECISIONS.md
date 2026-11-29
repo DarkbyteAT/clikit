@@ -2565,7 +2565,8 @@ spare, miss, open) from the rack it was thrown at (`rollKindOf`), which the card
 and the coach all read. A gutter is blamed on the control that most caused it (line, stance or curl), and a cleared
 rack is never coached. The HUD: the scorecard and who-is-up line sit just under the top bar (on a phone on its
 side, in the top bar's row), the How to play button sits in the bottom-right corner, the keys readout beside it,
-and the coaching hint just above the bottom bar on one line.
+and the coaching hint just above the bottom bar, every cue on one line of a 360 px phone. Each frame of the card
+is its own words to a screen reader, and reduced motion is read live, so turning it on mid-game takes effect.
 
 **Why.** At 0.72 a soft and a hard throw on the same line felled the same pins, so the how-to's "faster hits
 harder" was false; a lively hit passes more of the ball's pace into the pins that carry it on (measured over the 46
@@ -2576,7 +2577,8 @@ faster for more pace" praised and corrected the same roll, so a cleared rack get
 swallowed swipes that started low, and its hint covered the bowler on a 360 x 640 phone. Rejected: a speed
 threshold for knocking a pin (measured: topple speeds from 0.45 to 2.8 m/s left the pace curve flat); hiding the
 who-is-up line (the only place the ball and the oil are named during play; on a phone 380 px wide or narrower it
-drops "is up" instead, so the ball's name is never cut off).
+drops "is up" instead, so the ball's name is never cut off); for now, a reduced-motion reader shared through the
+kit (four kit modules read the setting their own way; bringing them together is a kit change of its own).
 
 ## Lantern Lanes: three ways to roll, and the coach speaks to the one used
 
@@ -2585,7 +2587,8 @@ with taps (tap once to start it, again to roll; the bowler stands where the fing
 (`RollInput`, from the kit's `isFromKey`), and a cue's words follow it: a keys roll is told about the gauge and
 the arrows, a tap roll about the gauge and swiping, a swipe about the swipe. A press and lift in place (the kit's
 `isTap` on the drag's end) starts the gauge and is not told to swipe harder. A gauge left running when a swipe
-rolls is stopped, so the next ball starts fresh. The keys readout says where the bowler stands in words and the
+rolls, or when a drag is too slow to throw, is stopped, so no later tap rolls at once; starting the gauge takes the
+coaching hint down, as the readout grows a line that would reach under it. The keys readout says where the bowler stands in words and the
 pace as a bar and a number, and wraps only between its parts. `tools/test-bowl-ui.js` (run by `check bowl`)
 holds this wiring.
 

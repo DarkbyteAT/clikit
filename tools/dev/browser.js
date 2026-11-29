@@ -277,4 +277,4 @@ async function openArcade({ landscape = false, touch = false, size: ownSize, den
   };
 }
 
-module.exports = { SHOT_MS, openArcade, takeBrowserSlot, parseSize, parseDensity, PORTRAIT, LANDSCAPE };
+module.exports = { SHOT_MS, openArcade, takeBrowserSlot, parseSize, parseDensity, PORTRAIT, LANDSCAPE, VENDOR_SWAPS, BROWSER_ARGS };

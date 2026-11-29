@@ -5644,20 +5644,23 @@ loadKitFile('games/bowl-rules.js');
     assert.deepStrictEqual(plain(BOWL.coachAfter(quietThenMiss, true)), plain({ goodInARow: 1, isQuiet: true }), 'quiet stays on after a good roll too');
   });
   test('bowl cue text: every cue has short words and an unknown id names itself and the known cues', () => {
+    // An early warning only: tools/test-bowl-ui.js measures each cue on one line of the hint on a 360 px phone.
+    const MOST_CUE_CHARACTERS = 32;
     assert.deepStrictEqual(plain(BOWL.COACH_CUES.map((row) => row.id)), plain(['gutterAngle', 'gutterStance', 'gutterCurve', 'weak', 'wideLeft', 'wideRight', 'tryHook', 'swipeHarder']), 'the cue ids are fixed');
     plain(BOWL.COACH_CUES).forEach((row) => {
       const text = BOWL.cueText(row.id);
       assert.strictEqual(typeof text, 'string');
       assert.ok(text.length > 0, `${row.id} has words`);
-      assert.ok(text.length < 60, `${row.id} stays under 60 characters, ${text.length}`);
+      assert.ok(text.length <= MOST_CUE_CHARACTERS, `${row.id} fits one line of the hint: ${text}`);
     });
     const keyCues = plain(BOWL.COACH_CUES).filter((row) => row.byInput && row.byInput.keys);
     assert.deepStrictEqual(keyCues.map((row) => row.id).sort(), ['gutterCurve', 'gutterStance', 'tryHook', 'weak', 'wideLeft', 'wideRight'], 'every cue about a roll has words for a keys roll (a cue to swipe harder follows only a swipe)');
     keyCues.forEach((row) => {
       const keyWords = BOWL.cueText(row.id, { madeWith: 'keys' });
       const tapWords = BOWL.cueText(row.id, { madeWith: 'taps' });
-      assert.ok(tapWords.length < 60, `${row.id} after a tap roll stays under 60 characters: ${tapWords}`);
-      assert.ok(!/swipe/i.test(keyWords) && keyWords.length < 60, `${row.id} after a keys roll does not talk of swiping: ${keyWords}`);
+      assert.ok(tapWords.length <= MOST_CUE_CHARACTERS, `${row.id} after a tap roll fits one line of the hint: ${tapWords}`);
+      assert.ok(keyWords.length <= MOST_CUE_CHARACTERS, `${row.id} after a keys roll fits one line of the hint: ${keyWords}`);
+      assert.ok(!/swipe/i.test(keyWords), `${row.id} after a keys roll does not talk of swiping: ${keyWords}`);
     });
     // Hook comes back towards nothing whichever way it was set, so the words name no one arrow.
     assert.ok(!/up arrow|down arrow/.test(BOWL.cueText('gutterCurve', { madeWith: 'keys' })), 'too much hook either way is one cue');
