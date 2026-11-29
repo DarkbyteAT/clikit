@@ -215,7 +215,8 @@ test('doors: edgeRows and cellDoors', () => {
 
 test('doors: cleaned keeps a good door and refuses a bad one', () => {
   const good = shutDoor();
-  same(doors.cleaned({ ...good, extra: '<script>' }), good, 'a good door, with fields it does not know dropped');
+  same(doors.cleaned({ ...good, trap: 'needle' }), { ...good, trap: 'needle' }, 'a good door, with a field of the game\'s own kept as plain data');
+  assert.strictEqual(doors.cleaned({ ...good, extra: '<script>' }), null, 'a field of its own that is not plain text is refused, not dropped');
   [
     ['markup in a label', { label: '<img src=x onerror=alert(1)>' }],
     ['a control character in a label', { label: 'the cellar' + String.fromCharCode(BELL_CODE) }],
@@ -658,7 +659,8 @@ function fullMap() {
 test('cleaned: a map made by the edits comes back as it was, through JSON', () => {
   const map = fullMap();
   same(mapMake.cleaned(JSON.parse(JSON.stringify(map))), map, 'the same map');
-  same(mapMake.cleaned({ ...map, secret: 'x', doors: map.doors.map((door) => ({ ...door, onclick: 'x' })) }), map, 'fields it does not know are dropped');
+  same(mapMake.cleaned({ ...map, secret: 'x' }), map, 'a field the map itself does not have is dropped');
+  same(mapMake.cleaned({ ...map, doors: map.doors.map((door) => ({ ...door, onclick: 'x' })) }).doors.map((door) => door.onclick), ['x', 'x'], 'a door\'s own field is kept, as plain data');
 });
 
 test('cleaned: oversize, bad ids, markup and other hostile values give null', () => {
@@ -1277,6 +1279,367 @@ test('light: a wall lit only past a thin wall is not seen, though its centre is 
   same(maskRows(behind.seen, FACE_ROOM.w), ['0011', '0011', '0000'], 'the wall at (2, 2) is not seen: its lit front is behind the thin wall');
   const open = sightOn(room(), eye, { ambient: 'dark' });
   same(at(open.seen, room(), 2, 2), 1, 'with no thin wall the same wall is seen, from its lit front');
+});
+
+// ---- a viewer's own board: rules over it, and drawing it ------------------------------------------------------
+
+const fs = require('fs');
+const path = require('path');
+
+/** The kit folder whose files' examples the tests run as written. */
+const KIT_DIR = path.join(__dirname, '..', 'kit');
+
+/**
+ * The text of the one @example in a kit file that holds a marker, the " * " of each line taken off, so a test can
+ * run it as written.
+ * @param {string} fileName   such as 'map-make.js'
+ * @param {string} marker     text only that example holds
+ * @returns {string}
+ */
+function exampleOf(fileName, marker) {
+  const lines = fs.readFileSync(path.join(KIT_DIR, fileName), 'utf8').split('\n');
+  const isExampleLine = (line) => /^\s*\*/.test(line) && !/^\s*\*\s*(@|\/)/.test(line);
+  const blocks = [];
+  lines.forEach((line, index) => {
+    const opened = /^\s*\*\s*@example\s?(.*)$/.exec(line);
+    if (opened === null) return;
+    const block = opened[1] === '' ? [] : [opened[1]];
+    for (let next = index + 1; next < lines.length && isExampleLine(lines[next]); next++) block.push(lines[next].replace(/^\s*\* ?/, ''));
+    blocks.push(block.join('\n'));
+  });
+  const found = blocks.filter((block) => block.includes(marker));
+  assert.strictEqual(found.length, 1, fileName + ' has one example holding ' + marker);
+  return found[0];
+}
+
+/** Run an example's text with the names it reads, and give back what returnText names when it is done. */
+const runExample = (code, given, returnText) => new Function(...Object.keys(given), code + '\nreturn ' + returnText + ';')(...Object.values(given));
+
+/**
+ * Two rooms split by a wall of cells; a lamp, a rough cell and a shut door in the west room. The viewer sees the
+ * west room only (the columns before seenWide), so the east room is cells it knows nothing of.
+ */
+const SPLIT = { rows: ['.~.#...', '...#...', '...#...', '...#...'], seenWide: 3 };
+const splitMap = () => {
+  const map = mapMake.lightAdded(mapFrom(SPLIT.rows), { id: 'lamp', x: 0, y: 0, bright: 2, dim: 2 });
+  return mapMake.doorAdded(map, { id: 'gate', x: 0, y: 1, side: 'south', state: 'shut' });
+};
+const splitSees = (map) => Uint8Array.from({ length: map.w * map.h }, (_unused, index) => (index % map.w < SPLIT.seenWide ? 1 : 0));
+const splitView = () => {
+  const map = splitMap();
+  return Kit.viewerView.of(mapMake.sceneOf(map), { id: 'ana', sees: splitSees(map) }, { rules: mapMake.viewRules() });
+};
+
+/** The example the manager's kit/walk.js is to carry for Kit.walk.through, run here as written on a viewer's board. */
+const WALK_THROUGH_EXAMPLE_LINES = [
+  'const board = Kit.mapMake.boardOf(map, { unknown: Kit.mapMake.UNKNOWN_GROUND });',
+  'const cost = Kit.walk.through(Kit.walk.alternating(5), {',
+  '  enters: (cell) => board.inside(cell.x, cell.y) && !board.get(cell.x, cell.y).blocksMove,',
+  '  multiplierOf: (cell) => board.get(cell.x, cell.y).moveCost,',
+  '  blocksStep: (from, to) => board.edges.stopsStep(from.x, from.y, to.x, to.y),',
+  '});',
+  '// the same as Kit.mapMake.walkCost(board, { cost: Kit.walk.alternating(5) })',
+];
+const WALK_THROUGH_EXAMPLE = WALK_THROUGH_EXAMPLE_LINES.join('\n');
+
+test('examples: every example that reads a board runs as written on a viewer\'s own board', () => {
+  const view = splitView();
+  const map = mapMake.mapOfView(view);
+  const unknownCell = { x: SPLIT.seenWide + 1, y: 0 };
+  assert.strictEqual(map.tiles[unknownCell.x], null, 'the viewer knows nothing of the east room');
+  const from = { x: 0, y: 0 };
+  const to = { x: 2, y: 3 };
+  const routeBoard = runExample(exampleOf('map-make.js', 'Kit.measure.route(board'), { Kit, map, from, to }, 'board');
+  same(routeBoard.get(unknownCell.x, unknownCell.y), mapMake.UNKNOWN_GROUND, 'boardOf\'s example: the unknown cell holds the kit\'s row');
+  const lightCode = exampleOf('light.js', 'Kit.light.levels(board') + '\n' + exampleOf('light.js', 'Kit.light.seen(board');
+  const lit = runExample(lightCode, { Kit, map, blocksSight }, '{ lit, now }');
+  same([at(lit.lit, map, 0, 0) > 0, at(lit.now, map, unknownCell.x, unknownCell.y)], [true, 0], 'light\'s examples: the lamp lights its cell, and nothing unknown is seen');
+  const plan = runExample(exampleOf('map-make.js', 'Kit.mapMake.walkCost(board'), { Kit, map, from, to }, 'plan');
+  assert.ok(plan !== null && plan.steps.every((step) => step.x < SPLIT.seenWide), 'walkCost\'s example: a walk inside what the viewer knows');
+  const grid = mapMake.boardOf(map, { unknown: mapMake.UNKNOWN_GROUND });
+  const fov = runExample('', { Kit, grid, blocks: blocksSight, walls: [], doors: map.doors }, exampleOf('doors.js', 'Kit.doors.edgeRows(doors)'));
+  same(at(fov, map, unknownCell.x, unknownCell.y), 0, 'edgeRows\'s example: sight stops at the unknown');
+  const viewBoard = runExample(exampleOf('map-make.js', 'Kit.mapMake.boardOf(Kit.mapMake.mapOfView(view)'), { Kit, view }, 'board');
+  same(viewBoard.get(unknownCell.x, unknownCell.y), mapMake.UNKNOWN_GROUND, 'mapOfView\'s example');
+  const whole = splitMap();
+  const sceneView = runExample(exampleOf('map-make.js', 'Kit.mapMake.sceneOf(map)'), { Kit, map: whole, light: Array.from(Kit.light.levels(mapMake.boardOf(whole), whole.lights, { blocksSight })), pieces: [], viewer: { id: 'ana', sees: splitSees(whole) } }, 'view');
+  same(sceneView.board.tiles[unknownCell.x], null, 'sceneOf\'s example: a view of part of the map');
+  const drawnWith = [];
+  const drawKit = { ...Kit, ui: { Board: 'Board' } };
+  runExample(exampleOf('map-make.js', 'maker.boardViewOf(view)'), { Kit: drawKit, maker: mapMake, view, h: (_component, props) => drawnWith.push(props) }, 'drawn');
+  same(drawnWith.length, 1, 'boardViewOf\'s example draws once');
+  const rulesView = runExample(exampleOf('map-make.js', 'maker.viewRules({ doorOwnerOf'), { Kit, maker: mapMake, map: whole, viewer: { id: 'ana', sees: splitSees(whole) } }, 'view');
+  same(rulesView.things.doors.map((door) => door.id), ['gate'], 'viewRules\'s example');
+  const walkCodePlan = runExample(WALK_THROUGH_EXAMPLE, { Kit, map }, 'Kit.walk.plan(Kit.tiling.square(), from, to, { cost, inside: (cell) => board.inside(cell.x, cell.y) })'.replace('from, to', '{ x: 0, y: 0 }, { x: 2, y: 3 }'));
+  const walkCostPlan = Kit.walk.plan(Kit.tiling.square(), from, to, { cost: mapMake.walkCost(grid, { cost: Kit.walk.alternating(FEET_A_SQUARE) }), inside: (cell) => grid.inside(cell.x, cell.y) });
+  same(walkCodePlan, walkCostPlan, 'the example for Kit.walk.through gives what walkCost gives');
+});
+
+test('boardOf: with unknown, a cell no one knows holds that row; without it, null', () => {
+  const map = mapMake.mapOfView(splitView());
+  const far = { x: SPLIT.seenWide + 1, y: 0 };
+  same(mapMake.boardOf(map).get(far.x, far.y), null, 'without unknown: null, for drawing');
+  same(mapMake.boardOf(map, { unknown: mapMake.UNKNOWN_GROUND }).get(far.x, far.y), mapMake.UNKNOWN_GROUND, 'with it: that row');
+  same([mapMake.UNKNOWN_GROUND.blocksMove, mapMake.UNKNOWN_GROUND.blocksSight], [true, true], 'the kit\'s row stops a step and a line of sight');
+  assert.ok(Object.isFrozen(mapMake.UNKNOWN_GROUND), 'and cannot be changed');
+  const fog = { id: 'fog', label: 'Fog', blocksMove: false, blocksSight: true, moveCost: 3, dread: 2 };
+  same(mapMake.boardOf(map, { unknown: fog }).get(far.x, far.y), fog, 'a caller\'s own row, its own fields kept');
+  same(mapMake.boardOf(map, { unknown: fog }).get(0, 0), mapMake.TILES.floor, 'a known cell is as it was');
+  same(mapMake.boardOf(map, { unknown: null }).get(far.x, far.y), null, 'unknown: null is the same as leaving it out');
+  [
+    ['an unknown option', { fog }, /unknown option "fog"; fix: the options are unknown/],
+    ['a row with no id', { unknown: { ...fog, id: undefined } }, /unknown is .*; fix: give a tile row/],
+    ['a row that costs nothing', { unknown: { ...fog, moveCost: 0 } }, /unknown is /],
+    ['a row taking a name the kit uses', { unknown: { ...fog, isDoor: true } }, /unknown has its own field "isDoor", a name the kit uses/],
+    ['options that are not an object', 'fog', /options are "fog"/],
+  ].forEach(([what, options, pattern]) => throwsNaming(() => mapMake.boardOf(map, options), new RegExp('^Kit\\.mapMake\\.boardOf: ' + pattern.source), what));
+});
+
+/** Feet a square: the open-ground cost of a step in the walk examples. */
+const FEET_A_SQUARE = 5;
+/** The ground of the walk test: rough at (1, 0), a pit at (1, 1), a thin wall east of (1, 2), and column 3 unknown below row 0. */
+const WALK_GROUND = { rows: ['.~..', '.o..', '....'], unknownX: 3, wall: { x: 1, y: 2, side: 'east' } };
+
+test('walkCost: unknown cells, ground that stops or costs more, edges and corners, so no caller writes through(...) by hand', () => {
+  const made = mapMake.wallSet(mapFrom(WALK_GROUND.rows), WALK_GROUND.wall, 'wall');
+  const tiles = made.tiles.map((tile, index) => (index % made.w === WALK_GROUND.unknownX && index >= made.w ? null : tile));
+  const board = mapMake.boardOf({ ...made, tiles });
+  const square = Kit.tiling.square();
+  const priced = (cells, options) => Kit.walk.priced(square, cells, { cost: mapMake.walkCost(board, options) });
+  const across = priced([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }, { x: 3, y: 0 }, { x: 3, y: 1 }]);
+  same(across.steps.map((step) => step.cost), [0, 2, 1, 1], 'rough ground costs its moveCost times the open cost');
+  same(across.refusedAt, across.steps.length, 'a step onto a cell no one knows is refused');
+  same(priced([{ x: 0, y: 0 }, { x: 0, y: 1 }, { x: 1, y: 1 }]).refusedAt, 2, 'a step onto a pit is refused');
+  same(priced([{ x: 1, y: 2 }, { x: 2, y: 2 }]).refusedAt, 1, 'a step across a thin wall is refused');
+  same(priced([{ x: 0, y: 2 }, { x: 1, y: 2 }]).refusedAt, null, 'and a step along it is not');
+  same(priced([{ x: 0, y: 1 }, { x: 1, y: 2 }]).refusedAt, 1, 'a diagonal past the pit\'s corner is refused');
+  same(priced([{ x: 0, y: 1 }, { x: 1, y: 2 }], { cutsCorners: true }).refusedAt, null, 'unless cutsCorners');
+  same(priced([{ x: 0, y: 0 }, { x: 1, y: 0 }], { cost: Kit.walk.flat(FEET_A_SQUARE) }).steps[1].cost, 2 * FEET_A_SQUARE, 'the open cost is the caller\'s');
+  [
+    ['a board that is not one', () => mapMake.walkCost(made), /^Kit\.mapMake\.walkCost: the board is an object; fix: pass Kit\.mapMake\.boardOf\(map\)/],
+    ['an unknown option', () => mapMake.walkCost(board, { budget: 3 }), /unknown option "budget"; fix: the options are cost, cutsCorners/],
+    ['cutsCorners not true or false', () => mapMake.walkCost(board, { cutsCorners: 'yes' }), /cutsCorners is "yes"/],
+  ].forEach(([what, call, pattern]) => throwsNaming(call, pattern, what));
+});
+
+test('boardViewOf: board, light, pieces and regions for the Board, from a view alone', () => {
+  const shade = light.BRIGHTNESS;
+  const view = handView({
+    board: { ...HAND_VIEW.board, tiles: ['floor', 'floor', 'floor', 'wall', null, null] },
+    things: handThings({ pieces: [{ id: 'hero', x: 0, y: 0 }] }),
+    lastSeen: { ...HAND_VIEW.lastSeen, pieces: [{ id: 'ghost', x: 2, y: 0, states: ['hidden'] }, { id: 'old', x: 1, y: 0, states: ['remembered'] }], regions: [{ id: 'hall', label: 'Old words', cells: [{ x: 1, y: 0 }, { x: 0, y: 0 }] }] },
+  });
+  const drawn = mapMake.boardViewOf(view);
+  same(Object.keys(drawn), ['board', 'light', 'pieces', 'regions'], 'the four parts');
+  same([drawn.board.get(0, 0).id, drawn.board.get(1, 1)], ['floor', null], 'the board: null where the viewer knows nothing');
+  same(Array.from(drawn.light), [shade.seenDim, shade.seenDim, shade.remembered, shade.seenDim, shade.unseen, shade.unseen].map(Math.fround), 'light: seen by its level, known by memory, unknown 0');
+  same(drawn.pieces.map((piece) => [piece.id, piece.states]), [['hero', undefined], ['ghost', ['hidden', 'remembered']], ['old', ['remembered']]], 'pieces: shown now as sent, then last seen carrying "remembered" once');
+  same(drawn.regions, [{ id: 'hall', label: 'The hall', cells: [{ x: 0, y: 0 }, { x: 1, y: 0 }], look: 'first' }], 'regions: joined, keeping their look');
+  const unlit = mapMake.boardViewOf(handView({ board: { ...HAND_VIEW.board, light: null } }));
+  same(Array.from(unlit.light).slice(0, 2), [shade.seenBright, shade.seenBright], 'with no light map, a seen cell is fully lit');
+  const chosen = mapMake.boardViewOf(view, { brightness: { remembered: 0.2 }, rememberedState: 'faded' });
+  same([chosen.light[2], chosen.pieces[2].states], [Math.fround(0.2), ['remembered', 'faded']], 'the brightness and the state are the caller\'s to choose');
+  const live = mapMake.boardViewOf(splitView());
+  same([live.board.get(0, 0).id, live.board.get(SPLIT.seenWide + 1, 0), live.light[0]], ['floor', null, shade.seenBright], 'a view Kit.viewerView.of made');
+  [
+    ['an unknown option', () => mapMake.boardViewOf(view, { fog: true }), /unknown option "fog"; fix: the options are brightness, rememberedState, limits/],
+    ['a state that is not an id', () => mapMake.boardViewOf(view, { rememberedState: 'two words' }), /rememberedState is "two words"/],
+    ['a level that is not one', () => mapMake.boardViewOf(handView({ board: { ...HAND_VIEW.board, light: [9, 1, 0, 1, 0, 0] } })), /board\.light at cell 0 is 9; fix: a light level from 0 to 2/],
+    ['a seen mask too short', () => mapMake.boardViewOf(handView({ board: { ...HAND_VIEW.board, seen: [1] } })), /board\.seen is not one 0 or 1 a cell \(6\)/],
+    ['pieces that are not a list', () => mapMake.boardViewOf(handView({ things: handThings({ pieces: 'all' }) })), /things\.pieces is not a list of pieces/],
+    ['a brightness past 1', () => mapMake.boardViewOf(view, { brightness: { remembered: 2 } }), /brightness remembered is 2/],
+  ].forEach(([what, call, pattern]) => throwsNaming(call, pattern, what));
+});
+
+test('mapOfView: a region\'s part shown now and its part last seen are one region', () => {
+  const view = handView({ lastSeen: { ...HAND_VIEW.lastSeen, regions: [{ id: 'hall', label: 'Old words', look: 'second', cells: [{ x: 1, y: 0 }, { x: 0, y: 0 }] }, { id: 'yard', label: 'The yard', cells: [{ x: 2, y: 0 }] }] } });
+  same(mapMake.mapOfView(view).regions, [
+    { id: 'hall', label: 'The hall', cells: [{ x: 0, y: 0 }, { x: 1, y: 0 }], look: 'first' },
+    { id: 'yard', label: 'The yard', cells: [{ x: 2, y: 0 }] },
+  ], 'cells of both parts, each once; label and look from the part shown now; a region only last seen as it was');
+  const tooMany = Array.from({ length: mapMake.LIMITS.REGION_CELLS_MAX + 1 }, () => ({ x: 0, y: 0 }));
+  throwsNaming(() => mapMake.mapOfView(handView({ lastSeen: { regions: [{ id: 'hall', label: 'H', cells: tooMany }] } })), /in the view, regions hold \d+ cells in all; fix: at most \d+ \(REGION_CELLS_MAX\)/, 'the parts together are held to the bound on region cells');
+  throwsNaming(() => mapMake.mapOfView(handView({ lastSeen: { regions: [{ id: 'yard', label: '<b>yard</b>', cells: [] }] } })), /in the view, regions\[1\]: /, 'a part only last seen is read by the rules of cleaned');
+  throwsNaming(() => mapMake.mapOfView(handView({ lastSeen: { regions: 'all' } })), /lastSeen regions is not a list/, 'a lastSeen regions that is not a list');
+});
+
+// ---- a game's own fields on every row of a map ----------------------------------------------------------------------
+
+/** A game's own fields on each kind of row a map holds. */
+const OWN = { wall: { rune: 'ward', crack: 2 }, door: { keeper: 'ana' }, light: { flicker: { every: 3, by: 1 } }, region: { danger: 'high', sounds: ['drip'] }, art: { credit: 'ana' } };
+
+/** A map whose every row carries fields of its own, made by the edits. */
+function ownMap() {
+  let map = mapMake.wallSet(mapMake.blank(FACE_ROOM.w, FACE_ROOM.h), { x: 0, y: 0, side: 'east' }, 'wall', OWN.wall);
+  map = mapMake.doorAdded(map, { id: 'gate', x: 1, y: 1, side: 'east', state: 'shut', ...OWN.door });
+  map = mapMake.lightAdded(map, { id: 'lamp', x: 0, y: 0, bright: 1, dim: 1, ...OWN.light });
+  map = mapMake.regionSet(map, { id: 'hall', label: 'The hall', cells: [{ x: 0, y: 0 }], ...OWN.region });
+  return mapMake.artPlaced(map, { id: 'rug', src: 'rug.png', x: 0, y: 0, w: 1, h: 1, ...OWN.art });
+}
+const ownFieldsOfMap = (map) => [map.walls[0].rune, map.walls[0].crack, map.doors[0].keeper, map.lights[0].flicker, map.regions[0].danger, map.regions[0].sounds, map.art[0].credit];
+const OWN_EXPECTED = [OWN.wall.rune, OWN.wall.crack, OWN.door.keeper, OWN.light.flicker, OWN.region.danger, OWN.region.sounds, OWN.art.credit];
+
+test('own fields: every edit keeps a game\'s own fields on walls, doors, lights, regions and pictures', () => {
+  const map = ownMap();
+  same(ownFieldsOfMap(map), OWN_EXPECTED, 'each edit that adds a row keeps them');
+  const moved = mapMake.lightSwitched(mapMake.lightMoved(map, 'lamp', { x: 1, y: 0 }), 'lamp', false);
+  const acted = mapMake.doorActed(moved, 'gate', 'open', {}).map;
+  same(ownFieldsOfMap(acted), OWN_EXPECTED, 'moving and switching a light, and opening a door, keep them');
+  same(mapMake.regionSet(map, { id: 'hall', label: 'The hall', cells: [] }).regions[0].danger, undefined, 'a region set again holds what it is given');
+  const wallEdge = mapMake.boardOf(map).edges.rows.find((row) => row.kind === 'wall');
+  same([wallEdge.rune, wallEdge.crack], [OWN.wall.rune, OWN.wall.crack], 'a wall\'s own fields ride on its edge');
+  [
+    ['a wall field the kit uses', () => mapMake.wallSet(map, { x: 1, y: 0, side: 'east' }, 'wall', { blocksMove: false }), /^Kit\.mapMake\.wallSet: the wall has its own field "blocksMove", a name the kit uses/],
+    ['wall fields that are not an object', () => mapMake.wallSet(map, { x: 1, y: 0, side: 'east' }, 'wall', 'ward'), /^Kit\.mapMake\.wallSet: own is "ward"/],
+    ['markup on a door', () => mapMake.doorAdded(map, { id: 'hatch', x: 2, y: 2, side: null, state: 'shut', keeper: '<b>' }), /^Kit\.mapMake\.doorAdded: door "hatch" has an own field that is not plain data: keeper is /],
+    ['a function on a light', () => mapMake.lightAdded(map, { id: 'torch', x: 1, y: 1, bright: 1, dim: 1, flicker: () => 1 }), /^Kit\.mapMake\.lightAdded: light "torch" has an own field that is not plain data: flicker is a function/],
+    ['markup on a region', () => mapMake.regionSet(map, { id: 'yard', label: 'Yard', cells: [], danger: '<b>x</b>' }), /^Kit\.mapMake\.regionSet: region "yard" has an own field that is not plain data: danger is /],
+    ['a date on a picture', () => mapMake.artPlaced(map, { id: 'map', src: 'map.png', x: 0, y: 0, w: 1, h: 1, since: new Date(0) }), /^Kit\.mapMake\.artPlaced: picture "map" has an own field that is not plain data: since is an object/],
+  ].forEach(([what, call, pattern]) => throwsNaming(call, pattern, what));
+});
+
+test('own fields: cleaned, sceneOf and mapOfView carry them, and cleaned refuses a bad one naming it', () => {
+  const map = ownMap();
+  const saved = JSON.parse(JSON.stringify(map));
+  same(mapMake.cleaned(saved), map, 'cleaned keeps every row\'s own fields');
+  const scene = mapMake.sceneOf(map);
+  same(ownFieldsOfMap(scene.things), OWN_EXPECTED, 'sceneOf carries them');
+  same(mapMake.mapOfView({ viewer: 'gm', board: scene.board, things: scene.things, lastSeen: {} }), map, 'mapOfView carries what the view holds');
+  [
+    ['walls', { rune: '<b>' }, /^walls\[0\]: the wall at \(0, 0\) has an own field that is not plain data: rune is /],
+    ['walls', { kind: 'wall', state: 'open' }, /^walls\[0\]: the wall at \(0, 0\) has its own field "state", a name the kit uses/],
+    ['doors', { keeper: { first: { second: [] } }, 'bad name': 1 }, /^doors\[0\]: door "gate" has an own field named /],
+    ['lights', { flicker: 'x'.repeat(mapMake.LIMITS.OWN_TEXT_LENGTH + 1) }, /^lights\[0\]: light "lamp" has an own field that is not plain data: flicker is /],
+    ['regions', { sounds: Array.from({ length: mapMake.LIMITS.OWN_ITEMS_MAX + 1 }, () => 1) }, /^regions\[0\]: region "hall" has an own field that is not plain data: sounds /],
+    ['art', { credit: null, onload: true, href: '<a>' }, /^art\[0\]: picture "rug" has an own field that is not plain data: href is /],
+  ].forEach(([part, changes, pattern]) => {
+    const result = mapMake.cleanedOrWhy(withRow(saved, part, changes));
+    assert.ok(result.ok === false && pattern.test(result.why), part + ': ' + result.why);
+  });
+  same(mapMake.cleanedOrWhy(withRow(saved, 'art', { credit: null, onload: true })).ok, true, 'plain own fields of every kind are kept');
+});
+
+// ---- bounds on the work a pasted map can make -----------------------------------------------------------------------
+
+/** The largest board, and lights that each reach all of it from its middle. */
+const BIGGEST = mapMake.LIMITS.SIDE_MAX;
+const MIDDLE = BIGGEST / 2;
+const REACH_MOST = mapMake.LIMITS.LIGHT_REACH_MAX;
+/** A light that reaches 100 cells (50 bright, 50 dim): its square of reach is 101 cells a side in a corner, the whole board in the middle. */
+const HALF_REACH = 50;
+/** A light that reaches 10 cells (5 and 5). */
+const SMALL_REACH = 5;
+
+/** How many regions may each hold every cell of the largest board, and how many lights each reach all of it. */
+const REGIONS_OVER_EVERY_CELL = 2;
+const LIGHTS_OVER_EVERY_CELL = 4;
+const allCells = (side) => Array.from({ length: side * side }, (_unused, index) => ({ x: index % side, y: Math.floor(index / side) }));
+const bigLight = (id) => ({ id, x: MIDDLE, y: MIDDLE, bright: REACH_MOST, dim: REACH_MOST });
+
+test('bounds: all region cells together, and the work of all lights, are held by cleanedOrWhy and by the edits', () => {
+  assert.ok(mapMake.LIMITS.REGION_CELLS_MAX === REGIONS_OVER_EVERY_CELL * BIGGEST * BIGGEST && mapMake.LIMITS.LIGHT_WORK_MAX === LIGHTS_OVER_EVERY_CELL * BIGGEST * BIGGEST, 'the bounds are in LIMITS');
+  const everyCell = allCells(BIGGEST);
+  const twoZones = ['room', 'zone'].reduce((map, id) => mapMake.regionSet(map, { id, label: id, cells: everyCell }), mapMake.blank(BIGGEST, BIGGEST));
+  same(mapMake.cleanedOrWhy(JSON.parse(JSON.stringify(twoZones))).ok, true, 'every cell in two regions is kept');
+  throwsNaming(() => mapMake.regionSet(twoZones, { id: 'third', label: 'third', cells: everyCell }), /^Kit\.mapMake\.regionSet: regions hold 49152 cells in all; fix: at most 32768 \(REGION_CELLS_MAX\)/, 'regionSet holds the bound');
+  const threeZones = { ...JSON.parse(JSON.stringify(twoZones)), regions: [...twoZones.regions, { id: 'third', label: 'third', cells: everyCell }] };
+  same(mapMake.cleanedOrWhy(threeZones).why, 'regions hold 49152 cells in all; fix: at most 32768 (REGION_CELLS_MAX)', 'cleanedOrWhy refuses a third, with the reason');
+  same(mapMake.regionSet(twoZones, { id: 'zone', label: 'zone', cells: [] }).regions.length, 2, 'a region set again is counted once');
+
+  const fourLights = ['a', 'b', 'c', 'd'].reduce((map, id) => mapMake.lightAdded(map, bigLight(id)), mapMake.blank(BIGGEST, BIGGEST));
+  same(mapMake.cleanedOrWhy(JSON.parse(JSON.stringify(fourLights))).ok, true, 'four lights that each reach the whole board are kept');
+  throwsNaming(() => mapMake.lightAdded(fourLights, { id: 'e', x: 0, y: 0, bright: 0, dim: 1 }), /^Kit\.mapMake\.lightAdded: the lights reach 65540 cells in all .*; fix: at most 65536 \(LIGHT_WORK_MAX\)/, 'lightAdded holds the bound, a lamp in a corner counting its four cells');
+  const fiveLights = { ...JSON.parse(JSON.stringify(fourLights)), lights: [...fourLights.lights, bigLight('e')] };
+  assert.ok(/^the lights reach 81920 cells in all .*\(LIGHT_WORK_MAX\)/.test(mapMake.cleanedOrWhy(fiveLights).why), 'cleanedOrWhy refuses a fifth, with the reason');
+  const cornered = [{ id: 'half', x: 0, y: 0, bright: HALF_REACH, dim: HALF_REACH }, { id: 'small', x: 0, y: 0, bright: SMALL_REACH, dim: SMALL_REACH }]
+    .reduce((map, row) => mapMake.lightAdded(map, row), ['a', 'b', 'c'].reduce((map, id) => mapMake.lightAdded(map, bigLight(id)), mapMake.blank(BIGGEST, BIGGEST)));
+  throwsNaming(() => mapMake.lightMoved(cornered, 'half', { x: MIDDLE, y: MIDDLE }), /^Kit\.mapMake\.lightMoved: the lights reach 65657 cells in all/, 'lightMoved holds it: a light reaches more cells in the middle than in a corner');
+  same(mapMake.lightMoved(cornered, 'half', { x: 1, y: 1 }).lights.find((row) => row.id === 'half').x, 1, 'a move that stays within it is made');
+
+  const twoValues = withRow(savedFull(), 'regions', { danger: ['high'] });
+  same(mapMake.cleanedOrWhy(twoValues, { OWN_ITEMS_TOTAL_MAX: 1 }).why, 'the rows\' own fields hold 2 values in all; fix: at most 1 (OWN_ITEMS_TOTAL_MAX)', 'the own fields of all rows together are bounded too');
+  same(mapMake.cleanedOrWhy(withRow(savedFull(), 'regions', { danger: 'high' }), { OWN_ITEMS_TOTAL_MAX: 1 }).ok, true, 'and kept within it');
+});
+
+// ---- the maker's rows for Kit.viewerView, and removing rows ---------------------------------------------------------
+
+test('viewRules: a configured maker\'s scene goes through Kit.viewerView.of as it is', () => {
+  const barred = { label: 'Barred', blocksMove: true, blocksSight: true, looksLike: 'shut' };
+  const maker = mapMake.configured({ doors: { states: { barred } } });
+  const map = maker.doorAdded(maker.blank(2, 1), { id: 'gate', x: 0, y: 0, side: 'east', state: 'barred', keeper: 'ana' });
+  const scene = maker.sceneOf(map);
+  const sees = [1, 1];
+  throwsNaming(() => Kit.viewerView.of(scene, { id: 'bo', sees }), /"barred"/, 'with the kit\'s rows a barred door is refused');
+  const doorStates = (viewer, rules) => Kit.viewerView.of(scene, viewer, { rules }).things.doors.map((door) => door.state);
+  same(doorStates({ id: 'bo', sees }, maker.viewRules()), ['shut'], 'with the maker\'s rows it is sent, as it looks');
+  const rules = maker.viewRules({ doorOwnerOf: (door) => door.keeper });
+  same(doorStates({ id: 'seat-1', owns: ['ana'], sees }, rules), ['barred'], 'its keeper, named by doorOwnerOf, is sent its real state');
+  same(doorStates({ id: 'bo', sees }, rules), ['shut'], 'anyone else is sent how it looks');
+  throwsNaming(() => maker.viewRules({ ownerOf: () => null }), /^Kit\.mapMake\.viewRules: unknown option "ownerOf"; fix: the options are doorOwnerOf/, 'an unknown option');
+  throwsNaming(() => maker.viewRules({ doorOwnerOf: 'keeper' }), /^Kit\.mapMake\.viewRules: doorOwnerOf is "keeper"; fix: /, 'an owner that is not a function');
+});
+
+test('configured: null removes a row of the kit\'s, refused with the fix while something still names it', () => {
+  const shut = shutDoor();
+  const noLocks = doors.configured({ states: { locked: null }, acts: { lock: null, unlock: null } });
+  same([Object.keys(noLocks.STATES), Object.keys(noLocks.ACTS)], [['open', 'shut'], ['open', 'shut']], 'a game with no locks');
+  same(doors.configured({ acts: { lock: null } }).choices(shut).map((choice) => choice.act), ['open'], 'a shut door offers no lock act');
+  same(mapMake.configured({ doors: { acts: { lock: null } } }).doors.choices(shut).map((choice) => choice.act), ['open'], 'the same through a configured map maker');
+  throwsNaming(() => doors.configured({ states: { locked: null } }), /^Kit\.doors\.configured: act "lock" names state "locked"; fix: .*remove the act with acts: \{ lock: null \}/, 'a state an act still names');
+  const looks = doors.configured({ states: { ajar: { label: 'Ajar', blocksMove: false, blocksSight: false }, sealed: { label: 'Sealed', blocksMove: true, blocksSight: true, looksLike: 'ajar' } } });
+  throwsNaming(() => looks.configured({ states: { ajar: null } }), /state "sealed" looks like "ajar", which is not a state in force; fix: .*remove this state too/, 'a state another looks like');
+  same(Object.keys(looks.configured({ states: { ajar: null, sealed: null } }).STATES), ['open', 'shut', 'locked'], 'removed with the state that looks like it');
+  throwsNaming(() => doors.configured({ acts: { fly: null } }), /act "fly" is given as null, but there is no such act to remove; fix: the acts are open, shut, lock, unlock/, 'an act not in force');
+  const moonlit = light.configured(GAME_LEVELS);
+  same(moonlit.configured({ levels: { moonlight: null } }).LEVEL_NAMES, ['deepDark', 'dark', 'dim', 'bright'], 'a game\'s level removed');
+  throwsNaming(() => light.configured({ levels: { dim: null } }), /^Kit\.light\.configured: level "dim" is given as null, but the kit falls back to it/, 'a level the kit names');
+  throwsNaming(() => light.configured({ levels: { moonlight: null } }), /level "moonlight" is given as null, but there is no such level to remove/, 'a level not in force');
+  const noPits = mapMake.configured({ tiles: { pit: null }, wallKinds: { rail: null } });
+  same([Object.keys(noPits.TILES), Object.keys(noPits.WALL_KINDS)], [['floor', 'wall', 'rough', 'water'], ['wall', 'window', 'curtain']], 'tiles and wall kinds removed');
+  throwsNaming(() => noPits.painted(noPits.blank(1, 1), [{ x: 0, y: 0 }], 'pit'), /unknown tile "pit"/, 'a removed tile cannot be painted');
+  same(noPits.cleaned(JSON.parse(JSON.stringify(mapMake.painted(mapMake.blank(1, 1), [{ x: 0, y: 0 }], 'pit')))), null, 'nor read from saved data');
+  throwsNaming(() => mapMake.configured({ tiles: { floor: null } }), /tile "floor" is given as null, but a blank map is laid with it/, 'the blank tile');
+  throwsNaming(() => mapMake.configured({ tiles: { lava: null } }), /tile "lava" is given as null, but there is no such tile to remove/, 'a tile not in force');
+  throwsNaming(() => mapMake.configured({ wallKinds: { hedge: null } }), /wall kind "hedge" is given as null, but there is no such wall kind to remove/, 'a wall kind not in force');
+});
+
+// ---- text that hides, and the last door ------------------------------------------------------------------------------
+
+/** Character codes, as numbers: a byte order mark, the first and last tag characters, and a combining acute accent. */
+const HIDDEN = { BYTE_ORDER_MARK: 65279, TAG_FIRST: 917504, TAG_LAST: 917631, COMBINING_ACUTE: 769, COMBINING_GRAVE: 768 };
+/** The longest run of combining marks on one letter isPlainText lets through. */
+const COMBINING_RUN_MOST = 8;
+/** Letters in a row, each carrying the most marks, which pass: the bound is on one letter's run, not on the text. */
+const LETTERS_WITH_MARKS = 3;
+const marksOn = (letter, count) => letter + String.fromCodePoint(HIDDEN.COMBINING_ACUTE).repeat(count);
+
+test('doors: isPlainText refuses a byte order mark, tag characters and a long stack of combining marks', () => {
+  [
+    ['a byte order mark', String.fromCodePoint(HIDDEN.BYTE_ORDER_MARK) + 'Ana'],
+    ['the first tag character', 'Ana' + String.fromCodePoint(HIDDEN.TAG_FIRST)],
+    ['the last tag character', 'A' + String.fromCodePoint(HIDDEN.TAG_LAST) + 'na'],
+    ['one mark past the most', marksOn('a', COMBINING_RUN_MOST + 1)],
+  ].forEach(([what, text]) => assert.strictEqual(doors.isPlainText(text, TEXT_MOST), false, what));
+  [
+    ['a name', 'Ana'],
+    ['the most marks on one letter', marksOn('a', COMBINING_RUN_MOST)],
+    ['two marks on one letter, as Vietnamese writes', 'Vi' + String.fromCodePoint(HIDDEN.COMBINING_GRAVE, HIDDEN.COMBINING_ACUTE) + 't'],
+    ['many letters each with marks', marksOn('e', COMBINING_RUN_MOST).repeat(LETTERS_WITH_MARKS)],
+    ['the character before the byte order mark', 'A' + String.fromCodePoint(HIDDEN.BYTE_ORDER_MARK - 1)],
+  ].forEach(([what, text]) => assert.strictEqual(doors.isPlainText(text, TEXT_MOST), true, what));
+});
+
+test('doors: at gives the last of two doors in one place, as Kit.edges keeps the later row', () => {
+  const twice = [
+    { id: 'first', ...DOOR_PLACES.cellar, side: 'east', state: 'shut' },
+    { id: 'second', x: DOOR_PLACES.cellar.x + 1, y: DOOR_PLACES.cellar.y, side: 'west', state: 'open' },
+    { id: 'firstHatch', x: 1, y: 1, side: null, state: 'shut' },
+    { id: 'secondHatch', x: 1, y: 1, side: null, state: 'open' },
+  ];
+  const { x, y } = DOOR_PLACES.cellar;
+  same([doors.at(twice, x, y, 'east').id, doors.at(twice, x + 1, y, 'west').id], ['second', 'second'], 'one boundary named from either side: the later door');
+  same(doors.at(twice, 1, 1, null).id, 'secondHatch', 'one cell: the later door');
+  same(doors.at(twice.slice(0, 1), x, y, 'east').id, 'first', 'a door alone is found');
 });
 
 // ---- runner --------------------------------------------------------------------------------------------------------

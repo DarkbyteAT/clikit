@@ -86,6 +86,14 @@
    */
   const STATE_RESERVED_FIELDS = Object.freeze([...STATE_FIELDS, 'x', 'y', 'side', 'id', 'isDoor', 'state', 'doorId', 'moveCost']);
 
+  /** The fields of a door row the kit reads; any other field is the game's own (an owner, a trap), kept as plain data. */
+  const DOOR_FIELDS = Object.freeze(['id', 'x', 'y', 'side', 'state', 'key', 'label']);
+  /**
+   * Names a door's own field may not take: the kit's door fields, and those the kit puts on the door's edge row
+   * (edgeRows) and on the cell it fills (Kit.mapMake.boardOf).
+   */
+  const DOOR_RESERVED_FIELDS = Object.freeze([...DOOR_FIELDS, 'blocksSight', 'blocksMove', 'isDoor', 'doorId', 'moveCost']);
+
   /**
    * The kit's door acts, by id, in the order a page lists them. A caller adds its own with configured({ acts }).
    * @type {Object<string, DoorAct>}
@@ -119,8 +127,13 @@
   /**
    * Bounds on a door read from saved data. Kept small so a hostile file cannot make a door that is costly to hold
    * or show. COORDINATE_MAX is the largest column or row Kit.edges indexes; a map passes its own board's size.
+   * OWN_ITEMS_MAX and OWN_TEXT_LENGTH bound a game's own fields on any row (plainDataProblem): the values in all of
+   * a row's own fields together (each text, number, true, false, null, list and object counts one), and the
+   * characters in one text. A game's own numbers for a row (movement by mode, cover, a few tags) take a dozen
+   * values; 64 leaves room and keeps a pasted row small. 200 characters is a short description; longer text
+   * belongs in the game's own notes, not on a map row.
    */
-  const LIMITS = Object.freeze({ ID_LENGTH: 40, LABEL_LENGTH: 60, KEY_LENGTH: 40, COORDINATE_MAX: 4094 });
+  const LIMITS = Object.freeze({ ID_LENGTH: 40, LABEL_LENGTH: 60, KEY_LENGTH: 40, COORDINATE_MAX: 4094, OWN_ITEMS_MAX: 64, OWN_TEXT_LENGTH: 200 });
 
   /** The sides a door can stand on, as Kit.edges names them; null is a door that fills its cell. */
   const SIDES = Object.freeze(['north', 'east', 'south', 'west']);
@@ -146,6 +159,21 @@
    *                  from the characters it holds
    */
   const NOT_PLAIN_CHARACTERS = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}]/u;
+  /** The byte order mark (code 65279): it draws as nothing, and a file reader may take it for the start of a file. */
+  const BYTE_ORDER_MARK = 65279;
+  /** The tag characters (codes 917504 to 917631): they draw as nothing, so they can carry words no reader sees. */
+  const TAG_FIRST = 917504;
+  const TAG_LAST = 917631;
+  /** Characters that draw as nothing and that no name needs: the byte order mark and the tag characters. */
+  const HIDDEN_CHARACTERS = new RegExp('[' + String.fromCodePoint(BYTE_ORDER_MARK) + String.fromCodePoint(TAG_FIRST) + '-' + String.fromCodePoint(TAG_LAST) + ']', 'u');
+  /**
+   * Combining marks in a row, at most. Real writing stacks few marks on one letter: Vietnamese two (a vowel's
+   * shape and its tone), Thai two or three, Hebrew with points and cantillation four, Tibetan's tallest stacks
+   * about four. Eight is twice the most found in names, and stops a letter carrying dozens of marks that draw
+   * over the lines above and below it.
+   */
+  const COMBINING_RUN_MAX = 8;
+  const LONG_COMBINING_RUN = new RegExp('\\p{M}{' + (COMBINING_RUN_MAX + 1) + ',}', 'u');
   /** Characters of a text a message quotes; a longer or odd text is described instead, so no message is huge. */
   const QUOTE_LENGTH = 40;
 
@@ -166,21 +194,24 @@
   const isId = (value, maxLength = LIMITS.ID_LENGTH) => typeof value === 'string' && value.length <= maxLength && ID_PATTERN.test(value);
 
   /**
-   * Is this short plain text: at most maxLength UTF-16 units (an emoji counts two), with no "<" or ">" and none of
-   * NOT_PLAIN_CHARACTERS? Empty text is plain text.
+   * Is this short plain text: at most maxLength UTF-16 units (an emoji counts two), with no "<" or ">", none of
+   * NOT_PLAIN_CHARACTERS or HIDDEN_CHARACTERS, and no more than COMBINING_RUN_MAX combining marks in a row?
+   * Empty text is plain text.
    *
    * Safe for: drawing as text (a text node, textContent, a canvas fillText, an aria-label set as a property), where
    *   it shows as the characters it holds, on one line, in the direction they run.
    * Not safe for: HTML or an attribute written as a string ("&", quotes and "=" pass), a URL, a file path, a CSS
    *   value, a shell or a query. Nor for telling two names apart by eye: letters that look alike from two scripts,
-   *   and characters that draw as nothing (a zero-width space, a joiner an emoji or a script needs), pass.
+   *   and characters that draw as nothing (a zero-width space, a joiner an emoji or a script needs), pass. The
+   *   flags of England, Scotland and Wales are written with tag characters, so they do not pass.
    * @param {*} value
    * @param {number} maxLength  UTF-16 units. Not a number: nothing is plain text
    * @returns {boolean} false for anything that is not a string
    * @complexity O(length of the text)
    */
   const isPlainText = (value, maxLength) =>
-    typeof value === 'string' && value.length <= maxLength && !MARKUP_CHARACTERS.test(value) && !NOT_PLAIN_CHARACTERS.test(value);
+    typeof value === 'string' && value.length <= maxLength && !MARKUP_CHARACTERS.test(value) && !NOT_PLAIN_CHARACTERS.test(value) &&
+    !HIDDEN_CHARACTERS.test(value) && !LONG_COMBINING_RUN.test(value);
 
   /**
    * A value as a message shows it: plain text of at most QUOTE_LENGTH in double quotes; a number, true, false,
@@ -203,28 +234,52 @@
   // ---- plain data --------------------------------------------------------------------------------------------------
 
   /**
-   * What is not plain data in a value, or null: plain data is text, finite numbers, true, false, null, and lists
-   * and plain objects of those, nested at most PLAIN_DATA_DEPTH deep. So a game's own fields on a row can be saved,
-   * sent and compared as JSON, and never run code.
+   * What is not plain data in a value, or null: plain data is plain text (isPlainText) of at most OWN_TEXT_LENGTH
+   * characters, finite numbers, true, false, null, and lists and plain objects of those whose field names are ids,
+   * nested at most PLAIN_DATA_DEPTH deep and at most OWN_ITEMS_MAX values in all. So a game's own fields on a row
+   * can be saved, sent, drawn as text and compared as JSON, never run code, and cost little to check.
    * @param {*} value
-   * @param {string} [path]   where the value is, for the words ("movePoints.foot")
-   * @param {number} [depth]
+   * @param {string} [path]     where the value is, for the words ("movePoints.foot")
+   * @param {Object} [bounds]   OWN_ITEMS_MAX and OWN_TEXT_LENGTH, as LIMITS holds them
    * @returns {string|null} what is wrong and where ("movePoints.foot is NaN"), or null
-   * @complexity O(size of the value)
+   * @complexity O(OWN_ITEMS_MAX + its texts): a list or an object says its size before its values are read
    */
-  const plainDataProblem = (value, path = 'the value', depth = 0) => {
-    const isLeaf = value === null || typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value));
+  const plainDataProblem = (value, path = 'the value', bounds = LIMITS) => plainValueProblem(value, path, 0, bounds, { values: 0 });
+
+  /** What is not plain data in one value, counting it and what it holds into the tally. */
+  function plainValueProblem(value, path, depth, bounds, tally) {
+    tally.values += 1;
+    if (tally.values > bounds.OWN_ITEMS_MAX) return path + ' is past the ' + bounds.OWN_ITEMS_MAX + ' values a row\'s own fields may hold (OWN_ITEMS_MAX)';
+    if (typeof value === 'string') return isPlainText(value, bounds.OWN_TEXT_LENGTH) ? null : path + ' is ' + quoted(value) + ', where a text must be plain text of at most ' + bounds.OWN_TEXT_LENGTH + ' characters (OWN_TEXT_LENGTH)';
+    const isLeaf = value === null || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value));
     if (isLeaf) return null;
     if (depth >= PLAIN_DATA_DEPTH) return path + ' is nested more than ' + PLAIN_DATA_DEPTH + ' deep';
-    if (Array.isArray(value)) {
-      const items = Array.from(value);
-      const bad = items.map((item, index) => plainDataProblem(item, path + '[' + index + ']', depth + 1)).find((problem) => problem !== null);
-      return bad === undefined ? null : bad;
-    }
+    if (Array.isArray(value)) return listProblem(value, path, depth, bounds, tally);
     if (!isPlainObject(value)) return path + ' is ' + quoted(value);
-    const bad = Object.keys(value).map((name) => plainDataProblem(value[name], path + '.' + name, depth + 1)).find((problem) => problem !== null);
-    return bad === undefined ? null : bad;
-  };
+    return objectProblem(value, path, depth, bounds, tally);
+  }
+
+  /** What is not plain data in a list: its length first, so a list that only says it is huge is refused at once. */
+  function listProblem(list, path, depth, bounds, tally) {
+    if (tally.values + list.length > bounds.OWN_ITEMS_MAX) return path + ' holds ' + list.length + ' values, past the ' + bounds.OWN_ITEMS_MAX + ' a row\'s own fields may hold (OWN_ITEMS_MAX)';
+    for (let index = 0; index < list.length; index++) {
+      const problem = plainValueProblem(list[index], path + '[' + index + ']', depth + 1, bounds, tally);
+      if (problem !== null) return problem;
+    }
+    return null;
+  }
+
+  /** What is not plain data in a plain object: its size first, then each field's name and value. */
+  function objectProblem(object, path, depth, bounds, tally) {
+    const names = Object.keys(object);
+    if (tally.values + names.length > bounds.OWN_ITEMS_MAX) return path + ' holds ' + names.length + ' fields, past the ' + bounds.OWN_ITEMS_MAX + ' values a row\'s own fields may hold (OWN_ITEMS_MAX)';
+    for (const name of names) {
+      if (!isId(name)) return path + ' has a field named ' + quoted(name) + ', which is not an id';
+      const problem = plainValueProblem(object[name], path + '.' + name, depth + 1, bounds, tally);
+      if (problem !== null) return problem;
+    }
+    return null;
+  }
 
   /**
    * A frozen copy of plain data (see plainDataProblem; check it first), so a caller changing its own object later
@@ -239,22 +294,44 @@
     return value === 0 ? 0 : value;
   };
 
+  /**
+   * A copy of plain data (see plainDataProblem; check it first), lists and objects copied all the way down and
+   * nothing frozen, as a map's rows are held. -0 becomes 0.
+   * @param {*} value
+   * @returns {*}
+   * @complexity O(size of the value)
+   */
+  const plainCopy = (value) => {
+    if (Array.isArray(value)) return Array.from(value, plainCopy);
+    if (value !== null && typeof value === 'object') return Object.fromEntries(Object.keys(value).map((name) => [name, plainCopy(value[name])]));
+    return value === 0 ? 0 : value;
+  };
+
   /** The fields of a row that are not the kit's: the game's own. */
   const ownFieldsOf = (row, kitFields) => Object.fromEntries(Object.keys(row).filter((name) => !kitFields.includes(name)).map((name) => [name, row[name]]));
 
   /**
-   * Why a row's own fields are refused, or null: each must be plain data, under a name the kit does not use.
+   * Why a row's own fields are refused, or null: each is named by an id the kit does not use, and all of them
+   * together are plain data within the bounds (plainDataProblem), counted as one.
    * @param {Object} row
    * @param {ReadonlyArray<string>} kitFields       the fields the kit reads (checked by the caller)
    * @param {ReadonlyArray<string>} reservedFields  names an own field may not take
+   * @param {Object} [bounds]                       OWN_ITEMS_MAX and OWN_TEXT_LENGTH; default LIMITS
    * @returns {string|null} words that follow the row's name
+   * @complexity O(the row's fields + OWN_ITEMS_MAX + their texts)
    */
-  const ownFieldsProblem = (row, kitFields, reservedFields) => {
+  const ownFieldsProblem = (row, kitFields, reservedFields, bounds = LIMITS) => {
     const own = ownFieldsOf(row, kitFields);
-    const clash = Object.keys(own).find((name) => reservedFields.includes(name));
+    const names = Object.keys(own);
+    const clash = names.find((name) => reservedFields.includes(name));
     if (clash !== undefined) return 'has its own field ' + quoted(clash) + ', a name the kit uses; fix: name it otherwise (the kit uses ' + reservedFields.join(', ') + ')';
-    const problem = Object.keys(own).map((name) => plainDataProblem(own[name], name)).find((found) => found !== null);
-    return problem === undefined ? null : 'has an own field that is not plain data: ' + problem + '; fix: a game\'s own fields are plain data: text, finite numbers, true, false, null, and lists and plain objects of those';
+    const badName = names.find((name) => !isId(name));
+    if (badName !== undefined) return 'has an own field named ' + quoted(badName) + ', which is not an id; fix: name a game\'s own fields with letters, digits, "-" or "_", starting with a letter or digit';
+    if (names.length > bounds.OWN_ITEMS_MAX) return 'has ' + names.length + ' own fields; fix: at most ' + bounds.OWN_ITEMS_MAX + ' values in all (OWN_ITEMS_MAX)';
+    const tally = { values: 0 };
+    const problem = names.map((name) => plainValueProblem(own[name], name, 0, bounds, tally)).find((found) => found !== null);
+    if (problem === undefined) return null;
+    return 'has an own field that is not plain data: ' + problem + '; fix: a game\'s own fields are plain data: plain text of at most ' + bounds.OWN_TEXT_LENGTH + ' characters, finite numbers, true, false, null, and lists and plain objects of those named by ids, at most ' + PLAIN_DATA_DEPTH + ' deep and ' + bounds.OWN_ITEMS_MAX + ' values in all';
   };
 
   // ---- checks ------------------------------------------------------------------------------------------------------
@@ -290,7 +367,7 @@
    * @param {Object<string, DoorState>} states   the states in force
    * @returns {string|null} the cause and the fix, or null for a good row
    */
-  function doorProblem(door, states) {
+  function doorProblem(door, states, bounds = LIMITS) {
     if (!isPlainObject(door)) return 'the door is ' + shown(door) + '; fix: pass { id, x, y, side, state }';
     if (!isId(door.id)) return 'door id ' + shown(door.id) + ' is not an id; fix: use up to ' + LIMITS.ID_LENGTH + ' letters, digits, "-" or "_"';
     if (!isCellNumber(door.x, LIMITS.COORDINATE_MAX) || !isCellNumber(door.y, LIMITS.COORDINATE_MAX)) return 'door "' + door.id + '" is at (' + quoted(door.x) + ', ' + quoted(door.y) + '); fix: give its cell as whole numbers from 0';
@@ -298,8 +375,21 @@
     if (!hasOwn(states, door.state)) return 'door "' + door.id + '" is in state ' + shown(door.state) + '; fix: use one of ' + Object.keys(states).join(', ') + ', or add the state with Kit.doors.configured({ states })';
     if (door.key !== undefined && door.key !== null && typeof door.key !== 'string') return 'door "' + door.id + '" has key ' + shown(door.key) + '; fix: give the key as text, or null for no lock';
     if (door.label !== undefined && typeof door.label !== 'string') return 'door "' + door.id + '" has label ' + shown(door.label) + '; fix: give the label as text, or leave it out';
-    return null;
+    const ownProblem = ownFieldsProblem(door, DOOR_FIELDS, DOOR_RESERVED_FIELDS, bounds);
+    return ownProblem === null ? null : 'door "' + door.id + '" ' + ownProblem;
   }
+
+  /**
+   * A copy of a good door row: the kit's fields it has, then its own fields as plain data copied, so a caller
+   * changing its own object later changes nothing in a map.
+   * @param {DoorRow} door   checked first (doorProblem)
+   * @returns {DoorRow}
+   */
+  const doorCopy = (door) => {
+    const { id, x, y, side, state, key, label } = door;
+    const kitPart = { id, x, y, side, state, ...(key === undefined ? {} : { key }), ...(label === undefined ? {} : { label }) };
+    return { ...kitPart, ...plainCopy(ownFieldsOf(door, DOOR_FIELDS)) };
+  };
 
   /** Throw when a door row is bad. @param {*} door @param {Object<string, DoorState>} states @param {string} where */
   function checkDoor(door, states, where) {
@@ -357,7 +447,7 @@
     Object.keys(states).forEach((id) => {
       const look = states[id].looksLike;
       if (look === undefined || look === id) return;
-      if (!hasOwn(states, look)) fail('configured', 'state "' + id + '" looks like ' + quoted(look) + ', which is not a state in force; fix: use one of ' + Object.keys(states).join(', ') + ', or add that state in the same call');
+      if (!hasOwn(states, look)) fail('configured', 'state "' + id + '" looks like ' + quoted(look) + ', which is not a state in force; fix: use one of ' + Object.keys(states).join(', ') + ', or add that state in the same call, or remove this state too');
       if (states[look].looksLike !== undefined && states[look].looksLike !== look) fail('configured', 'state "' + id + '" looks like "' + look + '", which looks like "' + states[look].looksLike + '" in turn; fix: name the state it is shown as, "' + states[look].looksLike + '"');
     });
   }
@@ -379,14 +469,39 @@
     return Object.freeze({ ...base, ...given });
   }
 
-  /** Check one act row against the states in force. */
-  function checkActRow(id, row, states) {
+  /** Check the shape of one act row a caller lays over the kit's. */
+  function checkActRow(id, row) {
     const shape = '{ label, from: [state ids], to: state id, needsKey?: true|false }';
     const isGood = isId(id) && isPlainObject(row) && typeof row.label === 'string' && Array.isArray(row.from) && row.from.length > 0 &&
       (row.needsKey === undefined || typeof row.needsKey === 'boolean');
-    if (!isGood) fail('configured', 'act "' + id + '" is ' + JSON.stringify(row) + '; fix: give ' + shape);
-    const unknown = [row.to, ...row.from].find((stateId) => !hasOwn(states, stateId));
-    if (unknown !== undefined) fail('configured', 'act "' + id + '" names state ' + shown(unknown) + '; fix: use one of ' + Object.keys(states).join(', ') + ', or add that state in the same call');
+    if (!isGood) fail('configured', 'act ' + quoted(id) + ' is ' + rowWords(row) + '; fix: give ' + shape + ', or null to remove the act');
+  }
+
+  /** Throw unless every act in force goes from and to states in force: a state removed must take its acts with it. */
+  function checkActStates(acts, states) {
+    Object.keys(acts).forEach((id) => {
+      const unknown = [acts[id].to, ...acts[id].from].find((stateId) => !hasOwn(states, stateId));
+      if (unknown !== undefined) fail('configured', 'act "' + id + '" names state ' + shown(unknown) + '; fix: use one of ' + Object.keys(states).join(', ') + ', or add that state in the same call, or remove the act with acts: { ' + id + ': null }');
+    });
+  }
+
+  /**
+   * A table with a caller's rows laid over it: a row replaces the one of its id whole, and null removes it.
+   * @param {Object} base                 the rows in force
+   * @param {Object} given                the caller's rows by id, null for one to remove
+   * @param {string} what                 "state" or "act", for the words
+   * @param {function(string, *): void} checkRow   throws for a bad row
+   * @param {function(Object): Object} copyOf      the copy that is kept
+   * @returns {Object} frozen
+   */
+  function rowsLaidOver(base, given, what, checkRow, copyOf) {
+    const removed = Object.keys(given).filter((id) => given[id] === null);
+    const notThere = removed.find((id) => !hasOwn(base, id));
+    if (notThere !== undefined) fail('configured', what + ' ' + quoted(notThere) + ' is given as null, but there is no such ' + what + ' to remove; fix: the ' + what + 's are ' + Object.keys(base).join(', '));
+    const rows = Object.keys(given).filter((id) => given[id] !== null);
+    rows.forEach((id) => checkRow(id, given[id]));
+    const kept = Object.keys(base).filter((id) => !removed.includes(id)).map((id) => [id, base[id]]);
+    return freezeRows(Object.fromEntries([...kept, ...rows.map((id) => [id, copyOf(given[id])])]));
   }
 
   /** The options configured() reads, by name. */
@@ -406,17 +521,17 @@
     const givenActs = options.acts === undefined ? {} : options.acts;
     if (!isPlainObject(givenStates) || !isPlainObject(givenActs)) fail('configured', 'states and acts are tables of rows by id; fix: pass objects such as { barred: { label, blocksMove, blocksSight } }');
     if (options.allows !== undefined && typeof options.allows !== 'function') fail('configured', 'allows is ' + shown(options.allows) + '; fix: pass a function (act, door, actor) -> true or words saying why not');
-    Object.entries(givenStates).forEach(([id, row]) => checkStateRow(id, row));
-    const states = freezeRows({ ...base.states, ...Object.fromEntries(Object.entries(givenStates).map(([id, row]) => [id, stateCopy(row)])) });
+    // A row given for an id already in force takes its place in the order; null removes it.
+    const states = rowsLaidOver(base.states, givenStates, 'state', checkStateRow, stateCopy);
     checkLooks(states);
-    Object.entries(givenActs).forEach(([id, row]) => checkActRow(id, row, states));
-    const acts = freezeRows({ ...base.acts, ...structuredRows(givenActs) });
+    const acts = rowsLaidOver(base.acts, givenActs, 'act', checkActRow, actCopy);
+    checkActStates(acts, states);
     const words = options.words === undefined ? base.words : wordsOver(base.words, options.words);
     return { states, acts, allows: options.allows === undefined ? base.allows : options.allows, words };
   }
 
-  /** Copies of a caller's rows (and their "from" lists), so freezing them leaves the caller's own objects alone. */
-  const structuredRows = (table) => Object.fromEntries(Object.entries(table).map(([id, row]) => [id, Array.isArray(row.from) ? { ...row, from: [...row.from] } : { ...row }]));
+  /** A copy of a caller's act row (and its "from" list), so freezing it leaves the caller's own object alone. */
+  const actCopy = (row) => ({ ...row, from: [...row.from] });
 
   /**
    * Why this actor may not do this act to this door now, or null when they may. The door's state is not asked
@@ -549,7 +664,7 @@
      * @returns {string|null} the cause and the fix, in words a person can act on
      */
     const savedDoorProblem = (untrusted, bounds) => {
-      const problem = doorProblem(untrusted, states);
+      const problem = doorProblem(untrusted, states, bounds);
       if (problem !== null) return problem;
       const { id, x, y, key, label } = untrusted;
       const name = 'door ' + quoted(id);
@@ -564,22 +679,21 @@
      * A door read from saved data, checked, saying why when it is refused.
      * @param {*} untrusted
      * @param {Object} [limits]  LIMITS, or a map's own bounds (COORDINATE_MAX: its largest column or row)
-     * @returns {{ok: true, door: DoorRow, why: null} | {ok: false, door: null, why: string}} the door a copy holding
-     *   only the known fields; why the cause and the fix, plain text a page may draw as text
+     * @returns {{ok: true, door: DoorRow, why: null} | {ok: false, door: null, why: string}} the door a copy of the
+     *   kit's fields and the game's own (plain data within OWN_ITEMS_MAX and OWN_TEXT_LENGTH); why the cause and the
+     *   fix, plain text a page may draw as text
      * @complexity O(length of its texts)
      */
     const cleanedOrWhy = (untrusted, limits = LIMITS) => {
       const bounds = { ...LIMITS, ...(isPlainObject(limits) ? limits : {}) };
       const why = savedDoorProblem(untrusted, bounds);
       if (why !== null) return { ok: false, door: null, why };
-      const { id, x, y, side, state, key, label } = untrusted;
-      const door = { id, x, y, side, state };
-      return { ok: true, door: { ...door, ...(key === undefined ? {} : { key }), ...(label === undefined ? {} : { label }) }, why: null };
+      return { ok: true, door: doorCopy(untrusted), why: null };
     };
 
     /**
-     * A door read from saved data, checked: a copy holding only the known fields, or null when any is bad. To
-     * say why, use cleanedOrWhy.
+     * A door read from saved data, checked: a copy of its fields (the kit's and the game's own), or null when any
+     * is bad. To say why, use cleanedOrWhy.
      * @param {*} untrusted
      * @param {Object} [limits]  LIMITS, or a map's own bounds (COORDINATE_MAX: its largest column or row)
      * @returns {DoorRow|null}
@@ -588,10 +702,12 @@
     const cleaned = (untrusted, limits = LIMITS) => cleanedOrWhy(untrusted, limits).door;
 
     /**
-     * The same functions with a caller's rows laid over these ones.
-     * @param {{states?: Object<string, DoorState>, acts?: Object<string, DoorAct>, allows?: AllowsRule}} [options]
+     * The same functions with a caller's rows laid over these ones. A row replaces the row of its id whole; null
+     * removes it (a game with no locks gives acts: { lock: null, unlock: null } and states: { locked: null }).
+     * @param {{states?: Object<string, DoorState|null>, acts?: Object<string, DoorAct|null>, allows?: AllowsRule, words?: Object<string, string>}} [options]
      * @returns {Object} the members of Kit.doors, over the merged tables
-     * @throws when an option is unknown, a row is malformed or an act names a state that is not in force
+     * @throws when an option is unknown, a row is malformed, null names no row in force, or a row still names a
+     *   state that is not in force (an act's from or to, a state's looksLike)
      * @example
      * const doors = Kit.doors.configured({
      *   states: { barred: { label: 'Barred', blocksMove: true, blocksSight: true } },
@@ -633,7 +749,7 @@
 
     return {
       STATES: states, ACTS: acts, WORDS: tables.words, LIMITS, SIDES, choices, acted, edgeRows, cellDoors, at, cleaned, cleanedOrWhy, configured, problemOf, lookOf, stateOwnFields,
-      isId, isPlainText, quoted, isPlainObject, plainDataProblem, frozenCopy, ownFieldsOf, ownFieldsProblem,
+      isId, isPlainText, quoted, isPlainObject, plainDataProblem, frozenCopy, plainCopy, ownFieldsOf, ownFieldsProblem, doorCopy, DOOR_FIELDS,
     };
   }
 

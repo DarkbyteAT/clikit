@@ -31,6 +31,7 @@
    *                                    left out): the inner range gives "bright" and the outer "dim"
    * @property {string} [colour]        for the Board's pool of light: a CSS colour or a palette key
    * @property {boolean} [isOn]         default true
+   *   Any other field is the game's own (LIGHT_FIELDS are the kit's): plain data, as Kit.doors.ownFieldsProblem checks it
    */
   /**
    * @typedef {Object} SenseRow   one way of seeing
@@ -106,6 +107,13 @@
 
   /** The options configured() reads, by name. */
   const OPTION_NAMES = ['levels'];
+
+  /** The fields of a light row the kit reads; any other field is the game's own (a flicker, a fuel count), plain data. */
+  const LIGHT_FIELDS = Object.freeze(['id', 'x', 'y', 'bright', 'dim', 'gives', 'colour', 'isOn']);
+  /** Names a light's own field may not take: the kit's light fields, and the one the Board's pool of light adds (glows). */
+  const LIGHT_RESERVED_FIELDS = Object.freeze([...LIGHT_FIELDS, 'radius']);
+  /** The levels the kit itself names (a light's ranges by default, and the ambient level), which configured keeps. */
+  const NAMED_LEVELS = Object.freeze([...new Set([...Object.values(DEFAULT_GIVES), DEFAULT_AMBIENT])]);
 
   /**
    * Plain examples of senses. A game writes its own rows; nothing in this file reads these ids.
@@ -192,12 +200,14 @@
   }
 
   /**
-   * What is wrong with a light row under these levels, if anything.
+   * What is wrong with a light row under these levels, if anything: the kit's fields, then the game's own (plain
+   * data within the bounds, as Kit.doors.ownFieldsProblem checks them).
    * @param {*} light
    * @param {LevelSet} set
+   * @param {Object} [bounds]   OWN_ITEMS_MAX and OWN_TEXT_LENGTH; default Kit.doors.LIMITS
    * @returns {string|null} the cause and the fix, or null for a good row
    */
-  function lightProblem(light, set) {
+  function lightProblem(light, set, bounds = Kit.doors.LIMITS) {
     if (!isPlainObject(light)) return 'a light is ' + quoted(light) + '; fix: pass { id, x, y, bright, dim }';
     if (typeof light.id !== 'string' || light.id.length === 0) return 'a light has id ' + quoted(light.id) + '; fix: give each light an id';
     const name = 'light ' + quoted(light.id);
@@ -205,7 +215,10 @@
     if (!isReach(light.bright) || !isReach(light.dim)) return name + ' has bright ' + quoted(light.bright) + ' and dim ' + quoted(light.dim) + '; fix: give each as cells, 0 or more';
     if (light.isOn !== undefined && typeof light.isOn !== 'boolean') return name + ' has isOn ' + quoted(light.isOn) + '; fix: true, false, or leave it out';
     if (light.colour !== undefined && typeof light.colour !== 'string') return name + ' has colour ' + quoted(light.colour) + '; fix: a CSS colour or palette key as text, or leave it out';
-    return givesProblem(light.gives, name, set);
+    const givesWhy = givesProblem(light.gives, name, set);
+    if (givesWhy !== null) return givesWhy;
+    const ownWhy = Kit.doors.ownFieldsProblem(light, LIGHT_FIELDS, LIGHT_RESERVED_FIELDS, bounds);
+    return ownWhy === null ? null : name + ' ' + ownWhy;
   }
 
   /** Throw unless every light is a good row standing on the board. */
@@ -253,6 +266,12 @@
     fail('configured', 'level ' + quoted(id) + ' is ' + words + fix);
   }
 
+  /** Throw unless a level may be removed: it is in force, and the kit does not fall back to it. */
+  function checkRemoval(base, id) {
+    if (!hasOwn(base, id)) fail('configured', 'level ' + quoted(id) + ' is given as null, but there is no such level to remove; fix: the levels are ' + Object.keys(base).join(', '));
+    if (NAMED_LEVELS.includes(id)) fail('configured', 'level "' + id + '" is given as null, but the kit falls back to it (a light\'s ranges give "bright" and "dim", and ambient light is "dark" unless said); fix: keep it, or lay a row of your own over it');
+  }
+
   /** Throw unless the levels are few enough for a byte and no two share a rank. */
   function checkLevelOrder(rows) {
     const ids = Object.keys(rows);
@@ -263,7 +282,8 @@
 
   /**
    * The level rows a caller's options lay over a table of levels: a row of the same id replaces the old one whole,
-   * and every other row stays.
+   * null removes a row, and every other row stays. The levels the kit names (NAMED_LEVELS: dark, dim and bright)
+   * cannot be removed, since a light's ranges and the ambient level fall back to them.
    * @param {Object<string, LevelRow>} base
    * @param {*} options
    * @returns {Object<string, LevelRow>}
@@ -274,9 +294,12 @@
     if (unknown !== undefined) fail('configured', 'unknown option ' + quoted(unknown) + '; fix: the options are ' + OPTION_NAMES.join(', '));
     const given = options.levels === undefined ? {} : options.levels;
     if (!isPlainObject(given)) fail('configured', 'levels is ' + quoted(given) + '; fix: pass a table of rows by id, such as { moonlight: { label: "Moonlight", rank: 0.5, seen: 0.6 } }');
-    Object.entries(given).forEach(([id, row]) => checkLevelRow(id, row));
-    const copies = Object.fromEntries(Object.entries(given).map(([id, row]) => [id, { label: row.label, rank: row.rank, seen: row.seen }]));
-    const rows = { ...base, ...copies };
+    const removed = Object.keys(given).filter((id) => given[id] === null);
+    removed.forEach((id) => checkRemoval(base, id));
+    const laid = Object.entries(given).filter(([, row]) => row !== null);
+    laid.forEach(([id, row]) => checkLevelRow(id, row));
+    const kept = Object.entries(base).filter(([id]) => !removed.includes(id));
+    const rows = Object.fromEntries([...kept, ...laid.map(([id, row]) => [id, { label: row.label, rank: row.rank, seen: row.seen }])]);
     checkLevelOrder(rows);
     return freezeRows(rows);
   }
@@ -336,7 +359,9 @@
    * outer range gives (dim, unless it says another), and any other cell the ambient level; where lights overlap the
    * brightest wins, and no light makes a cell darker than the ambient level. A cell that blocks sight (a wall) is
    * lit when it faces a light, as fov sees it.
-   * @param {Object} grid                 a Kit.grid, Kit.mapMake.boardOf(map), or anything with w, h, get and inside
+   * @param {Object} grid                 a Kit.grid, Kit.mapMake.boardOf(map), or anything with w, h, get and inside. A
+   *                                      viewer's board (boardOf of mapOfView) holds null where the viewer knows
+   *                                      nothing: build it with { unknown } so blocksSight is asked of a row there
    * @param {LightRow[]} lights           those with isOn false give no light
    * @param {SightOptions & {ambient?: string}} options   ambient: the id of the level of a cell no light reaches;
    *                                      default "dark", "bright" for daylight
@@ -348,7 +373,7 @@
    *   of O(cells). Measured on a board 128 cells a side with 20 lights reaching 8 cells: 0.9 to 2.6 ms with walls
    *   and doors (node, on a loaded machine).
    * @example
-   * const board = Kit.mapMake.boardOf(map);
+   * const board = Kit.mapMake.boardOf(map, { unknown: Kit.mapMake.UNKNOWN_GROUND });
    * const lit = Kit.light.levels(board, map.lights, { blocksSight: (tile) => tile.blocksSight, edges: board.edges });
    */
   function lightLevels(grid, lights, options, set) {
@@ -581,15 +606,19 @@
       /**
        * What is wrong with a light row under these levels, or null.
        * @param {*} light
+       * @param {Object} [bounds]   OWN_ITEMS_MAX and OWN_TEXT_LENGTH for its own fields; default Kit.doors.LIMITS
        * @returns {string|null} the cause and the fix
        */
-      problemOf: (light) => lightProblem(light, set),
+      problemOf: (light, bounds) => lightProblem(light, set, bounds),
+      LIGHT_FIELDS,
       /**
        * The same functions with a game's own levels laid over these: a row of the same id replaces the old one
-       * whole, and every other row stays, so "dark", "dim" and "bright" are always there.
-       * @param {{levels?: Object<string, LevelRow>}} [options]
+       * whole, null removes a level the game added, and every other row stays, so "dark", "dim" and "bright" are
+       * always there.
+       * @param {{levels?: Object<string, LevelRow|null>}} [options]
        * @returns {Object} the members of Kit.light over the merged levels
-       * @throws when an option is unknown, a row is malformed, two levels share a rank, or there are more than 256
+       * @throws when an option is unknown, a row is malformed, null names a level not in force or one the kit names,
+       *   two levels share a rank, or there are more than 256
        * @example
        * const light = Kit.light.configured({ levels: {
        *   moonlight: { label: 'Moonlight', rank: 0.5, seen: 0.6 },

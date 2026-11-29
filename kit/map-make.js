@@ -9,14 +9,18 @@
  *        a map (rooms, roomRegions), the ground as a board (boardOf), cleaning a map read from saved data
  *        (cleaned, LIMITS) and saying why one is refused (cleanedOrWhy), a map as a scene for Kit.viewerView
  *        (sceneOf), and a viewer's view back as a map whose unknown cells are null (mapOfView), which boardOf
- *        draws as cells with no ground. A game's own plain-data fields on a tile, a wall kind or a door state ride
- *        on its row and on the board's cells and edges.
+ *        draws as cells with no ground unless given a row for them (boardOf's unknown, UNKNOWN_GROUND), a Kit.walk
+ *        cost over a board (walkCost), everything Kit.ui.Board takes for one viewer from that viewer's view
+ *        (boardViewOf), and the Kit.viewerView rows a maker's scene needs (viewRules). A game's own plain-data
+ *        fields on a tile, a wall kind or a door state ride on its row and on the board's cells and edges; its own
+ *        fields on a map's rows (walls, doors, lights, regions, art) are kept by every edit and by cleaned, or
+ *        refused naming the field.
  * Does not own: what a door's states and acts are (Kit.doors), light and sight (Kit.light, Kit.sight), routes and
  *        distances (Kit.measure, over boardOf), undo (Kit.history over whole maps), drawing, or any game rule: what
  *        a tile costs to cross or what a wall stops are rows the caller can replace. Squares only.
  *
  * @layer compositions
- * @needs core space sight doors light
+ * @needs core space sight doors light walk viewer-view
  */
 (() => {
   // ---- tables ------------------------------------------------------------------------------------------------------
@@ -30,6 +34,7 @@
    * @property {number} y
    * @property {'north'|'east'|'south'|'west'} side
    * @property {string} kind      a key of the wall kinds in force (WALL_KINDS by default)
+   *   Every row of a map may carry fields of the game's own beside the kit's: plain data (Kit.doors.ownFieldsProblem)
    */
   /**
    * @typedef {Object} RegionRow   a named set of cells, as Kit.ui.Board draws regions
@@ -134,7 +139,38 @@
     SOURCE_LENGTH: 2048,
     /** Cells a light may reach, bright and dim each. */
     LIGHT_REACH_MAX: 64,
+    /**
+     * Cells in all regions together, at most: every cell of the largest board in two regions (a room, and a zone
+     * laid over it). Every viewer's view cuts every region's cells, so this bounds what one view costs: measured on a
+     * board 128 cells a side at this bound (64 regions of 512 cells, half the board seen), one view about 30 ms
+     * and 0.5 MB, and cleanedOrWhy 12 ms (node, on a loaded machine), where 64 regions of every cell took 0.8 s and
+     * 8.5 MB a view; a pasted map of 17 MB holding those is now refused in about 2 ms, before any row is read.
+     */
+    REGION_CELLS_MAX: 2 * SIDE_MAX * SIDE_MAX,
+    /**
+     * The work of all lights together, at most: the cells of each light's square of reach (bright + dim each way),
+     * cut to the map, summed over every light, lit or not (Kit.light.levels walks those cells, and a line to the
+     * light from each). Four lights that each light the whole largest board; 20 torches reaching 8 cells take
+     * 5,317. Measured on a board 128 cells a side of open ground with thin walls (the worst case) at this bound: one
+     * levels pass about 50 ms for four lights that each reach the whole board, 15 ms for 256 small lights (node,
+     * on a loaded machine), where 256 lights of the largest reach took 3.3 s.
+     */
+    LIGHT_WORK_MAX: 4 * SIDE_MAX * SIDE_MAX,
+    /** A game's own fields on one row: the values in all of them, and the characters in one text (Kit.doors.LIMITS). */
+    OWN_ITEMS_MAX: Kit.doors.LIMITS.OWN_ITEMS_MAX,
+    OWN_TEXT_LENGTH: Kit.doors.LIMITS.OWN_TEXT_LENGTH,
+    /** The values in the own fields of all a map's rows together: 128 rows each with the most one row may hold. */
+    OWN_ITEMS_TOTAL_MAX: 128 * Kit.doors.LIMITS.OWN_ITEMS_MAX,
   });
+
+  /**
+   * The row a cell no one knows gets on a board for rules (boardOf's unknown): it stops a step and a line of sight,
+   * so a walk, a light and a look over a viewer's own board stop at the edge of what that viewer knows.
+   */
+  const UNKNOWN_GROUND = Object.freeze({ id: 'unknown', label: 'Unknown', blocksMove: true, blocksSight: true, moveCost: 1 });
+
+  /** The piece state Kit.ui.Board draws a piece in where it was last seen and is out of sight now (Kit.boardPicture.PIECE_STATES). */
+  const REMEMBERED_PIECE_STATE = 'remembered';
 
   /** A path to a picture beside the page: letters, digits, "_", ".", "-" and "/", not starting with "/". */
   const PATH_FORM = /^[A-Za-z0-9_.][A-Za-z0-9_./-]*$/;
@@ -178,8 +214,13 @@
 
   /** A map's lists of rows, in the order a map holds them, each a kind of thing in a scene (sceneOf). */
   const MAP_LISTS = Object.freeze(['walls', 'doors', 'lights', 'regions', 'art']);
-  /** The kinds a viewer remembers where it last saw them (a view's lastSeen), which mapOfView joins to those shown now. */
+  /** The kinds a viewer remembers where it last saw them (a view's lastSeen), which mapOfView puts beside those shown now. */
   const VIEW_REMEMBERED_LISTS = Object.freeze(['walls', 'doors']);
+  /** The options boardOf, walkCost, boardViewOf and viewRules read, by name. */
+  const BOARD_OPTION_NAMES = ['unknown'];
+  const WALK_OPTION_NAMES = ['cost', 'cutsCorners'];
+  const BOARD_VIEW_OPTION_NAMES = ['brightness', 'rememberedState', 'limits'];
+  const VIEW_RULES_OPTION_NAMES = ['doorOwnerOf'];
 
   /**
    * How far the paint bucket (filled) spreads, by the value of its "within" option.
@@ -300,6 +341,88 @@
 
   /** A row's own fields (all but the kit's), as a frozen copy of plain data. */
   const ownCopy = (row, kitFields) => Kit.doors.frozenCopy(Kit.doors.ownFieldsOf(row, kitFields));
+
+  // ---- a game's own fields on a map's rows ----------------------------------------------------------------------------
+
+  /** The fields of a wall row the kit reads. */
+  const WALL_FIELDS = Object.freeze(['x', 'y', 'side', 'kind']);
+  /** Names a wall's own field may not take: its fields, and those of its edge row (boardOf). */
+  const WALL_RESERVED_FIELDS = Object.freeze([...WALL_FIELDS, 'id', 'label', 'blocksSight', 'blocksMove', 'isDoor', 'state']);
+  /** The fields of a region row the kit reads. */
+  const REGION_FIELDS = Object.freeze(['id', 'label', 'cells', 'look']);
+  /** The fields of a picture row the kit reads. */
+  const ART_FIELDS = Object.freeze(['id', 'src', 'x', 'y', 'w', 'h', 'opacity']);
+  /** The fields the kit reads on the rows of each of a map's lists; any other field on a row is the game's own. */
+  const ROW_FIELDS = Object.freeze({ walls: WALL_FIELDS, doors: Kit.doors.DOOR_FIELDS, lights: Kit.light.LIGHT_FIELDS, regions: REGION_FIELDS, art: ART_FIELDS });
+
+  /** A row's own fields as a plain copy (unfrozen, as a map's rows are held). */
+  const ownPlainCopy = (row, kitFields) => Kit.doors.plainCopy(Kit.doors.ownFieldsOf(row, kitFields));
+
+  /** How many values a checked value holds: each text, number, true, false, null, list and object counts one. */
+  const valueCount = (value) => {
+    if (Array.isArray(value)) return 1 + value.reduce((sum, item) => sum + valueCount(item), 0);
+    if (value !== null && typeof value === 'object') return 1 + Object.keys(value).reduce((sum, name) => sum + valueCount(value[name]), 0);
+    return 1;
+  };
+
+  /** The values in the own fields of every row of a map, counted as OWN_ITEMS_MAX counts a row's. */
+  const ownValuesOfMap = (map) => MAP_LISTS.reduce((sum, part) => {
+    const ownOfRow = (row) => Object.values(Kit.doors.ownFieldsOf(row, ROW_FIELDS[part])).reduce((rowSum, value) => rowSum + valueCount(value), 0);
+    return sum + map[part].reduce((partSum, row) => partSum + ownOfRow(row), 0);
+  }, 0);
+
+  /** The cells of a light's square of reach, cut to the map: the cells Kit.light.levels walks for it. */
+  const lightWorkOf = (map, light) => {
+    const reach = Math.floor(light.bright + light.dim);
+    const across = Math.min(light.x + reach, map.w - 1) - Math.max(light.x - reach, 0) + 1;
+    const down = Math.min(light.y + reach, map.h - 1) - Math.max(light.y - reach, 0) + 1;
+    return across * down;
+  };
+
+  /** Why a map's rows break a bound taken together (LIGHT_WORK_MAX, OWN_ITEMS_TOTAL_MAX), or null. */
+  const lightWorkProblem = (map, bounds) => {
+    const work = map.lights.reduce((sum, light) => sum + lightWorkOf(map, light), 0);
+    if (work <= bounds.LIGHT_WORK_MAX) return null;
+    return 'the lights reach ' + work + ' cells in all (each light\'s square of reach, cut to the map); fix: at most ' + bounds.LIGHT_WORK_MAX + ' (LIGHT_WORK_MAX): fewer lights, or shorter reaches';
+  };
+  const ownTotalProblem = (map, bounds) => {
+    const values = ownValuesOfMap(map);
+    if (values <= bounds.OWN_ITEMS_TOTAL_MAX) return null;
+    return 'the rows\' own fields hold ' + values + ' values in all; fix: at most ' + bounds.OWN_ITEMS_TOTAL_MAX + ' (OWN_ITEMS_TOTAL_MAX)';
+  };
+  /** The cells in all of a list of regions, counting only rows that hold a list of cells (the rest are refused on their own). */
+  const regionCellCount = (regions) => regions.reduce((sum, region) => sum + (isPlainObject(region) && Array.isArray(region.cells) ? region.cells.length : 0), 0);
+  const regionCellsTotalProblem = (regions, bounds) => {
+    const cells = regionCellCount(regions);
+    return cells <= bounds.REGION_CELLS_MAX ? null : 'regions hold ' + cells + ' cells in all; fix: at most ' + bounds.REGION_CELLS_MAX + ' (REGION_CELLS_MAX)';
+  };
+
+  /** Throw when a map an edit made breaks a bound that holds for the whole map. */
+  function checkTotal(problem, where) {
+    if (problem !== null) fail(where, problem);
+  }
+
+  /**
+   * A table with a caller's rows laid over it: a row replaces the one of its id whole, and null removes it.
+   * @param {Object} base                     the rows in force
+   * @param {Object} given                    the caller's rows by id, null for one to remove
+   * @param {string} what                     "tile" or "wall kind", for the words
+   * @param {function(string, *): void} checkRow
+   * @param {function(string, Object): Object} copyOf   the copy that is kept
+   * @param {ReadonlyArray<string>} kept      ids that may not be removed
+   * @returns {Object} frozen
+   */
+  function rowsLaidOver(base, given, what, checkRow, copyOf, kept) {
+    const removed = Object.keys(given).filter((id) => given[id] === null);
+    const notThere = removed.find((id) => !hasOwn(base, id));
+    if (notThere !== undefined) fail('configured', what + ' ' + quoted(notThere) + ' is given as null, but there is no such ' + what + ' to remove; fix: the ' + what + 's are ' + Object.keys(base).join(', '));
+    const needed = removed.find((id) => kept.includes(id));
+    if (needed !== undefined) fail('configured', what + ' "' + needed + '" is given as null, but a blank map is laid with it; fix: keep it, or lay a row of your own over it');
+    const laid = Object.keys(given).filter((id) => given[id] !== null);
+    laid.forEach((id) => checkRow(id, given[id]));
+    const stays = Object.keys(base).filter((id) => !removed.includes(id)).map((id) => [id, base[id]]);
+    return freezeRows(Object.fromEntries([...stays, ...laid.map((id) => [id, copyOf(id, given[id])])]));
+  }
 
   // ---- the functions over one set of tables ---------------------------------------------------------------------------
 
@@ -444,27 +567,38 @@
      * @param {MapData} map
      * @param {{x: number, y: number, side: 'north'|'east'|'south'|'west'}} boundary   (x, y) on the map
      * @param {string|null} kind   a key of the wall kinds in force; null takes the wall away
+     * @param {Object} [own]       the wall's own fields, the game's (plain data, as Kit.doors.ownFieldsProblem
+     *                             checks them); a wall set again keeps only what this call gives
      * @returns {MapData}
-     * @complexity O(walls)
+     * @throws when a field of its own is not plain data or takes a name the kit uses, naming it
+     * @complexity O(walls + the own fields of the map's rows)
      */
-    const wallSet = (map, boundary, kind) => {
+    const wallSet = (map, boundary, kind, own = {}) => {
       checkMap(map, 'wallSet');
       checkCell(map, boundary, 'wallSet', 'the cell');
       if (!Kit.doors.SIDES.includes(boundary.side)) fail('wallSet', 'side ' + shown(boundary.side) + ' is not a side; fix: use "north", "east", "south" or "west"');
       if (kind !== null && !hasOwn(wallKinds, kind)) fail('wallSet', 'unknown wall kind ' + shown(kind) + '; fix: use one of ' + Object.keys(wallKinds).join(', ') + ', or null to take the wall away');
+      if (!isPlainObject(own)) fail('wallSet', 'own is ' + quoted(own) + '; fix: pass the wall\'s own fields as a plain object, or leave it out');
+      const wall = { x: boundary.x, y: boundary.y, side: boundary.side, kind, ...own };
+      const ownWhy = Kit.doors.ownFieldsProblem(wall, WALL_FIELDS, WALL_RESERVED_FIELDS, LIMITS);
+      if (ownWhy !== null) fail('wallSet', 'the wall ' + ownWhy);
       // Kit.edges knows which names are one boundary: ask it, rather than keep a second table of sides here.
       const here = Kit.edges([{ x: boundary.x, y: boundary.y, side: boundary.side }]);
-      const others = map.walls.filter((wall) => here.at(wall.x, wall.y, wall.side) === undefined);
-      return { ...map, walls: kind === null ? others : [...others, { x: boundary.x, y: boundary.y, side: boundary.side, kind }] };
+      const others = map.walls.filter((other) => here.at(other.x, other.y, other.side) === undefined);
+      if (kind === null) return { ...map, walls: others };
+      const walled = { ...map, walls: [...others, { x: wall.x, y: wall.y, side: wall.side, kind, ...ownPlainCopy(own, WALL_FIELDS) }] };
+      checkTotal(ownTotalProblem(walled, LIMITS), 'wallSet');
+      return walled;
     };
 
     /**
      * The map with a door added. A door on a boundary that holds a wall stands in that wall (it is drawn and
      * blocks as the door, and the wall comes back if the door is taken away).
      * @param {MapData} map
-     * @param {Object} door   a DoorRow (Kit.doors); its cell on the map, its id new, its place free of other doors
+     * @param {Object} door   a DoorRow (Kit.doors); its cell on the map, its id new, its place free of other doors. Its
+     *                        own fields (an owner, a trap) are kept as a plain copy
      * @returns {MapData}
-     * @complexity O(doors)
+     * @complexity O(doors + the own fields of the map's rows)
      */
     const doorAdded = (map, door) => {
       checkMap(map, 'doorAdded');
@@ -477,7 +611,9 @@
       checkFreeId(map.doors, door.id, 'doorAdded', 'door');
       const standing = doors.at(map.doors, door.x, door.y, door.side);
       if (standing) fail('doorAdded', 'door "' + standing.id + '" stands there already; fix: remove it first, or put this door elsewhere');
-      return { ...map, doors: [...map.doors, { ...door }] };
+      const added = { ...map, doors: [...map.doors, doors.doorCopy(door)] };
+      checkTotal(ownTotalProblem(added, LIMITS), 'doorAdded');
+      return added;
     };
 
     /**
@@ -518,31 +654,37 @@
       if (problem) fail(where, problem);
       checkId(light.id, where, 'the light');
       checkCell(map, light, where, 'light "' + light.id + '"');
-      if (light.bright > LIMITS.LIGHT_REACH_MAX || light.dim > LIMITS.LIGHT_REACH_MAX) fail(where, 'light "' + light.id + '" reaches ' + light.bright + ' and ' + light.dim + ' cells; fix: at most ' + LIMITS.LIGHT_REACH_MAX + ' each');
+      if (light.bright > LIMITS.LIGHT_REACH_MAX || light.dim > LIMITS.LIGHT_REACH_MAX) fail(where, 'light "' + light.id + '" reaches ' + light.bright + ' and ' + light.dim + ' cells; fix: at most ' + LIMITS.LIGHT_REACH_MAX + ' each (LIGHT_REACH_MAX)');
       if (light.colour === undefined) return;
       checkText(light.colour, LIMITS.COLOUR_LENGTH, where, 'the light\'s colour');
       if (!isColour(light.colour, LIMITS.COLOUR_LENGTH)) fail(where, 'the light\'s colour is ' + quoted(light.colour) + '; fix: ' + COLOUR_WORDS);
     };
 
-    /** A light row's known fields, copied: the levels its ranges give only when it names them. */
+    /** A light row copied: the kit's fields (the levels its ranges give only when it names them), then its own. */
     const lightCopy = (light) => {
       const placed = { id: light.id, x: light.x, y: light.y, bright: light.bright, dim: light.dim };
       const gives = light.gives === undefined ? {} : { gives: Object.fromEntries(['bright', 'dim'].filter((range) => light.gives[range] !== undefined).map((range) => [range, light.gives[range]])) };
-      return { ...placed, ...(light.colour === undefined ? {} : { colour: light.colour }), ...(light.isOn === undefined ? {} : { isOn: light.isOn }), ...gives };
+      const kitPart = { ...placed, ...(light.colour === undefined ? {} : { colour: light.colour }), ...(light.isOn === undefined ? {} : { isOn: light.isOn }), ...gives };
+      return { ...kitPart, ...ownPlainCopy(light, Kit.light.LIGHT_FIELDS) };
     };
 
     /**
      * The map with a light added.
      * @param {MapData} map
-     * @param {Object} light   a LightRow (Kit.light), standing on the map, with a new id
+     * @param {Object} light   a LightRow (Kit.light), standing on the map, with a new id; its own fields (a flicker)
+     *                         kept as a plain copy
      * @returns {MapData}
-     * @complexity O(lights)
+     * @throws when the lights together would reach more than LIGHT_WORK_MAX cells, or a field is bad, naming it
+     * @complexity O(lights + the own fields of the map's rows)
      */
     const lightAdded = (map, light) => {
       checkMap(map, 'lightAdded');
       checkLight(map, light, 'lightAdded');
       checkFreeId(map.lights, light.id, 'lightAdded', 'light');
-      return { ...map, lights: [...map.lights, { ...light }] };
+      const lit = { ...map, lights: [...map.lights, lightCopy(light)] };
+      checkTotal(lightWorkProblem(lit, LIMITS), 'lightAdded');
+      checkTotal(ownTotalProblem(lit, LIMITS), 'lightAdded');
+      return lit;
     };
 
     /**
@@ -569,13 +711,17 @@
      * @param {string} id
      * @param {Cell} cell
      * @returns {MapData}
+     * @throws when the light's square of reach there takes the lights past LIGHT_WORK_MAX (a light in a corner
+     *   reaches fewer cells than one in the middle)
      * @complexity O(lights)
      */
     const lightMoved = (map, id, cell) => {
       checkMap(map, 'lightMoved');
       const index = indexOfId(map.lights, id, 'lightMoved', 'light');
       checkCell(map, cell, 'lightMoved', 'the cell');
-      return { ...map, lights: map.lights.map((light, at) => (at === index ? { ...light, x: cell.x, y: cell.y } : light)) };
+      const moved = { ...map, lights: map.lights.map((light, at) => (at === index ? { ...light, x: cell.x, y: cell.y } : light)) };
+      checkTotal(lightWorkProblem(moved, LIMITS), 'lightMoved');
+      return moved;
     };
 
     /**
@@ -593,11 +739,13 @@
     // ---- regions and pictures -----------------------------------------------------------------------------------
 
     /**
-     * The map with a region set: added, or put in place of the region with the same id.
+     * The map with a region set: added, or put in place of the region with the same id. Its own fields (a
+     * danger, a sound) are kept as a plain copy.
      * @param {MapData} map
      * @param {RegionRow} region
      * @returns {MapData}
-     * @complexity O(regions + the region's cells)
+     * @throws when a field is bad, or the regions together would hold more than REGION_CELLS_MAX cells, naming it
+     * @complexity O(regions + their cells + the own fields of the map's rows)
      */
     const regionSet = (map, region) => {
       checkMap(map, 'regionSet');
@@ -606,8 +754,14 @@
       checkText(region.label, LIMITS.LABEL_LENGTH, 'regionSet', 'the region\'s label');
       checkCells(map, region.cells, 'regionSet');
       if (region.look !== undefined) checkId(region.look, 'regionSet', 'the region\'s look');
+      const ownWhy = Kit.doors.ownFieldsProblem(region, REGION_FIELDS, REGION_FIELDS, LIMITS);
+      if (ownWhy !== null) fail('regionSet', 'region "' + region.id + '" ' + ownWhy);
       const row = { id: region.id, label: region.label, cells: region.cells.map((cell) => ({ x: cell.x, y: cell.y })) };
-      return { ...map, regions: withRow(map.regions, region.look === undefined ? row : { ...row, look: region.look }) };
+      const kitPart = region.look === undefined ? row : { ...row, look: region.look };
+      const set = { ...map, regions: withRow(map.regions, { ...kitPart, ...ownPlainCopy(region, REGION_FIELDS) }) };
+      checkTotal(regionCellsTotalProblem(set.regions, LIMITS), 'regionSet');
+      checkTotal(ownTotalProblem(set, LIMITS), 'regionSet');
+      return set;
     };
 
     /**
@@ -635,11 +789,13 @@
       const isPlaced = isSized && isBetween(art.x, 0, map.w - art.w) && isBetween(art.y, 0, map.h - art.h);
       if (!isPlaced) return 'picture "' + art.id + '" lies at (' + quoted(art.x) + ', ' + quoted(art.y) + ') and is ' + quoted(art.w) + ' by ' + quoted(art.h) + '; fix: place it wholly on the map ' + map.w + ' by ' + map.h + ', in cells';
       if (art.opacity !== undefined && !isBetween(art.opacity, 0, 1)) return 'picture "' + art.id + '" has opacity ' + quoted(art.opacity) + '; fix: a number from 0 to 1, or leave it out';
-      return null;
+      const ownWhy = Kit.doors.ownFieldsProblem(art, ART_FIELDS, ART_FIELDS, limits);
+      return ownWhy === null ? null : 'picture "' + art.id + '" ' + ownWhy;
     };
     const artCopy = (art) => {
       const placed = { id: art.id, src: art.src, x: art.x, y: art.y, w: art.w, h: art.h };
-      return art.opacity === undefined ? placed : { ...placed, opacity: art.opacity };
+      const kitPart = art.opacity === undefined ? placed : { ...placed, opacity: art.opacity };
+      return { ...kitPart, ...ownPlainCopy(art, ART_FIELDS) };
     };
 
     /**
@@ -653,7 +809,9 @@
       checkMap(map, 'artPlaced');
       const problem = artProblem(map, art, LIMITS);
       if (problem) fail('artPlaced', problem);
-      return { ...map, art: withRow(map.art, artCopy(art)) };
+      const placed = { ...map, art: withRow(map.art, artCopy(art)) };
+      checkTotal(ownTotalProblem(placed, LIMITS), 'artPlaced');
+      return placed;
     };
 
     /**
@@ -784,11 +942,62 @@
       };
     };
 
-    /** A wall as a Kit.edges row, carrying what it blocks, what the Board reads, and its kind's own fields. */
+    /** The row boardOf's unknown option gives a null tile's cell, checked as a tile row; null when not given. */
+    const unknownRowOf = (options) => {
+      if (!isPlainObject(options)) fail('boardOf', 'options are ' + quoted(options) + '; fix: pass { unknown? }, or leave them out');
+      const stray = Object.keys(options).find((name) => !BOARD_OPTION_NAMES.includes(name));
+      if (stray !== undefined) fail('boardOf', 'unknown option ' + quoted(stray) + '; fix: the options are ' + BOARD_OPTION_NAMES.join(', '));
+      const row = options.unknown;
+      if (row === undefined || row === null) return null;
+      const isGood = isPlainObject(row) && Kit.doors.isId(row.id, LIMITS.ID_LENGTH) && Kit.doors.isPlainText(row.label, LIMITS.LABEL_LENGTH) && typeof row.blocksMove === 'boolean' &&
+        typeof row.blocksSight === 'boolean' && Number.isFinite(row.moveCost) && row.moveCost > 0;
+      if (!isGood) fail('boardOf', 'unknown is ' + quoted(row) + '; fix: give a tile row { id, label, blocksMove: true|false, blocksSight: true|false, moveCost: a number above 0 }, such as Kit.mapMake.UNKNOWN_GROUND');
+      const ownWhy = Kit.doors.ownFieldsProblem(row, TILE_FIELDS, TILE_RESERVED_FIELDS, LIMITS);
+      if (ownWhy !== null) fail('boardOf', 'unknown ' + ownWhy);
+      return Object.freeze({ id: row.id, label: row.label, blocksMove: row.blocksMove, blocksSight: row.blocksSight, moveCost: row.moveCost, ...ownCopy(row, TILE_FIELDS) });
+    };
+
+    /**
+     * A Kit.walk cost over a board from boardOf: a step onto ground that stops a step (a wall, a pit, a shut door
+     * that fills its cell) or onto a cell no one knows (null, or a row that stops a step) is refused; a step onto
+     * other ground costs the open-ground cost times its moveCost; a step across an edge that stops a step (a thin
+     * wall, a shut door on a boundary) is refused; and a diagonal step is refused when either cell it passes
+     * between cannot be entered, unless cutsCorners. So no caller writes Kit.walk.through by hand for a map.
+     * @param {Object} board   from boardOf, with or without { unknown }
+     * @param {{cost?: Object, cutsCorners?: boolean}} [options]   cost: the cost of a step over open ground (a
+     *   Kit.walk rule: Kit.walk.flat(5), Kit.walk.alternating(5); default Kit.walk.flat(1)); cutsCorners: default false
+     * @returns {Object} a Kit.walk CostRule with the rhythm of cost
+     * @throws when the board is not one from boardOf, or an option is unknown or malformed
+     * @complexity O(1) for each step priced
+     * @example
+     * const board = Kit.mapMake.boardOf(map, { unknown: Kit.mapMake.UNKNOWN_GROUND });
+     * const plan = Kit.walk.plan(Kit.tiling.square(), from, to, { cost: Kit.mapMake.walkCost(board, { cost: Kit.walk.alternating(5) }), inside: (cell) => board.inside(cell.x, cell.y) });
+     */
+    const walkCost = (board, options = {}) => {
+      const isBoard = !!board && typeof board === 'object' && Number.isInteger(board.w) && Number.isInteger(board.h) && typeof board.get === 'function' &&
+        typeof board.inside === 'function' && !!board.edges && typeof board.edges.stopsStep === 'function';
+      if (!isBoard) fail('walkCost', 'the board is ' + quoted(board) + '; fix: pass Kit.mapMake.boardOf(map): w, h, get, inside and edges');
+      if (!isPlainObject(options)) fail('walkCost', 'options are ' + quoted(options) + '; fix: pass { cost?, cutsCorners? }, or leave them out');
+      const stray = Object.keys(options).find((name) => !WALK_OPTION_NAMES.includes(name));
+      if (stray !== undefined) fail('walkCost', 'unknown option ' + quoted(stray) + '; fix: the options are ' + WALK_OPTION_NAMES.join(', '));
+      if (options.cutsCorners !== undefined && typeof options.cutsCorners !== 'boolean') fail('walkCost', 'cutsCorners is ' + quoted(options.cutsCorners) + '; fix: true, false, or leave it out');
+      const cost = options.cost === undefined ? Kit.walk.flat(1) : options.cost;
+      const terrainAt = (cell) => board.get(cell.x, cell.y);
+      const canEnter = (terrain) => terrain !== null && terrain !== undefined && !terrain.blocksMove;
+      return Kit.walk.through(cost, {
+        enters: (cell) => board.inside(cell.x, cell.y) && canEnter(terrainAt(cell)),
+        multiplierOf: (cell) => terrainAt(cell).moveCost,
+        blocksStep: (from, to) => board.edges.stopsStep(from.x, from.y, to.x, to.y),
+        cutsCorners: options.cutsCorners === true,
+      });
+    };
+
+    /** A wall as a Kit.edges row, carrying what it blocks, what the Board reads, its kind's own fields and its own. */
     const wallEdge = (wall) => {
       const kind = wallKindOf(wall, 'boardOf');
       const edge = { x: wall.x, y: wall.y, side: wall.side, id: wall.kind, kind: wall.kind, label: kind.label, blocksSight: kind.blocksSight, blocksMove: kind.blocksMove };
-      return { ...edge, ...Kit.doors.ownFieldsOf(kind, WALL_KIND_FIELDS) };
+      // The wall's own fields over its kind's: a game's field on one wall (a crack, a rune) says more than its kind's.
+      return { ...edge, ...Kit.doors.ownFieldsOf(kind, WALL_KIND_FIELDS), ...Kit.doors.ownFieldsOf(wall, WALL_FIELDS) };
     };
 
     /**
@@ -797,23 +1006,29 @@
      * fields }); a cell whose tile is null (a cell a viewer knows nothing of, from mapOfView) holds null, so the
      * Board draws nothing there; a cell a door fills holds the terrain its state says, drawn as a door. The edges
      * hold the walls, each blocking what its kind says, and the doors with a side, each blocking what its state
-     * says (a door wins over a wall on its boundary); each carries its kind's or state's own fields.
+     * says (a door wins over a wall on its boundary); each carries its kind's or state's own fields. For rules (a
+     * route, a light, a look) over a viewer's board, give unknown: a cell no one knows then holds that row, so a
+     * rule reads a row on every cell; UNKNOWN_GROUND stops a step and a line of sight.
      * @param {MapData} map   tiles may be null, as mapOfView gives them
+     * @param {{unknown?: TileKind}} [options]   unknown: the row a null tile's cell holds (id, label, blocksMove,
+     *   blocksSight, moveCost, and the game's own fields as on a tile); absent, such a cell holds null (for drawing)
      * @returns {Object} a Kit.grid (w, h, get, inside and the rest) with one more field, edges: a Kit.edges set
+     * @throws when the map or the unknown row is malformed, naming the fix
      * @complexity O(cells + walls + doors) time and space. Build it again after a door moves: the result is a copy.
      * @example
-     * const board = Kit.mapMake.boardOf(map);
+     * const board = Kit.mapMake.boardOf(map, { unknown: Kit.mapMake.UNKNOWN_GROUND });
      * Kit.measure.route(board, from, to, { passable: (terrain) => !terrain.blocksMove, costOf: (terrain) => terrain.moveCost, edges: board.edges });
      */
-    const boardOf = (map) => {
+    const boardOf = (map, options = {}) => {
       checkMap(map, 'boardOf');
+      const unknownGround = unknownRowOf(options);
       const terrainOf = Object.fromEntries(Object.keys(tiles).map((tileId) => [tileId, { ...tiles[tileId], id: tileId }]));
       const doorOf = new Map(doors.cellDoors(map.doors).map((door) => [door.y * map.w + door.x, door]));
       const fill = (x, y) => {
         const index = y * map.w + x;
         const under = tileAt(map, index, 'boardOf');
         if (doorOf.has(index)) return doorTerrain(doorOf.get(index), under);
-        return under === null ? null : terrainOf[map.tiles[index]];
+        return under === null ? unknownGround : terrainOf[map.tiles[index]];
       };
       // Doors come after walls, so where both stand on one boundary Kit.edges keeps the door.
       const edges = Kit.edges([...map.walls.map(wallEdge), ...doors.edgeRows(map.doors)]);
@@ -837,6 +1052,8 @@
      * @property {string} mostName             what that bound is, for the reason: a LIMITS name
      * @property {boolean} [isExact]           it must hold exactly "most" rows (the tiles: one a cell)
      * @property {function(*, number): {row: *, why: string|null}} cleanOne   (row, index) -> its copy, or why not
+     * @property {function(Array): (string|null)} [listProblem]   why the list as a whole is refused, asked before any
+     *   row is read (the cells in all regions)
      */
 
     /**
@@ -851,6 +1068,8 @@
       const { part, most, mostName } = rule;
       if (!Array.isArray(list)) return { rows: null, why: part + ' is ' + quoted(list) + '; fix: a list of rows, empty for none' };
       if (list.length > most || (rule.isExact && list.length !== most)) return { rows: null, why: part + ' holds ' + list.length + ' rows; fix: ' + (rule.isExact ? 'exactly ' : 'at most ') + most + ' (' + mostName + ')' };
+      const listWhy = rule.listProblem ? rule.listProblem(list) : null;
+      if (listWhy !== null) return { rows: null, why: listWhy };
       const results = Array.from(list, rule.cleanOne);
       const failedAt = results.findIndex((result) => result.why !== null);
       if (failedAt >= 0) return { rows: null, why: part + '[' + failedAt + ']: ' + results[failedAt].why };
@@ -862,21 +1081,26 @@
       const cell = '(' + (index % map.w) + ', ' + Math.floor(index / map.w) + ')';
       return refused('cell ' + cell + ' holds ' + quoted(tileId) + ', which is not a tile in force; fix: use one of ' + Object.keys(tiles).join(', ') + ', or read it with a maker configured with that tile');
     };
-    const cleanWall = (map) => (wall) => {
+    const cleanWall = (map, limits) => (wall) => {
       if (!isPlainObject(wall)) return refused('the wall is ' + quoted(wall) + '; fix: give { x, y, side, kind }');
       if (!isOnMap(map, wall)) return refused(offMapWords(map, 'the wall', wall));
       if (!Kit.doors.SIDES.includes(wall.side)) return refused('the wall at (' + wall.x + ', ' + wall.y + ') has side ' + quoted(wall.side) + '; fix: use ' + Kit.doors.SIDES.join(', '));
       if (!hasOwn(wallKinds, wall.kind)) return refused('the wall at (' + wall.x + ', ' + wall.y + ') is of kind ' + quoted(wall.kind) + ', which is not a wall kind in force; fix: use one of ' + Object.keys(wallKinds).join(', '));
-      return kept({ x: wall.x, y: wall.y, side: wall.side, kind: wall.kind });
+      const ownWhy = Kit.doors.ownFieldsProblem(wall, WALL_FIELDS, WALL_RESERVED_FIELDS, limits);
+      if (ownWhy !== null) return refused('the wall at (' + wall.x + ', ' + wall.y + ') ' + ownWhy);
+      return kept({ x: wall.x, y: wall.y, side: wall.side, kind: wall.kind, ...ownPlainCopy(wall, WALL_FIELDS) });
     };
     const cleanDoor = (map, limits) => (door) => {
-      const bounds = { ID_LENGTH: limits.ID_LENGTH, LABEL_LENGTH: limits.LABEL_LENGTH, KEY_LENGTH: limits.KEY_LENGTH, COORDINATE_MAX: Math.max(map.w, map.h) - 1 };
+      const bounds = {
+        ID_LENGTH: limits.ID_LENGTH, LABEL_LENGTH: limits.LABEL_LENGTH, KEY_LENGTH: limits.KEY_LENGTH, COORDINATE_MAX: Math.max(map.w, map.h) - 1,
+        OWN_ITEMS_MAX: limits.OWN_ITEMS_MAX, OWN_TEXT_LENGTH: limits.OWN_TEXT_LENGTH,
+      };
       const result = doors.cleanedOrWhy(door, bounds);
       if (!result.ok) return refused(result.why);
       return isOnMap(map, result.door) ? kept(result.door) : refused(offMapWords(map, 'door "' + result.door.id + '"', result.door));
     };
     const cleanLight = (map, limits) => (light) => {
-      const problem = lightSet.problemOf(light);
+      const problem = lightSet.problemOf(light, limits);
       if (problem !== null) return refused(problem);
       if (!Kit.doors.isId(light.id, limits.ID_LENGTH)) return refused(idWords('the light', light.id, limits));
       const name = 'light "' + light.id + '"';
@@ -893,16 +1117,24 @@
       const cell = cells[offAt];
       return name + ', cells[' + offAt + ']: ' + (isPlainObject(cell) ? offMapWords(map, 'the cell', cell) : 'is ' + quoted(cell) + '; fix: give { x, y }');
     };
-    const cleanRegion = (map, limits) => (region) => {
-      if (!isPlainObject(region)) return refused('the region is ' + quoted(region) + '; fix: give { id, label, cells, look? }');
-      if (!Kit.doors.isId(region.id, limits.ID_LENGTH)) return refused(idWords('the region', region.id, limits));
+    /** Why a region row read from saved data is refused, or null. */
+    const regionProblem = (map, region, limits) => {
+      if (!isPlainObject(region)) return 'the region is ' + quoted(region) + '; fix: give { id, label, cells, look? }';
+      if (!Kit.doors.isId(region.id, limits.ID_LENGTH)) return idWords('the region', region.id, limits);
       const name = 'region "' + region.id + '"';
-      if (!Kit.doors.isPlainText(region.label, limits.LABEL_LENGTH)) return refused(name + ' has label ' + quoted(region.label) + '; fix: plain text of at most ' + limits.LABEL_LENGTH + ' characters (LABEL_LENGTH), with no angle brackets or control characters');
+      if (!Kit.doors.isPlainText(region.label, limits.LABEL_LENGTH)) return name + ' has label ' + quoted(region.label) + '; fix: plain text of at most ' + limits.LABEL_LENGTH + ' characters (LABEL_LENGTH), with no angle brackets or control characters';
       const cellsWhy = regionCellsProblem(map, name, region.cells);
-      if (cellsWhy !== null) return refused(cellsWhy);
-      if (region.look !== undefined && !Kit.doors.isId(region.look, limits.ID_LENGTH)) return refused(name + ' has look ' + quoted(region.look) + '; fix: the id of one of the Board\'s region looks, or leave it out');
+      if (cellsWhy !== null) return cellsWhy;
+      if (region.look !== undefined && !Kit.doors.isId(region.look, limits.ID_LENGTH)) return name + ' has look ' + quoted(region.look) + '; fix: the id of one of the Board\'s region looks, or leave it out';
+      const ownWhy = Kit.doors.ownFieldsProblem(region, REGION_FIELDS, REGION_FIELDS, limits);
+      return ownWhy === null ? null : name + ' ' + ownWhy;
+    };
+    const cleanRegion = (map, limits) => (region) => {
+      const problem = regionProblem(map, region, limits);
+      if (problem !== null) return refused(problem);
       const row = { id: region.id, label: region.label, cells: Array.from(region.cells, (cell) => ({ x: cell.x, y: cell.y })) };
-      return kept(region.look === undefined ? row : { ...row, look: region.look });
+      const kitPart = region.look === undefined ? row : { ...row, look: region.look };
+      return kept({ ...kitPart, ...ownPlainCopy(region, REGION_FIELDS) });
     };
     const cleanArt = (map, limits) => (art) => {
       const problem = artProblem(map, art, limits);
@@ -912,10 +1144,10 @@
     /** How each list of a saved map is read, in the order a map holds them. */
     const partRules = (map, bounds, allowsNoGround) => [
       { part: 'tiles', most: map.w * map.h, mostName: 'one a cell of a map ' + map.w + ' by ' + map.h, isExact: true, cleanOne: cleanTile(map, allowsNoGround) },
-      { part: 'walls', most: bounds.WALLS_MAX, mostName: 'WALLS_MAX', cleanOne: cleanWall(map) },
+      { part: 'walls', most: bounds.WALLS_MAX, mostName: 'WALLS_MAX', cleanOne: cleanWall(map, bounds) },
       { part: 'doors', most: bounds.DOORS_MAX, mostName: 'DOORS_MAX', cleanOne: cleanDoor(map, bounds) },
       { part: 'lights', most: bounds.LIGHTS_MAX, mostName: 'LIGHTS_MAX', cleanOne: cleanLight(map, bounds) },
-      { part: 'regions', most: bounds.REGIONS_MAX, mostName: 'REGIONS_MAX', cleanOne: cleanRegion(map, bounds) },
+      { part: 'regions', most: bounds.REGIONS_MAX, mostName: 'REGIONS_MAX', cleanOne: cleanRegion(map, bounds), listProblem: (list) => regionCellsTotalProblem(list, bounds) },
       { part: 'art', most: bounds.ART_MAX, mostName: 'ART_MAX', cleanOne: cleanArt(map, bounds) },
     ];
 
@@ -1007,8 +1239,8 @@
         if (result.why !== null) return { ok: false, map: null, why: result.why };
         map[rule.part] = result.rows;
       }
-      const repeatWhy = repeatProblem(map);
-      return repeatWhy === null ? { ok: true, map, why: null } : { ok: false, map: null, why: repeatWhy };
+      const whyNot = [repeatProblem(map), lightWorkProblem(map, bounds), ownTotalProblem(map, bounds)].find((why) => why !== null);
+      return whyNot === undefined ? { ok: true, map, why: null } : { ok: false, map: null, why: whyNot };
     };
 
     // ---- a map as a scene, and a view as a map --------------------------------------------------------------------
@@ -1022,14 +1254,15 @@
 
     /**
      * A made map as a scene for Kit.viewerView.of: the ground as the board, and each of the map's own lists as a
-     * kind of thing, plain copies with nothing added to a row. The caller adds its own kinds (pieces, notes) and
-     * the board's light.
+     * kind of thing, plain copies with nothing added to a row and nothing left out (a game's own fields too). The
+     * caller adds its own kinds (pieces, notes) and the board's light. A viewer is sent only the fields its rule
+     * row names (Kit.viewerView.RULES), so a game's own field reaches a viewer when the game's row names it.
      * @param {MapData} map
      * @returns {{board: {w: number, h: number, tiles: string[]}, things: Object<string, Object[]>}} things: walls, doors, lights, regions, art
      * @complexity O(cells + rows)
      * @example
      * const scene = Kit.mapMake.sceneOf(map);
-     * const view = Kit.viewerView.of({ board: { ...scene.board, light }, things: { ...scene.things, pieces } }, viewer);
+     * const view = Kit.viewerView.of({ board: { ...scene.board, light }, things: { ...scene.things, pieces } }, viewer, { rules: Kit.mapMake.viewRules() });
      */
     const sceneOf = (map) => {
       checkMap(map, 'sceneOf');
@@ -1042,16 +1275,18 @@
 
     /**
      * A viewer's view back as map data of the shape of a made map, holding only what the view holds: its tiles
-     * (null where the viewer knows nothing), the walls and doors it shows now and those it last saw together, and
-     * the lights, regions and pictures it shows now. Read by the rules of cleaned, with null tiles allowed, so a
-     * view cannot put markup or a huge board onto a page. Draw it with boardOf: a null tile is a cell with no
-     * ground.
+     * (null where the viewer knows nothing), the walls and doors it shows now and those it last saw together, the
+     * regions joined by id (a region's cells are its cells shown now and those last seen, each once; its label,
+     * look and own fields from the part shown now when there is one, else from the part last seen), and the
+     * lights and pictures it shows now. Every field a view's row holds is kept (the game's own too). Read by the
+     * rules of cleaned, with null tiles allowed, so a view cannot put markup or a huge board onto a page. Draw it
+     * with boardOf: a null tile is a cell with no ground.
      * @param {Object} view                        what Kit.viewerView.of returned: { viewer, board, things, lastSeen }
      * @param {Object<string, number>} [limits]    rows laid over LIMITS
      * @returns {MapData} tiles may be null
      * @throws when the view is not of that shape, or a part of it breaks a rule of cleaned (the words say which)
      * @complexity O(cells + rows + their text)
-     * @example const board = Kit.mapMake.boardOf(Kit.mapMake.mapOfView(view));
+     * @example const board = Kit.mapMake.boardOf(Kit.mapMake.mapOfView(view), { unknown: Kit.mapMake.UNKNOWN_GROUND });
      */
     const mapOfView = (view, limits = {}) => {
       const bounds = limitsOver(limits, 'mapOfView');
@@ -1064,10 +1299,39 @@
         if (!Array.isArray(shownNow) || !Array.isArray(before)) fail('mapOfView', 'the view\'s ' + part + ' is not a list' + shapeFix);
         return [...shownNow, ...before];
       };
-      const untrusted = { w: view.board.w, h: view.board.h, tiles: view.board.tiles, ...Object.fromEntries(MAP_LISTS.map((part) => [part, joined(part)])) };
+      const listsOf = (part) => (part === 'regions' ? joinedRegions(joined('regions'), viewListOf(view.lastSeen, 'regions'), bounds) : joined(part));
+      const untrusted = { w: view.board.w, h: view.board.h, tiles: view.board.tiles, ...Object.fromEntries(MAP_LISTS.map((part) => [part, listsOf(part)])) };
       const read = readMap(untrusted, bounds, true);
       if (!read.ok) fail('mapOfView', 'in the view, ' + read.why);
       return read.map;
+    };
+
+    /**
+     * A region's two parts in a view joined by id: the part shown now with the cells last seen added (each cell
+     * once), then the regions only last seen. Rows that are not regions with a list of cells, and parts that hold
+     * more cells than REGION_CELLS_MAX, are left as they are, for the rules of cleaned to refuse in their words.
+     * @param {Array} shownNow   things.regions
+     * @param {*} before         lastSeen.regions
+     * @param {Object} bounds
+     * @returns {Array}
+     * @complexity O(regions + their cells)
+     */
+    const joinedRegions = (shownNow, before, bounds) => {
+      if (!Array.isArray(before)) fail('mapOfView', 'the view\'s lastSeen regions is not a list; fix: pass what Kit.viewerView.of returned');
+      const isJoinable = (row) => isPlainObject(row) && typeof row.id === 'string' && Array.isArray(row.cells);
+      const isSmall = regionCellCount([...shownNow, ...before]) <= bounds.REGION_CELLS_MAX;
+      if (!isSmall || ![...shownNow, ...before].every(isJoinable)) return [...shownNow, ...before];
+      const beforeById = new Map(before.map((row) => [row.id, row]));
+      const shownIds = new Set(shownNow.map((row) => row.id));
+      const joinedNow = shownNow.map((row) => (beforeById.has(row.id) ? { ...row, cells: cellsJoined(row.cells, beforeById.get(row.id).cells) } : row));
+      return [...joinedNow, ...before.filter((row) => !shownIds.has(row.id))];
+    };
+
+    /** Two lists of cells as one, the first's cells then the second's not already in it. */
+    const cellsJoined = (first, second) => {
+      const keyOf = (cell) => (isPlainObject(cell) ? cell.x + ',' + cell.y : null);
+      const inFirst = new Set(first.map(keyOf));
+      return [...first, ...second.filter((cell) => !inFirst.has(keyOf(cell)))];
     };
 
     /** A view in a message: its own keys, or what it is. */
@@ -1092,14 +1356,16 @@
 
     /**
      * The same functions with a caller's rows laid over these tables, as Kit.boardPicture.tablesFor lays a product's
-     * rows over the kit's: a row of the same id replaces the kit's whole, and every other row stays.
-     * @param {{tiles?: Object<string, Object>, wallKinds?: Object<string, WallKind>, doors?: Object, light?: Object}} [options]
+     * rows over the kit's: a row of the same id replaces the kit's whole, null removes a row (a game with no pits
+     * gives pit: null), and every other row stays. The blank tile (floor) cannot be removed: a blank map is laid
+     * with it. A map that still names a removed row is refused by every edit and by cleaned, naming the fix.
+     * @param {{tiles?: Object<string, Object|null>, wallKinds?: Object<string, WallKind|null>, doors?: Object, light?: Object}} [options]
      *   tiles: TileKind rows by id (the id is taken from the key), each with any fields of the game's own as plain
      *   data, kept on the row and on boardOf's cells; wallKinds: WallKind rows by id, the same; doors: the options
      *   of Kit.doors.configured (states, acts, allows), laid over the doors in force here; light: the options of
      *   Kit.light.configured (levels), laid over the light in force here, so a light may give a game's own level
      * @returns {Object} the members of Kit.mapMake, over the merged tables
-     * @throws when an option is unknown or a row is malformed
+     * @throws when an option is unknown, a row is malformed, or null names a row not in force or the blank tile
      * @example
      * const maker = Kit.mapMake.configured({
      *   tiles: { lava: { label: 'Lava', blocksMove: false, blocksSight: false, moveCost: 4 } },
@@ -1114,23 +1380,128 @@
       const givenTiles = options.tiles === undefined ? {} : options.tiles;
       const givenWalls = options.wallKinds === undefined ? {} : options.wallKinds;
       if (!isPlainObject(givenTiles) || !isPlainObject(givenWalls)) fail('configured', 'tiles and wallKinds are tables of rows by id; fix: pass objects such as { lava: { label, blocksMove, blocksSight, moveCost } }');
-      Object.entries(givenTiles).forEach(([id, row]) => checkTileRow(id, row));
-      Object.entries(givenWalls).forEach(([id, row]) => checkWallKindRow(id, row));
       // The kit's fields as checked, then the game's own as a frozen copy, so a later change to the caller's object changes nothing here.
-      const tileRows = Object.fromEntries(Object.entries(givenTiles).map(([id, row]) => [id, { id, label: row.label, blocksMove: row.blocksMove, blocksSight: row.blocksSight, moveCost: row.moveCost, ...ownCopy(row, TILE_FIELDS) }]));
-      const wallRows = Object.fromEntries(Object.entries(givenWalls).map(([id, row]) => [id, { label: row.label, blocksMove: row.blocksMove, blocksSight: row.blocksSight, ...ownCopy(row, WALL_KIND_FIELDS) }]));
+      const tileCopy = (id, row) => ({ id, label: row.label, blocksMove: row.blocksMove, blocksSight: row.blocksSight, moveCost: row.moveCost, ...ownCopy(row, TILE_FIELDS) });
+      const wallKindCopy = (_id, row) => ({ label: row.label, blocksMove: row.blocksMove, blocksSight: row.blocksSight, ...ownCopy(row, WALL_KIND_FIELDS) });
       return mapMakeOver({
-        tiles: freezeRows({ ...tiles, ...tileRows }),
-        wallKinds: freezeRows({ ...wallKinds, ...wallRows }),
+        tiles: rowsLaidOver(tiles, givenTiles, 'tile', checkTileRow, tileCopy, [BLANK_TILE]),
+        wallKinds: rowsLaidOver(wallKinds, givenWalls, 'wall kind', checkWallKindRow, wallKindCopy, []),
         doors: options.doors === undefined ? doors : doors.configured(options.doors),
         light: options.light === undefined ? lightSet : lightSet.configured(options.light),
       });
     };
 
+    // ---- a viewer's view as the Board draws it, and the rows a maker's scene needs ------------------------------
+
+    /** A view's seen mask, checked against its board: one 0 or 1 a cell. */
+    const seenMaskOf = (view, cells) => {
+      const seen = view.board.seen;
+      const isMask = !!seen && typeof seen === 'object' && seen.length === cells && Array.from(seen).every((value) => value === 0 || value === 1);
+      if (!isMask) fail('boardViewOf', 'the view\'s board.seen is not one 0 or 1 a cell (' + cells + '); fix: pass what Kit.viewerView.of returned');
+      return Uint8Array.from(seen);
+    };
+
+    /**
+     * The light level of each cell of a view, as Kit.light.boardLight reads them: the view's level on a cell seen
+     * now, 0 elsewhere (boardLight reads no level there); with no light map in the view, the brightest level on
+     * every cell, so a scene with no lights is drawn fully lit where it is seen.
+     */
+    const viewLevelsOf = (view, seen) => {
+      const levels = view.board.light;
+      const brightest = lightSet.LEVEL_NAMES.length - 1;
+      if (levels === null || levels === undefined) return Uint8Array.from(seen, () => brightest);
+      if (typeof levels !== 'object' || levels.length !== seen.length) fail('boardViewOf', 'the view\'s board.light is not one level a cell; fix: pass what Kit.viewerView.of returned, made from a scene whose board.light is Kit.light.levels');
+      return Uint8Array.from(seen, (isSeen, index) => {
+        if (!isSeen) return 0;
+        const level = levels[index];
+        if (!isWholeBetween(level, 0, brightest)) fail('boardViewOf', 'the view\'s board.light at cell ' + index + ' is ' + quoted(level) + '; fix: a light level from 0 to ' + brightest + ' (Kit.light.LEVELS) on every cell seen now');
+        return level;
+      });
+    };
+
+    /** A view's list of pieces (things or lastSeen), checked as a list of plain rows, copied. */
+    const viewPiecesOf = (group, where) => {
+      const pieces = viewListOf(group, 'pieces');
+      const isList = Array.isArray(pieces) && pieces.every((piece) => isPlainObject(piece) && (piece.states === undefined || Array.isArray(piece.states)));
+      if (!isList) fail('boardViewOf', 'the view\'s ' + where + '.pieces is not a list of pieces (each with states a list, or none); fix: pass what Kit.viewerView.of returned');
+      return pieces.map(plainCopyOf);
+    };
+
+    /** A piece last seen, carrying the remembered state once. */
+    const rememberedPiece = (piece, state) => {
+      const states = piece.states === undefined ? [] : piece.states;
+      return { ...piece, states: states.includes(state) ? states : [...states, state] };
+    };
+
+    /** boardViewOf's options, checked, with their defaults. */
+    const boardViewOptionsOf = (options) => {
+      if (!isPlainObject(options)) fail('boardViewOf', 'options are ' + quoted(options) + '; fix: pass { brightness?, rememberedState?, limits? }, or leave them out');
+      const stray = Object.keys(options).find((name) => !BOARD_VIEW_OPTION_NAMES.includes(name));
+      if (stray !== undefined) fail('boardViewOf', 'unknown option ' + quoted(stray) + '; fix: the options are ' + BOARD_VIEW_OPTION_NAMES.join(', '));
+      const rememberedState = options.rememberedState === undefined ? REMEMBERED_PIECE_STATE : options.rememberedState;
+      if (!Kit.doors.isId(rememberedState, LIMITS.ID_LENGTH)) fail('boardViewOf', 'rememberedState is ' + quoted(rememberedState) + '; fix: the id of a piece state the Board draws, or leave it out for "' + REMEMBERED_PIECE_STATE + '"');
+      return { brightness: options.brightness === undefined ? {} : options.brightness, rememberedState, limits: options.limits === undefined ? {} : options.limits };
+    };
+
+    /**
+     * Everything Kit.ui.Board takes to draw one viewer's view, from that view alone, so a screen keeps no cutting,
+     * lighting or remembering code of its own.
+     * - board: boardOf(mapOfView(view)), null on a cell the viewer knows nothing of (draw that as no ground);
+     * - light: one brightness a cell for the Board's light prop (Kit.light.boardLight, by the BRIGHTNESS rows of
+     *   the light in force here): a cell seen now by the level the view gives it (with no light map in the view,
+     *   fully lit), a cell known but not seen now by the remembered row, an unknown cell 0;
+     * - pieces: the view's pieces shown now as sent, then those last seen, each carrying the rememberedState once;
+     * - regions: the view's regions joined by id (mapOfView), each with id, label, look when it has one, cells,
+     *   and the game's own fields the view carries.
+     * @param {Object} view   what Kit.viewerView.of returned: { viewer, board: { w, h, tiles, seen, light }, things, lastSeen }
+     * @param {{brightness?: Object<string, number>, rememberedState?: string, limits?: Object<string, number>}} [options]
+     *   brightness: rows laid over Kit.light.BRIGHTNESS (seenBright, seenDim, seenDark, remembered, unseen, each 0
+     *   to 1); rememberedState: the piece state of a piece last seen, default "remembered" (Kit.boardPicture
+     *   PIECE_STATES); limits: rows laid over LIMITS, for mapOfView
+     * @returns {{board: Object, light: Float32Array, pieces: Object[], regions: RegionRow[]}}
+     * @throws when the view is not of that shape, breaks a rule of cleaned, or an option is unknown or malformed
+     * @complexity O(cells + rows + their text)
+     * @example
+     * const drawn = maker.boardViewOf(view);
+     * h(Kit.ui.Board, { board: drawn.board, light: drawn.light, pieces: drawn.pieces, regions: drawn.regions });
+     */
+    const boardViewOf = (view, options = {}) => {
+      const chosen = boardViewOptionsOf(options);
+      const map = mapOfView(view, chosen.limits);
+      const board = boardOf(map);
+      const seen = seenMaskOf(view, map.w * map.h);
+      const known = Uint8Array.from(map.tiles, (tile) => (tile === null ? 0 : 1));
+      const light = lightSet.boardLight(seen, known, viewLevelsOf(view, seen), chosen.brightness);
+      const rememberedPieces = viewPiecesOf(view.lastSeen, 'lastSeen').map((piece) => rememberedPiece(piece, chosen.rememberedState));
+      const pieces = [...viewPiecesOf(view.things, 'things'), ...rememberedPieces];
+      return { board, light, pieces, regions: map.regions };
+    };
+
+    /**
+     * The rows of Kit.viewerView a scene from this maker needs, so maker.sceneOf(map) goes through
+     * Kit.viewerView.of for any configured maker: doors by this maker's door states (a game's own state is not
+     * refused, and each looks as configured says).
+     * @param {{doorOwnerOf?: function(Object): (string|null)}} [options]   doorOwnerOf(door) -> the name of the viewer
+     *   who owns a door, or null (Kit.viewerView.doorsRule's ownerOf; default the door's owner field)
+     * @returns {{doors: Object}} rows to pass as Kit.viewerView.of's rules
+     * @throws when an option is unknown, or doorOwnerOf is not a function
+     * @complexity O(1)
+     * @example
+     * const view = Kit.viewerView.of(maker.sceneOf(map), viewer, { rules: maker.viewRules({ doorOwnerOf: (door) => door.keeper }) });
+     */
+    const viewRules = (options = {}) => {
+      if (!isPlainObject(options)) fail('viewRules', 'options are ' + quoted(options) + '; fix: pass { doorOwnerOf? }, or leave them out');
+      const stray = Object.keys(options).find((name) => !VIEW_RULES_OPTION_NAMES.includes(name));
+      if (stray !== undefined) fail('viewRules', 'unknown option ' + quoted(stray) + '; fix: the options are ' + VIEW_RULES_OPTION_NAMES.join(', '));
+      const ownerOf = options.doorOwnerOf;
+      if (ownerOf !== undefined && typeof ownerOf !== 'function') fail('viewRules', 'doorOwnerOf is ' + quoted(ownerOf) + '; fix: give doorOwnerOf(door) -> an owner name or null, or leave it out');
+      return { doors: Kit.viewerView.doorsRule(doors, ownerOf === undefined ? {} : { ownerOf }) };
+    };
+
     return {
-      TILES: tiles, WALL_KINDS: wallKinds, LIMITS, FILL_REACHES, doors, light: lightSet, configured, blank, painted, filled, boxed, wallSet, doorAdded, doorRemoved, doorActed,
-      lightAdded, lightMoved, lightSwitched, lightRemoved, regionSet, regionRemoved, artPlaced, artRemoved, rooms, roomRegions, boardOf, cleaned, cleanedOrWhy,
-      sceneOf, mapOfView,
+      TILES: tiles, WALL_KINDS: wallKinds, LIMITS, FILL_REACHES, UNKNOWN_GROUND, doors, light: lightSet, configured, blank, painted, filled, boxed, wallSet, doorAdded, doorRemoved, doorActed,
+      lightAdded, lightMoved, lightSwitched, lightRemoved, regionSet, regionRemoved, artPlaced, artRemoved, rooms, roomRegions, boardOf, walkCost, cleaned, cleanedOrWhy,
+      sceneOf, mapOfView, boardViewOf, viewRules,
     };
   }
 
