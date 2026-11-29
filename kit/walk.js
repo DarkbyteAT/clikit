@@ -4,7 +4,7 @@
  * Owns:  Kit.walk - `plan` (the cheapest walk between two cells under a cost the caller gives, with the cost of
  *        each step and the running total), `priced` (the same figures for a walk the caller already has, such as
  *        one a hand dragged), `reach` (every cell a budget reaches), `labels` (the words to draw on each step),
- *        and three ready costs: `flat`, `alternating` and `through`.
+ *        and three ready costs: `flat`, `oneThenTwo` and `through`.
  * Does not own: the grid (Kit.tiling), what stands in a cell, what a rule system charges for a step (the caller's
  *        cost says), or drawing. Kit.measure in kit/sight.js keeps its own route for square boards with one
  *        multiplier a cell; this file is for a cost the caller writes, on any tiling, with every step priced.
@@ -26,9 +26,9 @@
    * 316 cells a side, far past any board the kit draws, and takes well under a second.
    */
   const MOST_STATES_SEARCHED = 200000;
-  /** Diagonal steps after which the 'alternating' cost repeats: the first costs one step, the second two, and so on. */
-  const ALTERNATING_RHYTHM = 2;
-  /** How many steps' worth every second diagonal step costs under 'alternating'. */
+  /** Diagonal steps after which the `oneThenTwo` cost repeats: the first costs one step, the second two, and so on. */
+  const ONE_THEN_TWO_RHYTHM = 2;
+  /** How many steps' worth every second diagonal step costs under `oneThenTwo`. */
   const DEAR_DIAGONAL_STEPS = 2;
   /** Decimal places a label keeps when a cost is not a whole number. */
   const LABEL_DECIMALS = 1;
@@ -159,7 +159,7 @@
    * The search `plan` and `reach` share: outwards from a cell, cheapest first (Dijkstra's algorithm), until the
    * destination is taken off the queue or nothing within `mostCost` is left. A state is a cell together with how
    * many diagonal steps the walk to it has taken, counted round the rule's rhythm, because under a rule such as
-   * 'alternating' the same cell reached after one diagonal step and after two is not the same place to go on from.
+   * `oneThenTwo` the same cell reached after one diagonal step and after two is not the same place to go on from.
    * @param {Object} tiling                     a Kit.tiling
    * @param {Cell} from
    * @param {{of: StepCost, rhythm: number}} rule
@@ -264,7 +264,7 @@
    * @param {Cell} from
    * @param {Cell} to
    * @param {Object} options
-   * @param {CostRule|StepCost} options.cost       what a step costs: a ready cost (flat, alternating, through) or the caller's own
+   * @param {CostRule|StepCost} options.cost       what a step costs: a ready cost (flat, oneThenTwo, through) or the caller's own
    * @param {function(Cell): boolean} [options.inside]  true for cells on the board; without it the board has no edge
    * @param {number} [options.budget]              how much the walker has to spend. The walk may cost more: its steps say where it runs out
    * @param {number} [options.mostCost]            give up beyond this cost. Pass the budget here too when a walk past the budget is of no use
@@ -274,7 +274,7 @@
    * @throws when a cell is not a cell, the cost is missing or answers with something that is not a cost, or the search cannot end
    * @complexity O(n log n) time and O(n) space, n = cells cheaper to reach than the destination, times the cost's rhythm
    * @example
-   * const plan = Kit.walk.plan(Kit.tiling.square(), { x: 1, y: 1 }, { x: 6, y: 4 }, { cost: Kit.walk.alternating(5), budget: 30, inside });
+   * const plan = Kit.walk.plan(Kit.tiling.square(), { x: 1, y: 1 }, { x: 6, y: 4 }, { cost: Kit.walk.oneThenTwo(5), budget: 30, inside });
    * plan.steps.map((step) => step.total)   // [0, 5, 15, 20, 25, 30]
    */
   function plan(tiling, from, to, options) {
@@ -389,13 +389,15 @@
   /**
    * A cost whose diagonal steps cost one step, then two, then one, in turn (the count many square-grid games
    * use so that a diagonal walk is not shorter than it looks). Steps to a side neighbour always cost one.
+   * Named for what it charges: `Kit.measure`'s rule 'alternating' (kit/sight.js) is the same count along a ruler,
+   * but its search charges every diagonal step 1.5, so its reach is not this one's.
    * @param {number} [perStep=1]  what one ordinary step costs, in the caller's unit
    * @returns {CostRule}
-   * @example Kit.walk.alternating(5)   // diagonals cost 5, 10, 5, 10 ...
+   * @example Kit.walk.oneThenTwo(5)   // diagonals cost 5, 10, 5, 10 ...
    */
-  const alternating = (perStep = 1) => ({
-    rhythm: ALTERNATING_RHYTHM,
-    of: (step) => (step.isDiagonal && step.diagonalsBefore % ALTERNATING_RHYTHM === 1 ? DEAR_DIAGONAL_STEPS * perStep : perStep),
+  const oneThenTwo = (perStep = 1) => ({
+    rhythm: ONE_THEN_TWO_RHYTHM,
+    of: (step) => (step.isDiagonal && step.diagonalsBefore % ONE_THEN_TWO_RHYTHM === 1 ? DEAR_DIAGONAL_STEPS * perStep : perStep),
   });
 
   /**
@@ -411,11 +413,14 @@
    * @returns {CostRule} with the rhythm of the cost it was made from
    * @complexity O(1) time and space for each step priced, beyond what the caller's own answers take
    * @example
-   * const cost = Kit.walk.through(Kit.walk.alternating(5), {
-   *   enters: (cell) => grid.inside(cell.x, cell.y) && !grid.get(cell.x, cell.y).blocksMove,
-   *   multiplierOf: (cell) => grid.get(cell.x, cell.y).moveCost,
-   *   blocksStep: (from, to) => edges.stopsStep(from.x, from.y, to.x, to.y),
+   * // over a made map, or a viewer's own map (ground the viewer does not know stops a step):
+   * const board = Kit.mapMake.boardOf(map, { unknown: Kit.mapMake.UNKNOWN_GROUND });
+   * const cost = Kit.walk.through(Kit.walk.oneThenTwo(5), {
+   *   enters: (cell) => board.inside(cell.x, cell.y) && !board.get(cell.x, cell.y).blocksMove,
+   *   multiplierOf: (cell) => board.get(cell.x, cell.y).moveCost,
+   *   blocksStep: (from, to) => board.edges.stopsStep(from.x, from.y, to.x, to.y),
    * });
+   * // the same as Kit.mapMake.walkCost(board, { cost: Kit.walk.oneThenTwo(5) })
    */
   const through = (cost, { enters = () => true, multiplierOf = () => 1, blocksStep = () => false, cutsCorners = false } = {}) => {
     const open = ruleOf(cost, 'through');
@@ -484,5 +489,5 @@
     return places.length ? Math.min(...places) : null;
   }
 
-  Kit.walk = { MOST_STATES_SEARCHED, plan, priced, reach, labels, labelsByPlace, pastFrom, flat, alternating, through };
+  Kit.walk = { MOST_STATES_SEARCHED, plan, priced, reach, labels, labelsByPlace, pastFrom, flat, oneThenTwo, through };
 })();

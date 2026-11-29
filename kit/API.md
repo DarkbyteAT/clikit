@@ -38,7 +38,7 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [make.js](#makejs) (1) - Kit make: scene-building helpers.
 - [theme.js](#themejs) (10) - Kit theme: the customisation layer that lets each game's HUD look native to that game.
 - [ui.js](#uijs) (2) - Kit ui: the HUD, built from a few primitives.
-- [ui/logic.js](#uilogicjs) (12) - Kit ui logic: the decisions the components make, as pure functions.
+- [ui/logic.js](#uilogicjs) (13) - Kit ui logic: the decisions the components make, as pure functions.
 - [ui/core.js](#uicorejs) (17) - Kit ui core: the foundation every component in kit/ui/ stands on.
 - [ui/scroll.js](#uiscrolljs) (2) - Kit ui scroll: the scrollable pane.
 - [ui/button.js](#uibuttonjs) (1) - Kit ui button: the one pressable control.
@@ -143,9 +143,9 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [area.js](#areajs) (11) - Kit area: the cells an area shape covers on a tiling, counted by how much of each cell the shape covers.
 - [doors.js](#doorsjs) (0) - Kit doors: doors as plain rows that open, shut and lock, and what a page asks about them.
 - [light.js](#lightjs) (0) - Kit light: lights on a square board, how brightly each cell is lit, and what each viewer sees by that light.
-- [viewer-view.js](#viewer-viewjs) (9) - Kit viewer view: what one viewer is sent of a scene, made only from what that viewer may see.
+- [viewer-view.js](#viewer-viewjs) (11) - Kit viewer view: what one viewer is sent of a scene, made only from what that viewer may see.
 - [map-make.js](#map-makejs) (0) - Kit map make: a map as plain data, the pure edits that make one, the rooms it holds, and the ground that Kit.ui.Board, Kit.sight and Kit.mea
-- [ui/plan-logic.js](#uiplan-logicjs) (18) - Kit ui plan logic: the rules of the confirm panel and the amount stepper, as pure functions.
+- [ui/plan-logic.js](#uiplan-logicjs) (25) - Kit ui plan logic: the rules of the confirm panel and the amount stepper, as pure functions.
 - [ui/plan.js](#uiplanjs) (2) - Kit ui plan: the confirm panel and the amount stepper.
 - [ui/grid-logic.js](#uigrid-logicjs) (18) - Kit ui grid logic: the sums a drawn grid needs, as pure functions, so they run in node and are tested there.
 - [ui/grid-view.js](#uigrid-viewjs) (5) - Kit grid view: a small drawing of any tiling (squares or hexagons) that a page hands rows to, and that reports what the person pointed at an
@@ -5776,7 +5776,8 @@ The element builder is also available without a HUD instance (the shell builds t
 >
 > Owns:  `Kit.uiLogic`: the notice queue (what is showing, what waits), roving focus (which item an arrow key
 >        lands on), selection (single and multiple), text search over rows, fraction clamping, where a popover goes,
->        which ends of a scroll pane have more beyond them, and a stylesheet turned into one that one class beats.
+>        which ends of a scroll pane have more beyond them, a stylesheet turned into one that one class beats, and
+>        whether a colour handed in is one of the plain forms that may be set in a style (plainColourOf).
 >        The form controls' own decisions are in ui/form-logic.js.
 > Does not own: any element or event (the component files beside this one apply these decisions to the DOM).
 >
@@ -5923,6 +5924,34 @@ Urgency is said on its own; left out, it follows the tone (a "bad" banner is urg
 
 ```js
 bannerRole('bad', 'polite') // 'status': a line that stands for minutes is not an alert
+```
+
+### `Kit.uiLogic.plainColourOf(value)`
+
+The CSS a colour handed in from outside is set as, or null when it is not one of a few plain forms. A token
+name (two dashes, a letter, then letters, digits, "-" or "_", such as "--player-2") becomes var(--player-2). A
+colour written as "#" and 3, 4, 6 or 8 hex digits, a colour name of letters only ("teal"), or rgb(), rgba(),
+hsl() or hsla() holding only numbers, "%", ",", spaces and at most one "/" is kept as it is. Nothing else
+passes, so no accepted text holds a ";", a brace, a quote, a backslash, a url( or a var( of its own: set as
+one property's value it cannot add a declaration or load an address. This checks the form only; a page still
+asks the browser (CSS.supports) whether a name is a colour it knows.
+
+- `value` *\** - the colour as handed in, such as a colour a player chose
+
+**Returns** *string\|null*
+
+**Complexity** O(length of the text) time
+
+```js
+plainColourOf('--player-2')   // "var(--player-2)"
+```
+
+```js
+plainColourOf('#7fc8a9')   // "#7fc8a9"
+```
+
+```js
+plainColourOf('red; transform: scale(9)')   // null
 ```
 
 ### Types
@@ -18599,7 +18628,7 @@ A tiling by name.
 **Returns** *Tiling*
 
 ```js
-Kit.tiling.of(map.tiling).neighbours({ x: 4, y: 4 })
+Kit.tiling.of('hex-flat').neighbours({ x: 4, y: 4 })   // the six cells round it
 ```
 
 ### `Kit.tiling.keyOf(cell)`
@@ -18672,7 +18701,7 @@ Kit.tiling.heavierLines(10, 5)   // [5]: boundary 10 is the far edge
 > Owns:  Kit.walk - `plan` (the cheapest walk between two cells under a cost the caller gives, with the cost of
 >        each step and the running total), `priced` (the same figures for a walk the caller already has, such as
 >        one a hand dragged), `reach` (every cell a budget reaches), `labels` (the words to draw on each step),
->        and three ready costs: `flat`, `alternating` and `through`.
+>        and three ready costs: `flat`, `oneThenTwo` and `through`.
 > Does not own: the grid (Kit.tiling), what stands in a cell, what a rule system charges for a step (the caller's
 >        cost says), or drawing. Kit.measure in kit/sight.js keeps its own route for square boards with one
 >        multiplier a cell; this file is for a cost the caller writes, on any tiling, with every step priced.
@@ -18703,17 +18732,18 @@ a piece can afford one way and the rest another.
 - `from` *Cell*
 - `to` *Cell*
 - `options` *Object*
-- `options.cost` *CostRule\|StepCost* - what a step costs: a ready cost (flat, alternating, through) or the caller's own
+- `options.cost` *CostRule\|StepCost* - what a step costs: a ready cost (flat, oneThenTwo, through) or the caller's own
 - `[options.inside]` *function(Cell): boolean* - true for cells on the board; without it the board has no edge
 - `[options.budget]` *number* - how much the walker has to spend. The walk may cost more: its steps say where it runs out
 - `[options.mostCost]` *number* - give up beyond this cost. Pass the budget here too when a walk past the budget is of no use
+- `[options.mostCells]` *number* - how many cells the search may look at before it stops with an error (default MOST_STATES_SEARCHED, 200,000): raise it for a board larger than that, lower it to keep a search short
 
 **Returns** *WalkPlan\|null* null when there is no way (or none within mostCost)
 
 **Complexity** O(n log n) time and O(n) space, n = cells cheaper to reach than the destination, times the cost's rhythm
 
 ```js
-const plan = Kit.walk.plan(Kit.tiling.square(), { x: 1, y: 1 }, { x: 6, y: 4 }, { cost: Kit.walk.alternating(5), budget: 30, inside });
+const plan = Kit.walk.plan(Kit.tiling.square(), { x: 1, y: 1 }, { x: 6, y: 4 }, { cost: Kit.walk.oneThenTwo(5), budget: 30, inside });
 plan.steps.map((step) => step.total)   // [0, 5, 15, 20, 25, 30]
 ```
 
@@ -18743,7 +18773,7 @@ within the budget.
 
 - `tiling` *Object*
 - `from` *Cell* - where the walk starts; not listed
-- `options` *{cost: (CostRule\|StepCost), budget: number, inside?: function(Cell): boolean}*
+- `options` *{cost: (CostRule\|StepCost), budget: number, inside?: function(Cell): boolean, mostCells?: number}*
 
 **Returns** *Array\<{x: number, y: number, cost: number}\>* nearest first, then row by row
 
@@ -18782,7 +18812,7 @@ on its own visit.
 
 **Returns** *Array\<{place: number, label: {x: number, y: number, text: string, isOverBudget?: boolean}}\>*
 
-**Complexity** O(cells + labels)
+**Complexity** O(cells + labels) time and space: the cells are read once, and each visit to a cell is passed over at most once however many labels name it (a path and its labels may come from another player)
 
 ```js
 Kit.walk.labelsByPlace(plan.steps, Kit.walk.labels(plan))[0].place   // 1: the first label is on the second cell
@@ -18801,7 +18831,7 @@ label says so. Every view that draws a path asks this, so a path is past its bud
 **Complexity** O(cells + labels)
 
 ```js
-Kit.walk.pastFrom(Kit.walk.plan(tiling, from, to, { budget: 3 }).steps)   // 4 on open ground: the fifth cell costs 4
+Kit.walk.pastFrom(Kit.walk.plan(Kit.tiling.square(), { x: 0, y: 0 }, { x: 6, y: 0 }, { cost: Kit.walk.flat(1), budget: 3 }).steps)   // 4: the fifth cell costs 4
 ```
 
 ### `Kit.walk.flat(perStep = 1)`
@@ -18820,20 +18850,22 @@ Kit.walk.flat(5)   // five feet a square, any direction
 
 _Undocumented: add a JSDoc block in the source._
 
-### `Kit.walk.alternating(perStep = 1)`
+### `Kit.walk.oneThenTwo(perStep = 1)`
 
 A cost whose diagonal steps cost one step, then two, then one, in turn (the count many square-grid games
 use so that a diagonal walk is not shorter than it looks). Steps to a side neighbour always cost one.
+Named for what it charges: `Kit.measure`'s rule 'alternating' (kit/sight.js) is the same count along a ruler,
+but its search charges every diagonal step 1.5, so its reach is not this one's.
 
 - `[perStep=1]` *number* - what one ordinary step costs, in the caller's unit
 
 **Returns** *CostRule*
 
 ```js
-Kit.walk.alternating(5)   // diagonals cost 5, 10, 5, 10 ...
+Kit.walk.oneThenTwo(5)   // diagonals cost 5, 10, 5, 10 ...
 ```
 
-#### `Kit.walk.alternating().of(step)`
+#### `Kit.walk.oneThenTwo().of(step)`
 
 _Undocumented: add a JSDoc block in the source._
 
@@ -18855,11 +18887,14 @@ to say; this only puts the answers together.
 **Complexity** O(1) time and space for each step priced, beyond what the caller's own answers take
 
 ```js
-const cost = Kit.walk.through(Kit.walk.alternating(5), {
-  enters: (cell) => grid.inside(cell.x, cell.y) && !grid.get(cell.x, cell.y).blocksMove,
-  multiplierOf: (cell) => grid.get(cell.x, cell.y).moveCost,
-  blocksStep: (from, to) => edges.stopsStep(from.x, from.y, to.x, to.y),
+// over a made map, or a viewer's own map (ground the viewer does not know stops a step):
+const board = Kit.mapMake.boardOf(map, { unknown: Kit.mapMake.UNKNOWN_GROUND });
+const cost = Kit.walk.through(Kit.walk.oneThenTwo(5), {
+  enters: (cell) => board.inside(cell.x, cell.y) && !board.get(cell.x, cell.y).blocksMove,
+  multiplierOf: (cell) => board.get(cell.x, cell.y).moveCost,
+  blocksStep: (from, to) => board.edges.stopsStep(from.x, from.y, to.x, to.y),
 });
+// the same as Kit.mapMake.walkCost(board, { cost: Kit.walk.oneThenTwo(5) })
 ```
 
 #### `Kit.walk.through().of(step)`
@@ -20296,7 +20331,7 @@ Kit.area.edge({ shape: 'cone', origin: { x: 4, y: 4 }, size: 3, direction: Math.
   - `dim` *number* - how many cells further its outer range reaches
   - `[gives]` *{bright?: string, dim?: string}* - the level each range gives, by level id; absent (or a range left out): the inner range gives "bright" and the outer "dim"
   - `[colour]` *string* - for the Board's pool of light: a CSS colour or a palette key
-  - `[isOn]` *boolean* - default true
+  - `[isOn]` *boolean* - default true Any other field is the game's own (LIGHT_FIELDS are the kit's): plain data, as Kit.doors.ownFieldsProblem checks it
 - **SenseRow** - one way of seeing
   - `id` *string*
   - `label` *string*
@@ -20326,7 +20361,9 @@ Kit.area.edge({ shape: 'cone', origin: { x: 4, y: 4 }, size: 3, direction: Math.
 >
 > Owns:  Kit.viewerView: `RULES` (the kit's rule rows for common kinds of thing: pieces, doors, walls, regions,
 >        marks, notes, lights, each with the check of its own fields), `doorsRule` (the doors row over a set of
->        door states, Kit.doors or a configured one), `rulesFor` (a caller's rows laid over them), `of` (one
+>        door states, Kit.doors or a configured one, and who owns a door), `marksRule` (the marks row over a tiling,
+>        Kit.tiling), `NO_MAP_RULES` (the rows to lay for a game with no map), `rulesFor` (a caller's rows laid over
+>        them), `of` (one
 >        viewer's view of a scene), `remembered` (a viewer's memory, built from the views it was sent), `bytes` (a
 >        view as canonical JSON in UTF-8), `digest` (a short text for showing two byte strings are equal),
 >        `differences` (the paths at which two views differ) and `hiddenFrom` (what a viewer is not sent, for a
@@ -20367,16 +20404,21 @@ Kit.area.edge({ shape: 'cone', origin: { x: 4, y: 4 }, size: 3, direction: Math.
 >   what an owner name owns by choosing that name as its id.
 > - The viewer is read once: its id, sees, owns and seesAll are copied at the entry and only the copy is read; a
 >   rule's functions are handed that copy (frozen), never the object the caller passed.
-> - Doors (the kit's row, doorsRule): a viewer who does not own a door is sent what its state looks like, not what
->   it is, as the door states in force say (Kit.doors.lookOf): the kit's locked door is sent as shut. Only its owner
->   and a referee are sent "locked". A door whose state is not one of those states is refused, in the same words
->   for every viewer, so no state is sent that the states do not say how to show.
+> - Doors (the kit's row, doorsRule): a door's owner is what the row's ownerOf gives (the kit's row: the door's
+>   `owner` field when it is a text, else nobody). A viewer whose `owns` holds that name, and a referee, are sent the
+>   door's real state; anyone else is sent what that state looks like, as the door states in force say
+>   (Kit.doors.lookOf): the kit's locked door is sent as shut. A door with no owner is sent as it looks to every
+>   player. A door whose state is not one of those states is refused, in the same words for every viewer, so no
+>   state is sent that the states do not say how to show.
 > - Walls (the kit's row): a thin wall on a side of a cell stands on the cells either side of it, and is shown when
 >   one of them is seen; it is remembered. A wall has no id field, as a map holds it: its row's `idOf` names it by
 >   its boundary, and it is sent with only x, y, side and kind.
-> - Regions (the kit's row): a region is shown when one of its cells is seen now or was sent before, and its cells
->   are cut to those cells (`cutCells`), so the shape of a room not yet seen is not told. A cell counts as sent
->   before when the viewer's memory holds a tile for it.
+> - Regions (the kit's row): what a viewer is told about a cell it does not see now never changes with the present.
+>   A region is in `things.regions` when one of its cells is seen now, its cells there cut to the cells seen now
+>   (`cutCells`), so the shape of a room past what is seen is not told. `lastSeen.regions` holds, for each region the
+>   viewer was sent before, the cells last sent that are not seen now, with the label and look last sent; a region
+>   with none of those is left out. `remembered` joins the two parts by id. So a region added, removed or changed
+>   only on cells the viewer does not see now changes no byte.
 > - Memory is built only from views, so it cannot hold anything the viewer was not sent. A memory names its viewer,
 >   and `of` refuses another viewer's memory. `of` checks a memory's whole shape: only its own keys, one tile a
 >   cell, each a text or null, each kind a list of things with ids of their own, each passing its row's check and
@@ -20418,19 +20460,21 @@ Kit.area.edge({ shape: 'cone', origin: { x: 4, y: 4 }, size: 3, direction: Math.
 >   chooses when a picture may show what it covers, such as `art: { cellsOf: (art) => the cells of its rectangle,
 >   shown: (art, viewer, isCellSeen) => true when every one of them is seen, fields: ['id', 'src', 'x', 'y', 'w',
 >   'h', 'opacity'] }`.
-> - Squares: a piece's size is a square of cells, size by size from its top-left cell, on a square grid. A game on
->   hexagons, or with pieces of other shapes, replaces the row's cellsOf: `{ ...Kit.viewerView.RULES.pieces,
->   cellsOf: (piece, board) => the cells it covers, cut to the board }`.
+> - Squares. Three of the kit's rows hold a square grid: pieces (a size is a square of cells, size by size from the
+>   piece's top-left cell), doors and walls (a side is north, east, south or west, and the cell across it is one step
+>   that way). A game on hexagons replaces each one's cellsOf: `{ ...Kit.viewerView.RULES.pieces, cellsOf: (piece,
+>   board) => the cells it covers, cut to the board }`, and likewise for its doors and walls with its own sides.
+>   Marks take the tiling: the kit's row finds a point's cell on squares, and `Kit.viewerView.marksRule(tiling)` gives
+>   the row over another (Kit.tiling.hex()). Notes have no place; lights stand on a cell and regions list their
+>   cells, so both hold on any tiling.
 > - A game with no map (only cards and hands) passes a scene with no board: the view's board is null and no cell is
->   seen. It drops the kit's rows for things with a place, `rules: { pieces: null, doors: null, walls: null,
->   regions: null, lights: null, marks: null }`; a thing of those kinds is otherwise refused, since it stands on no
->   board.
+>   seen. It lays `Kit.viewerView.NO_MAP_RULES`, which removes the kit's rows for things with a place, under its own:
+>   `rules: { ...Kit.viewerView.NO_MAP_RULES, cards }`. Without it a view holds an empty list for each map kind, and
+>   a thing of those kinds is refused, since it stands on no board.
 > - A thing with no place (an empty `cellsOf`) is never in sight: give its kind 'owned', 'always' or a function.
 > - A mark that reaches from seen into unseen cells is sent whole, every point of it.
 > - A remembered tile is what the viewer saw last. When the map changes there, the viewer keeps the old tile until
 >   it sees the cell again; that is the point of memory, but a page that wants changes told must send them.
-> - A region is sent, with its label and look as they are now, whenever one of its cells is known, seen now or not:
->   a region's label or look that changes while the viewer is away is told. Give a region a new id where that matters.
 > - Absent and null: a field missing from one thing and null on another is sent as it is. Where that difference
 >   itself tells something, give every thing the field.
 > - A `shown` function, a `cellsOf`, an `idOf`, a `check` and a `seenAs` are the caller's code: whatever they read decides
@@ -20448,7 +20492,7 @@ Kit.area.edge({ shape: 'cone', origin: { x: 4, y: 4 }, size: 3, direction: Math.
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-viewer-view.js.
 >
 > @layer models
-> @needs core seeded doors
+> @needs core seeded doors tiling
 
 ### `Kit.viewerView.RULES`
 
@@ -20456,20 +20500,31 @@ The kit's rows for the common kinds of thing. Their fields are those Kit.ui.Boar
 so a view's lists can be handed to them. A caller lays its own rows over these (rulesFor); a kind none names is
 not sent.
 
-### `Kit.viewerView.doorsRule(doors)`
+### `Kit.viewerView.NO_MAP_RULES`
 
-The doors row over a set of door states: Kit.doors, or what Kit.doors.configured gave. A door's state is sent to
-a viewer who does not own it as the states say it looks (doors.lookOf: the kit's locked door looks shut), and a
-door whose state is not one of these states is refused, in the same words for every viewer.
+The rows a game with no map lays under its own: every kit row for a thing with a place removed, so a view holds
+only the game's own kinds and the kit's notes.
+
+```js
+Kit.viewerView.of({ things: { cards, notes } }, viewer, { rules: { ...Kit.viewerView.NO_MAP_RULES, cards: cardRow } })
+```
+
+### `Kit.viewerView.doorsRule(doors, options = {})`
+
+The doors row over a set of door states: Kit.doors, or what Kit.doors.configured gave. A door's owner is what
+ownerOf gives; a viewer whose owns holds it is sent the door's real state, and anyone else (a referee aside) the
+state as the states say it looks (doors.lookOf: the kit's locked door looks shut). A door whose state is not one
+of these states is refused, in the same words for every viewer.
 
 - `doors` *Object* - Kit.doors or a configured one: STATES, and lookOf(stateId) -> the id it looks like
+- `[options]` *{ownerOf?: function(Object): (string\|null)}* - ownerOf(door) -> an owner name or null; default: the door's `owner` field when it is a text, else no owner
 
 **Returns** *KindRule*
 
 **Complexity** O(1)
 
 ```js
-rules: { doors: Kit.viewerView.doorsRule(Kit.doors.configured({ states: { ajar: { label: 'Ajar', blocksMove: false, blocksSight: false } } })) }
+rules: { doors: Kit.viewerView.doorsRule(Kit.doors.configured({ states: { ajar: { label: 'Ajar', blocksMove: false, blocksSight: false } } }), { ownerOf: (door) => (door.key ? 'key:' + door.key : null) }) }
 ```
 
 #### `Kit.viewerView.doorsRule().check(door, board)`
@@ -20477,6 +20532,26 @@ rules: { doors: Kit.viewerView.doorsRule(Kit.doors.configured({ states: { ajar: 
 _Undocumented: add a JSDoc block in the source._
 
 #### `Kit.viewerView.doorsRule().seenAs(door)`
+
+_Undocumented: add a JSDoc block in the source._
+
+### `Kit.viewerView.marksRule(tiling)`
+
+The marks row over a tiling (Kit.tiling.square(), Kit.tiling.hex(), ...): a mark (Kit.ui.Board's Mark) stands on
+the cells its points lie in, as the tiling's cellAt finds them, and is its owner's, and anyone's who sees one of
+those cells unless it is on the private layer (Kit.ui.Board's two words).
+
+- `tiling` *{cellAt: function({x: number, y: number}): {x: number, y: number}}* - from Kit.tiling
+
+**Returns** *KindRule*
+
+**Complexity** O(1)
+
+```js
+rules: { marks: Kit.viewerView.marksRule(Kit.tiling.hex()) }
+```
+
+#### `Kit.viewerView.marksRule().check(mark, board)`
 
 _Undocumented: add a JSDoc block in the source._
 
@@ -20514,20 +20589,23 @@ send(Kit.viewerView.bytes(view));
 memory = Kit.viewerView.remembered(memory, view);
 ```
 
-### `Kit.viewerView.remembered(memory, view)`
+### `Kit.viewerView.remembered(memory, view, options = {})`
 
 A viewer's memory after it was sent a view: the tiles it has been sent, and every thing as last sent. Built only
-from views, never from a scene, so it cannot hold anything the viewer was not sent.
+from views, never from a scene, so it cannot hold anything the viewer was not sent. A kind whose row cuts cells
+(`cutCells`, the kit's regions) is held as one thing a name: its part sent now and its part in lastSeen joined,
+the cut cells of both together and every other field as sent now.
 
 - `memory` *Memory\|null\|undefined* - the memory the view was made with (only its viewer is checked: the view already holds what it remembered)
 - `view` *View* - from `of`, made with that memory
+- `[options]` *{rules?: Object\<string, KindRule\|null\>}* - the rows the view was made with (rulesFor), so the rows that cut cells are known; default the kit's
 
 **Returns** *Memory* a new memory
 
 **Complexity** O(cells + things in the view)
 
 ```js
-memory = Kit.viewerView.remembered(memory, Kit.viewerView.of(scene, viewer, { memory }));
+memory = Kit.viewerView.remembered(memory, Kit.viewerView.of(scene, viewer, { memory, rules }), { rules });
 ```
 
 ### `Kit.viewerView.bytes(view)`
@@ -20627,7 +20705,7 @@ Kit.viewerView.hiddenFrom(scene, { id: 'ref', seesAll: true }) // { things: {}, 
   - `[check]` *function(Object, BoardSize): (string\|null)* - what is wrong with a thing, in words that follow its name ("stands at (9, 0), off a board 5 by 2; fix: ..."), or null for a good one. Asked once of every thing for the whole scene, and of things in a memory as they were sent, so it must pass the fields in `fields`
   - `[seenAs]` *function(Object): Object* - the thing as it looks to a viewer who does not own it (a locked door looks shut); it keeps its id. Absent: it looks as it is
   - `[idOf]` *function(Object): string* - the name of a thing that has no id field (a wall, by its boundary), unique within its kind; it is also asked of things as they were sent, so it must work on the fields in `fields`. Things of such a kind are sent without an id
-  - `[cutCells]` *string[]* - fields holding lists of cells ({ x, y }) that are cut, for each viewer, to the cells it sees now or was sent before (a region's cells)
+  - `[cutCells]` *string[]* - fields holding lists of cells ({ x, y }) that are cut, for each viewer, to the cells it sees now (a region's cells). With `remembers`, lastSeen holds the thing as last sent with those fields cut to the cells not seen now (left out when they are all empty), and `remembered` joins the two parts by name
 - **ViewBoard**
   - `w` *number*
   - `h` *number*
@@ -20674,14 +20752,18 @@ Kit.viewerView.hiddenFrom(scene, { id: 'ref', seesAll: true }) // { things: {}, 
 >        a map (rooms, roomRegions), the ground as a board (boardOf), cleaning a map read from saved data
 >        (cleaned, LIMITS) and saying why one is refused (cleanedOrWhy), a map as a scene for Kit.viewerView
 >        (sceneOf), and a viewer's view back as a map whose unknown cells are null (mapOfView), which boardOf
->        draws as cells with no ground. A game's own plain-data fields on a tile, a wall kind or a door state ride
->        on its row and on the board's cells and edges.
+>        draws as cells with no ground unless given a row for them (boardOf's unknown, UNKNOWN_GROUND), a Kit.walk
+>        cost over a board (walkCost), everything Kit.ui.Board takes for one viewer from that viewer's view
+>        (boardViewOf), and the Kit.viewerView rows a maker's scene needs (viewRules). A game's own plain-data
+>        fields on a tile, a wall kind or a door state ride on its row and on the board's cells and edges; its own
+>        fields on a map's rows (walls, doors, lights, regions, art) are kept by every edit and by cleaned, or
+>        refused naming the field.
 > Does not own: what a door's states and acts are (Kit.doors), light and sight (Kit.light, Kit.sight), routes and
 >        distances (Kit.measure, over boardOf), undo (Kit.history over whole maps), drawing, or any game rule: what
 >        a tile costs to cross or what a wall stops are rows the caller can replace. Squares only.
 >
 > @layer compositions
-> @needs core space sight doors light
+> @needs core space sight doors light walk viewer-view
 
 ### Types
 
@@ -20690,7 +20772,7 @@ Kit.viewerView.hiddenFrom(scene, { id: 'ref', seesAll: true }) // { things: {}, 
   - `x` *number*
   - `y` *number*
   - `side` *'north'\|'east'\|'south'\|'west'*
-  - `kind` *string* - a key of the wall kinds in force (WALL_KINDS by default)
+  - `kind` *string* - a key of the wall kinds in force (WALL_KINDS by default) Every row of a map may carry fields of the game's own beside the kit's: plain data (Kit.doors.ownFieldsProblem)
 - **RegionRow** - a named set of cells, as Kit.ui.Board draws regions
   - `id` *string*
   - `label` *string*
@@ -20738,6 +20820,7 @@ Kit.viewerView.hiddenFrom(scene, { id: 'ref', seesAll: true }) // { things: {}, 
   - `mostName` *string* - what that bound is, for the reason: a LIMITS name
   - `[isExact]` *boolean* - it must hold exactly "most" rows (the tiles: one a cell)
   - `cleanOne` *function(\*, number): {row: \*, why: string\|null}* - (row, index) -> its copy, or why not
+  - `[listProblem]` *function(Array): (string\|null)* - why the list as a whole is refused, asked before any row is read (the cells in all regions)
 
 ## ui/plan-logic.js
 
@@ -20782,9 +20865,69 @@ its limit and say how many were left out, so drawing never throws because of wha
 
 No option raises these: no use found needs more, and a page that did would be showing more than a person reads.
 
+### `Kit.uiLogic.PLAN_LIMITS_LOWEST`
+
+The lowest each limit may be lowered to for one panel or stepper (see planLimits): one item of a list, and for a
+text one character and CUT_MARK. A limit can be lowered, never raised past PLAN_LIMITS.
+
 ### `Kit.uiLogic.CUT_MARK`
 
 What ends a text that was cut to its limit, so a reader sees that something was left out.
+
+### `Kit.uiLogic.PLAN_WORDS`
+
+Every word the confirm panel, the amount stepper and the flow add of their own, in English. A game lays its own
+over these through planWords (a `words` option or prop); a word it leaves out keeps the kit's.
+
+### `Kit.uiLogic.PLAN_WORDS_LONGEST`
+
+The longest a game's word may be, characters: as long as a reason, which is the longest text the kit bounds.
+
+### `Kit.uiLogic.PLAN_ERROR_VALUE_MOST`
+
+The most characters of a value an error message quotes, cut with CUT_MARK past that: enough to know the value
+again, and never a whole page of someone's text copied into every error and every log.
+
+### `Kit.uiLogic.planWords(words)`
+
+The words a panel, a stepper or a flow uses: the kit's (PLAN_WORDS) with a game's own laid over them.
+
+- `[words]` *Object\<string, string\>* - any of PLAN_WORDS' names, each plain text of 1 to PLAN_WORDS_LONGEST characters; a word that counts (moreLines, moreReasons, moreAmounts) holds {count} where the number goes
+
+**Returns** *Readonly\<Object\<string, string\>\>*
+
+**Complexity** O(words) time
+
+```js
+planWords({ costLabel: 'Price' }).costLabel // 'Price'
+```
+
+### `Kit.uiLogic.planLimits(limits)`
+
+The limits one panel or stepper keeps to: PLAN_LIMITS with a caller's lower ones laid over them.
+
+- `[limits]` *Object\<string, number\>* - any of PLAN_LIMITS' names, each a whole number from PLAN_LIMITS_LOWEST to PLAN_LIMITS
+
+**Returns** *Readonly\<Object\<string, number\>\>*
+
+**Complexity** O(limits) time
+
+```js
+planLimits({ mostRows: 3 }).mostRows // 3
+```
+
+### `Kit.uiLogic.amountsLeftOut(count, words = PLAN_WORDS)`
+
+The words a stepper shows when it left rows out.
+
+- `count` *number* - how many rows were left out, 1 or more
+- `[words]` *Object\<string, string\>* - a table from planWords; the kit's when left out
+
+**Returns** *string*
+
+```js
+amountsLeftOut(2) // '2 more amounts are not shown.'
+```
 
 ### `Kit.uiLogic.amountStart(rows)`
 
@@ -20878,24 +21021,29 @@ has its reason in words beside it.
 
 **Complexity** O(rows) time
 
-### `Kit.uiLogic.amountRowsDrawn(rows)`
+### `Kit.uiLogic.amountRowsDrawn(rows, options)`
 
-The rows a stepper draws: the lowest PLAN_LIMITS.mostRows of them, checked and with each text cut, and how many
-were left out. Unlike the amount rules it does not refuse too many rows, so a stepper never throws while drawing.
+The rows a stepper draws: the lowest PLAN_LIMITS.mostRows of them (or a lower limit handed in), checked and with
+each text cut, and how many were left out. Unlike the amount rules it does not refuse too many rows, so a stepper
+never throws while drawing.
 
 - `rows` *AmountRow[]* - lowest amount first
+- `[options]` *{limits?: Object\<string, number\>}* - `limits`: lower limits, as planLimits takes them
 
 **Returns** *{rows: AmountRow[], leftOut: number}*
 
 **Complexity** O(rows) time
 
-### `Kit.uiLogic.planChecked(plan)`
+### `Kit.uiLogic.planChecked(plan, options)`
 
 Checks a plan and fills its defaults: "Confirm" and "Cancel" for the buttons, a plain tone for each line, and an
 empty list of blockers.
-Every text longer than its PLAN_LIMITS length is cut, with CUT_MARK at its end.
+Every text longer than its PLAN_LIMITS length (or a lower one handed in) is cut, with CUT_MARK at its end. Blank
+text (a player may have typed it) becomes words.blankText, and blank button words become the kit's own: neither
+is refused, so what a player typed never stops a page. Text that is not text at all is a page's mistake, refused.
 
 - `plan` *Plan*
+- `[options]` *{words?: Object\<string, string\>, limits?: Object\<string, number\>}* - `limits`: lower limits, as planLimits takes them; `words`: a game's words, as planWords takes them, for the stand-in for blank text
 
 **Returns** *Plan* a new plan; the one handed in is not changed
 
@@ -20905,13 +21053,14 @@ Every text longer than its PLAN_LIMITS length is cut, with CUT_MARK at its end.
 planChecked({ title: 'Lift', lines: [] }).confirmLabel // 'Confirm'
 ```
 
-### `Kit.uiLogic.planDrawn(plan)`
+### `Kit.uiLogic.planDrawn(plan, options)`
 
-The plan a panel draws: planChecked's plan, but with too many lines or blockers kept to PLAN_LIMITS instead of
+The plan a panel draws: planChecked's plan, but with too many lines or blockers kept to the limits instead of
 refused. The last line kept says how many lines were left out, and the last blocker kept how many reasons, so a
 blocked plan stays blocked. A panel draws through this so it never throws because of the size of what it is handed.
 
 - `plan` *Plan*
+- `[options]` *{words?: Object\<string, string\>, limits?: Object\<string, number\>}* - a game's words (planWords) for the lines and reasons left out, and lower limits (planLimits)
 
 **Returns** *Plan*
 
@@ -20942,12 +21091,13 @@ Whether the plan can be confirmed now: it has no blockers.
 
 **Returns** *boolean*
 
-### `Kit.uiLogic.planSpoken(plan)`
+### `Kit.uiLogic.planSpoken(plan, options)`
 
 The one sentence a screen reader says for the whole plan: its title, each line, the cost, and whether it can be
 confirmed or why not.
 
 - `plan` *Plan*
+- `[options]` *{words?: Object\<string, string\>, limits?: Object\<string, number\>}* - a game's words (planWords) for "cost", "ready to confirm" and "cannot be confirmed", and lower limits (planLimits)
 
 **Returns** *string*
 
@@ -20962,7 +21112,7 @@ planSpoken({ title: 'Lift', lines: [{ label: 'Does', value: 'Lifts 3 stones' }],
 
 A flow with nothing planned.
 
-- `[options]` *{confirmGuardMs?: number}* - `confirmGuardMs`: how long after a plan is shown or amended, or after the last press of confirm, a confirm is refused, milliseconds, 0 or more (default CONFIRM_GUARD_MS); 0 lets a confirm through at once
+- `[options]` *{confirmGuardMs?: number, words?: Object\<string, string\>}* - `confirmGuardMs`: how long after a plan is shown or amended, or after the last press of confirm, a confirm is refused, milliseconds, 0 or more (default CONFIRM_GUARD_MS); 0 lets a confirm through at once. `words`: a game's words for the refusals (refusedNothingPlanned, refusedBlocked, refusedTooSoon), as planWords takes them
 
 **Returns** *PlanFlowState*
 
@@ -21025,6 +21175,7 @@ if (flow.phase === 'confirmed') apply(flow.plan); else say(flow.refusal.words);
   - `lastPressAt` *?number* - when the last confirm was pressed, whether or not it counted, in the same milliseconds; null before the first
   - `guardMs` *number* - how long after shownAt a confirm is refused, milliseconds
   - `refusal` *?PlanRefusal* - why the last step was refused; null when it was not
+  - `words` *Readonly\<Object\<string, string\>\>* - the words its refusals are made of (PLAN_WORDS, or a game's laid over them)
 
 ## ui/plan.js
 
@@ -21043,13 +21194,16 @@ if (flow.phase === 'confirmed') apply(flow.plan); else say(flow.refusal.words);
 > blockers or rows are kept to the limit with a note of how many were left out, so what another player typed never
 > makes them throw. A page that wants too many refused calls Kit.uiLogic.planChecked when it builds the plan.
 >
+> Every word they add of their own (Cost, step up, the left-out notes and the rest) is a game's to change through a
+> `words` prop, laid over Kit.uiLogic.PLAN_WORDS; a `limits` prop lowers Kit.uiLogic.PLAN_LIMITS for one of them.
+>
 > Any prop may be a plain value or a signal. Both components draw from the theme tokens and Button, so a page
 > restyles them the way it restyles every component (see "Restyling a component" in kit/README.md).
 >
 > @layer presentation
 > @needs core ui ui/core ui/button ui/plan-logic
 
-### `Kit.ui.ConfirmPanel({ plan, onConfirm, onCancel, busy, autoFocus, class: className, children })`
+### `Kit.ui.ConfirmPanel({ plan, onConfirm, onCancel, busy, autoFocus, words: ownWords, limits, class: className, children })`
 
 What an act will do and what it costs, before it happens, with Confirm and Cancel.
 
@@ -21064,6 +21218,8 @@ politely each time it changes. It takes the focus only when `autoFocus` is set, 
 - `[props.onCancel]` *function(): void* - called on Cancel or Escape
 - `[props.busy]` *boolean* - the confirm is under way: Confirm shows it and ignores presses
 - `[props.autoFocus]` *boolean* - put the focus in the panel when it appears
+- `[props.words]` *Object\<string, string\>* - a game's own words for what the panel adds (costLabel, blockedHeading, spokenCost, spokenReady, spokenBlocked, moreLinesLabel, moreLines, moreReasons), laid over Kit.uiLogic.PLAN_WORDS
+- `[props.limits]` *Object\<string, number\>* - lower limits for this panel, laid over Kit.uiLogic.PLAN_LIMITS
 - `[props.class]` *string* - extra CSS classes
 - `[props.children]` *\** - drawn between the lines and the buttons: an AmountStepper goes here
 
@@ -21073,7 +21229,7 @@ html`<${ConfirmPanel} plan=${plan} onConfirm=${confirm} onCancel=${cancel}>
 <//>`
 ```
 
-### `Kit.ui.AmountStepper({ rows, amount, onAmount, label, class: className })`
+### `Kit.ui.AmountStepper({ rows, amount, onAmount, label, words: ownWords, limits, class: className })`
 
 Picks an amount from rows the caller hands in: a minus button, the amount's label and cost, a plus button.
 
@@ -21081,13 +21237,17 @@ Arrow keys and + and - step, passing over rows that cannot be chosen; a digit pi
 go to the lowest and highest that can be chosen. A button with nothing choosable beyond it is disabled, and the
 reason the next row cannot be chosen is shown in words. It is a spinbutton (aria-valuenow, aria-valuetext,
 aria-valuemin, aria-valuemax) named by its label. With one choosable row it shows that row and no buttons.
+Rows past the row limit (Kit.uiLogic.PLAN_LIMITS.mostRows, or a lower one) are left out with a note saying how
+many, and long texts are cut.
 
 - `props` *Object*
 - `props.rows` *Object[]* - AmountRow[] (kit/ui/plan-logic.js), lowest amount first: { amount, label, cost?, canChoose, why? }
 - `props.amount` *number* - the amount shown now
 - `props.onAmount` *function(number): void* - called with the amount a press or a key asks for; the caller sets `amount`
 - `props.label` *string* - what the amount is, for the stepper's name: "Points", "Level"
-- `[props.class]` *string* - extra CSS classes Rows past Kit.uiLogic.PLAN_LIMITS.mostRows are left out with a note saying how many, and long texts are cut.
+- `[props.words]` *Object\<string, string\>* - a game's own words for what the stepper adds (stepDown, stepUp, noWhy, cannotBeChosen, nothingToChoose, oneMoreAmount, moreAmounts), laid over Kit.uiLogic.PLAN_WORDS
+- `[props.limits]` *Object\<string, number\>* - lower limits for this stepper (mostRows and the row texts), laid over Kit.uiLogic.PLAN_LIMITS
+- `[props.class]` *string* - extra CSS classes
 
 **Complexity** O(rows) per render
 
@@ -21296,7 +21456,9 @@ Kit.uiLogic.gridPathParts({ cells: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0
 
 ### `Kit.uiLogic.gridFillOf(fill)`
 
-A fill as CSS writes it: a token name ("--panel") becomes var(--panel); anything else is taken as a CSS colour.
+A fill as CSS writes it, held to the plain forms of Kit.uiLogic.plainColourOf: a token name ("--panel") becomes
+var(--panel), a plain colour ("#7fc8a9", "teal", "rgb(127, 200, 169)") is kept, and anything else is refused, so
+a fill set as a style's value can never carry a second declaration or an address.
 
 - `fill` *string\|undefined*
 
@@ -21312,7 +21474,7 @@ The words that place a cell, counted from one as a person counts: "Row 3, column
 
 ### `Kit.uiLogic.gridToneStyle(row, tones, tonesInSheet, untilSet)`
 
-The colour a tint, an outline or a marker is drawn in, as an inline style that sets --ui-grid-tone, or null when
+The colour a tint, an outline or a marker is drawn in, as a style object that sets --ui-grid-tone alone, or null when
 the style sheet already draws it. A row's own fill (a token name or a CSS colour: a colour for each player of a
 co-operative game) wins. Else a tone the style sheet has a rule for is left to it, so its token and default hold;
 a tone a page added to the tones table is drawn in its own property, falling back to the colour the view names
@@ -21320,18 +21482,18 @@ until the page sets it, so an added tone never draws nothing. The fallback is th
 is logic and reads no colour of the theme itself.
 
 - `row` *{fill?: string, tone?: string}*
-- `tones` *Object\<string, string\>* - tone name to the CSS custom property it is drawn in (Kit.ui.GRID_TONES)
+- `tones` *Object\<string, string\>* - tone name to the token name it is drawn in (Kit.ui.GRID_TONES)
 - `tonesInSheet` *string[]* - the tones the style sheet has a rule for
-- `untilSet` *string* - CSS for the colour an added tone is drawn in until the page sets its property, such as "var(--accent)"
+- `untilSet` *string* - the token name of the colour an added tone is drawn in until the page sets it, such as "--accent"
 
-**Returns** *string\|null*
+**Returns** *Object\<string, string\>\|null* one property, set by the view through its style object, never joined into style text
 
 ```js
-Kit.uiLogic.gridToneStyle({ fill: '#7fc8a9' }, { reach: '--ui-grid-reach' }, ['reach'], 'gold')   // "--ui-grid-tone: #7fc8a9"
+Kit.uiLogic.gridToneStyle({ fill: '#7fc8a9' }, { reach: '--ui-grid-reach' }, ['reach'], '--gold')   // { "--ui-grid-tone": "#7fc8a9" }
 ```
 
 ```js
-Kit.uiLogic.gridToneStyle({ tone: 'ally' }, { ally: '--ui-grid-ally' }, [], 'gold')   // "--ui-grid-tone: var(--ui-grid-ally, gold)"
+Kit.uiLogic.gridToneStyle({ tone: 'ally' }, { ally: '--ui-grid-ally' }, [], '--gold')   // { "--ui-grid-tone": "var(--ui-grid-ally, var(--gold))" }
 ```
 
 ### `Kit.uiLogic.gridMajorLines(tiling, columns, rows, every)`
@@ -21388,7 +21550,7 @@ Kit.uiLogic.gridMajorLines(Kit.tiling.square(), 12, 9, 5).length   // 3
 > markers or the cursor redraws only that layer (see "@complexity" on GridView).
 >
 > @layer presentation
-> @needs core ui/core ui/scroll ui/grid-logic tiling
+> @needs core ui/core ui/logic ui/scroll ui/grid-logic tiling
 
 ### `Kit.ui.GridView(props)`
 
@@ -21566,7 +21728,7 @@ Kit.uiLogic.paletteRowOf(groups, 'door') // { row: { id: 'door', label: 'Door' }
 ### Types
 
 - **PaletteSwatch** - the little picture beside a row's label
-  - `[fill]` *string* - a CSS colour (or var(--token)) the swatch is filled with
+  - `[fill]` *string* - what the swatch is filled with: a token name ("--board-floor") or a plain colour ("#8a7a64", "teal", "rgb(138, 122, 100)"), the forms Kit.uiLogic.plainColourOf takes; nothing else
   - `[glyph]` *string* - one or two characters drawn on it, so a kind is never told by colour alone
 - **PaletteRow** - one thing a person may choose
   - `id` *string* - unique in the whole palette: it is what the palette hands back
@@ -21595,7 +21757,7 @@ Kit.uiLogic.paletteRowOf(groups, 'door') // { row: { id: 'door', label: 'Door' }
 >        ui/palette-logic.js), or where it sits on the page.
 >
 > @layer presentation
-> @needs core ui ui/core ui/palette-logic ui/scroll
+> @needs core ui ui/core ui/logic ui/palette-logic ui/scroll
 
 ### `Kit.ui.TilePalette({ groups, value, onChoose, label, lying, class: className })`
 
@@ -21765,7 +21927,8 @@ The bytes one looker was sent in Play, as numbers, so a check can compare two of
 > Owns:  the `viewers` screen (open the page with `?play=viewers`): a small made-up cellar on a square board, drawn
 >        once for the referee with everything on it and once for the viewer chosen with a switch, from that
 >        viewer's view alone; beside each board the size of the bytes sent, their digest and the doors as each is
->        sent them; four buttons that change the cellar (move the hidden piece, move a seen piece, open or shut the
+>        sent them, and the lights (a hall lamp in sight, a lantern behind a curtain across the store room, a thin wall
+>        that stops sight); four buttons that change the cellar (move the hidden piece, move a seen piece, open or shut the
 >        door, and the referee's lock on the vault door, which a player is sent as shut either way) and say in
 >        words whether the viewer's bytes stayed equal; and the screen's own rule for which cells a viewer sees now
 >        (Kit.sight.fov from the pieces the viewer owns, walls and a shut door stopping sight). That rule is the

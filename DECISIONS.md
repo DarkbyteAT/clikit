@@ -2656,19 +2656,19 @@ more. **Why.** A review found the words fixed in English, and the class of the l
 promised because the gallery could not draw it. **Rejected:** a words function for each message (it cannot be
 checked as text) and raising limits (no use found). **Cost.** A flow's state now carries its words.
 
-## Two walk sums stay, and under 'alternating' they differ at the edge of a budget
+## Two walk sums stay, under two names, and they differ at the edge of a budget
 
-**Decision.** `Kit.measure` (older than this branch) and `Kit.walk` both stay, and the documents now say that
-they answer differently under the rule both call 'alternating': `Kit.measure`'s search charges every diagonal
+**Decision (the director's, 05:23 on 2026-11-29).** `Kit.measure` (older than this branch) and `Kit.walk` both
+stay; `Kit.walk`'s ready cost is named for what it charges, `Kit.walk.oneThenTwo` (it was `alternating`), so no
+one rule name has two sums, and the documents say how it differs from `Kit.measure`'s rule 'alternating': `Kit.measure`'s search charges every diagonal
 step 1.5, the average of the real 1 and 2 (its own header says so), and `Kit.walk` charges 1, then 2, in turn.
 A walk measured along a ruler agrees in both (a test holds that); the cells within a budget do not: from one
 cell on open ground `Kit.walk.reach` holds 36 cells at a budget of 3 and `Kit.measure.reach` 28. A game uses
 one of the two for both its reach and its walk. **Why not one sum now.** `Kit.measure` is read by
 `Kit.tabletop`, the board sample and the board's own drag preview, all approved and owned outside this
 branch; changing what they count changes where pieces may move on screens this branch does not own.
-**Rejected:** renaming `Kit.measure`'s rule here (the same outside callers pass its name). **Cost.** One rule
-name with two answers until the board's owner moves `Kit.measure` onto `Kit.walk`'s price on squares; it is
-reported to the director for that owner. Also: a search's limit of cells is now an option (`mostCells`), and
+**Rejected:** renaming `Kit.measure`'s rule here (the same outside callers pass its name). **Cost.** Two sums until the board's owner moves `Kit.measure` onto `Kit.walk`'s price on squares or renames
+its rule: a gap listed for that owner, not done in this branch. Also: a search's limit of cells is now an option (`mostCells`), and
 its error names the fix that is left when the board already has an edge.
 
 ## A colour from outside is checked by its form, and set as one property
@@ -2709,3 +2709,27 @@ piece to its cell, and a wider unseen press area would take the presses meant fo
 board's own answer is its zoom (pinch, wheel, fit). The new `GridView` screens are not affected: there a
 press lands on a cell. Reported to the director for the board's owner, with the Back and Restart chips of
 the play shell (38 px, also older than this branch).
+
+## A made map keeps a game's own fields, removes rows by null, and bounds a pasted map by its work
+
+**Decision.** Every row a map holds (walls, doors, lights, regions, art) keeps a game's own fields as plain
+data through every edit and through `cleaned`, or the call is refused naming the field; nothing is dropped
+without a word. `null` removes a row in every `configured` (door states and acts, light levels, tiles, wall
+kinds), refused while something still names the row and for the rows the kit falls back to (floor; dark, dim
+and bright). A pasted map is bounded by the cells of all its regions together (`REGION_CELLS_MAX`, 32,768)
+and the reach of all its lights (`LIGHT_WORK_MAX`, 65,536), chosen from measured cost: at the limits one
+view takes about 30 ms and one pass of light about 50 ms on a board 128 cells a side, and a 17 MB pasted map
+is refused in 2 ms before any row is read. **Why.** Reviews showed a door's own field lost on the first
+reload with no reason given, a game with no locks still offered a lock act, and a map inside every limit
+that took 2 to 3 seconds and 15 MB a view.
+
+## One function from a view to the full board; unknown ground has one meaning for rules
+
+**Decision.** `maker.boardViewOf(view)` gives the board, the light, the pieces (those remembered carrying
+the board's "remembered" state) and the joined regions that `Kit.ui.Board` takes, so no screen cuts, lights
+or remembers by hand. For drawing, a cell the viewer knows nothing of is null; for rules,
+`boardOf(map, { unknown })` puts a row there, and `Kit.mapMake.UNKNOWN_GROUND` is the kit's (it stops a
+step and a line of sight). `maker.walkCost(board)` is the `Kit.walk` cost over a map's ground, and
+`maker.viewRules()` the viewer-view rows a configured maker's scene needs. **Why.** An architecture review
+found each demo screen turning a view into the board's props its own way, and every example in the kit
+crashing on a viewer's own map.

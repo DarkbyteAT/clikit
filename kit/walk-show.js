@@ -94,11 +94,11 @@
       openGround: () => Kit.walk.flat(1),
     },
     {
-      id: 'alternating',
+      id: 'one-then-two',
       label: 'Diagonals 1, then 2',
       needsDiagonals: true,
       notes: { diagonals: 'The first diagonal step costs one pace, the second two, and so on; a step along a side costs one.' },
-      openGround: () => Kit.walk.alternating(1),
+      openGround: () => Kit.walk.oneThenTwo(1),
     },
     {
       id: 'uphill',

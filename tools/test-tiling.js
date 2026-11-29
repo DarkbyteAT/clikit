@@ -297,7 +297,7 @@ test('walk: a planned walk costs what trying every walk finds, on random boards,
     const rough = randomCells(rng, () => true);
     const ground = { enters: (cell) => inside(cell) && !walls.has(keyOf(cell)), multiplierOf: (cell) => (rough.has(keyOf(cell)) ? 2 : 1) };
     const grid = TILINGS[board % TILINGS.length];
-    const rule = walk.through(board % 2 ? walk.alternating(5) : walk.flat(5), ground);
+    const rule = walk.through(board % 2 ? walk.oneThenTwo(5) : walk.flat(5), ground);
     const from = { x: 0, y: 0 };
     const expected = cheapestByRelaxing(grid, from, rule, inside);
     for (let y = 0; y < BOARD_SIDE; y++) for (let x = 0; x < BOARD_SIDE; x++) {
@@ -309,27 +309,27 @@ test('walk: a planned walk costs what trying every walk finds, on random boards,
   }
 });
 
-test('walk: on open squares the alternating cost is the count Kit.measure gives a ruler', () => {
+test('walk: on open squares the one-then-two cost is the count Kit.measure gives a ruler under its rule "alternating"', () => {
   const squares = tiling.square();
   for (let y = 0; y <= 6; y++) for (let x = 0; x <= 6; x++) {
-    const planned = walk.plan(squares, { x: 0, y: 0 }, { x, y }, { cost: walk.alternating(1), inside: insideBoard(8) });
+    const planned = walk.plan(squares, { x: 0, y: 0 }, { x, y }, { cost: walk.oneThenTwo(1), inside: insideBoard(8) });
     assert.strictEqual(planned.total, Kit.measure.between({ x: 0, y: 0 }, { x, y }, 'alternating'), 'to ' + x + ',' + y);
     assert.strictEqual(walk.plan(squares, { x: 0, y: 0 }, { x, y }, { cost: walk.flat(1), inside: insideBoard(8) }).total, Math.max(x, y));
   }
 });
 
 test('walk: each step carries its own cost and the running total, and a budget marks where the walk runs out', () => {
-  const planned = walk.plan(tiling.square(), { x: 1, y: 1 }, { x: 6, y: 4 }, { cost: walk.alternating(5), budget: 20, inside: insideBoard(10) });
+  const planned = walk.plan(tiling.square(), { x: 1, y: 1 }, { x: 6, y: 4 }, { cost: walk.oneThenTwo(5), budget: 20, inside: insideBoard(10) });
   assert.deepStrictEqual(planned.steps.map((step) => step.cost), [0, 5, 10, 5, 5, 5]);
   assert.deepStrictEqual(planned.steps.map((step) => step.total), [0, 5, 15, 20, 25, 30]);
   assert.deepStrictEqual(planned.steps.map((step) => step.isOverBudget), [false, false, false, false, true, true]);
   assert.deepStrictEqual([planned.total, planned.budget, planned.left, planned.isWithinBudget, planned.affordableSteps, planned.refusedAt], [30, 20, -10, false, 3, null]);
   // Accept arm: the same walk with enough to spend is within budget on every step.
-  const afforded = walk.plan(tiling.square(), { x: 1, y: 1 }, { x: 6, y: 4 }, { cost: walk.alternating(5), budget: 30, inside: insideBoard(10) });
+  const afforded = walk.plan(tiling.square(), { x: 1, y: 1 }, { x: 6, y: 4 }, { cost: walk.oneThenTwo(5), budget: 30, inside: insideBoard(10) });
   assert.deepStrictEqual([afforded.isWithinBudget, afforded.left, afforded.affordableSteps], [true, 0, 5]);
-  const free = walk.plan(tiling.square(), { x: 1, y: 1 }, { x: 6, y: 4 }, { cost: walk.alternating(5), inside: insideBoard(10) });
+  const free = walk.plan(tiling.square(), { x: 1, y: 1 }, { x: 6, y: 4 }, { cost: walk.oneThenTwo(5), inside: insideBoard(10) });
   assert.deepStrictEqual([free.budget, free.left, free.isWithinBudget, free.affordableSteps], [null, null, true, 5]);
-  assert.strictEqual(walk.plan(tiling.square(), { x: 1, y: 1 }, { x: 6, y: 4 }, { cost: walk.alternating(5), mostCost: 20, inside: insideBoard(10) }), null, 'no walk within mostCost');
+  assert.strictEqual(walk.plan(tiling.square(), { x: 1, y: 1 }, { x: 6, y: 4 }, { cost: walk.oneThenTwo(5), mostCost: 20, inside: insideBoard(10) }), null, 'no walk within mostCost');
 });
 
 test('walk: the cost is the caller\'s, and is asked about every step with what it needs to answer', () => {
@@ -362,7 +362,7 @@ test('walk: reach lists exactly the cells a plan gets to within the budget', () 
   const inside = insideBoard(BOARD_SIDE);
   const walls = new Set(['2,1', '2,2', '2,3', '4,4']);
   TILINGS.forEach((grid) => {
-    const cost = walk.through(walk.alternating(5), { enters: (cell) => inside(cell) && !walls.has(keyOf(cell)) });
+    const cost = walk.through(walk.oneThenTwo(5), { enters: (cell) => inside(cell) && !walls.has(keyOf(cell)) });
     const from = { x: 1, y: 2 };
     const reached = walk.reach(grid, from, { cost, budget: 15, inside });
     const byKey = new Map(reached.map((cell) => [keyOf(cell), cell.cost]));
@@ -384,8 +384,8 @@ test('walk: reach lists exactly the cells a plan gets to within the budget', () 
 
 test('walk: priced gives a walk already chosen the figures a plan has, and stops at a refused step', () => {
   const inside = insideBoard(10);
-  const planned = walk.plan(tiling.square(), { x: 1, y: 1 }, { x: 6, y: 4 }, { cost: walk.alternating(5), budget: 20, inside });
-  const again = walk.priced(tiling.square(), planned.steps.map((step) => ({ x: step.x, y: step.y })), { cost: walk.alternating(5), budget: 20 });
+  const planned = walk.plan(tiling.square(), { x: 1, y: 1 }, { x: 6, y: 4 }, { cost: walk.oneThenTwo(5), budget: 20, inside });
+  const again = walk.priced(tiling.square(), planned.steps.map((step) => ({ x: step.x, y: step.y })), { cost: walk.oneThenTwo(5), budget: 20 });
   assert.deepStrictEqual(again, planned);
   const walls = new Set(['3,2']);
   const cost = walk.through(walk.flat(1), { enters: (cell) => !walls.has(keyOf(cell)) });
@@ -397,7 +397,7 @@ test('walk: priced gives a walk already chosen the figures a plan has, and stops
 });
 
 test('walk: labels are the running totals, with the unit on the last step', () => {
-  const planned = walk.plan(tiling.square(), { x: 1, y: 1 }, { x: 4, y: 4 }, { cost: walk.alternating(5), budget: 15, inside: insideBoard(10) });
+  const planned = walk.plan(tiling.square(), { x: 1, y: 1 }, { x: 4, y: 4 }, { cost: walk.oneThenTwo(5), budget: 15, inside: insideBoard(10) });
   assert.deepStrictEqual(walk.labels(planned, { unitName: 'ft' }), [
     { x: 2, y: 2, text: '5', isOverBudget: false },
     { x: 3, y: 3, text: '15', isOverBudget: false },

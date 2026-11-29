@@ -273,18 +273,18 @@ async function checkHexagons({ check, shot }, presses) {
   await choose('walk-grid-hex-pointy');
   const onHexes = await presses.notesOfCosts();
   const saysNoDiagonalCost = (notes) => Object.values(notes).every((note) => note && !DIAGONAL_COST_WORDS.test(note));
-  check('on squares the costs say what a diagonal step costs', DIAGONAL_COST_WORDS.test(onSquares.even || '') && DIAGONAL_COST_WORDS.test(onSquares.alternating || ''), onSquares);
+  check('on squares the costs say what a diagonal step costs', DIAGONAL_COST_WORDS.test(onSquares.even || '') && DIAGONAL_COST_WORDS.test(onSquares['one-then-two'] || ''), onSquares);
   check('on squares by sides and on hexagons no cost says a diagonal step costs anything', saysNoDiagonalCost(onSides) && saysNoDiagonalCost(onHexes), { onSides, onHexes });
 
   // A cost about diagonal steps is offered only where there are some; a choice of it waits while the grid has none.
   await choose('walk-grid-square');
-  await choose('walk-cost-alternating');
+  await choose('walk-cost-one-then-two');
   await choose('walk-grid-hex-pointy');
   const whileHexes = await facts();
   await choose('walk-grid-square');
   const backOnSquares = await facts();
   check('on hexagons the diagonal cost is not offered, and a choice of it uses "every step costs 1" meanwhile', JSON.stringify(whileHexes.costs) === JSON.stringify(['even (chosen)', 'uphill']), whileHexes.costs);
-  check('back on squares the diagonal cost the person chose is chosen again', backOnSquares.costs.includes('alternating (chosen)'), backOnSquares.costs);
+  check('back on squares the diagonal cost the person chose is chosen again', backOnSquares.costs.includes('one-then-two (chosen)'), backOnSquares.costs);
   await choose('walk-cost-even');
   await choose('walk-grid-hex-pointy');
   await point(CELLS.hexagon);

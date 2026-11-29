@@ -1333,12 +1333,12 @@ const splitView = () => {
 /** The example the manager's kit/walk.js is to carry for Kit.walk.through, run here as written on a viewer's board. */
 const WALK_THROUGH_EXAMPLE_LINES = [
   'const board = Kit.mapMake.boardOf(map, { unknown: Kit.mapMake.UNKNOWN_GROUND });',
-  'const cost = Kit.walk.through(Kit.walk.alternating(5), {',
+  'const cost = Kit.walk.through(Kit.walk.oneThenTwo(5), {',
   '  enters: (cell) => board.inside(cell.x, cell.y) && !board.get(cell.x, cell.y).blocksMove,',
   '  multiplierOf: (cell) => board.get(cell.x, cell.y).moveCost,',
   '  blocksStep: (from, to) => board.edges.stopsStep(from.x, from.y, to.x, to.y),',
   '});',
-  '// the same as Kit.mapMake.walkCost(board, { cost: Kit.walk.alternating(5) })',
+  '// the same as Kit.mapMake.walkCost(board, { cost: Kit.walk.oneThenTwo(5) })',
 ];
 const WALK_THROUGH_EXAMPLE = WALK_THROUGH_EXAMPLE_LINES.join('\n');
 
@@ -1371,7 +1371,7 @@ test('examples: every example that reads a board runs as written on a viewer\'s 
   const rulesView = runExample(exampleOf('map-make.js', 'maker.viewRules({ doorOwnerOf'), { Kit, maker: mapMake, map: whole, viewer: { id: 'ana', sees: splitSees(whole) } }, 'view');
   same(rulesView.things.doors.map((door) => door.id), ['gate'], 'viewRules\'s example');
   const walkCodePlan = runExample(WALK_THROUGH_EXAMPLE, { Kit, map }, 'Kit.walk.plan(Kit.tiling.square(), from, to, { cost, inside: (cell) => board.inside(cell.x, cell.y) })'.replace('from, to', '{ x: 0, y: 0 }, { x: 2, y: 3 }'));
-  const walkCostPlan = Kit.walk.plan(Kit.tiling.square(), from, to, { cost: mapMake.walkCost(grid, { cost: Kit.walk.alternating(FEET_A_SQUARE) }), inside: (cell) => grid.inside(cell.x, cell.y) });
+  const walkCostPlan = Kit.walk.plan(Kit.tiling.square(), from, to, { cost: mapMake.walkCost(grid, { cost: Kit.walk.oneThenTwo(FEET_A_SQUARE) }), inside: (cell) => grid.inside(cell.x, cell.y) });
   same(walkCodePlan, walkCostPlan, 'the example for Kit.walk.through gives what walkCost gives');
 });
 

@@ -965,13 +965,13 @@
      * between cannot be entered, unless cutsCorners. So no caller writes Kit.walk.through by hand for a map.
      * @param {Object} board   from boardOf, with or without { unknown }
      * @param {{cost?: Object, cutsCorners?: boolean}} [options]   cost: the cost of a step over open ground (a
-     *   Kit.walk rule: Kit.walk.flat(5), Kit.walk.alternating(5); default Kit.walk.flat(1)); cutsCorners: default false
+     *   Kit.walk rule: Kit.walk.flat(5), Kit.walk.oneThenTwo(5); default Kit.walk.flat(1)); cutsCorners: default false
      * @returns {Object} a Kit.walk CostRule with the rhythm of cost
      * @throws when the board is not one from boardOf, or an option is unknown or malformed
      * @complexity O(1) for each step priced
      * @example
      * const board = Kit.mapMake.boardOf(map, { unknown: Kit.mapMake.UNKNOWN_GROUND });
-     * const plan = Kit.walk.plan(Kit.tiling.square(), from, to, { cost: Kit.mapMake.walkCost(board, { cost: Kit.walk.alternating(5) }), inside: (cell) => board.inside(cell.x, cell.y) });
+     * const plan = Kit.walk.plan(Kit.tiling.square(), from, to, { cost: Kit.mapMake.walkCost(board, { cost: Kit.walk.oneThenTwo(5) }), inside: (cell) => board.inside(cell.x, cell.y) });
      */
     const walkCost = (board, options = {}) => {
       const isBoard = !!board && typeof board === 'object' && Number.isInteger(board.w) && Number.isInteger(board.h) && typeof board.get === 'function' &&
