@@ -199,6 +199,31 @@
       },
     },
 
+    // Bright daylight sports: white panels with navy ink and borders, hard drop shadows, sun-yellow accents.
+    daylight: {
+      fonts: ['Bowlby One', 'Baloo 2:wght@700;800'],
+      tokens: {
+        '--display': '"Bowlby One", "Arial Black", sans-serif',
+        '--body': '"Baloo 2", system-ui, sans-serif',
+        '--panel': '#fffdf7',
+        '--ink': '#1f3b5c',
+        '--dim': '#3d5a7a',
+        '--line': '#1f3b5c',
+        '--accent': '#ffcf3f',
+        '--accent-ink': '#1f3b5c',
+        '--accent-edge': '#1f3b5c',
+        '--scrim': 'rgba(31, 59, 92, 0.45)',
+        '--radius': '14px',
+        '--radius-lg': '18px',
+        '--border': '3px',
+        '--shadow': '0 4px 0 #1f3b5c',
+        '--blur': '0px',
+        '--label-case': 'none',
+        '--label-spacing': '0',
+        '--floater': '#1f3b5c',
+      },
+    },
+
     // Hairline minimal: almost no chrome, for calm precise games where the HUD should disappear.
     air: {
       fonts: ['Manrope:wght@400;800'],

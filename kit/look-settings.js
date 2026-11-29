@@ -282,7 +282,7 @@
   const LINE_WIDTH = 2;
 
   /**
-   * The three looks, as data. `label` and `about` are for an editor; the rest are LookSettings.
+   * The looks, as data. `label` and `about` are for an editor; the rest are LookSettings.
    * @type {Record<string, LookSettings & {label: string, about: string}>}
    */
   const PRESETS = {
@@ -313,6 +313,21 @@
       pixelRows: 195,
       snap: true,
       yawSteps: 24,
+      rim: true,
+      bounce: true,
+    },
+    daylight: {
+      label: 'Daylight',
+      about: 'Four tones with soft edges, a hull line, a rim and a back light: bright, even daytime cel shading for a whole scene.',
+      toneCount: 4,
+      dither: 0,
+      ditherSpace: 'screen',
+      softness: 0.06,
+      outline: 'hull',
+      inkWidth: LINE_WIDTH,
+      pixelRows: 0,
+      snap: false,
+      yawSteps: 0,
       rim: true,
       bounce: true,
     },
