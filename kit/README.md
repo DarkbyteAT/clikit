@@ -542,8 +542,8 @@ from the page. The third-party libraries (CDN tags) load before all of it:
 
 ```
 core  rng  model  meta  flow  lanes  scrub  span  blend  space  hash  music  place  place-pointer  puzzle
-route  timer  loot  crowd  craft  net  net-trust  net-claude  dice  odds  sight  tabletop  input  fx  sfx
-make  theme  ui  ui/logic  ui/core  ui/scroll  ui/button  ui/layout  ui/meter  ui/tabs  ui/collection
+route  timer  loot  crowd  craft  net  net-trust  net-claude  dice  odds  tiling  sight  tabletop  input  fx
+sfx  make  theme  ui  ui/logic  ui/core  ui/scroll  ui/button  ui/layout  ui/meter  ui/tabs  ui/collection
 ui/form-logic  ui/field  ui/dialog  ui/notice  ui/popover  views  post  ballistics  loadout  physics  bodies
 touch  pixel  dev  lineage  flags  columns  seeded  pack  palette  surface  region  rig  reach  dynamics
 body-plan  body-parts  body-surface  body-recipe  body-edit  body-store  body-face  body-hair  body-samples
@@ -552,10 +552,10 @@ look-view  look-panel  look-show  figure-layout  sculpt  drape  sculpt-relief  f
 figure-show  motion  gait  swim  act  act-moves  act-sport  act-life  gait-gallery  body-sheet  body-portrait
 body-proof  creator-rows  creator-session  creator-slots  creator-camera  creator-icons  creator-perform
 creator-controls  creator-stage  creator-panels  creator-theme  creator  flight  slingshot  netting  seat
-pixel-grid  paint  paint-mesh  stadium  ui/disclosure  board-camera  board-geometry  board-gestures  tiling
-walk  board-picture  board-draw  board-sample  ui/board  ui/board-tools  board-show  area  doors  light
-viewer-view  map-make  ui/plan-logic  ui/plan  ui/grid-logic  ui/grid-view  ui/palette-logic  ui/tile-palette
-plan-show  walk-show  area-show  map-make-show  viewer-show
+pixel-grid  paint  paint-mesh  stadium  ui/disclosure  board-camera  board-geometry  board-gestures  walk
+board-picture  board-draw  board-sample  ui/board  ui/board-tools  board-show  area  doors  light  viewer-view
+map-make  ui/plan-logic  ui/plan  ui/grid-logic  ui/grid-view  ui/palette-logic  ui/tile-palette  plan-show
+walk-show  area-show  map-make-show  viewer-show
 games/*.js
 ui/gallery
 games/*.js

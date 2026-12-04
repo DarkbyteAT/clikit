@@ -798,7 +798,7 @@ atest('bodies: layers filter contacts, sensors report without pushing, retire is
 });
 // ---- dice, sight, measure, net trust and the hosted-platform transport (kit/dice.js, sight.js, net-trust.js, net-claude.js) ----
 Object.assign(sandbox, { setTimeout, clearTimeout }); // the platform transport debounces with timers
-for (const file of ['dice', 'sight', 'net-trust', 'net-claude']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', file + '.js'), 'utf8'), sandbox, { filename: file + '.js' });
+for (const file of ['tiling', 'dice', 'sight', 'net-trust', 'net-claude']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', file + '.js'), 'utf8'), sandbox, { filename: file + '.js' });
 const { createFakePlatform } = require('./fake-claude.js');
 /** A random source that replays fixed fractions, so a test can dictate every die face. */
 const scriptedRandom = (fractions) => { let index = 0; return () => fractions[index++ % fractions.length]; };
@@ -1514,7 +1514,7 @@ test('measure.area: bursts follow the distance rule, blocks are square, sizes ar
   assert.strictEqual(cellsOf('circle', 2, 'manhattan').length, 13, 'a diamond'); assert.strictEqual(cellsOf('square', 1).length, 9);
   assert.strictEqual(cellsOf('circle', 0).length, 1, 'radius zero is the centre cell'); same(cellsOf('circle', 0)[0], { x: 5, y: 5 });
   assert.ok(cellsOf('circle', 3).every((cell) => Kit.measure.between(centre, cell) <= 3) && cellsOf('circle', 3).some((cell) => cell.x === 8 && cell.y === 5));
-  assert.throws(() => cellsOf('cone', 2), /unknown area shape/);
+  assert.throws(() => cellsOf('ring', 2), /unknown area shape/);
 });
 test('tabletop automations: harm clamps and marks "down", areas pick who is caught, the party travels to free cells by the entry', () => {
   const { harmed, tokensOn, partyTravel, arrivalCells, boardOf, tokensOf, cleanScene, cleanToken, starterEntries, blankSceneEntries, seat, KEYS, isWalkable } = Kit.tabletop;
@@ -1744,7 +1744,7 @@ test('tabletop.boardEntries: a board made elsewhere goes onto the table through 
 // ---- crowd + craft (kit/crowd.js, kit/craft.js): crowd pathing, grid collision, view sync, build-crafting decisions ----
 // ---- the 2D board: camera, geometry, picture, gestures (kit/board-*.js) ----
 // board-picture asks Kit.tiling which grid lines are heavier and Kit.walk where a path passes its budget, so they load before it.
-for (const file of ['board-camera', 'board-geometry', 'tiling', 'walk', 'board-picture', 'board-gestures']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', file + '.js'), 'utf8'), sandbox, { filename: file + '.js' });
+for (const file of ['board-camera', 'board-geometry', 'walk', 'board-picture', 'board-gestures']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', file + '.js'), 'utf8'), sandbox, { filename: file + '.js' });
 {
   const { boardCamera, boardGeometry, boardPicture, boardGestures } = Kit;
   /** Objects made in the sandbox are from another realm, so shapes are compared as JSON. */

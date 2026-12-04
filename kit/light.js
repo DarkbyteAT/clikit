@@ -15,7 +15,7 @@
  *        levels this file returns), or drawing. Squares only, as Kit.sight is.
  *
  * @layer models
- * @needs core sight doors
+ * @needs core sight doors tiling
  */
 (() => {
   // ---- tables ------------------------------------------------------------------------------------------------------
@@ -106,7 +106,7 @@
   const DEFAULT_AMBIENT = 'dark';
 
   /** The options configured() reads, by name. */
-  const OPTION_NAMES = ['levels'];
+  const OPTION_NAMES = ['levels', 'tiling'];
 
   /** The fields of a light row the kit reads; any other field is the game's own (a flicker, a fuel count), plain data. */
   const LIGHT_FIELDS = Object.freeze(['id', 'x', 'y', 'bright', 'dim', 'gives', 'colour', 'isOn']);
@@ -130,6 +130,8 @@
    * past that cell's centre, so a light of 2 lights the cell two along and the cell diagonal from it.
    */
   const HALF_CELL = 0.5;
+  /** Minimum dot product confirming a hex neighbour lies on the side facing an eye. */
+  const HEX_FACE_DOT_EPS = 1e-9;
 
   // ---- checks ------------------------------------------------------------------------------------------------------
 
@@ -288,8 +290,32 @@
    * @param {*} options
    * @returns {Object<string, LevelRow>}
    */
+  /**
+   * Resolve a tiling id or Tiling instance, defaulting to 'square'.
+   * @param {string|Object} [tilingInput]
+   * @returns {Object}
+   */
+  function resolveTiling(tilingInput) {
+    if (tilingInput === undefined || tilingInput === null) return Kit.tiling.of('square');
+    if (typeof tilingInput === 'object' && typeof tilingInput.id === 'string' && typeof tilingInput.centre === 'function') return tilingInput;
+    return Kit.tiling.of(tilingInput);
+  }
+
+  /** Whether a Tiling is a square grid. */
+  const isSquareTiling = (tiling) => tiling.id === 'square' || tiling.id === 'square-sides';
+
+  /** Pick active tiling from options, then grid.tiling, then fallback default tiling. */
+  const activeTilingOf = (options, grid, fallback) =>
+    resolveTiling(options && options.tiling !== undefined ? options.tiling : grid && grid.tiling !== undefined ? grid.tiling : fallback);
+
+  /** Validate configured tiling option if given, keeping base otherwise. */
+  function tilingOver(baseTiling, options) {
+    if (options.tiling === undefined) return baseTiling;
+    return resolveTiling(options.tiling).id;
+  }
+
   function levelRowsOver(base, options) {
-    if (!isPlainObject(options)) fail('configured', 'options are ' + quoted(options) + '; fix: pass { levels? }');
+    if (!isPlainObject(options)) fail('configured', 'options are ' + quoted(options) + '; fix: pass { levels?, tiling? }');
     const unknown = Object.keys(options).find((name) => !OPTION_NAMES.includes(name));
     if (unknown !== undefined) fail('configured', 'unknown option ' + quoted(unknown) + '; fix: the options are ' + OPTION_NAMES.join(', '));
     const given = options.levels === undefined ? {} : options.levels;
@@ -310,13 +336,33 @@
   const squaredRim = (cells) => (cells + HALF_CELL) * (cells + HALF_CELL);
 
   /**
-   * The square of cells within a reach of a cell, cut to the board.
+   * The rectangle of cells covering a reach around a cell, cut to the board.
+   * @param {Object} grid
+   * @param {number} x
+   * @param {number} y
+   * @param {number} reach
+   * @param {Object} activeTiling
    * @returns {{x0: number, y0: number, x1: number, y1: number}} inclusive
    */
-  const boxAround = (grid, x, y, reach) => {
-    const span = Math.floor(reach);
-    return { x0: Math.max(0, x - span), y0: Math.max(0, y - span), x1: Math.min(grid.w - 1, x + span), y1: Math.min(grid.h - 1, y + span) };
-  };
+  function boxAround(grid, x, y, reach, activeTiling) {
+    if (isSquareTiling(activeTiling)) {
+      const span = Math.floor(reach);
+      return { x0: Math.max(0, x - span), y0: Math.max(0, y - span), x1: Math.min(grid.w - 1, x + span), y1: Math.min(grid.h - 1, y + span) };
+    }
+    const originPt = activeTiling.centre({ x, y });
+    const span = reach + HALF_CELL;
+    const touched = activeTiling.cellsTouching({ x0: originPt.x - span, y0: originPt.y - span, x1: originPt.x + span, y1: originPt.y + span });
+    let minX = grid.w, minY = grid.h, maxX = -1, maxY = -1;
+    for (let index = 0; index < touched.length; index++) {
+      const cell = touched[index];
+      if (!grid.inside(cell.x, cell.y)) continue;
+      if (cell.x < minX) minX = cell.x;
+      if (cell.y < minY) minY = cell.y;
+      if (cell.x > maxX) maxX = cell.x;
+      if (cell.y > maxY) maxY = cell.y;
+    }
+    return { x0: minX, y0: minY, x1: maxX, y1: maxY };
+  }
 
   /** The level (its place in rank order) one range of a light gives. */
   const levelOfRange = (light, range, set) => {
@@ -331,21 +377,34 @@
    * @param {SightOptions} sight
    * @param {Uint8Array} lit   the levels so far; raised in place (it is this file's own scratch array)
    * @param {LevelSet} set
+   * @param {Object} activeTiling
    */
-  function addLight(grid, light, sight, lit, set) {
+  function addLight(grid, light, sight, lit, set, activeTiling) {
     const reach = light.bright + light.dim;
     if (reach <= 0) return;
-    const reached = Kit.sight.fov(grid, light.x, light.y, { radius: reach, blocks: sight.blocksSight, edges: sight.edges || undefined });
+    const square = isSquareTiling(activeTiling);
+    const reached = Kit.sight.fov(grid, light.x, light.y, {
+      radius: reach,
+      blocks: sight.blocksSight,
+      edges: sight.edges || undefined,
+      tiling: activeTiling.id,
+    });
     const brightRim = light.bright > 0 ? squaredRim(light.bright) : -1;
     const innerLevel = levelOfRange(light, 'bright', set);
     const outerLevel = levelOfRange(light, 'dim', set);
-    const box = boxAround(grid, light.x, light.y, reach);
-    // Hot path (every light, every time a door moves): index loops over the light's own square only.
+    const box = boxAround(grid, light.x, light.y, reach, activeTiling);
+    const lightPt = square ? null : activeTiling.centre({ x: light.x, y: light.y });
+    // Hot path (every light, every time a door moves): index loops over the light's own region only.
     for (let y = box.y0; y <= box.y1; y++) {
       for (let x = box.x0; x <= box.x1; x++) {
         const index = y * grid.w + x;
         if (!reached[index]) continue;
-        const offsetX = x - light.x, offsetY = y - light.y;
+        let offsetX = x - light.x, offsetY = y - light.y;
+        if (!square && lightPt) {
+          const cellPt = activeTiling.centre({ x, y });
+          offsetX = cellPt.x - lightPt.x;
+          offsetY = cellPt.y - lightPt.y;
+        }
         const level = offsetX * offsetX + offsetY * offsetY <= brightRim ? innerLevel : outerLevel;
         if (level > lit[index]) lit[index] = level;
       }
@@ -359,31 +418,28 @@
    * outer range gives (dim, unless it says another), and any other cell the ambient level; where lights overlap the
    * brightest wins, and no light makes a cell darker than the ambient level. A cell that blocks sight (a wall) is
    * lit when it faces a light, as fov sees it.
-   * @param {Object} grid                 a Kit.grid, Kit.mapMake.boardOf(map), or anything with w, h, get and inside. A
-   *                                      viewer's board (boardOf of mapOfView) holds null where the viewer knows
-   *                                      nothing: build it with { unknown } so blocksSight is asked of a row there
+   * @param {Object} grid                 a Kit.grid, Kit.mapMake.boardOf(map), or anything with w, h, get and inside
    * @param {LightRow[]} lights           those with isOn false give no light
-   * @param {SightOptions & {ambient?: string}} options   ambient: the id of the level of a cell no light reaches;
-   *                                      default "dark", "bright" for daylight
+   * @param {SightOptions & {ambient?: string, tiling?: string|Object}} options
    * @param {LevelSet} set                the levels in force
+   * @param {string|Object} [defaultTiling='square']
    * @returns {Uint8Array} one level a cell (its place in LEVEL_NAMES: Kit.light.LEVELS), index y * grid.w + x
    * @throws when the board, a light or an option is malformed, or a light stands off the board
    * @complexity O(cells + lights x (bright + dim)^2) time without edges; with edges that block sight each lit cell
-   *   also walks its line to the light, O(lights x (bright + dim)^3) at worst, and every light takes one scratch mask
-   *   of O(cells). Measured on a board 128 cells a side with 20 lights reaching 8 cells: 0.9 to 2.6 ms with walls
-   *   and doors (node, on a loaded machine).
+   *   also walks its line to the light, O(lights x (bright + dim)^3) at worst.
    * @example
    * const board = Kit.mapMake.boardOf(map, { unknown: Kit.mapMake.UNKNOWN_GROUND });
    * const lit = Kit.light.levels(board, map.lights, { blocksSight: (tile) => tile.blocksSight, edges: board.edges });
    */
-  function lightLevels(grid, lights, options, set) {
+  function lightLevels(grid, lights, options, set, defaultTiling = 'square') {
     checkGrid(grid, 'levels');
     const sight = sightOptions(options, 'levels');
+    const activeTiling = activeTilingOf(options, grid, defaultTiling);
     const ambient = options.ambient === undefined ? DEFAULT_AMBIENT : options.ambient;
     if (!hasOwn(set.indexOf, ambient)) fail('levels', 'ambient is ' + quoted(ambient) + '; fix: use ' + eitherOf(set.names));
     checkLights(lights, grid, 'levels', set);
     const lit = new Uint8Array(grid.w * grid.h).fill(set.indexOf[ambient]);
-    lights.filter((light) => light.isOn !== false).forEach((light) => addLight(grid, light, sight, lit, set));
+    lights.filter((light) => light.isOn !== false).forEach((light) => addLight(grid, light, sight, lit, set, activeTiling));
     return lit;
   }
 
@@ -399,9 +455,7 @@
   const reachOf = (sense, mostRange) => (sense.range === undefined || sense.range === null ? mostRange : sense.range);
 
   /**
-   * Mark the cells one eye sees through any of its senses. The line of sight is worked out once, out to the
-   * furthest of its senses, and each sense then keeps the part within its own reach: a cell within a shorter
-   * reach is seen from the eye the same way however far the look goes on, as nearer cells alone cast shadows.
+   * Mark the cells one eye sees through any of its senses.
    * @param {Object} grid
    * @param {Eye} eye
    * @param {ArrayLike<number>} lightLevels
@@ -409,13 +463,21 @@
    * @param {number} mostRange        cells: the reach of a sense with no range of its own
    * @param {Uint8Array} seenNow      raised in place (this file's own scratch array)
    * @param {LevelSet} set
+   * @param {Object} activeTiling
    */
-  function seeWithEye(grid, eye, lightLevels, sight, mostRange, seenNow, set) {
+  function seeWithEye(grid, eye, lightLevels, sight, mostRange, seenNow, set, activeTiling) {
     if (eye.senses.length === 0) return;
     const reaches = eye.senses.map((sense) => reachOf(sense, mostRange));
     const edges = sight.edges || undefined;
-    const inView = Kit.sight.fov(grid, eye.x, eye.y, { radius: Math.max(...reaches), blocks: sight.blocksSight, edges });
-    eye.senses.forEach((sense, index) => seeWith(grid, eye, inView, { reach: reaches[index], needed: set.indexOf[sense.needs] }, lightLevels, sight, seenNow));
+    const inView = Kit.sight.fov(grid, eye.x, eye.y, {
+      radius: Math.max(...reaches),
+      blocks: sight.blocksSight,
+      edges,
+      tiling: activeTiling.id,
+    });
+    eye.senses.forEach((sense, index) =>
+      seeWith(grid, eye, inView, { reach: reaches[index], needed: set.indexOf[sense.needs] }, lightLevels, sight, seenNow, activeTiling)
+    );
   }
 
   /**
@@ -427,20 +489,21 @@
    * @param {ArrayLike<number>} lightLevels
    * @param {SightOptions} sight
    * @param {Uint8Array} seenNow                        raised in place (this file's own scratch array)
+   * @param {Object} activeTiling
    */
-  function seeWith(grid, eye, inView, sense, lightLevels, sight, seenNow) {
+  function seeWith(grid, eye, inView, sense, lightLevels, sight, seenNow, activeTiling) {
     const bySense = new Uint8Array(grid.w * grid.h);
-    const solid = markOpenCells(grid, eye, inView, sense, lightLevels, sight.blocksSight, bySense);
+    const solid = markOpenCells(grid, eye, inView, sense, lightLevels, sight.blocksSight, bySense, activeTiling);
     // A wall is not seen by its own light, which may fall on its far face, but when the ground in front of it is.
     for (let entry = 0; entry < solid.length; entry += 2) {
-      if (showsFace(grid, eye, solid[entry], solid[entry + 1], bySense, sight.edges)) bySense[solid[entry + 1] * grid.w + solid[entry]] = 1;
+      if (showsFace(grid, eye, solid[entry], solid[entry + 1], bySense, sight.edges, activeTiling)) bySense[solid[entry + 1] * grid.w + solid[entry]] = 1;
     }
     for (let index = 0; index < bySense.length; index++) if (bySense[index]) seenNow[index] = 1;
   }
 
   /**
    * Mark the open cells in view, within a sense's reach, that are lit enough for it, and list the cells in view
-   * and in reach that block sight. Hot path (every eye and sense, every move): index loops over the sense's square.
+   * and in reach that block sight. Hot path (every eye and sense, every move).
    * @param {Object} grid
    * @param {Eye} eye
    * @param {Uint8Array} inView        from Kit.sight.fov
@@ -448,17 +511,26 @@
    * @param {ArrayLike<number>} lightLevels
    * @param {function(*, number, number): boolean} blocksSight
    * @param {Uint8Array} bySense       marked in place (this file's own scratch array)
+   * @param {Object} activeTiling
    * @returns {number[]} the solid cells in view, as x, y, x, y, ...
    */
-  function markOpenCells(grid, eye, inView, sense, lightLevels, blocksSight, bySense) {
-    const box = boxAround(grid, eye.x, eye.y, sense.reach);
+  function markOpenCells(grid, eye, inView, sense, lightLevels, blocksSight, bySense, activeTiling) {
+    const square = isSquareTiling(activeTiling);
+    const box = boxAround(grid, eye.x, eye.y, sense.reach, activeTiling);
     const rim = squaredRim(sense.reach);
+    const eyePt = square ? null : activeTiling.centre({ x: eye.x, y: eye.y });
     const solid = [];
     for (let y = box.y0; y <= box.y1; y++) {
       for (let x = box.x0; x <= box.x1; x++) {
         const index = y * grid.w + x;
-        const offsetX = x - eye.x, offsetY = y - eye.y;
-        if (!inView[index] || offsetX * offsetX + offsetY * offsetY > rim) continue;
+        if (!inView[index]) continue;
+        let offsetX = x - eye.x, offsetY = y - eye.y;
+        if (!square && eyePt) {
+          const cellPt = activeTiling.centre({ x, y });
+          offsetX = cellPt.x - eyePt.x;
+          offsetY = cellPt.y - eyePt.y;
+        }
+        if (offsetX * offsetX + offsetY * offsetY > rim) continue;
         if (blocksSight(grid.get(x, y), x, y)) solid.push(x, y);
         else if (lightLevels[index] >= sense.needed) bySense[index] = 1;
       }
@@ -470,12 +542,23 @@
    * Does a cell that blocks sight face an open cell this eye sees through this sense?
    * @returns {boolean}
    */
-  function showsFace(grid, eye, x, y, bySense, edges) {
-    const towardsX = Math.sign(eye.x - x), towardsY = Math.sign(eye.y - y);
-    return FRONTS.some(([alongX, alongY]) => {
-      const frontX = x + alongX * towardsX, frontY = y + alongY * towardsY;
-      if ((frontX === x && frontY === y) || !grid.inside(frontX, frontY) || !bySense[frontY * grid.w + frontX]) return false;
-      return !(edges && edges.stopsAnySight && edges.stopsSight(frontX, frontY, x, y));
+  function showsFace(grid, eye, x, y, bySense, edges, activeTiling) {
+    if (isSquareTiling(activeTiling)) {
+      const towardsX = Math.sign(eye.x - x), towardsY = Math.sign(eye.y - y);
+      return FRONTS.some(([alongX, alongY]) => {
+        const frontX = x + alongX * towardsX, frontY = y + alongY * towardsY;
+        if ((frontX === x && frontY === y) || !grid.inside(frontX, frontY) || !bySense[frontY * grid.w + frontX]) return false;
+        return !(edges && edges.stopsAnySight && edges.stopsSight(frontX, frontY, x, y));
+      });
+    }
+    const cellPt = activeTiling.centre({ x, y });
+    const eyePt = activeTiling.centre({ x: eye.x, y: eye.y });
+    const towardsEyeX = eyePt.x - cellPt.x, towardsEyeY = eyePt.y - cellPt.y;
+    return activeTiling.neighbours({ x, y }).some((neighbour) => {
+      if (!grid.inside(neighbour.x, neighbour.y) || !bySense[neighbour.y * grid.w + neighbour.x]) return false;
+      const nPt = activeTiling.centre(neighbour);
+      const dot = (nPt.x - cellPt.x) * towardsEyeX + (nPt.y - cellPt.y) * towardsEyeY;
+      return dot > HEX_FACE_DOT_EPS && !(edges && edges.stopsAnySight && edges.stopsSight(neighbour.x, neighbour.y, x, y));
     });
   }
 
@@ -486,30 +569,25 @@
    * @param {Object} grid                     as levels takes it
    * @param {Eye[]} eyes                      each sense needing a level in force
    * @param {ArrayLike<number>} lightLevels   from levels(), one level a cell
-   * @param {SightOptions & {mostRange?: number}} options   mostRange: cells, how far a sense with no range of its own
-   *                                          reaches, so the work stays bounded on a large board; default the
-   *                                          board's longer side
+   * @param {SightOptions & {mostRange?: number, tiling?: string|Object}} options
    * @param {LevelSet} set                    the levels in force
+   * @param {string|Object} [defaultTiling='square']
    * @returns {Uint8Array} 1 where at least one eye sees the cell through at least one sense, index y * grid.w + x
    * @throws when the board, an eye, a sense, the light levels or an option is malformed
-   * @complexity One Kit.sight.fov an eye, out to its furthest sense: O(eyes x (R^2 + senses x (r^2 + cells))) time
-   *   without edges, R the furthest reach and r each sense's; with edges that block sight O(eyes x R^3) at worst,
-   *   Measured on a board 128 cells a side (node, on a loaded machine): six eyes with two senses each, among walls
-   *   and doors, 2.2 to 3.5 ms; six eyes with no range on open daylit ground with thin walls, the worst case, 160
-   *   to 450 ms, and 6 to 16 ms with mostRange 24. Pass mostRange on a large open board.
-   *   O(cells) scratch space for each eye and sense.
+   * @complexity One Kit.sight.fov an eye, out to its furthest sense.
    * @example
    * const now = Kit.light.seen(board, [{ x: 2, y: 3, senses: [Kit.light.SENSES.eyes] }], lit, { blocksSight, edges: board.edges });
    */
-  function seenBy(grid, eyes, lightLevels, options, set) {
+  function seenBy(grid, eyes, lightLevels, options, set, defaultTiling = 'square') {
     checkGrid(grid, 'seen');
     const sight = sightOptions(options, 'seen');
+    const activeTiling = activeTilingOf(options, grid, defaultTiling);
     checkEyes(eyes, grid, 'seen', set);
     checkMask(lightLevels, grid.w * grid.h, 'lightLevels', 'seen');
     const mostRange = options.mostRange === undefined ? Math.max(grid.w, grid.h) : options.mostRange;
     if (!isReach(mostRange)) fail('seen', 'mostRange is ' + quoted(mostRange) + '; fix: give cells, 0 or more, or leave it out');
     const seenNow = new Uint8Array(grid.w * grid.h);
-    eyes.forEach((eye) => seeWithEye(grid, eye, lightLevels, sight, mostRange, seenNow, set));
+    eyes.forEach((eye) => seeWithEye(grid, eye, lightLevels, sight, mostRange, seenNow, set, activeTiling));
     return seenNow;
   }
 
@@ -566,18 +644,22 @@
    * Rows for the Board's "glows" prop: a pool of light round each light that is on, as wide as it reaches.
    * @param {LightRow[]} lights
    * @param {LevelSet} set
+   * @param {string|Object} [tilingInput='square']
    * @returns {Array<{id: string, x: number, y: number, radius: number, colour?: string}>} centres in cells
    * @throws when a light is malformed
    * @complexity O(lights)
    */
-  function glowsOf(lights, set) {
+  function glowsOf(lights, set, tilingInput = 'square') {
     if (!Array.isArray(lights)) fail('glows', 'needs a list of lights; fix: pass an array, empty for none');
+    const activeTiling = resolveTiling(tilingInput);
+    const square = isSquareTiling(activeTiling);
     lights.forEach((light) => {
       const problem = lightProblem(light, set);
       if (problem) fail('glows', problem);
     });
     return lights.filter((light) => light.isOn !== false && light.bright + light.dim > 0).map((light) => {
-      const pool = { id: light.id, x: light.x + HALF_CELL, y: light.y + HALF_CELL, radius: light.bright + light.dim };
+      const center = square ? { x: light.x + HALF_CELL, y: light.y + HALF_CELL } : activeTiling.centre({ x: light.x, y: light.y });
+      const pool = { id: light.id, x: center.x, y: center.y, radius: light.bright + light.dim };
       return light.colour === undefined ? pool : { ...pool, colour: light.colour };
     });
   }
@@ -587,10 +669,11 @@
   /**
    * The members of Kit.light over one table of levels.
    * @param {Object<string, LevelRow>} levelRows
+   * @param {string} [defaultTiling='square']
    * @returns {Object} the members of Kit.light
    * @complexity O(levels x log levels) once
    */
-  function lightOver(levelRows) {
+  function lightOver(levelRows, defaultTiling = 'square') {
     const set = levelSetOf(levelRows);
     return {
       LEVEL_ROWS: levelRows,
@@ -598,11 +681,18 @@
       LEVEL_NAMES: set.names,
       SENSES,
       BRIGHTNESS: set.brightness,
-      levels: (grid, lights, options) => lightLevels(grid, lights, options, set),
-      seen: (grid, eyes, lightLevels, options) => seenBy(grid, eyes, lightLevels, options, set),
+      levels: (grid, lights, options) => lightLevels(grid, lights, options, set, defaultTiling),
+      seen: (grid, eyes, lightLevels, options) => seenBy(grid, eyes, lightLevels, options, set, defaultTiling),
       remembered,
       boardLight: (seenNow, everSeen, lightLevels, brightness = {}) => boardLightOf(seenNow, everSeen, lightLevels, brightness, set),
-      glows: (lights) => glowsOf(lights, set),
+      glows: (lights, tilingOptions) => {
+        const tilingArg = typeof tilingOptions === 'string' || (tilingOptions && typeof tilingOptions.neighbours === 'function')
+          ? tilingOptions
+          : tilingOptions && tilingOptions.tiling !== undefined
+            ? tilingOptions.tiling
+            : defaultTiling;
+        return glowsOf(lights, set, tilingArg);
+      },
       /**
        * What is wrong with a light row under these levels, or null.
        * @param {*} light
@@ -612,10 +702,10 @@
       problemOf: (light, bounds) => lightProblem(light, set, bounds),
       LIGHT_FIELDS,
       /**
-       * The same functions with a game's own levels laid over these: a row of the same id replaces the old one
-       * whole, null removes a level the game added, and every other row stays, so "dark", "dim" and "bright" are
-       * always there.
-       * @param {{levels?: Object<string, LevelRow|null>}} [options]
+       * The same functions with a game's own levels and optional tiling laid over these: a row of the same id replaces
+       * the old one whole, null removes a level the game added, and every other row stays, so "dark", "dim" and "bright"
+       * are always there.
+       * @param {{levels?: Object<string, LevelRow|null>, tiling?: string|Object}} [options]
        * @returns {Object} the members of Kit.light over the merged levels
        * @throws when an option is unknown, a row is malformed, null names a level not in force or one the kit names,
        *   two levels share a rank, or there are more than 256
@@ -626,9 +716,9 @@
        * } });
        * // light.LEVELS is { deepDark: 0, dark: 1, moonlight: 2, dim: 3, bright: 4 }; a sense needs: 'deepDark' sees in it
        */
-      configured: (options = {}) => lightOver(levelRowsOver(levelRows, options)),
+      configured: (options = {}) => lightOver(levelRowsOver(levelRows, options), tilingOver(defaultTiling, options)),
     };
   }
 
-  Kit.light = lightOver(LEVEL_ROWS);
+  Kit.light = lightOver(LEVEL_ROWS, 'square');
 })();

@@ -81,7 +81,7 @@ const UNTYPED_STAND_IN = 'declare const Kit: any;\nexport { Kit };\nexport defau
 /** What an importer asks for: dice, line of sight (and the board it looks across), shared state with its trust checks. */
 const SELECTION = ['dice', 'sight', 'space', 'net-trust'];
 /** Everything that selection rests on, and nothing else. */
-const EXPECTED_ORDER = ['core', 'rng', 'dice', 'sight', 'space', 'net', 'net-trust'];
+const EXPECTED_ORDER = ['core', 'rng', 'dice', 'tiling', 'sight', 'space', 'net', 'net-trust'];
 /** Kit names that belong to files outside the selection: any of them present means something leaked in. */
 const NAMES_THAT_MUST_BE_ABSENT = ['loot', 'inventory', 'stats', 'table', 'tabletop', 'ui', 'theme', 'input', 'spatialHash'];
 /** A selection that holds files which need a page (sound, the foundation of the components) beside files that need none. */
@@ -354,7 +354,7 @@ async function main() {
     assert.deepStrictEqual(rulesBroken([], 'sight'), [], 'an unmutated copy is clean');
     const useTabletop = ['sight', 'Kit.sight = {', 'const reachesUp = () => Kit.tabletop;\n  Kit.sight = { reachesUp,'];
     assert.deepStrictEqual(rulesBroken([useTabletop], 'sight'), ['undeclared-use'], 'uses a file it did not declare');
-    assert.deepStrictEqual(rulesBroken([useTabletop, ['sight', '// @needs core\n', '// @needs core tabletop\n']], 'sight'), ['reaches-upward', 'circle'], 'a model needs a composition, which itself needs the model');
+    assert.deepStrictEqual(rulesBroken([useTabletop, ['sight', '// @needs core tiling\n', '// @needs core tiling tabletop\n']], 'sight'), ['reaches-upward', 'circle'], 'a model needs a composition, which itself needs the model');
     assert.deepStrictEqual(rulesBroken([['dice', '// @needs core rng\n', '// @needs core rng space\n']], 'dice'), ['unused-need']);
     assert.deepStrictEqual(rulesBroken([['dice', 'Kit.dice = {', 'const page = () => document.title;\n  Kit.dice = { page,']], 'dice'), ['needs-browser']);
     assert.deepStrictEqual(rulesBroken([['dice', '// @layer models\n', '// @layer wizardry\n']], 'dice'), ['unknown-layer']);
@@ -365,7 +365,7 @@ async function main() {
     const circle = [
       ['space', ' * @needs core\n', ' * @needs core sight\n'],
       ['space', 'Kit.history = ', 'const lookUp = () => Kit.sight;\n  Kit.history = '],
-      ['sight', '// @needs core\n', '// @needs core space\n'],
+      ['sight', '// @needs core tiling\n', '// @needs core tiling space\n'],
       ['sight', 'Kit.sight = {', 'const board = () => Kit.grid;\n  Kit.sight = { board,'],
     ];
     assert.ok(rulesBroken(circle, 'space').includes('circle'));
@@ -458,7 +458,7 @@ async function main() {
     // A namespace several files add to (Kit.net: net, net-trust, net-claude) hides which of them is used once it is
     // taken whole; destructuring it names the members, so it is followed to the file that defines each.
     assert.deepStrictEqual(rulesBroken(sightRunning('const shared = Kit.net;\n  const reachesUp = () => shared.guarded;'), 'sight'), ['undeclared-use', 'indirect-use'], 'a shared namespace taken whole');
-    assert.deepStrictEqual(rulesBroken([...sightRunning('const { guarded } = Kit.net;\n  const reachesUp = () => guarded;'), ['sight', '// @needs core\n', '// @needs core net\n']], 'sight'), ['unused-need', 'undeclared-use'], 'destructuring net-trust\'s member uses net-trust, not net');
+    assert.deepStrictEqual(rulesBroken([...sightRunning('const { guarded } = Kit.net;\n  const reachesUp = () => guarded;'), ['sight', '// @needs core tiling\n', '// @needs core tiling net\n']], 'sight'), ['unused-need', 'undeclared-use'], 'destructuring net-trust\'s member uses net-trust, not net');
     assert.deepStrictEqual(rulesBroken(sightRunning('const reachesUp = () => !Kit.net || typeof Kit.net;'), 'sight'), ['undeclared-use'], 'asking whether a namespace is there is not taking it');
 
     // A definition made with Object.defineProperty is a definition: its user must declare the file that makes it.

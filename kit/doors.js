@@ -361,17 +361,24 @@
     throw new Error('Kit.doors.' + where + ': ' + message);
   }
 
+  /** Valid side names for a tiling id or instance (default: square). */
+  const sidesOfTiling = (tiling) => (tiling === undefined || tiling === null ? SIDES : Kit.edges.sidesFor(tiling));
+
   /**
    * What is wrong with a door row, if anything.
    * @param {*} door
    * @param {Object<string, DoorState>} states   the states in force
+   * @param {Object} [bounds]
+   * @param {ReadonlyArray<string>} [activeSides]
    * @returns {string|null} the cause and the fix, or null for a good row
    */
-  function doorProblem(door, states, bounds = LIMITS) {
+  function doorProblem(door, states, bounds = LIMITS, activeSides = SIDES) {
     if (!isPlainObject(door)) return 'the door is ' + shown(door) + '; fix: pass { id, x, y, side, state }';
     if (!isId(door.id)) return 'door id ' + shown(door.id) + ' is not an id; fix: use up to ' + LIMITS.ID_LENGTH + ' letters, digits, "-" or "_"';
     if (!isCellNumber(door.x, LIMITS.COORDINATE_MAX) || !isCellNumber(door.y, LIMITS.COORDINATE_MAX)) return 'door "' + door.id + '" is at (' + quoted(door.x) + ', ' + quoted(door.y) + '); fix: give its cell as whole numbers from 0';
-    if (door.side !== null && !SIDES.includes(door.side)) return 'door "' + door.id + '" has side ' + shown(door.side) + '; fix: use "north", "east", "south", "west", or null for a door that fills its cell';
+    if (door.side !== null && !activeSides.includes(door.side)) {
+      return 'door "' + door.id + '" has side ' + shown(door.side) + '; fix: use ' + activeSides.map((name) => '"' + name + '"').join(', ') + ', or null for a door that fills its cell';
+    }
     if (!hasOwn(states, door.state)) return 'door "' + door.id + '" is in state ' + shown(door.state) + '; fix: use one of ' + Object.keys(states).join(', ') + ', or add the state with Kit.doors.configured({ states })';
     if (door.key !== undefined && door.key !== null && typeof door.key !== 'string') return 'door "' + door.id + '" has key ' + shown(door.key) + '; fix: give the key as text, or null for no lock';
     if (door.label !== undefined && typeof door.label !== 'string') return 'door "' + door.id + '" has label ' + shown(door.label) + '; fix: give the label as text, or leave it out';
@@ -391,16 +398,16 @@
     return { ...kitPart, ...plainCopy(ownFieldsOf(door, DOOR_FIELDS)) };
   };
 
-  /** Throw when a door row is bad. @param {*} door @param {Object<string, DoorState>} states @param {string} where */
-  function checkDoor(door, states, where) {
-    const problem = doorProblem(door, states);
+  /** Throw when a door row is bad. @param {*} door @param {Object<string, DoorState>} states @param {string} where @param {ReadonlyArray<string>} [activeSides] */
+  function checkDoor(door, states, where, activeSides = SIDES) {
+    const problem = doorProblem(door, states, LIMITS, activeSides);
     if (problem) fail(where, problem);
   }
 
   /** Throw when a list of doors is not a list of good rows. */
-  function checkDoors(doors, states, where) {
+  function checkDoors(doors, states, where, activeSides = SIDES) {
     if (!Array.isArray(doors)) fail(where, 'needs a list of doors (got ' + shown(doors) + '); fix: pass an array, empty for none');
-    doors.forEach((door) => checkDoor(door, states, where));
+    doors.forEach((door) => checkDoor(door, states, where, activeSides));
   }
 
   /**
@@ -425,6 +432,7 @@
    * @property {Object<string, DoorAct>} acts
    * @property {AllowsRule|null} allows
    * @property {Object<string, string>} words   the words of a refusal (WORDS, or a game's own)
+   * @property {string} [tiling]                tiling id (default 'square')
    */
 
   /** Check one state row a caller lays over the kit's: the kit's fields, then its own. */
@@ -505,7 +513,7 @@
   }
 
   /** The options configured() reads, by name. */
-  const OPTION_NAMES = ['states', 'acts', 'allows', 'words'];
+  const OPTION_NAMES = ['states', 'acts', 'allows', 'words', 'tiling'];
 
   /**
    * The tables a caller's options lay over a set of tables.
@@ -514,20 +522,25 @@
    * @returns {DoorTables}
    */
   function tablesOver(base, options) {
-    if (!isPlainObject(options)) fail('configured', 'options are ' + shown(options) + '; fix: pass { states?, acts?, allows?, words? }');
+    if (!isPlainObject(options)) fail('configured', 'options are ' + shown(options) + '; fix: pass { states?, acts?, allows?, words?, tiling? }');
     const unknown = Object.keys(options).find((name) => !OPTION_NAMES.includes(name));
     if (unknown !== undefined) fail('configured', 'unknown option "' + unknown + '"; fix: the options are ' + OPTION_NAMES.join(', '));
     const givenStates = options.states === undefined ? {} : options.states;
     const givenActs = options.acts === undefined ? {} : options.acts;
     if (!isPlainObject(givenStates) || !isPlainObject(givenActs)) fail('configured', 'states and acts are tables of rows by id; fix: pass objects such as { barred: { label, blocksMove, blocksSight } }');
     if (options.allows !== undefined && typeof options.allows !== 'function') fail('configured', 'allows is ' + shown(options.allows) + '; fix: pass a function (act, door, actor) -> true or words saying why not');
+    let tiling = base.tiling || 'square';
+    if (options.tiling !== undefined) {
+      sidesOfTiling(options.tiling);
+      tiling = typeof options.tiling === 'object' && options.tiling ? options.tiling.id : options.tiling;
+    }
     // A row given for an id already in force takes its place in the order; null removes it.
     const states = rowsLaidOver(base.states, givenStates, 'state', checkStateRow, stateCopy);
     checkLooks(states);
     const acts = rowsLaidOver(base.acts, givenActs, 'act', checkActRow, actCopy);
     checkActStates(acts, states);
     const words = options.words === undefined ? base.words : wordsOver(base.words, options.words);
-    return { states, acts, allows: options.allows === undefined ? base.allows : options.allows, words };
+    return { states, acts, allows: options.allows === undefined ? base.allows : options.allows, words, tiling };
   }
 
   /** A copy of a caller's act row (and its "from" list), so freezing it leaves the caller's own object alone. */
@@ -560,6 +573,8 @@
    */
   function doorsOver(tables) {
     const { states, acts } = tables;
+    const activeTiling = tables.tiling || 'square';
+    const activeSides = activeTiling === 'square' || activeTiling === 'square-sides' ? SIDES : sidesOfTiling(activeTiling);
 
     /**
      * Every act that can be done from the door's state, each saying whether this actor may do it now. This is the
@@ -572,7 +587,7 @@
      *   // [{ act: 'open', label: 'Open', canDo: true }, { act: 'lock', label: 'Lock', canDo: false, why: 'Needs the key' }]
      */
     const choices = (door, actor) => {
-      checkDoor(door, states, 'choices');
+      checkDoor(door, states, 'choices', activeSides);
       const keys = keysOf(actor, 'choices');
       const possible = Object.keys(acts).filter((actId) => acts[actId].from.includes(door.state));
       return possible.map((actId) => {
@@ -591,7 +606,7 @@
      * @example Kit.doors.acted(door, 'unlock', { keys: ['iron'] }) // { ok: true, door: { ...door, state: 'shut' } }
      */
     const acted = (door, actId, actor) => {
-      checkDoor(door, states, 'acted');
+      checkDoor(door, states, 'acted', activeSides);
       if (!hasOwn(acts, actId)) fail('acted', 'unknown act ' + shown(actId) + '; fix: use one of ' + Object.keys(acts).join(', ') + ', or add the act with Kit.doors.configured({ acts })');
       const keys = keysOf(actor, 'acted');
       if (!acts[actId].from.includes(door.state)) return { ok: false, door, why: tables.words.wrongState.split(STATE_PLACE).join(states[door.state].label.toLowerCase()) };
@@ -608,8 +623,9 @@
      * @complexity O(doors)
      * @example Kit.sight.fov(grid, 1, 1, { radius: 8, blocks, edges: Kit.edges([...walls, ...Kit.doors.edgeRows(doors)]) })
      */
-    const edgeRows = (doors) => {
-      checkDoors(doors, states, 'edgeRows');
+    const edgeRows = (doors, tiling = activeTiling) => {
+      const targetSides = tiling === activeTiling ? activeSides : sidesOfTiling(tiling);
+      checkDoors(doors, states, 'edgeRows', targetSides);
       return doors.filter((door) => door.side !== null).map((door) => ({
         ...ownFieldsOf(states[door.state], STATE_FIELDS),
         x: door.x,
@@ -631,28 +647,31 @@
      * @complexity O(doors)
      */
     const cellDoors = (doors) => {
-      checkDoors(doors, states, 'cellDoors');
+      checkDoors(doors, states, 'cellDoors', activeSides);
       return doors.filter((door) => door.side === null);
     };
 
     /**
      * The door standing on one side of a cell, whichever side of the boundary names it: the east side of (3, 2)
-     * and the west side of (4, 2) find the same door. With side null, the door that fills cell (x, y).
+     * and the west side of (4, 2) find the same door (or matching opposite hex sides on hex tilings). With side null,
+     * the door that fills cell (x, y).
      * @param {DoorRow[]} doors
      * @param {number} x
      * @param {number} y
-     * @param {'north'|'east'|'south'|'west'|null} side
+     * @param {string|null} side
+     * @param {string|Object} [tiling]
      * @returns {DoorRow|null} the last such door in the list (as Kit.edges keeps the later row), or null
-     * @complexity O(doors + the cells of the rectangle that holds them): it indexes the doors with Kit.edges. To ask
-     *   about many boundaries, index once: Kit.edges(Kit.doors.edgeRows(doors)).at(x, y, side)
+     * @complexity O(doors + cells/edges indexed)
      */
-    const at = (doors, x, y, side) => {
-      checkDoors(doors, states, 'at');
+    const at = (doors, x, y, side, tiling = activeTiling) => {
+      const targetTiling = tiling || activeTiling;
+      const targetSides = targetTiling === activeTiling ? activeSides : sidesOfTiling(targetTiling);
+      checkDoors(doors, states, 'at', targetSides);
       if (!Number.isInteger(x) || !Number.isInteger(y)) fail('at', 'the cell is (' + x + ', ' + y + '); fix: give whole numbers');
       if (side === null) return doors.filter((door) => door.side === null && door.x === x && door.y === y).pop() || null;
-      if (!SIDES.includes(side)) fail('at', 'side ' + shown(side) + ' is not a side; fix: use "north", "east", "south", "west", or null for a door that fills its cell');
+      if (!targetSides.includes(side)) fail('at', 'side ' + shown(side) + ' is not a side; fix: use ' + targetSides.map((name) => '"' + name + '"').join(', ') + ', or null for a door that fills its cell');
       const sided = doors.filter((door) => door.side !== null);
-      const found = Kit.edges(sided.map((door, index) => ({ x: door.x, y: door.y, side: door.side, index }))).at(x, y, side);
+      const found = Kit.edges(sided.map((door, index) => ({ x: door.x, y: door.y, side: door.side, index })), targetTiling).at(x, y, side);
       return found ? sided[found.index] : null;
     };
 
@@ -664,7 +683,8 @@
      * @returns {string|null} the cause and the fix, in words a person can act on
      */
     const savedDoorProblem = (untrusted, bounds) => {
-      const problem = doorProblem(untrusted, states, bounds);
+      const targetSides = bounds && bounds.tiling ? sidesOfTiling(bounds.tiling) : activeSides;
+      const problem = doorProblem(untrusted, states, bounds, targetSides);
       if (problem !== null) return problem;
       const { id, x, y, key, label } = untrusted;
       const name = 'door ' + quoted(id);
@@ -704,7 +724,7 @@
     /**
      * The same functions with a caller's rows laid over these ones. A row replaces the row of its id whole; null
      * removes it (a game with no locks gives acts: { lock: null, unlock: null } and states: { locked: null }).
-     * @param {{states?: Object<string, DoorState|null>, acts?: Object<string, DoorAct|null>, allows?: AllowsRule, words?: Object<string, string>}} [options]
+     * @param {{states?: Object<string, DoorState|null>, acts?: Object<string, DoorAct|null>, allows?: AllowsRule, words?: Object<string, string>, tiling?: string|Object}} [options]
      * @returns {Object} the members of Kit.doors, over the merged tables
      * @throws when an option is unknown, a row is malformed, null names no row in force, or a row still names a
      *   state that is not in force (an act's from or to, a state's looksLike)
@@ -718,11 +738,27 @@
     const configured = (options = {}) => doorsOver(tablesOver(tables, options));
 
     /**
-     * What is wrong with a door row under these states, or null.
+     * What is wrong with a door row under these states and optional tiling, or null.
      * @param {*} door
+     * @param {string|Object} [tiling]
      * @returns {string|null} the cause and the fix
      */
-    const problemOf = (door) => doorProblem(door, states);
+    const problemOf = (door, tiling = activeTiling) => doorProblem(door, states, LIMITS, tiling === activeTiling ? activeSides : sidesOfTiling(tiling));
+
+    /**
+     * Side names valid for a tiling (defaults to this configured tiling, or square).
+     * @param {string|Object} [tiling]
+     * @returns {ReadonlyArray<string>}
+     */
+    const sidesFor = (tiling = activeTiling) => (tiling === activeTiling ? activeSides : sidesOfTiling(tiling));
+
+    /**
+     * The opposite side name across a cell boundary on a tiling.
+     * @param {string} side
+     * @param {string|Object} [tiling]
+     * @returns {string}
+     */
+    const opposite = (side, tiling = activeTiling) => Kit.edges.oppositeSide(side, tiling);
 
     /**
      * The state to tell a viewer who does not own a door in this state: its row's looksLike, or the state itself.
@@ -748,10 +784,11 @@
     const stateOwnFields = (stateId) => ownFieldsOf(states[stateId], STATE_FIELDS);
 
     return {
-      STATES: states, ACTS: acts, WORDS: tables.words, LIMITS, SIDES, choices, acted, edgeRows, cellDoors, at, cleaned, cleanedOrWhy, configured, problemOf, lookOf, stateOwnFields,
+      STATES: states, ACTS: acts, WORDS: tables.words, LIMITS, SIDES: activeSides, sidesFor, opposite,
+      choices, acted, edgeRows, cellDoors, at, cleaned, cleanedOrWhy, configured, problemOf, lookOf, stateOwnFields,
       isId, isPlainText, quoted, isPlainObject, plainDataProblem, frozenCopy, plainCopy, ownFieldsOf, ownFieldsProblem, doorCopy, DOOR_FIELDS,
     };
   }
 
-  Kit.doors = doorsOver({ states: STATES, acts: ACTS, allows: null, words: WORDS });
+  Kit.doors = doorsOver({ states: STATES, acts: ACTS, allows: null, words: WORDS, tiling: 'square' });
 })();
