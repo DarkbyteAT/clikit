@@ -205,6 +205,26 @@
   }
 
   /**
+   * The cell on the other side of one side of a cell, which may lie off any board (a negative or too large column or row):
+   * the boundary an edge row names is shared by exactly these two cells.
+   * @param {{x: number, y: number}} cell
+   * @param {string} side
+   * @param {string|Object} [tiling='square']
+   * @returns {{x: number, y: number}}
+   * @throws when `side` is not a side for `tiling`
+   * @complexity O(1) time and space
+   */
+  function cellAcross(cell, side, tiling = 'square') {
+    const spec = tilingSpec(tiling);
+    if (typeof side !== 'string' || !Object.prototype.hasOwnProperty.call(spec.byName, side)) {
+      failEdges(`side "${side}" is not a side for tiling "${spec.tiling.id}"; fix: use ${spec.names.map((name) => `"${name}"`).join(', ')}`);
+    }
+    const sideNeighbours = spec.tiling.neighbours(cell).filter((neighbour) => !neighbour.isDiagonal);
+    const { x, y } = sideNeighbours[spec.byName[side].neighbourIndex];
+    return { x, y };
+  }
+
+  /**
    * Check one edge row on squares and name its boundary the stored way.
    * @param {*} row         as the caller wrote it
    * @param {number} index  its place in the list, for the error
@@ -490,6 +510,7 @@
 
   createEdges.sidesFor = sidesFor;
   createEdges.oppositeSide = oppositeSide;
+  createEdges.cellAcross = cellAcross;
   Kit.edges = createEdges;
 
   // ---- Kit.sight ---------------------------------------------------------------------------------------------------

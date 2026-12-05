@@ -37,7 +37,7 @@
 // What grows with the board is the number of keys, and so the seconds a session's outbox takes to send them.
 //
 // @layer compositions
-// @needs core space net net-trust dice sight
+// @needs core space net net-trust dice sight tiling
 (() => {
   // ---- tables ------------------------------------------------------------------------------------------------------
 
@@ -173,7 +173,13 @@
    * @property {number} unitsPerCell   for example 5
    * @property {string} unitName       for example "ft"
    * @property {{x: number, y: number}} entry  the cell a travelling party arrives at
+   * @property {string} [tiling]       optional key of Kit.tiling.KINDS ('square', 'square-sides', 'hex-pointy', 'hex-flat')
    */
+  /** Whether a tiling id is one of Kit.tiling.KINDS. */
+  const isTilingId = (value) => typeof value === 'string' && Object.prototype.hasOwnProperty.call(Kit.tiling.KINDS, value);
+  /** Whether a tiling id uses hexagons rather than squares. */
+  const isHexTiling = (tiling) => tiling === 'hex-pointy' || tiling === 'hex-flat';
+
   /**
    * @param {*} value untrusted
    * @param {Object} [limits]  the LIMITS of the table asked, from configured(); default: a table 40 cells a side
@@ -181,13 +187,16 @@
    */
   function cleanScene(value, limits = LIMITS) {
     if (!isPlainObject(value)) return null;
-    const { name, width, height, fog, rule, unitsPerCell, unitName, entry } = value;
+    const { name, width, height, fog, rule, unitsPerCell, unitName, entry, tiling } = value;
     const boardMax = boardMaxOf(limits);
+    const hasValidTiling = tiling === undefined || isTilingId(tiling);
     const isValid =
       isShortText(name, LIMITS.SCENE_NAME_LENGTH) && isWholeBetween(width, LIMITS.BOARD_MIN, boardMax) && isWholeBetween(height, LIMITS.BOARD_MIN, boardMax) &&
       typeof fog === 'boolean' && Object.prototype.hasOwnProperty.call(Kit.measure.RULES, rule) && Number.isFinite(unitsPerCell) && unitsPerCell > 0 && isShortText(unitName, LIMITS.UNIT_NAME_LENGTH) &&
-      isPlainObject(entry) && isWholeBetween(entry.x, 0, width - 1) && isWholeBetween(entry.y, 0, height - 1);
-    return isValid ? { name, width, height, fog, rule, unitsPerCell, unitName, entry: { x: entry.x, y: entry.y } } : null;
+      isPlainObject(entry) && isWholeBetween(entry.x, 0, width - 1) && isWholeBetween(entry.y, 0, height - 1) && hasValidTiling;
+    if (!isValid) return null;
+    const cleaned = { name, width, height, fog, rule, unitsPerCell, unitName, entry: { x: entry.x, y: entry.y } };
+    return tiling === undefined ? cleaned : { ...cleaned, tiling };
   }
 
   /**
@@ -216,19 +225,27 @@
 
   /**
    * @typedef {Object} EdgeRow   the walls and doors on the cell boundaries of one board row
-   * @property {string} north    character x is the terrain on the north side of cell (x, row); a space is nothing
-   * @property {string} west     character x is the terrain on the west side of cell (x, row); a space is nothing
+   * @property {string} [north]  character x is the terrain on the north side of cell (x, row); a space is nothing
+   * @property {string} [west]   character x is the terrain on the west side of cell (x, row); a space is nothing
+   * On a hex tiling a row holds the strings of whichever of that tiling's side names (Kit.edges.sidesFor) it has instead.
    */
   /**
    * @param {*} value untrusted
    * @param {Object} [limits]  the LIMITS of the table asked, from configured(); default: a table 40 cells a side
-   * @returns {EdgeRow|null} a copy holding only the two strings, or null when either is missing or longer than a
-   *   board side plus one (the one more is the east rim)
+   * @param {string} [tiling='square']  tiling id; hex edge rows carry whichever hex side strings are present
+   * @returns {Object|null} a copy holding only valid side strings, or null when malformed
+   * @complexity O(sides) time and space (at most six strings), each checked in O(its length)
    */
-  function cleanEdgeRow(value, limits = LIMITS) {
+  function cleanEdgeRow(value, limits = LIMITS, tiling = 'square') {
     if (!isPlainObject(value)) return null;
     const longest = boardMaxOf(limits) + 1;
-    return isShortText(value.north, longest) && isShortText(value.west, longest) ? { north: value.north, west: value.west } : null;
+    if (!isHexTiling(tiling)) {
+      return isShortText(value.north, longest) && isShortText(value.west, longest) ? { north: value.north, west: value.west } : null;
+    }
+    const validSides = Kit.edges.sidesFor(tiling);
+    const entries = Object.entries(value).filter(([side]) => validSides.includes(side));
+    if (!entries.length || !entries.every(([, text]) => isShortText(text, longest))) return null;
+    return Object.fromEntries(entries);
   }
 
   /**
@@ -446,11 +463,17 @@
      * @param {string} sceneId
      * @param {number} x  column of the cell
      * @param {number} y  row of the cell
-     * @param {'north'|'west'} side
+     * @param {string} side
+     * @param {string} [tiling='square']
      * @throws when `side` is anything else
      */
-    edgeDoor(sceneId, x, y, side) {
-      if (!STORED_SIDES.includes(side)) throw new Error(`Kit.tabletop.KEYS.edgeDoor: side is "${side}"; fix: name the edge as board.edges.rows does, by its "north" or "west" side`);
+    edgeDoor(sceneId, x, y, side, tiling = 'square') {
+      if (isHexTiling(tiling)) {
+        const sides = Kit.edges.sidesFor(tiling);
+        if (!sides.includes(side)) throw new Error(`Kit.tabletop.KEYS.edgeDoor: side is "${side}"; fix: use ${sides.map((name) => `"${name}"`).join(', ')}`);
+      } else if (!STORED_SIDES.includes(side)) {
+        throw new Error(`Kit.tabletop.KEYS.edgeDoor: side is "${side}"; fix: name the edge as board.edges.rows does, by its "north" or "west" side`);
+      }
       return `door/${sceneId}/${x}.${y}.${side}`;
     },
     /** The key prefixes under which one scene's board lives, for listing or clearing it: net.keys(prefix). */
@@ -512,8 +535,14 @@
    * @complexity O(height + edge characters) time and space: one read a row, and nothing more for a row with no edges.
    */
   function edgeRowsOf(read, sceneId, scene, terrainOf, limits) {
-    const standingOn = (x, y, side, terrain) => ({ x, y, side, ...(terrain.isDoor && read(KEYS.edgeDoor(sceneId, x, y, side)) === 1 ? openedDoor(terrain) : terrain) });
+    const activeTiling = scene.tiling || 'square';
+    const standingOn = (x, y, side, terrain) => ({ x, y, side, ...(terrain.isDoor && read(KEYS.edgeDoor(sceneId, x, y, side, activeTiling)) === 1 ? openedDoor(terrain) : terrain) });
     const alongSide = (text, y, side, count) => text.slice(0, count).split('').flatMap((character, x) => (character === NO_EDGE_CHARACTER ? [] : [standingOn(x, y, side, terrainOf(character))]));
+    if (isHexTiling(activeTiling)) {
+      // As on squares, one row and one column more than the board: an edge on the rim is stored on the cell just off the board.
+      return Array.from({ length: scene.height + 1 }, (unused, y) => cleanEdgeRow(read(KEYS.edgeRow(sceneId, y)), limits, activeTiling)).flatMap((edgeRow, y) =>
+        edgeRow ? Object.entries(edgeRow).flatMap(([side, text]) => alongSide(text, y, side, scene.width + 1)) : []);
+    }
     // Row <height> has only north sides (the south rim); character <width> of `west` is the east rim.
     return Array.from({ length: scene.height + 1 }, (unused, y) => cleanEdgeRow(read(KEYS.edgeRow(sceneId, y)), limits)).flatMap((edgeRow, y) =>
       edgeRow ? [...alongSide(edgeRow.north, y, 'north', scene.width), ...(y < scene.height ? alongSide(edgeRow.west, y, 'west', scene.width + 1) : [])] : []);
@@ -525,12 +554,9 @@
    * @param {Read} read
    * @param {string|null} sceneId
    * @param {Object} [limits]  the LIMITS of the table asked, from configured(); default: a table 40 cells a side
-   * @returns {Object|null} a Kit.grid whose cells are Terrain objects, with one more field, `edges`: a Kit.edges set
-   *   whose rows carry the terrain on each boundary, or null when the scene has none. Null while that scene does not
-   *   exist (or is larger than this table takes).
-   * @complexity O(width x height + edge characters) time and space; rebuilt only when a map, terrain, edge, door or
-   *   scene key changes. Measured (DECISIONS.md): 0.08 ms at 40 a side; at 128, 0.8 ms, or 1.8 ms with a wall on a
-   *   tenth of its boundaries.
+   * @returns {Object|null} a Kit.grid whose cells are Terrain objects, with `edges`: a Kit.edges set (or null), and
+   *   `tiling` when the scene specifies a non-default tiling
+   * @complexity O(width x height + edge characters) time and space
    */
   function boardOf(read, sceneId, limits = LIMITS) {
     const scene = sceneId ? cleanScene(read(KEYS.scene(sceneId)), limits) : null;
@@ -544,7 +570,9 @@
     };
     const board = Kit.grid(scene.width, scene.height, { fill: terrainAt });
     const edgeRows = edgeRowsOf(read, sceneId, scene, terrainOf, limits);
-    board.edges = edgeRows.length ? Kit.edges(edgeRows) : null;
+    const activeTiling = scene.tiling || 'square';
+    board.edges = edgeRows.length ? Kit.edges(edgeRows, activeTiling) : null;
+    if (scene.tiling !== undefined) board.tiling = scene.tiling;
     return board;
   }
   /** Does this terrain stop a line of sight? @param {Terrain} terrain @returns {boolean} */
@@ -609,9 +637,18 @@
       const { kind: sceneId, rest: placeText } = splitKey(rest);
       const [x, y] = placeText.split('.').map(Number);
       const side = placeText.split('.')[2];
+      const scene = cleanScene(read(KEYS.scene(sceneId)), limits);
+      const activeTiling = (scene && scene.tiling) || 'square';
       const board = boardOf(read, sceneId, limits);
       const isOpeningOrClosing = value === 1 || value === undefined;
       const hasOwnTokenWhere = (isPlace) => read.tokens().some(([, token]) => token.owner === by && token.scene === sceneId && isPlace(token));
+      if (isHexTiling(activeTiling) && side !== undefined) {
+        if (!Kit.edges.sidesFor(activeTiling).includes(side)) return false;
+        const edge = !!board && !!board.edges && rest === splitKey(KEYS.edgeDoor(sceneId, x, y, side, activeTiling)).rest ? board.edges.at(x, y, side) : undefined;
+        const opposite = Kit.edges.oppositeSide(side, activeTiling);
+        const isOnEitherSide = (token) => (token.x === x && token.y === y) || (!!board && !!board.edges && board.edges.at(token.x, token.y, opposite) === edge);
+        return !!edge && !!edge.isDoor && isOpeningOrClosing && hasOwnTokenWhere(isOnEitherSide);
+      }
       if (isStoredSide(side)) {
         // A door on a cell boundary: named exactly as its key builder names it, and worked from either cell it separates.
         const edge = !!board && !!board.edges && rest === splitKey(KEYS.edgeDoor(sceneId, x, y, side)).rest ? board.edges.at(x, y, side) : undefined;
@@ -619,7 +656,8 @@
         return !!edge && !!edge.isDoor && isOpeningOrClosing && hasOwnTokenWhere(isOnEitherSide);
       }
       const isDoorCell = !!board && board.inside(x, y) && !!board.get(x, y).isDoor;
-      return isDoorCell && isOpeningOrClosing && hasOwnTokenWhere((token) => isBeside(token, { x, y }));
+      const nearDoor = (token) => (isHexTiling(activeTiling) ? Kit.tiling.of(activeTiling).steps(token, { x, y }) <= 1 : isBeside(token, { x, y }));
+      return isDoorCell && isOpeningOrClosing && hasOwnTokenWhere(nearDoor);
     },
     turn({ value, previous, by, read, limits }) {
       const before = cleanTurn(previous);
@@ -716,7 +754,7 @@
    *   lit cell also walks its line to the eye, O(sight) more (see Kit.sight.fov).
    */
   const visibleCells = (board, eyes) =>
-    eyes.reduce((mask, eye) => Kit.sight.fov(board, eye.x, eye.y, { radius: eye.sight, blocks: blocksSight, into: mask, edges: board.edges }), new Uint8Array(board.w * board.h));
+    eyes.reduce((mask, eye) => Kit.sight.fov(board, eye.x, eye.y, { radius: eye.sight, blocks: blocksSight, into: mask, edges: board.edges, tiling: board.tiling }), new Uint8Array(board.w * board.h));
   /**
    * Should this viewer be shown this token? GMs see all; players see their own, and others only when not hidden and
    * standing on a lit cell.
@@ -759,7 +797,9 @@
    */
   function strollRoute(board, tokens, token, rng, reach) {
     const isTaken = (x, y) => tokens.some(([, other]) => other.x === x && other.y === y);
-    const candidates = board.find((terrain, x, y) => isWalkable(terrain) && !isTaken(x, y) && Math.abs(x - token.x) <= reach && Math.abs(y - token.y) <= reach);
+    const tiling = isHexTiling(board.tiling) ? Kit.tiling.of(board.tiling) : null;
+    const isNear = (x, y) => (tiling ? tiling.steps(token, { x, y }) <= reach : Math.abs(x - token.x) <= reach && Math.abs(y - token.y) <= reach);
+    const candidates = board.find((terrain, x, y) => isWalkable(terrain) && !isTaken(x, y) && isNear(x, y));
     const routes = rng.shuffle(candidates).map((cell) => walkRoute(board, token, cell, { maxCost: 2 * reach }));
     return routes.find((route) => route && route.length > 1) || null;
   }
@@ -768,7 +808,7 @@
    * The cheapest way for a piece to walk from one cell to another on a board: through cells it can stand on, at each
    * terrain's move cost, never across an edge that blocks movement (a wall or shut door on a cell boundary) and never
    * diagonally past the end of one.
-   * @param {Object} board                    from boardOf(), or any Kit.grid of Terrain; its `edges`, if any, are honoured
+   * @param {Object} board                    from boardOf(), or any Kit.grid of Terrain; its `edges` and `tiling` are honoured
    * @param {{x: number, y: number}} from
    * @param {{x: number, y: number}} to
    * @param {Object} [options]
@@ -781,7 +821,7 @@
    * @complexity That of Kit.measure.route: O(n log n) time, n = cells cheaper to reach than the destination (bounded by `maxCost`).
    */
   function walkRoute(board, from, to, { rule, maxCost } = {}) {
-    return Kit.measure.route(board, from, to, { passable: isWalkable, costOf: moveCostOf, rule, maxCost, edges: board.edges });
+    return Kit.measure.route(board, from, to, { passable: isWalkable, costOf: moveCostOf, rule, maxCost, edges: board.edges, tiling: board.tiling });
   }
 
   // ---- turn order --------------------------------------------------------------------------------------------------
@@ -980,8 +1020,20 @@
     if (longestSide > boardMax) return `build the table with Kit.tabletop.configured({ boardMax: ${longestSide} }) (at most ${LIMITS.BOARD_CEILING})`;
     return `pad the board to at least ${LIMITS.BOARD_MIN} cells a side`;
   }
-  /** Is this stored edge (the north or west side of a cell) on a board of this size, rims included? */
-  const isEdgeOnBoard = (edge, width, height) => (edge.side === 'north' ? edge.x < width && edge.y <= height : edge.x <= width && edge.y < height);
+  /**
+   * Is this stored edge on a board of this size, rims included? On squares an edge is the north or west side of a cell, so
+   * the rim is a row or column past the board; on hexagons an edge is on the board when either cell it separates is.
+   * @param {{x: number, y: number, side: string}} edge
+   * @param {number} width   cells
+   * @param {number} height  cells
+   * @param {string} [tiling='square']
+   * @returns {boolean}
+   */
+  const isEdgeOnBoard = (edge, width, height, tiling = 'square') => {
+    if (!isHexTiling(tiling)) return edge.side === 'north' ? edge.x < width && edge.y <= height : edge.x <= width && edge.y < height;
+    const isCellOnBoard = (cell) => cell.x >= 0 && cell.y >= 0 && cell.x < width && cell.y < height;
+    return isCellOnBoard(edge) || isCellOnBoard(Kit.edges.cellAcross(edge, edge.side, tiling));
+  };
   /**
    * One side's string of an edge row: the character of each edge at its column, spaces between.
    * @param {Array<{x: number, character: string}>} [placed]  the edges on that side of that row; none when omitted
@@ -995,14 +1047,18 @@
   /**
    * Edges gathered by the board row and side they stand on, in one pass.
    * @param {Array<{x: number, y: number, side: string, character: string}>} placedEdges
-   * @returns {Map<number, {north: Array, west: Array}>} row -> the edges on each side of it
+   * @param {string} [tiling='square']
+   * @returns {Map<number, Object<string, Array>>} row -> the edges on each side of it
    */
-  function edgesByRow(placedEdges) {
+  function edgesByRow(placedEdges, tiling = 'square') {
     const byRow = new Map();
+    const hex = isHexTiling(tiling);
     // Filled in place: the lists are this function's own until it returns them, and copying one per edge would be quadratic.
     placedEdges.forEach((edge) => {
-      if (!byRow.has(edge.y)) byRow.set(edge.y, { north: [], west: [] });
-      byRow.get(edge.y)[edge.side].push(edge);
+      if (!byRow.has(edge.y)) byRow.set(edge.y, hex ? {} : { north: [], west: [] });
+      const row = byRow.get(edge.y);
+      if (!row[edge.side]) row[edge.side] = [];
+      row[edge.side].push(edge);
     });
     return byRow;
   }
@@ -1044,19 +1100,21 @@
     const boardMax = boardMaxOf(limits), { w: width, h: height } = board;
     const isSideTaken = (side) => isWholeBetween(side, LIMITS.BOARD_MIN, boardMax);
     if (!isSideTaken(width) || !isSideTaken(height)) failBoardEntries(`the board is ${width} by ${height} cells and this table takes boards from ${LIMITS.BOARD_MIN} to ${boardMax} a side; fix: ${boardSizeFix(Math.max(width, height), boardMax)}`);
-    const scene = cleanScene({ ...settings, width, height }, limits);
+    const withBoardTiling = isPlainObject(settings) && settings.tiling === undefined && isTilingId(board.tiling) ? { ...settings, tiling: board.tiling } : settings;
+    const scene = cleanScene({ ...withBoardTiling, width, height }, limits);
     if (!scene) failBoardEntries(`the scene's settings are not valid (got ${JSON.stringify(settings)}); fix: give name, fog, rule (one of ${Object.keys(Kit.measure.RULES).join(', ')}), unitsPerCell, unitName and an entry cell on the board`);
 
+    const activeTiling = scene.tiling || 'square';
     const terrainOrFail = (value, place, shape) => cleanTerrain(value) || failBoardEntries(`${place} is not terrain (got ${JSON.stringify(value)}); fix: give every ${shape} with a move cost from ${LIMITS.MOVE_COST_MIN} to ${LIMITS.MOVE_COST_MAX}`);
     const cellTerrains = Array.from({ length: width * height }, (unused, index) => {
       const x = index % width, y = Math.floor(index / width);
       return terrainOrFail(board.get(x, y), `the cell at (${x}, ${y})`, 'cell { id, label, blocksSight, blocksMove, moveCost }');
     });
-    // Kit.edges names each boundary the stored way (north or west side) and keeps the later of two rows for one.
-    const storedEdges = Kit.edges(edges).rows;
+    // Kit.edges names each boundary the stored way and keeps the later of two rows for one.
+    const storedEdges = Kit.edges(edges, activeTiling).rows;
     const edgeTerrains = storedEdges.map((edge) => {
       const place = `the edge on the ${edge.side} side of (${edge.x}, ${edge.y})`;
-      if (!isEdgeOnBoard(edge, width, height)) failBoardEntries(`${place} is off the ${width} by ${height} board; fix: name a side of a cell on the board`);
+      if (!isEdgeOnBoard(edge, width, height, activeTiling)) failBoardEntries(`${place} is off the ${width} by ${height} board; fix: name a side of a cell on the board`);
       return terrainOrFail(edge, place, 'edge { x, y, side, id, label, blocksSight, blocksMove, moveCost }');
     });
 
@@ -1069,7 +1127,13 @@
     const legend = [...ownKinds.values()].map((terrain) => entryOf(KEYS.terrain(sceneId, characterOf(terrain)), terrain));
     const mapRows = Array.from({ length: height }, (unused, y) => entryOf(KEYS.mapRow(sceneId, y), cellTerrains.slice(y * width, (y + 1) * width).map(characterOf).join('')));
     const placedEdges = storedEdges.map((edge, index) => ({ x: edge.x, y: edge.y, side: edge.side, character: characterOf(edgeTerrains[index]) }));
-    const edgeRows = [...edgesByRow(placedEdges)].sort(([firstRow], [secondRow]) => firstRow - secondRow).map(([y, sides]) => entryOf(KEYS.edgeRow(sceneId, y), { north: edgeSideText(sides.north), west: edgeSideText(sides.west) }));
+    const edgeRows = [...edgesByRow(placedEdges, activeTiling)].sort(([firstRow], [secondRow]) => firstRow - secondRow).map(([y, sides]) => {
+      if (isHexTiling(activeTiling)) {
+        const value = Object.fromEntries(Object.entries(sides).map(([side, list]) => [side, edgeSideText(list)]));
+        return entryOf(KEYS.edgeRow(sceneId, y), value);
+      }
+      return entryOf(KEYS.edgeRow(sceneId, y), { north: edgeSideText(sides.north), west: edgeSideText(sides.west) });
+    });
     return [[KEYS.scene(sceneId), scene], ...legend, ...mapRows, ...edgeRows];
   }
 
@@ -1116,8 +1180,8 @@
       cleanPing: (data) => cleanPing(data, limits),
       /** Kit.tabletop.cleanPresence for this table. @param {*} presence untrusted @returns {Presence} */
       cleanPresence: (presence) => cleanPresence(presence, limits),
-      /** Kit.tabletop.cleanEdgeRow for this table. @param {*} value untrusted @returns {EdgeRow|null} */
-      cleanEdgeRow: (value) => cleanEdgeRow(value, limits),
+      /** Kit.tabletop.cleanEdgeRow for this table. @param {*} value untrusted @param {string} [tiling] @returns {Object|null} */
+      cleanEdgeRow: (value, tiling) => cleanEdgeRow(value, limits, tiling),
       /** Kit.tabletop.boardOf for this table. @param {Read} read @param {string|null} sceneId @returns {Object|null} */
       boardOf: (read, sceneId) => boardOf(read, sceneId, limits),
       /** Kit.tabletop.tokensOf for this table. @param {Object} net @param {string} [sceneId] @returns {Array<[string, Token]>} */
@@ -1147,7 +1211,28 @@
     const { edges } = board;
     // A party is stood where it could walk to: not on the far side of a wall or shut door on a cell boundary.
     const canStepOnto = edges && edges.stopsAnyStep ? (terrain, x, y, fromX, fromY) => isWalkable(terrain) && !edges.stopsStep(fromX, fromY, x, y) : isWalkable;
-    return board.flood(entry.x, entry.y, canStepOnto, true).filter(isFree).slice(0, count);
+    if (!isHexTiling(board.tiling)) return board.flood(entry.x, entry.y, canStepOnto, true).filter(isFree).slice(0, count);
+    if (!board.inside(entry.x, entry.y) || !isWalkable(board.get(entry.x, entry.y))) return [];
+    const tiling = Kit.tiling.of(board.tiling);
+    const visited = new Uint8Array(board.w * board.h);
+    const queue = [{ x: entry.x, y: entry.y }];
+    visited[entry.y * board.w + entry.x] = 1;
+    const reached = [];
+    let head = 0;
+    while (head < queue.length) {
+      const current = queue[head++];
+      reached.push(current);
+      for (const neighbour of tiling.neighbours(current)) {
+        if (!board.inside(neighbour.x, neighbour.y)) continue;
+        const flatIndex = neighbour.y * board.w + neighbour.x;
+        if (visited[flatIndex]) continue;
+        const terrain = board.get(neighbour.x, neighbour.y);
+        if (!canStepOnto(terrain, neighbour.x, neighbour.y, current.x, current.y)) continue;
+        visited[flatIndex] = 1;
+        queue.push({ x: neighbour.x, y: neighbour.y });
+      }
+    }
+    return reached.filter(isFree).slice(0, count);
   }
 
   /**
