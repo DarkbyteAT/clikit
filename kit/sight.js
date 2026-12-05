@@ -695,12 +695,14 @@
   }
 
   /** Whether merged [0, 2 * Math.PI] intervals span smoothly across the 0 / 2 * Math.PI wrap seam. */
-  const wrapCoversZero = (merged) =>
-    merged.length >= 2 &&
-    merged[0][0] <= GEOMETRY_EPS &&
-    merged[0][1] > GEOMETRY_EPS &&
-    merged[merged.length - 1][1] >= TWO_PI - GEOMETRY_EPS &&
-    merged[merged.length - 1][0] < TWO_PI - GEOMETRY_EPS;
+  const wrapCoversZero = (merged) => {
+    if (merged.length === 0) return false;
+    const first = merged[0], last = merged[merged.length - 1];
+    const touchesBothEnds = first[0] <= GEOMETRY_EPS && last[1] >= TWO_PI - GEOMETRY_EPS;
+    // One interval touching both ends is the whole circle: a shadow all the way round, including the angle 0 itself.
+    if (merged.length === 1) return touchesBothEnds;
+    return touchesBothEnds && first[1] > GEOMETRY_EPS && last[0] < TWO_PI - GEOMETRY_EPS;
+  };
 
   /** Whether `angle` lies strictly inside the union of merged blocked intervals. */
   function isAngleBlocked(merged, angle) {
