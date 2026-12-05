@@ -40,9 +40,9 @@ function deepFreeze(value) {
   return value;
 }
 
-/** A map from text rows, one character a cell (see TEST_TILES). */
-function mapFrom(rows) {
-  const blank = mapMake.blank(rows[0].length, rows.length);
+/** A map from text rows, one character a cell (see TEST_TILES), on squares unless a tiling is named. */
+function mapFrom(rows, tiling) {
+  const blank = tiling ? mapMake.blank({ w: rows[0].length, h: rows.length, tiling }) : mapMake.blank(rows[0].length, rows.length);
   const cells = rows.flatMap((row, y) => [...row].map((character, x) => ({ x, y, tile: TEST_TILES[character] })));
   return Object.values(TEST_TILES).reduce((map, tileId) => mapMake.painted(map, cells.filter((cell) => cell.tile === tileId), tileId), blank);
 }
@@ -1642,6 +1642,268 @@ test('doors: at gives the last of two doors in one place, as Kit.edges keeps the
   same([doors.at(twice, x, y, 'east').id, doors.at(twice, x + 1, y, 'west').id], ['second', 'second'], 'one boundary named from either side: the later door');
   same(doors.at(twice, 1, 1, null).id, 'secondHatch', 'one cell: the later door');
   same(doors.at(twice.slice(0, 1), x, y, 'east').id, 'first', 'a door alone is found');
+});
+
+// ---- hexagon maps, picture sources and bounds, and grid calibration --------------------------------------------------
+//
+// A hexagon map is held against a plain search whose neighbours are the cells one cube-coordinate step away (the textbook
+// count for offset hex grids, which never asks the kit for a neighbour). A calibration is held against a grid made first
+// and then drawn on an image: the numbers that go in must come out.
+
+/** The two hexagon layouts a map may name. */
+const HEX_LAYOUTS = ['hex-pointy', 'hex-flat'];
+/** A hex map's size in cells, and the column of wall that cuts it into a left room and a right room. */
+const HEX_SIZE = { w: 7, h: 5 };
+const HEX_WALL_COLUMN = 3;
+/** The light the hex map test places: bright for this many cells, and dim for this many cells more. */
+const HEX_LIGHT_BRIGHT = 1;
+const HEX_LIGHT_DIM = 1;
+/** Cube coordinates of an offset cell: pointy layouts shift odd rows right, flat layouts shift odd columns down. */
+const cubeOf = (layout, cell) => (layout === 'hex-pointy' ? { q: cell.x - (cell.y - (cell.y & 1)) / 2, r: cell.y } : { q: cell.x, r: cell.y - (cell.x - (cell.x & 1)) / 2 });
+const cubeDistance = (layout, from, to) => {
+  const first = cubeOf(layout, from), second = cubeOf(layout, to);
+  return Math.max(Math.abs(first.q - second.q), Math.abs(first.r - second.r), Math.abs(first.q + first.r - second.q - second.r));
+};
+const cellKey = (cell) => cell.x + ',' + cell.y;
+/** A hex map from text rows (see TEST_TILES). */
+const hexMapFrom = (layout, rows) => mapFrom(rows, layout);
+/** The groups of cells a map's open ground falls into, by a plain search over cells one cube step apart. */
+function openGroupsOf(layout, rows) {
+  const open = rows.flatMap((row, y) => [...row].map((character, x) => ({ x, y, character }))).filter((cell) => cell.character === '.');
+  const unvisited = new Map(open.map((cell) => [cellKey(cell), cell]));
+  const groups = [];
+  while (unvisited.size) {
+    const [firstKey, first] = unvisited.entries().next().value;
+    unvisited.delete(firstKey);
+    const group = [first];
+    for (let head = 0; head < group.length; head++) {
+      [...unvisited.values()].filter((cell) => cubeDistance(layout, group[head], cell) === 1).forEach((cell) => {
+        unvisited.delete(cellKey(cell));
+        group.push(cell);
+      });
+    }
+    groups.push(group.map(cellKey).sort());
+  }
+  return groups.sort((first, second) => first[0].localeCompare(second[0]));
+}
+const roomKeys = (rooms) => rooms.map((room) => room.cells.map(cellKey).sort()).sort((first, second) => first[0].localeCompare(second[0]));
+/** Rows of text for a map HEX_SIZE with a wall in HEX_WALL_COLUMN of every row. */
+const WALLED_ROWS = Array.from({ length: HEX_SIZE.h }, () => '.'.repeat(HEX_WALL_COLUMN) + '#' + '.'.repeat(HEX_SIZE.w - HEX_WALL_COLUMN - 1));
+/** The side of a cell that faces another cell. */
+const sideFacing = (layout, from, to) => Kit.edges.sidesFor(layout).find((side) => cellKey(Kit.edges.cellAcross(from, side, layout)) === cellKey(to));
+
+test('hexagon maps: rooms and filled follow the cells one hexagon step apart, and a door ends a room as it does on squares', () => {
+  HEX_LAYOUTS.forEach((layout) => {
+    const map = hexMapFrom(layout, WALLED_ROWS);
+    assert.strictEqual(map.tiling, layout, layout + ': the map names its tiling');
+    const expected = openGroupsOf(layout, WALLED_ROWS);
+    assert.strictEqual(expected.length, 2, layout + ': the witness finds a left room and a right room');
+    same(roomKeys(mapMake.rooms(map)), expected, layout + ': the rooms are the groups the plain search finds');
+    const filled = mapMake.filled(map, { x: 0, y: 0 }, 'rough');
+    same(cellsWhere(filled, (cell) => filled.tiles[cell.y * filled.w + cell.x] === 'rough').map(cellKey).sort(), expected[0], layout + ': filled paints the room the cell is in, and no more');
+    const arch = { id: 'arch', x: HEX_WALL_COLUMN, y: 2, side: null, state: 'open' };
+    const withArch = mapMake.rooms(mapMake.doorAdded(map, arch));
+    same(withArch.map((room) => room.doors), [['arch'], ['arch']], layout + ': an open door in the wall ends both rooms');
+    assert.ok(withArch.every((room) => room.cells.every((cell) => !(cell.x === arch.x && cell.y === arch.y))), layout + ': its cell is in no room');
+    const corridor = hexMapFrom(layout, ['.....']);
+    const doorSide = sideFacing(layout, { x: 1, y: 0 }, { x: 2, y: 0 });
+    assert.ok(doorSide, layout + ': cells 1,0 and 2,0 of a row share a side');
+    const split = mapMake.rooms(mapMake.doorAdded(corridor, { id: 'gate', x: 1, y: 0, side: doorSide, state: 'shut' }));
+    same(split.map((room) => room.cells.length).sort(), [2, 3], layout + ': a door on one boundary of a corridor ends the room there');
+    assert.strictEqual(mapMake.rooms(corridor).length, 1, layout + ': control, with no door it is one room');
+  });
+});
+
+test('hexagon maps: boxed paints the cells whose centres lie in the rectangle between two cells', () => {
+  const fromCorner = { x: 1, y: 1 }, toCorner = { x: 3, y: 3 };
+  const byLayout = {
+    'hex-pointy': ['1,1', '2,1', '3,1', '2,2', '3,2', '1,3', '2,3', '3,3'],
+    'hex-flat': ['1,1', '3,1', '1,2', '2,2', '3,2', '1,3', '2,3', '3,3'],
+  };
+  HEX_LAYOUTS.forEach((layout) => {
+    const map = mapMake.blank({ w: HEX_SIZE.w, h: HEX_SIZE.h, tiling: layout });
+    const painted = mapMake.boxed(map, fromCorner, toCorner, 'water');
+    same(cellsWhere(painted, (cell) => painted.tiles[cell.y * painted.w + cell.x] === 'water').map(cellKey), byLayout[layout], layout + ': the cells inside, worked out by hand from the centres');
+    const backwards = mapMake.boxed(map, toCorner, fromCorner, 'water');
+    same(backwards.tiles, painted.tiles, layout + ': the corners may be given either way round');
+    // A hollow box keeps the cells that touch the outside of the box: any cell with fewer than six neighbours inside it.
+    const large = mapMake.boxed(map, { x: 0, y: 0 }, { x: HEX_SIZE.w - 1, y: HEX_SIZE.h - 1 }, 'water');
+    const inside = new Set(cellsWhere(large, (cell) => large.tiles[cell.y * large.w + cell.x] === 'water').map(cellKey));
+    const hollow = mapMake.boxed(map, { x: 0, y: 0 }, { x: HEX_SIZE.w - 1, y: HEX_SIZE.h - 1 }, 'water', { hollow: true });
+    const rim = cellsWhere(hollow, (cell) => hollow.tiles[cell.y * hollow.w + cell.x] === 'water').map(cellKey);
+    const expectedRim = [...inside].filter((key) => {
+      const [x, y] = key.split(',').map(Number);
+      return [...inside].filter((other) => cubeDistance(layout, { x, y }, { x: Number(other.split(',')[0]), y: Number(other.split(',')[1]) }) === 1).length < 6;
+    });
+    same(rim.sort(), expectedRim.sort(), layout + ': a hollow box is the cells with a side on the outside');
+    assert.ok(rim.length < inside.size && rim.length > 0, layout + ': and some cells of the full box are not on it');
+  });
+});
+
+test('hexagon maps: ground, walls, doors, lights and pictures go through JSON and sceneOf and come back, and boardOf takes the tiling', () => {
+  HEX_LAYOUTS.forEach((layout) => {
+    const sides = Kit.edges.sidesFor(layout);
+    const middle = { x: 3, y: 2 };
+    let map = hexMapFrom(layout, ['..~..~.', '.......', '..o.w..', '.......', '....~..']);
+    map = sides.reduce((walled, side, index) => mapMake.wallSet(walled, { x: middle.x, y: middle.y, side }, index % 2 ? 'window' : 'wall'), map);
+    map = mapMake.doorAdded(map, { id: 'gate', x: 1, y: 1, side: sides[2], state: 'shut' });
+    map = mapMake.doorAdded(map, { id: 'arch', x: 5, y: 3, side: null, state: 'open' });
+    map = mapMake.lightAdded(map, { id: 'torch', x: middle.x, y: middle.y, bright: HEX_LIGHT_BRIGHT, dim: HEX_LIGHT_DIM });
+    map = mapMake.regionSet(map, { id: 'nook', label: 'Nook', cells: [{ x: 0, y: 0 }, { x: 1, y: 0 }] });
+    map = mapMake.artPlaced(map, { id: 'rug', src: 'art/rug.png', x: 1, y: 1, w: 2, h: 2 });
+    const named = layout + ': ';
+    const canonical = (value) => JSON.stringify(Object.fromEntries(Object.entries(value).sort(([first], [second]) => first.localeCompare(second))));
+    assert.strictEqual(canonical(mapMake.cleaned(JSON.parse(JSON.stringify(map)))), canonical(map), named + 'a map made by the edits comes back as it was, through JSON');
+    const scene = mapMake.sceneOf(map);
+    assert.strictEqual(scene.board.tiling, layout, named + 'the scene board names the tiling');
+    assert.strictEqual(canonical(mapMake.mapOfView({ viewer: 'gm', board: scene.board, things: scene.things, lastSeen: {} })), canonical(map), named + 'a view of the whole map is that map again');
+    const board = mapMake.boardOf(map);
+    assert.strictEqual(board.tiling, layout, named + 'the board names the tiling');
+    assert.strictEqual(board.get(2, 2).id, 'pit', named + 'the ground is on the board');
+    sides.forEach((side, index) => {
+      const across = Kit.edges.cellAcross(middle, side, layout);
+      const here = board.edges.at(middle.x, middle.y, side), there = board.edges.at(across.x, across.y, Kit.edges.oppositeSide(side, layout));
+      assert.ok(here && there && here.id === there.id, named + 'the ' + side + ' wall is one boundary from both cells');
+      assert.strictEqual(board.edges.stopsSight(middle.x, middle.y, across.x, across.y), index % 2 === 0, named + 'the ' + side + ' wall stops sight, a window does not');
+      assert.strictEqual(board.edges.stopsStep(middle.x, middle.y, across.x, across.y), true, named + 'and both stop a step');
+    });
+    assert.ok(board.edges.at(1, 1, sides[2]).isDoor, named + 'the door is on its boundary');
+    assert.ok(board.get(5, 3).isDoor, named + 'a door that fills a cell is that cell');
+    // The map's own light reaches what Kit.light finds on the board's tiling: the cell and its six neighbours bright, the next ring dim.
+    const levels = light.levels(board, map.lights, { blocksSight: (terrain) => terrain.blocksSight, edges: board.edges });
+    const brightCells = cellsWhere(map, (cell) => levels[cell.y * map.w + cell.x] === light.LEVELS.bright);
+    assert.ok(brightCells.every((cell) => cubeDistance(layout, middle, cell) <= HEX_LIGHT_BRIGHT), named + 'bright only within one hexagon step');
+    assert.ok(brightCells.length > 1, named + 'and on more than the cell itself');
+  });
+  const squareMap = mapMake.blank(HEX_SIZE.w, HEX_SIZE.h);
+  assert.ok(!('tiling' in squareMap) && !('tiling' in mapMake.cleaned(JSON.parse(JSON.stringify(squareMap)))), 'control: a map with no tiling stays as it was, with none named');
+  assert.strictEqual(mapMake.sceneOf(squareMap).board.tiling, undefined, 'and its scene names none');
+});
+
+test('hexagon maps: a side the tiling lacks, an unknown tiling, and a hex side on a square map are each refused, naming the fix', () => {
+  const pointy = mapMake.blank({ w: HEX_SIZE.w, h: HEX_SIZE.h, tiling: 'hex-pointy' });
+  throwsNaming(() => mapMake.wallSet(pointy, { x: 1, y: 1, side: 'north' }, 'wall'), /^Kit\.mapMake\.wallSet: side "north" is not a side; fix: use "northeast", "east", "southeast", "southwest", "west", "northwest"/, 'a pointy map has no north side');
+  assert.strictEqual(mapMake.wallSet(pointy, { x: 1, y: 1, side: 'east' }, 'wall').walls.length, 1, 'accept arm: it has east');
+  throwsNaming(() => mapMake.wallSet(mapMake.blank(HEX_SIZE.w, HEX_SIZE.h), { x: 1, y: 1, side: 'northeast' }, 'wall'), /^Kit\.mapMake\.wallSet: side "northeast"/, 'a square map has no northeast side');
+  throwsNaming(() => mapMake.blank({ w: HEX_SIZE.w, h: HEX_SIZE.h, tiling: 'octagon' }), /no such tiling; fix: use one of square, square-sides, hex-pointy, hex-flat/, 'a tiling the kit has no row for');
+  const withDoor = mapMake.doorAdded(pointy, { id: 'gate', x: 1, y: 1, side: 'east', state: 'shut' });
+  const saved = JSON.parse(JSON.stringify(withDoor));
+  const squareDoor = mapMake.cleanedOrWhy({ ...saved, doors: [{ ...saved.doors[0], side: 'north' }] });
+  assert.strictEqual(squareDoor.ok, false, 'a saved pointy map with a door on a north side is refused');
+  assert.match(squareDoor.why, /door "gate" has side "north"; fix: use "northeast", "east", "southeast", "southwest", "west", "northwest", or null/, 'naming the sides it has');
+  const unknown = mapMake.cleanedOrWhy({ ...saved, tiling: 'octagon' });
+  assert.strictEqual(unknown.ok, false, 'a saved map naming a tiling the kit lacks is refused');
+  assert.match(unknown.why, /tiling "octagon"; fix: use .*hex-pointy.*or leave it out/, 'naming the tilings');
+  assert.strictEqual(mapMake.cleanedOrWhy(saved).ok, true, 'accept arm: the same map, unchanged, is kept');
+});
+
+/** A picture address of exactly this many characters: an https address padded in its path. */
+const addressOfLength = (length) => {
+  const stem = 'https://example.org/', tail = '.png';
+  return stem + 'a'.repeat(length - stem.length - tail.length) + tail;
+};
+/** The most a table that takes longer addresses is configured for, and an address beyond the default but inside it. */
+const LONGER_SOURCE_LENGTH = 8192;
+const LONG_ADDRESS_LENGTH = 3000;
+const PICTURE_SIZE_ON_MAP = { w: 2, h: 2 };
+
+test('picture sources: SOURCE_LENGTH is the configured limit in artPlaced, cleaned and cleanedOrWhy, and 2048 where none is set', () => {
+  const map = mapMake.blank(HEX_SIZE.w, HEX_SIZE.h);
+  const pictureAt = (length) => ({ id: 'plan', src: addressOfLength(length), x: 0, y: 0, ...PICTURE_SIZE_ON_MAP });
+  const longer = mapMake.configured({ limits: { SOURCE_LENGTH: LONGER_SOURCE_LENGTH } });
+  assert.strictEqual(mapMake.LIMITS.SOURCE_LENGTH, 2048, 'the default is 2048');
+  assert.strictEqual(mapMake.artPlaced(map, pictureAt(mapMake.LIMITS.SOURCE_LENGTH)).art.length, 1, 'accept arm: an address of exactly the default length');
+  throwsNaming(() => mapMake.artPlaced(map, pictureAt(mapMake.LIMITS.SOURCE_LENGTH + 1)), /^Kit\.mapMake\.artPlaced: picture "plan" has src a text of 2049 characters; fix: .* at most 2048 characters \(SOURCE_LENGTH\)/, 'one more than the default is refused');
+  throwsNaming(() => mapMake.artPlaced(map, pictureAt(LONG_ADDRESS_LENGTH)), /at most 2048 characters/, 'the default table refuses a long address');
+  assert.strictEqual(longer.artPlaced(map, pictureAt(LONG_ADDRESS_LENGTH)).art[0].src.length, LONG_ADDRESS_LENGTH, 'a table configured for 8192 takes it');
+  assert.strictEqual(longer.artPlaced(map, pictureAt(LONGER_SOURCE_LENGTH)).art.length, 1, 'and one of exactly 8192');
+  throwsNaming(() => longer.artPlaced(map, pictureAt(LONGER_SOURCE_LENGTH + 1)), /^Kit\.mapMake\.artPlaced: picture "plan" has src a text of 8193 characters; fix: .* at most 8192 characters \(SOURCE_LENGTH\)/, 'and refuses one more');
+  assert.strictEqual(mapMake.artPlaced(map, pictureAt(LONG_ADDRESS_LENGTH), { SOURCE_LENGTH: LONGER_SOURCE_LENGTH }).art.length, 1, 'a limit handed to the call itself works the same');
+  throwsNaming(() => mapMake.artPlaced(map, pictureAt(LONGER_SOURCE_LENGTH + 1), { SOURCE_LENGTH: LONGER_SOURCE_LENGTH }), /at most 8192 characters/, 'and refuses past it');
+  throwsNaming(() => mapMake.artPlaced(map, pictureAt(LONG_ADDRESS_LENGTH), { SOURCE_LENGTH: 0 }), /^Kit\.mapMake\.artPlaced: limit SOURCE_LENGTH = 0; fix: the limits are/, 'a limit that is not a whole number above 0 is the caller\'s mistake');
+  const placed = longer.artPlaced(map, pictureAt(LONG_ADDRESS_LENGTH));
+  const saved = JSON.parse(JSON.stringify(placed));
+  assert.strictEqual(longer.cleaned(saved) !== null, true, 'a saved map with a long address is kept by the configured table');
+  assert.strictEqual(mapMake.cleaned(saved), null, 'and refused by the default one');
+  assert.strictEqual(mapMake.cleanedOrWhy(saved, { SOURCE_LENGTH: LONGER_SOURCE_LENGTH }).ok, true, 'cleanedOrWhy takes the limit as its second argument');
+  assert.match(mapMake.cleanedOrWhy(saved).why, /at most 2048 characters \(SOURCE_LENGTH\)/, 'and says which limit it was');
+  assert.strictEqual(mapMake.LIMITS.SOURCE_LENGTH, 2048, 'no call changed the default');
+});
+
+test('picture bounds: calibrated art may overhang the map while it overlaps it, and a plain picture still lies wholly on it', () => {
+  const map = mapMake.blank(HEX_SIZE.w, HEX_SIZE.h);
+  const calibrated = { id: 'scan', src: 'art/scan.png', x: -2.5, y: -1, w: 14, h: 9, allowOverflow: true };
+  const placed = mapMake.artPlaced(map, calibrated);
+  same(placed.art, [calibrated], 'a picture that starts before cell 0,0 and ends past the far corner is kept, with the flag that says so');
+  assert.strictEqual(mapMake.cleaned(JSON.parse(JSON.stringify(placed))) !== null, true, 'and so is a saved map holding it');
+  const { allowOverflow, ...plain } = calibrated;
+  throwsNaming(() => mapMake.artPlaced(map, plain), /^Kit\.mapMake\.artPlaced: picture "scan" lies at \(-2\.5, -1\) and is 14 by 9; fix: place it wholly on the map 7 by 5, in cells/, 'without the flag the picture must lie wholly on the map, as before');
+  [
+    ['wholly left of the map', { ...calibrated, x: -20, w: 5 }],
+    ['wholly below it', { ...calibrated, y: HEX_SIZE.h + 1 }],
+    ['only touching its corner', { ...calibrated, x: -3, w: 3, y: -3, h: 3 }],
+    ['of no width', { ...calibrated, w: 0 }],
+    ['a size that is not a number', { ...calibrated, w: Number.NaN }],
+    ['past any bounded overhang', { ...calibrated, x: -1000, w: 1004 }],
+    ['a flag that is not a boolean', { ...calibrated, allowOverflow: 'yes' }],
+  ].forEach(([what, picture]) => throwsNaming(() => mapMake.artPlaced(map, picture), /^Kit\.mapMake\.artPlaced: picture "scan"/, what));
+  throwsNaming(() => mapMake.artPlaced(map, calibrated, { strictBounds: true }), /picture "scan" lies at/, 'a table that asks for strict bounds refuses the overhang even with the flag');
+  assert.strictEqual(mapMake.artPlaced(map, { id: 'scan', src: 'art/scan.png', x: 0, y: 0, ...PICTURE_SIZE_ON_MAP }, { strictBounds: true }).art.length, 1, 'accept arm: and takes a picture that lies on the map');
+  assert.strictEqual(mapMake.cleanedOrWhy(JSON.parse(JSON.stringify({ ...placed, art: [{ ...calibrated, x: -1000, w: 1004 }] }))).ok, false, 'a saved map whose flagged picture has no bounded overlap is refused');
+});
+
+/** A grid drawn on an image: the numbers calibrateGrid must give back. */
+const DRAWN_GRID = { tileWidth: 48, tileHeight: 40, offsetX: 12.5, offsetY: -7.25 };
+const DRAWN_IMAGE = { imageWidth: 960, imageHeight: 640, mapWidth: 20, mapHeight: 16 };
+/** An anchor: a grid corner and where it falls on the image drawn by DRAWN_GRID. */
+const anchorAt = (gridX, gridY, grid = DRAWN_GRID) => ({ gridX, gridY, imageX: grid.offsetX + grid.tileWidth * gridX, imageY: grid.offsetY + grid.tileHeight * gridY });
+const RECOVERY_TOLERANCE = 1e-9;
+const MOST_RESIDUAL_PX = 0.01;
+
+test('calibrateGrid: three anchors on a grid drawn at a scale and an offset give that scale and offset back, and the picture rectangle', () => {
+  const found = mapMake.calibrateGrid([anchorAt(1, 1), anchorAt(9, 1), anchorAt(1, 7)], DRAWN_IMAGE);
+  assert.strictEqual(found.ok, true, 'three corners of a triangle are enough');
+  ['tileWidth', 'tileHeight', 'offsetX', 'offsetY'].forEach((name) => assert.ok(Math.abs(found[name] - DRAWN_GRID[name]) < RECOVERY_TOLERANCE, name + ': ' + found[name] + ' is ' + DRAWN_GRID[name]));
+  assert.ok(found.maxResidualPx < MOST_RESIDUAL_PX, 'every anchor lies on the fit: ' + found.maxResidualPx);
+  const expectedRect = { x: -DRAWN_GRID.offsetX / DRAWN_GRID.tileWidth, y: -DRAWN_GRID.offsetY / DRAWN_GRID.tileHeight, w: DRAWN_IMAGE.imageWidth / DRAWN_GRID.tileWidth, h: DRAWN_IMAGE.imageHeight / DRAWN_GRID.tileHeight };
+  Object.entries(expectedRect).forEach(([name, value]) => assert.ok(Math.abs(found.artRect[name] - value) < RECOVERY_TOLERANCE, 'artRect.' + name));
+  assert.strictEqual(found.artRect.allowOverflow, true, 'the rectangle says it may overhang');
+  const map = mapMake.blank(DRAWN_IMAGE.mapWidth, DRAWN_IMAGE.mapHeight);
+  assert.strictEqual(mapMake.artPlaced(map, { id: 'scan', src: 'art/scan.png', ...found.artRect }).art.length, 1, 'and that rectangle is one artPlaced takes');
+  const another = { tileWidth: 31.25, tileHeight: 31.25, offsetX: -40, offsetY: 5.5 };
+  const square = mapMake.calibrateGrid([anchorAt(2, 3, another), anchorAt(12, 4, another), anchorAt(5, 14, another), anchorAt(0, 0, another)], { imageWidth: 640, imageHeight: 480 });
+  assert.strictEqual(square.ok, true, 'four anchors on the same grid, and no map size given');
+  Object.keys(another).forEach((name) => assert.ok(Math.abs(square[name] - another[name]) < RECOVERY_TOLERANCE, name + ' from four anchors'));
+  assert.ok(square.maxResidualPx < MOST_RESIDUAL_PX, 'four anchors on one grid leave no residual');
+  const crooked = mapMake.calibrateGrid([anchorAt(1, 1), anchorAt(9, 1), anchorAt(1, 7), { ...anchorAt(9, 7), imageX: anchorAt(9, 7).imageX + 2 }], DRAWN_IMAGE);
+  assert.strictEqual(crooked.ok, true, 'a fourth anchor that is off by two pixels is still a fit');
+  assert.ok(crooked.maxResidualPx > MOST_RESIDUAL_PX, 'and the residual says so: ' + crooked.maxResidualPx);
+});
+
+test('calibrateGrid: anchors that give no grid are refused, saying what is wrong and how to fix it', () => {
+  const triangle = [anchorAt(1, 1), anchorAt(9, 1), anchorAt(1, 7)];
+  const collinear = [anchorAt(0, 0), anchorAt(1, 1), anchorAt(2, 2)];
+  const refused = (anchors, options, pattern, what) => {
+    const result = mapMake.calibrateGrid(anchors, options);
+    assert.strictEqual(result.ok, false, what + ': refused');
+    assert.match(result.why, pattern, what + ': ' + result.why);
+    assert.ok(typeof result.fix === 'string' && result.fix.length > 0, what + ': says the fix');
+  };
+  refused(collinear, DRAWN_IMAGE, /collinear/, 'three anchors on a line');
+  refused([anchorAt(0, 0), anchorAt(4, 0), anchorAt(9, 0)], DRAWN_IMAGE, /collinear/, 'three anchors along one row of the grid');
+  refused([anchorAt(1, 1), anchorAt(9, 1), { ...anchorAt(1, 7), imageX: anchorAt(1, 1).imageX + 2 * (anchorAt(9, 1).imageX - anchorAt(1, 1).imageX), imageY: anchorAt(1, 1).imageY }], DRAWN_IMAGE, /collinear/, 'a triangle on the grid that falls on one line of the image');
+  refused(triangle.slice(0, 2), DRAWN_IMAGE, /at least 3 anchors/, 'two anchors');
+  refused(undefined, DRAWN_IMAGE, /at least 3 anchors/, 'no list');
+  refused([...triangle.slice(0, 2), { ...triangle[2], imageY: Number.NaN }], DRAWN_IMAGE, /anchor 2 has non-finite coordinates/, 'a coordinate that is not a number');
+  refused([...triangle.slice(0, 2), { ...triangle[2], gridX: Number.POSITIVE_INFINITY }], DRAWN_IMAGE, /anchor 2 has non-finite coordinates/, 'a coordinate that is infinite');
+  refused(triangle.map((anchor) => ({ ...anchor, imageX: -anchor.imageX })), DRAWN_IMAGE, /zero or negative tile scale/, 'an image that runs the other way from the grid');
+  refused(triangle, { ...DRAWN_IMAGE, imageWidth: 0 }, /imageWidth and imageHeight must be positive/, 'an image of no width');
+  refused(triangle, undefined, /imageWidth and imageHeight must be positive/, 'no image size');
+  refused(triangle, { ...DRAWN_IMAGE, mapWidth: -1 }, /mapWidth must be a positive/, 'a map of negative width');
+  const farAway = [anchorAt(1, 1, { ...DRAWN_GRID, offsetX: -5000 }), anchorAt(9, 1, { ...DRAWN_GRID, offsetX: -5000 }), anchorAt(1, 7, { ...DRAWN_GRID, offsetX: -5000 })];
+  refused(farAway, DRAWN_IMAGE, /does not overlap the map/, 'a picture that falls wholly beside the map');
+  assert.strictEqual(mapMake.calibrateGrid(farAway, { imageWidth: DRAWN_IMAGE.imageWidth, imageHeight: DRAWN_IMAGE.imageHeight }).ok, true, 'accept arm: with no map size there is nothing to overlap, so the same anchors fit');
+  assert.strictEqual(mapMake.calibrateGrid(triangle, DRAWN_IMAGE).ok, true, 'accept arm: a triangle of anchors is a grid');
 });
 
 // ---- runner --------------------------------------------------------------------------------------------------------

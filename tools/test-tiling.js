@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 /**
  * Tests for kit/tiling.js (`Kit.tiling`), kit/walk.js (`Kit.walk`) and kit/area.js (`Kit.area`): square and
- * hexagon grids, planned walks with a cost on each step, and the cells an area shape covers.
+ * hexagon grids, planned walks with a cost on each step, and the cells an area shape covers; and for what
+ * kit/sight.js and kit/light.js do on hexagons: edges on a hexagon's six sides, field of view, line of sight,
+ * routes and reach, and light levels.
  *
  * Run: node tools/test-tiling.js
  *
@@ -19,7 +21,7 @@
 const assert = require('assert');
 const { load } = require('./dev/modules');
 
-const Kit = load(['tiling', 'walk', 'area', 'rng', 'sight']);
+const Kit = load(['tiling', 'walk', 'area', 'rng', 'sight', 'light', 'space']);
 const { tiling, walk, area } = Kit;
 
 /** Largest difference allowed between two lengths that should be equal: room for float rounding only. */
@@ -699,6 +701,353 @@ test('area: a shape of the caller\'s own reads measures of its own, and a least 
   assert.deepStrictEqual(area.cells(hexagons, small, { counts: 0 }), area.cells(hexagons, small, { counts: 'any' }), 'a least share of 0 counts the cells with any cover');
   assert.deepStrictEqual(area.cells(hexagons, small, { counts: 0 }).map((cell) => ({ x: cell.x, y: cell.y })), [{ x: RING_CENTRE, y: RING_CENTRE }], 'here that is the one cell the small circle lies in');
   assert.ok(area.cells(hexagons, small, { counts: () => true }).length > 1, 'control: a rule that takes every cell measured takes its neighbours too');
+});
+
+// ---- Kit.edges, Kit.sight, Kit.measure and Kit.light on hexagons ------------------------------------------------------
+//
+// Each is held against a witness worked out another way: a side's neighbour against the unit direction that side
+// points (a table written by hand below), a walk against a distance in cube coordinates (the textbook count for
+// offset hex grids, which never asks the kit for a neighbour), a field of view against the straight distance
+// between centres, and a light level against that same distance.
+
+/** The two hexagon layouts, by the id Kit.edges, Kit.sight, Kit.measure and Kit.light take. */
+const HEX_IDS = ['hex-pointy', 'hex-flat'];
+/** The sine of 60 degrees: the height of the triangle two neighbouring hexagon centres make with a cell's corner. */
+const SINE_SIXTY = Math.sqrt(3) / 2;
+const HALF_CELL = 0.5;
+/**
+ * The side names of each layout, each with the direction in cells (x to the right, y down) from a cell's centre to the
+ * centre of the neighbour across that side. One cell is the distance between two centres that share a side.
+ */
+const SIDE_DIRECTIONS = {
+  'hex-pointy': {
+    east: [1, 0],
+    west: [-1, 0],
+    northeast: [HALF_CELL, -SINE_SIXTY],
+    northwest: [-HALF_CELL, -SINE_SIXTY],
+    southeast: [HALF_CELL, SINE_SIXTY],
+    southwest: [-HALF_CELL, SINE_SIXTY],
+  },
+  'hex-flat': {
+    north: [0, -1],
+    south: [0, 1],
+    northeast: [SINE_SIXTY, -HALF_CELL],
+    southeast: [SINE_SIXTY, HALF_CELL],
+    northwest: [-SINE_SIXTY, -HALF_CELL],
+    southwest: [-SINE_SIXTY, HALF_CELL],
+  },
+};
+/** A board for the hex tests, in cells a side, and the cell at its middle (an even column and row, then its odd neighbours). */
+const HEX_BOARD_SIDE = 15;
+const HEX_MIDDLE = 7;
+/** Cells (columns and rows) the side tests visit: all away from the board's edge, both even and odd. */
+const SIDE_TEST_CELLS = [2, 3, 4, 5];
+/** Most radius the open-ground field of view is checked at, in cells. */
+const MOST_FOV_RADIUS = 4;
+/** Random caves the field of view is held to symmetry on, their side, the share of cells that are wall and the eye's radius. */
+const CAVE_COUNT = 8;
+const CAVE_SIDE = 9;
+const CAVE_WALL_SHARE = 0.2;
+const CAVE_RADIUS = 6;
+/** Random boards a walk is held to the textbook search on, and the share of their cells that are wall. */
+const HEX_WALK_BOARDS = 12;
+const HEX_WALL_SHARE = 0.25;
+/** The light the hex tests place: bright out to this many cells, and dim for this many cells more (a light's dim range is added to its bright one). */
+const TEST_BRIGHT_RANGE = 1;
+const TEST_DIM_RANGE = 3;
+const TEST_LIGHT_REACH = TEST_BRIGHT_RANGE + TEST_DIM_RANGE;
+/** The distance from a light's centre out to the rim of the last cell it reaches: half a cell past its range. */
+const RIM_PAST_RANGE = HALF_CELL;
+/** The most a distance computed two ways may differ by: float rounding only. */
+const DISTANCE_TOLERANCE = 1e-9;
+
+/** Cube coordinates of an offset cell: pointy layouts shift odd rows right, flat layouts shift odd columns down. */
+const cubeOf = (layout, cell) =>
+  layout === 'hex-pointy' ? { q: cell.x - (cell.y - (cell.y & 1)) / 2, r: cell.y } : { q: cell.x, r: cell.y - (cell.x - (cell.x & 1)) / 2 };
+/** Steps between two cells by the cube-coordinate formula. */
+const cubeDistance = (layout, from, to) => {
+  const first = cubeOf(layout, from), second = cubeOf(layout, to);
+  const deltaQ = first.q - second.q, deltaR = first.r - second.r;
+  return Math.max(Math.abs(deltaQ), Math.abs(deltaR), Math.abs(deltaQ + deltaR));
+};
+const centreDistance = (layout, from, to) => {
+  const hexagons = tiling.of(layout);
+  return distance(hexagons.centre(from), hexagons.centre(to));
+};
+/** A board of open ground ('.') with walls ('#') where isWall says so. */
+const hexBoard = (width, height, isWall = () => false) => Kit.grid(width, height, { fill: (x, y) => (isWall(x, y) ? '#' : '.') });
+const isWallTile = (tile) => tile === '#';
+const allCells = (width, height) => Array.from({ length: width * height }, (_unused, index) => ({ x: index % width, y: Math.floor(index / width) }));
+const maskHas = (mask, width, cell) => mask[cell.y * width + cell.x] === 1;
+
+test('edges on hexagons: every side of a cell names the neighbour that lies that way, and the boundary is one edge from both cells', () => {
+  HEX_IDS.forEach((layout) => {
+    const hexagons = tiling.of(layout), directions = SIDE_DIRECTIONS[layout];
+    assert.deepStrictEqual([...Kit.edges.sidesFor(layout)].sort(), Object.keys(directions).sort(), layout + ' has these six sides');
+    SIDE_TEST_CELLS.forEach((y) =>
+      SIDE_TEST_CELLS.forEach((x) => {
+        const cell = { x, y }, here = hexagons.centre(cell);
+        Object.entries(directions).forEach(([side, [directionX, directionY]]) => {
+          const named = layout + ' ' + side + ' of ' + keyOf(cell);
+          const lyingThatWay = hexagons.cellAt({ x: here.x + directionX, y: here.y + directionY });
+          const across = Kit.edges.cellAcross(cell, side, layout);
+          assert.deepStrictEqual(across, { x: lyingThatWay.x, y: lyingThatWay.y }, named + ': the cell across');
+          const opposite = Kit.edges.oppositeSide(side, layout);
+          assert.deepStrictEqual(SIDE_DIRECTIONS[layout][opposite], directions[side].map((part) => -part + 0), named + ': the opposite side points the other way');
+          const wall = Kit.edges([{ x, y, side, blocksSight: true, blocksMove: true }], layout);
+          assert.strictEqual(wall.rows.length, 1, named + ': one row');
+          assert.ok(wall.at(x, y, side) && wall.at(across.x, across.y, opposite), named + ': found from both cells');
+          assert.ok(wall.stopsStep(x, y, across.x, across.y) && wall.stopsStep(across.x, across.y, x, y), named + ': stops a step both ways');
+          assert.ok(wall.stopsSight(x, y, across.x, across.y) && wall.stopsSight(across.x, across.y, x, y), named + ': stops sight both ways');
+          Object.keys(directions).filter((other) => other !== side).forEach((other) => {
+            const beside = Kit.edges.cellAcross(cell, other, layout);
+            assert.ok(!wall.stopsStep(x, y, beside.x, beside.y), named + ': leaves the step to the ' + other + ' open');
+            assert.ok(!wall.stopsSight(x, y, beside.x, beside.y), named + ': leaves the view to the ' + other + ' open');
+          });
+        });
+      })
+    );
+  });
+});
+
+test('edges on hexagons: a boundary written from both of its cells is one row, the later wins, and a side the layout lacks is refused', () => {
+  const twice = Kit.edges(
+    [
+      { x: 3, y: 3, side: 'east', id: 'first', blocksSight: true },
+      { x: 4, y: 3, side: 'west', id: 'second', blocksSight: true },
+    ],
+    'hex-pointy'
+  );
+  assert.deepStrictEqual(twice.rows.map((row) => row.id), ['second'], 'the same boundary named from each side keeps the later row');
+  const apart = Kit.edges(
+    [
+      { x: 3, y: 3, side: 'east', id: 'first', blocksSight: true },
+      { x: 3, y: 3, side: 'west', id: 'second', blocksSight: true },
+    ],
+    'hex-pointy'
+  );
+  assert.strictEqual(apart.rows.length, 2, 'control: two different boundaries are two rows');
+  throwsNaming(() => Kit.edges([{ x: 1, y: 1, side: 'north', blocksSight: true }], 'hex-pointy'), /row 0 has side "north"; fix: use "northeast", "east", "southeast", "southwest", "west", "northwest"/, 'a pointy layout has no north side');
+  throwsNaming(() => Kit.edges([{ x: 1, y: 1, side: 'east', blocksSight: true }], 'hex-flat'), /row 0 has side "east"; fix: use "north", "northeast", "southeast", "south", "southwest", "northwest"/, 'a flat layout has no east side');
+  assert.strictEqual(Kit.edges([{ x: 1, y: 1, side: 'east', blocksSight: true }], 'hex-pointy').rows.length, 1, 'accept arm: the same row on the layout that has the side');
+  throwsNaming(() => Kit.edges.cellAcross({ x: 1, y: 1 }, 'south', 'hex-pointy'), /side "south" is not a side for tiling "hex-pointy"/, 'cellAcross refuses a side the layout lacks');
+});
+
+test('sight.fov on hexagons: open ground is every cell whose centre lies within the radius and half a cell, from any parity of cell', () => {
+  HEX_IDS.forEach((layout) => {
+    const board = hexBoard(HEX_BOARD_SIDE, HEX_BOARD_SIDE);
+    [HEX_MIDDLE, HEX_MIDDLE + 1].forEach((eyeY) =>
+      [HEX_MIDDLE, HEX_MIDDLE + 1].forEach((eyeX) => {
+        const eye = { x: eyeX, y: eyeY };
+        for (let radius = 1; radius <= MOST_FOV_RADIUS; radius++) {
+          const mask = Kit.sight.fov(board, eye.x, eye.y, { radius, blocks: isWallTile, tiling: layout });
+          const expected = allCells(HEX_BOARD_SIDE, HEX_BOARD_SIDE).filter((cell) => centreDistance(layout, eye, cell) <= radius + RIM_PAST_RANGE + DISTANCE_TOLERANCE);
+          const seen = allCells(HEX_BOARD_SIDE, HEX_BOARD_SIDE).filter((cell) => maskHas(mask, HEX_BOARD_SIDE, cell));
+          assert.deepStrictEqual(seen, expected, layout + ' from ' + keyOf(eye) + ' at radius ' + radius);
+        }
+      })
+    );
+  });
+  const taggedBoard = hexBoard(HEX_BOARD_SIDE, HEX_BOARD_SIDE);
+  taggedBoard.tiling = 'hex-flat';
+  const readFromBoard = Kit.sight.fov(taggedBoard, HEX_MIDDLE, HEX_MIDDLE, { radius: 1, blocks: isWallTile });
+  assert.strictEqual(readFromBoard.reduce((total, value) => total + value, 0), 7, 'a board that says its tiling is read as that tiling: one cell and its six neighbours');
+});
+
+test('sight.fov on hexagons: a wall hides everything straight behind it, is itself seen, and leaves the other directions open', () => {
+  HEX_IDS.forEach((layout) => {
+    Object.keys(SIDE_DIRECTIONS[layout]).forEach((side) => {
+      const eye = { x: HEX_MIDDLE, y: HEX_MIDDLE };
+      const wall = Kit.edges.cellAcross(eye, side, layout), behind = Kit.edges.cellAcross(wall, side, layout), farBehind = Kit.edges.cellAcross(behind, side, layout);
+      const named = layout + ' wall to the ' + side;
+      const withWall = hexBoard(HEX_BOARD_SIDE, HEX_BOARD_SIDE, (x, y) => x === wall.x && y === wall.y);
+      const mask = Kit.sight.fov(withWall, eye.x, eye.y, { radius: MOST_FOV_RADIUS, blocks: isWallTile, tiling: layout });
+      assert.ok(maskHas(mask, HEX_BOARD_SIDE, wall), named + ': the wall is seen');
+      assert.ok(!maskHas(mask, HEX_BOARD_SIDE, behind) && !maskHas(mask, HEX_BOARD_SIDE, farBehind), named + ': the cells behind it are not');
+      const openGround = hexBoard(HEX_BOARD_SIDE, HEX_BOARD_SIDE);
+      const openMask = Kit.sight.fov(openGround, eye.x, eye.y, { radius: MOST_FOV_RADIUS, blocks: isWallTile, tiling: layout });
+      assert.ok(maskHas(openMask, HEX_BOARD_SIDE, behind) && maskHas(openMask, HEX_BOARD_SIDE, farBehind), named + ': control, with no wall they are');
+      Object.keys(SIDE_DIRECTIONS[layout]).filter((other) => other !== side).forEach((other) => {
+        assert.ok(maskHas(mask, HEX_BOARD_SIDE, Kit.edges.cellAcross(eye, other, layout)), named + ': the neighbour to the ' + other + ' is still seen');
+      });
+      assert.strictEqual(Kit.sight.los(withWall, eye, behind, isWallTile, undefined, layout), false, named + ': los agrees, no line through the wall');
+      assert.strictEqual(Kit.sight.los(openGround, eye, behind, isWallTile, undefined, layout), true, named + ': los, control, open ground');
+    });
+  });
+});
+
+test('sight.fov on hexagons: an eye walled in on every side sees nothing past the wall, whichever way it looks', () => {
+  // A pointy board's bottom-left corner: the board's edge is the wall on four sides, the tiles on the other two. The line
+  // from the eye straight east lies on the seam of the angles (zero), where a shadow all the way round once let it through.
+  const width = 5, height = 5;
+  const corner = { x: 0, y: height - 1 }, east = { x: 1, y: height - 1 }, northeast = { x: 0, y: height - 2 }, farEast = { x: 2, y: height - 1 };
+  const walled = hexBoard(width, height, (x, y) => (x === east.x && y === east.y) || (x === northeast.x && y === northeast.y));
+  const fromCorner = Kit.sight.fov(walled, corner.x, corner.y, { radius: CAVE_RADIUS, blocks: isWallTile, tiling: 'hex-pointy' });
+  assert.ok(!maskHas(fromCorner, width, farEast), 'the cell behind the east wall is hidden from the corner');
+  const fromFar = Kit.sight.fov(walled, farEast.x, farEast.y, { radius: CAVE_RADIUS, blocks: isWallTile, tiling: 'hex-pointy' });
+  assert.ok(!maskHas(fromFar, width, corner), 'and the corner is hidden from it: sight is symmetric');
+  assert.strictEqual(Kit.sight.los(walled, corner, farEast, isWallTile, undefined, 'hex-pointy'), false, 'los says the same from the corner');
+  assert.strictEqual(Kit.sight.los(walled, farEast, corner, isWallTile, undefined, 'hex-pointy'), false, 'and from the other end');
+  const opened = hexBoard(width, height, (x, y) => x === northeast.x && y === northeast.y);
+  assert.ok(maskHas(Kit.sight.fov(opened, corner.x, corner.y, { radius: CAVE_RADIUS, blocks: isWallTile, tiling: 'hex-pointy' }), width, farEast), 'accept arm: with the east wall gone the far cell is seen');
+});
+
+test('sight.fov on hexagons is symmetric between floor cells of a random cave, and sight.los agrees with it', () => {
+  HEX_IDS.forEach((layout) => {
+    const hexagons = tiling.of(layout);
+    for (let seed = 1; seed <= CAVE_COUNT; seed++) {
+      const rng = Kit.rng(SEED + seed);
+      const cave = hexBoard(CAVE_SIDE, CAVE_SIDE, () => rng.next() < CAVE_WALL_SHARE);
+      const floor = allCells(CAVE_SIDE, CAVE_SIDE).filter((cell) => !isWallTile(cave.get(cell.x, cell.y)));
+      const fields = new Map(floor.map((cell) => [keyOf(cell), Kit.sight.fov(cave, cell.x, cell.y, { radius: CAVE_RADIUS, blocks: isWallTile, tiling: layout })]));
+      floor.forEach((first) =>
+        floor.forEach((second) => {
+          const named = layout + ' cave ' + seed + ' ' + keyOf(first) + ' and ' + keyOf(second);
+          const firstSeesSecond = maskHas(fields.get(keyOf(first)), CAVE_SIDE, second);
+          assert.strictEqual(firstSeesSecond, maskHas(fields.get(keyOf(second)), CAVE_SIDE, first), named + ': symmetric');
+          const isInReach = distance(hexagons.centre(first), hexagons.centre(second)) <= CAVE_RADIUS + RIM_PAST_RANGE;
+          if (isInReach) assert.strictEqual(Kit.sight.los(cave, first, second, isWallTile, undefined, layout), firstSeesSecond, named + ': los agrees with fov');
+        })
+      );
+    }
+  });
+});
+
+test('sight.fov and sight.los on hexagons honour edges: a thin wall hides what is behind it, an open door or another direction does not', () => {
+  HEX_IDS.forEach((layout) => {
+    const board = hexBoard(HEX_BOARD_SIDE, HEX_BOARD_SIDE);
+    const eye = { x: HEX_MIDDLE, y: HEX_MIDDLE + 1 };
+    Object.keys(SIDE_DIRECTIONS[layout]).forEach((side) => {
+      const named = layout + ' edge on the ' + side + ' of ' + keyOf(eye);
+      const next = Kit.edges.cellAcross(eye, side, layout), beyond = Kit.edges.cellAcross(next, side, layout);
+      const wall = Kit.edges([{ x: eye.x, y: eye.y, side, blocksSight: true, blocksMove: true }], layout);
+      const doorway = Kit.edges([{ x: eye.x, y: eye.y, side, blocksSight: false, blocksMove: false }], layout);
+      const walled = Kit.sight.fov(board, eye.x, eye.y, { radius: MOST_FOV_RADIUS, blocks: isWallTile, edges: wall, tiling: layout });
+      assert.ok(!maskHas(walled, HEX_BOARD_SIDE, next) && !maskHas(walled, HEX_BOARD_SIDE, beyond), named + ': the cells through it are hidden');
+      Object.keys(SIDE_DIRECTIONS[layout]).filter((other) => other !== side).forEach((other) => assert.ok(maskHas(walled, HEX_BOARD_SIDE, Kit.edges.cellAcross(eye, other, layout)), named + ': the ' + other + ' neighbour is seen'));
+      const throughDoorway = Kit.sight.fov(board, eye.x, eye.y, { radius: MOST_FOV_RADIUS, blocks: isWallTile, edges: doorway, tiling: layout });
+      assert.ok(maskHas(throughDoorway, HEX_BOARD_SIDE, next) && maskHas(throughDoorway, HEX_BOARD_SIDE, beyond), named + ': an edge that does not block sight hides nothing');
+      assert.strictEqual(Kit.sight.los(board, eye, next, isWallTile, wall, layout), false, named + ': los, blocked');
+      assert.strictEqual(Kit.sight.los(board, next, eye, isWallTile, wall, layout), false, named + ': los, blocked the other way');
+      assert.strictEqual(Kit.sight.los(board, eye, next, isWallTile, doorway, layout), true, named + ': los, through the doorway');
+    });
+  });
+});
+
+test('measure on hexagons: distance, route and reach are the cube-coordinate count, on odd and even rows and columns alike', () => {
+  const board = hexBoard(HEX_BOARD_SIDE, HEX_BOARD_SIDE);
+  const passable = (tile) => !isWallTile(tile);
+  HEX_IDS.forEach((layout) => {
+    const origins = [{ x: HEX_MIDDLE, y: HEX_MIDDLE }, { x: HEX_MIDDLE + 1, y: HEX_MIDDLE }, { x: HEX_MIDDLE, y: HEX_MIDDLE + 1 }, { x: HEX_MIDDLE + 1, y: HEX_MIDDLE + 1 }];
+    origins.forEach((origin) => {
+      const named = layout + ' from ' + keyOf(origin);
+      allCells(HEX_BOARD_SIDE, HEX_BOARD_SIDE).forEach((cell) => {
+        const steps = cubeDistance(layout, origin, cell);
+        ['equal', 'alternating', 'manhattan'].forEach((rule) => assert.strictEqual(Kit.measure.between(origin, cell, rule, layout), steps, named + ' to ' + keyOf(cell) + ' by ' + rule));
+        assert.ok(Math.abs(Kit.measure.between(origin, cell, 'euclidean', layout) - centreDistance(layout, origin, cell)) < DISTANCE_TOLERANCE, named + ' to ' + keyOf(cell) + ' by the straight line');
+        if (steps > MOST_FOV_RADIUS) return;
+        const walk = Kit.measure.route(board, origin, cell, { passable, rule: 'equal', tiling: layout });
+        assert.strictEqual(walk.length, steps + 1, named + ' to ' + keyOf(cell) + ': a walk of as many steps as cells apart');
+        walk.slice(1).forEach((step, index) => assert.strictEqual(cubeDistance(layout, walk[index], step), 1, named + ': each step goes to a neighbour'));
+      });
+      for (let budget = 1; budget <= MOST_FOV_RADIUS; budget++) {
+        const reached = Kit.measure.reach(board, origin, { passable, budget, rule: 'equal', tiling: layout });
+        const expected = allCells(HEX_BOARD_SIDE, HEX_BOARD_SIDE).filter((cell) => cubeDistance(layout, origin, cell) <= budget && !(cell.x === origin.x && cell.y === origin.y));
+        assert.strictEqual(reached.length, 3 * budget * (budget + 1), named + ' budget ' + budget + ': six, then twelve, then eighteen cells in each ring');
+        assert.deepStrictEqual(reached.map(({ x, y }) => keyOf({ x, y })).sort(), expected.map(keyOf).sort(), named + ' budget ' + budget + ': the cells within that many steps');
+        reached.forEach((cell) => assert.strictEqual(cell.cost, cubeDistance(layout, origin, cell), named + ' budget ' + budget + ': each at its distance'));
+      }
+    });
+  });
+});
+
+/** The fewest steps between two cells over open ground and walls, by a plain search whose neighbours are the cells one cube step away. */
+function cubeSearchSteps(layout, width, height, isWall, from, to) {
+  const known = new Map([[keyOf(from), 0]]);
+  const queue = [from];
+  const all = allCells(width, height);
+  for (let head = 0; head < queue.length; head++) {
+    const here = queue[head];
+    all.filter((cell) => !isWall(cell.x, cell.y) && cubeDistance(layout, here, cell) === 1 && !known.has(keyOf(cell))).forEach((cell) => {
+      known.set(keyOf(cell), known.get(keyOf(here)) + 1);
+      queue.push(cell);
+    });
+  }
+  return known.has(keyOf(to)) ? known.get(keyOf(to)) : null;
+}
+
+test('measure.route on hexagons matches a plain search on random boards of walls, and gives up when walled in', () => {
+  HEX_IDS.forEach((layout) => {
+    for (let boardIndex = 0; boardIndex < HEX_WALK_BOARDS; boardIndex++) {
+      const rng = Kit.rng(SEED + boardIndex);
+      const side = BOARD_SIDE;
+      const isWall = (() => {
+        const walls = new Set(allCells(side, side).filter(() => rng.next() < HEX_WALL_SHARE).map(keyOf));
+        return (x, y) => walls.has(keyOf({ x, y }));
+      })();
+      const board = hexBoard(side, side, isWall);
+      const open = allCells(side, side).filter((cell) => !isWall(cell.x, cell.y));
+      const from = open[0], to = open[open.length - 1];
+      const expected = cubeSearchSteps(layout, side, side, isWall, from, to);
+      const walk = Kit.measure.route(board, from, to, { passable: (tile) => !isWallTile(tile), rule: 'equal', tiling: layout });
+      if (expected === null) assert.strictEqual(walk, null, layout + ' board ' + boardIndex + ': no way, and none is found');
+      else {
+        assert.strictEqual(walk.length - 1, expected, layout + ' board ' + boardIndex + ': as short as the plain search');
+        assert.ok(walk.every((cell) => !isWall(cell.x, cell.y)), layout + ' board ' + boardIndex + ': over open ground');
+      }
+    }
+    const surrounded = hexBoard(BOARD_SIDE, BOARD_SIDE, (x, y) => cubeDistance(layout, { x: HEX_MIDDLE - 3, y: HEX_MIDDLE - 3 }, { x, y }) === 1);
+    const trapped = { x: HEX_MIDDLE - 3, y: HEX_MIDDLE - 3 };
+    assert.strictEqual(Kit.measure.route(surrounded, trapped, { x: 0, y: 0 }, { passable: (tile) => !isWallTile(tile), tiling: layout }), null, layout + ': a cell ringed by walls has no way out');
+  });
+});
+
+test('measure on hexagons honours edges that stop a step: a walk goes round one, and a cell ringed by them reaches nowhere', () => {
+  const board = hexBoard(HEX_BOARD_SIDE, HEX_BOARD_SIDE);
+  const passable = (tile) => !isWallTile(tile);
+  HEX_IDS.forEach((layout) => {
+    const origin = { x: HEX_MIDDLE, y: HEX_MIDDLE + 1 };
+    const sides = Object.keys(SIDE_DIRECTIONS[layout]);
+    const wallOn = (side) => ({ x: origin.x, y: origin.y, side, blocksSight: true, blocksMove: true });
+    sides.forEach((side) => {
+      const named = layout + ' wall on the ' + side;
+      const next = Kit.edges.cellAcross(origin, side, layout);
+      const straight = Kit.measure.route(board, origin, next, { passable, rule: 'equal', tiling: layout });
+      assert.strictEqual(straight.length, 2, named + ': control, one step with no wall');
+      const around = Kit.measure.route(board, origin, next, { passable, rule: 'equal', tiling: layout, edges: Kit.edges([wallOn(side)], layout) });
+      assert.strictEqual(around.length, 3, named + ': two steps round it (the two cells both share are the only ways)');
+      around.slice(1).forEach((step, index) => assert.ok(!(around[index].x === origin.x && around[index].y === origin.y && step.x === next.x && step.y === next.y), named + ': never across it'));
+    });
+    const ringed = Kit.edges(sides.map(wallOn), layout);
+    assert.strictEqual(Kit.measure.reach(board, origin, { passable, budget: MOST_FOV_RADIUS, rule: 'equal', tiling: layout, edges: ringed }).length, 0, layout + ': six walls around a cell leave it nowhere to go');
+    const oneOpen = Kit.edges(sides.slice(1).map(wallOn), layout);
+    const throughTheGap = Kit.measure.reach(board, origin, { passable, budget: 1, rule: 'equal', tiling: layout, edges: oneOpen });
+    assert.deepStrictEqual(throughTheGap.map(({ x, y }) => ({ x, y })), [Kit.edges.cellAcross(origin, sides[0], layout)], layout + ': five walls leave the one step through the sixth side');
+  });
+});
+
+test('light.levels on hexagons falls off with the distance between centres, stops at walls and at thin walls on a boundary', () => {
+  const lightAt = (cell) => [{ id: 'torch', x: cell.x, y: cell.y, bright: TEST_BRIGHT_RANGE, dim: TEST_DIM_RANGE }];
+  const levelOf = (distanceInCells) => (distanceInCells <= TEST_BRIGHT_RANGE + RIM_PAST_RANGE + DISTANCE_TOLERANCE ? Kit.light.LEVELS.bright : distanceInCells <= TEST_LIGHT_REACH + RIM_PAST_RANGE + DISTANCE_TOLERANCE ? Kit.light.LEVELS.dim : Kit.light.LEVELS.dark);
+  HEX_IDS.forEach((layout) => {
+    const board = hexBoard(HEX_BOARD_SIDE, HEX_BOARD_SIDE);
+    [HEX_MIDDLE, HEX_MIDDLE + 1].forEach((torchY) => {
+      const torch = { x: HEX_MIDDLE, y: torchY };
+      const named = layout + ' torch at ' + keyOf(torch);
+      const levels = Kit.light.levels(board, lightAt(torch), { blocksSight: isWallTile, tiling: layout });
+      allCells(HEX_BOARD_SIDE, HEX_BOARD_SIDE).forEach((cell) => assert.strictEqual(levels[cell.y * HEX_BOARD_SIDE + cell.x], levelOf(centreDistance(layout, torch, cell)), named + ' at ' + keyOf(cell)));
+      assert.strictEqual(levels.filter((level) => level === Kit.light.LEVELS.bright).length, 7, named + ': bright on the cell and its six neighbours');
+      const next = Kit.edges.cellAcross(torch, Object.keys(SIDE_DIRECTIONS[layout])[0], layout), behind = Kit.edges.cellAcross(next, Object.keys(SIDE_DIRECTIONS[layout])[0], layout);
+      const walled = hexBoard(HEX_BOARD_SIDE, HEX_BOARD_SIDE, (x, y) => x === next.x && y === next.y);
+      const shadowed = Kit.light.levels(walled, lightAt(torch), { blocksSight: isWallTile, tiling: layout });
+      assert.strictEqual(shadowed[behind.y * HEX_BOARD_SIDE + behind.x], Kit.light.LEVELS.dark, named + ': the cell behind a wall tile is dark');
+      assert.strictEqual(levels[behind.y * HEX_BOARD_SIDE + behind.x], Kit.light.LEVELS.dim, named + ': control, in the open it is dim');
+      const thin = Kit.edges([{ x: torch.x, y: torch.y, side: Object.keys(SIDE_DIRECTIONS[layout])[0], blocksSight: true, blocksMove: true }], layout);
+      const behindThin = Kit.light.levels(board, lightAt(torch), { blocksSight: isWallTile, edges: thin, tiling: layout });
+      assert.strictEqual(behindThin[next.y * HEX_BOARD_SIDE + next.x], Kit.light.LEVELS.dark, named + ': the cell across a thin wall is dark');
+    });
+  });
+  assert.strictEqual(Kit.light.levels(hexBoard(HEX_BOARD_SIDE, HEX_BOARD_SIDE), lightAt({ x: HEX_MIDDLE, y: HEX_MIDDLE }), { blocksSight: isWallTile })[HEX_MIDDLE * HEX_BOARD_SIDE + HEX_MIDDLE + 1], Kit.light.LEVELS.bright, 'control: with no tiling given the light falls on squares, where the next cell along is bright');
 });
 
 // ---- runner --------------------------------------------------------------------------------------------------------

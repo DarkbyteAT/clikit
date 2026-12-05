@@ -1740,6 +1740,132 @@ test('tabletop.boardEntries: a board made elsewhere goes onto the table through 
   assert.throws(() => boardEntries('keep', settings, tooManyKinds), /Kit\.tabletop\.boardEntries: the board has 100 kinds of terrain that are not built in, and a scene's legend holds at most \d+; fix: give cells that play the same the same id and label/);
   assert.ok(boardEntries('keep', settings, tiny(OPEN), [{ x: 3, y: 0, side: 'east', ...WALL_CELL }, { x: 0, y: 3, side: 'south', ...WALL_CELL }]).length > 0, 'accept arm: a small board, and edges on its rim');
 });
+// ---- tabletop on hexagons: a scene's tiling, hex edge rows, routes, fog and arrival ----
+{
+  const { KEYS, boardOf, cleanScene, cleanEdgeRow, configured, visibleCells, arrivalCells, walkRoute } = Kit.tabletop;
+  const HEX_LAYOUTS = ['hex-pointy', 'hex-flat'];
+  const BOARD_WIDTH = 10, BOARD_HEIGHT = 9;
+  /** A cell with an even column and row, well inside the board, so each of its six neighbours is on it. */
+  const MIDDLE_CELL = { x: 4, y: 4 };
+  const SCENE_ID = 'hive';
+  /** A sight reaches out to the rim of the last cell it covers: half a cell past its number. */
+  const RIM_PAST_SIGHT = 0.5;
+  /** A cell off the board's far corner, past any cell a board of this size holds. */
+  const FAR_OFF_BOARD = { x: BOARD_WIDTH + 3, y: BOARD_HEIGHT + 3 };
+  const cellOf = (id, label, facts) => ({ id, label, blocksSight: false, blocksMove: false, moveCost: 1, isDoor: false, ...facts });
+  const OPEN = cellOf('open', 'Open ground'), WALL_CELL = cellOf('wall', 'Wall', { blocksSight: true, blocksMove: true }), DOOR_CELL = cellOf('door', 'Door', { blocksSight: true, blocksMove: true, isDoor: true });
+  const settingsFor = (layout) => ({ name: 'The Hive', fog: true, rule: 'equal', unitsPerCell: 5, unitName: 'ft', entry: { x: 1, y: 1 }, ...(layout ? { tiling: layout } : {}) });
+  const openBoard = () => Kit.grid(BOARD_WIDTH, BOARD_HEIGHT, { fill: () => OPEN });
+  const table = configured({});
+  /** The entries a board is written as, and the board a screen builds back from them. */
+  const roundTrip = (settings, edges, board = openBoard()) => {
+    const entries = table.boardEntries(SCENE_ID, settings, board, edges);
+    const stored = new Map(entries);
+    return { entries, stored, board: table.boardOf((key) => stored.get(key), SCENE_ID) };
+  };
+  const boardCells = Array.from({ length: BOARD_WIDTH * BOARD_HEIGHT }, (_unused, index) => ({ x: index % BOARD_WIDTH, y: Math.floor(index / BOARD_WIDTH) }));
+  const isOnBoard = (cell) => cell.x >= 0 && cell.y >= 0 && cell.x < BOARD_WIDTH && cell.y < BOARD_HEIGHT;
+  /** A wall on every side of every cell whose neighbour across it is off the board: the rim, as a map with a thin wall round it has. */
+  const rimEdges = (layout) =>
+    boardCells.flatMap((cell) =>
+      Kit.edges.sidesFor(layout).filter((side) => !isOnBoard(Kit.edges.cellAcross(cell, side, layout))).map((side) => ({ x: cell.x, y: cell.y, side, ...WALL_CELL }))
+    );
+  /** Every side of the middle cell, as a wall, the first as a door. */
+  const aroundMiddle = (layout) => Kit.edges.sidesFor(layout).map((side, index) => ({ x: MIDDLE_CELL.x, y: MIDDLE_CELL.y, side, ...(index === 0 ? DOOR_CELL : WALL_CELL) }));
+  /** Cube coordinates of an offset cell: pointy layouts shift odd rows right, flat layouts shift odd columns down. */
+  const cubeOf = (layout, cell) => (layout === 'hex-pointy' ? { q: cell.x - (cell.y - (cell.y & 1)) / 2, r: cell.y } : { q: cell.x, r: cell.y - (cell.x - (cell.x & 1)) / 2 });
+  const cubeDistance = (layout, from, to) => {
+    const first = cubeOf(layout, from), second = cubeOf(layout, to);
+    return Math.max(Math.abs(first.q - second.q), Math.abs(first.r - second.r), Math.abs(first.q + first.r - second.q - second.r));
+  };
+
+  test('tabletop on hexagons: a board goes onto the table with its tiling and every hex side name, rim included, and comes back the same', () => {
+    HEX_LAYOUTS.forEach((layout) => {
+      const edges = [...rimEdges(layout), ...aroundMiddle(layout)];
+      const { entries, stored, board } = roundTrip(settingsFor(layout), edges);
+      assert.strictEqual(cleanScene(stored.get(KEYS.scene(SCENE_ID))).tiling, layout, layout + ': the scene carries its tiling');
+      assert.strictEqual(board.tiling, layout, layout + ': and so does the board a screen builds');
+      const given = Kit.edges(edges, layout).rows.map((row) => [row.x, row.y, row.side, row.id]).sort();
+      same(board.edges.rows.map((row) => [row.x, row.y, row.side, row.id]).sort(), plain(given), layout + ': the same edges on the same boundaries');
+      assert.ok(given.length > aroundMiddle(layout).length, layout + ': the rim added edges to those round the middle cell');
+      edges.forEach((edge) => {
+        const across = Kit.edges.cellAcross(edge, edge.side, layout);
+        assert.strictEqual(board.edges.at(edge.x, edge.y, edge.side).id, edge.id, layout + ': ' + edge.side + ' of ' + edge.x + ',' + edge.y + ' from its own cell');
+        assert.strictEqual(board.edges.at(across.x, across.y, Kit.edges.oppositeSide(edge.side, layout)).id, edge.id, layout + ': and from the cell across');
+      });
+      assert.strictEqual(board.edges.at(MIDDLE_CELL.x, MIDDLE_CELL.y, Kit.edges.sidesFor(layout)[0]).isDoor, true, layout + ': a door stays a door');
+      assert.ok(entries.some(([key]) => key === KEYS.edgeRow(SCENE_ID, BOARD_HEIGHT)), layout + ': the rim past the last row has a row of its own');
+      boardCells.forEach((cell) => assert.strictEqual(board.get(cell.x, cell.y).id, 'open', layout + ': the ground'));
+    });
+  });
+
+  test('tabletop on hexagons: a board that says its tiling is written with it, a scene with none is squares, and a tiling that is not one is refused', () => {
+    const tagged = openBoard();
+    tagged.tiling = 'hex-flat';
+    assert.strictEqual(roundTrip(settingsFor(null), [], tagged).board.tiling, 'hex-flat', 'the scene takes the tiling its board names');
+    const squares = roundTrip(settingsFor(null), []);
+    assert.strictEqual(squares.board.tiling, undefined, 'control: with no tiling anywhere the board is squares and names none');
+    assert.ok(!('tiling' in cleanScene(squares.stored.get(KEYS.scene(SCENE_ID)))), 'and its scene names none');
+    assert.strictEqual(cleanScene({ ...settingsFor('octagon'), width: BOARD_WIDTH, height: BOARD_HEIGHT }), null, 'a tiling the kit has no row for is not a scene');
+    assert.ok(cleanScene({ ...settingsFor('hex-pointy'), width: BOARD_WIDTH, height: BOARD_HEIGHT }), 'accept arm: a pointy scene is');
+    assert.throws(() => roundTrip(settingsFor('octagon'), []), /Kit\.tabletop\.boardEntries: the scene's settings are not valid/, 'boardEntries refuses it, naming the settings');
+  });
+
+  test('tabletop on hexagons: an edge row holds only the sides its tiling has, and an edge off the board, or on a side the tiling lacks, is refused', () => {
+    assert.ok(table.cleanEdgeRow({ east: '  #' }, 'hex-pointy'), 'a pointy row may name east');
+    assert.strictEqual(table.cleanEdgeRow({ east: '  #' }, 'hex-flat'), null, 'a flat row has no east side, so nothing in it is a side');
+    same(table.cleanEdgeRow({ east: '#', north: '#' }, 'hex-pointy'), { east: '#' }, 'a side the layout lacks is dropped from a row that has a good one');
+    assert.strictEqual(table.cleanEdgeRow({ east: '  #' }), null, 'control: squares want north and west');
+    assert.ok(table.cleanEdgeRow({ north: '#', west: '#' }), 'accept arm: and take them');
+    assert.throws(() => roundTrip(settingsFor('hex-pointy'), [{ x: 2, y: 2, side: 'north', ...WALL_CELL }]), /side "north"/, 'a square side name on a pointy board names the sides it has');
+    assert.throws(() => roundTrip(settingsFor('hex-flat'), [{ ...FAR_OFF_BOARD, side: 'north', ...WALL_CELL }]), /is off the 10 by 9 board; fix: name a side of a cell on the board/, 'an edge with both its cells off the board');
+    assert.throws(() => roundTrip(settingsFor('hex-pointy'), [{ x: BOARD_WIDTH, y: 2, side: 'east', ...WALL_CELL }]), /is off the 10 by 9 board/, 'and one that starts beyond the rim, though a neighbour of it is not');
+    assert.ok(roundTrip(settingsFor('hex-pointy'), [{ x: BOARD_WIDTH - 1, y: 2, side: 'east', ...WALL_CELL }]).board.edges.rows.length === 1, 'accept arm: the wall on the board\'s own east rim');
+  });
+
+  test('tabletop.walkRoute on hexagons: a step goes to any of six neighbours, and round an edge that stops it, never across', () => {
+    HEX_LAYOUTS.forEach((layout) => {
+      const open = roundTrip(settingsFor(layout), []).board;
+      boardCells.filter((cell) => cubeDistance(layout, MIDDLE_CELL, cell) <= 3).forEach((cell) => {
+        const walk = walkRoute(open, MIDDLE_CELL, cell, { rule: 'equal' });
+        assert.strictEqual(walk.length - 1, cubeDistance(layout, MIDDLE_CELL, cell), layout + ' to ' + cell.x + ',' + cell.y + ': as many steps as cells apart');
+      });
+      Kit.edges.sidesFor(layout).forEach((side) => {
+        const next = Kit.edges.cellAcross(MIDDLE_CELL, side, layout);
+        const walled = roundTrip(settingsFor(layout), [{ x: MIDDLE_CELL.x, y: MIDDLE_CELL.y, side, ...WALL_CELL }]).board;
+        const around = walkRoute(walled, MIDDLE_CELL, next, { rule: 'equal' });
+        assert.strictEqual(around.length, 3, layout + ' wall on the ' + side + ': two steps round it');
+        assert.ok(!(around[1].x === next.x && around[1].y === next.y), layout + ' wall on the ' + side + ': not straight across');
+        assert.strictEqual(walkRoute(open, MIDDLE_CELL, next, { rule: 'equal' }).length, 2, layout + ' ' + side + ': control, one step with no wall');
+      });
+    });
+  });
+
+  test('tabletop on hexagons: fog follows the edges between hexagons, and a party arrives on the nearest free cells it could walk to', () => {
+    HEX_LAYOUTS.forEach((layout) => {
+      const sides = Kit.edges.sidesFor(layout);
+      const eye = { x: MIDDLE_CELL.x, y: MIDDLE_CELL.y, sight: 3 };
+      const next = Kit.edges.cellAcross(MIDDLE_CELL, sides[2], layout);
+      const open = roundTrip(settingsFor(layout), []).board;
+      const walled = roundTrip(settingsFor(layout), [{ x: MIDDLE_CELL.x, y: MIDDLE_CELL.y, side: sides[2], ...WALL_CELL }]).board;
+      const hexagons = Kit.tiling.of(layout), eyeCentre = hexagons.centre(MIDDLE_CELL);
+      const withinSight = boardCells.filter((cell) => Math.hypot(hexagons.centre(cell).x - eyeCentre.x, hexagons.centre(cell).y - eyeCentre.y) <= eye.sight + RIM_PAST_SIGHT).map((cell) => cell.x + ',' + cell.y);
+      const mask = visibleCells(open, [eye]);
+      same(boardCells.filter((cell) => mask[cell.y * BOARD_WIDTH + cell.x] === 1).map((cell) => cell.x + ',' + cell.y), withinSight, layout + ': over open ground the eye sees the cells whose centres lie within its sight and half a cell, as hexagons lie');
+      assert.strictEqual(mask[next.y * BOARD_WIDTH + next.x], 1, layout + ': control, the neighbour is seen over open ground');
+      assert.strictEqual(visibleCells(walled, [eye])[next.y * BOARD_WIDTH + next.x], 0, layout + ': a wall on the boundary hides it');
+      assert.strictEqual(visibleCells(walled, [eye])[Kit.edges.cellAcross(MIDDLE_CELL, sides[3], layout).y * BOARD_WIDTH + Kit.edges.cellAcross(MIDDLE_CELL, sides[3], layout).x], 1, layout + ': and not the neighbour on another side');
+      const nearest = arrivalCells(open, MIDDLE_CELL, [], 7).map((cell) => cell.x + ',' + cell.y).sort();
+      const expected = boardCells.filter((cell) => cubeDistance(layout, MIDDLE_CELL, cell) <= 1).map((cell) => cell.x + ',' + cell.y).sort();
+      same(nearest, expected, layout + ': seven cells: the entry and its six neighbours');
+      assert.strictEqual(arrivalCells(open, MIDDLE_CELL, [], 7)[0].x, MIDDLE_CELL.x, layout + ': the entry first');
+      const occupied = arrivalCells(open, MIDDLE_CELL, [['wren', { x: MIDDLE_CELL.x, y: MIDDLE_CELL.y }]], 3);
+      assert.ok(occupied.length === 3 && occupied.every((cell) => !(cell.x === MIDDLE_CELL.x && cell.y === MIDDLE_CELL.y)), layout + ': a cell with a piece on it is passed over');
+      const ringed = roundTrip(settingsFor(layout), sides.map((side) => ({ x: MIDDLE_CELL.x, y: MIDDLE_CELL.y, side, ...WALL_CELL }))).board;
+      same(arrivalCells(ringed, MIDDLE_CELL, [], 7).map((cell) => [cell.x, cell.y]), [[MIDDLE_CELL.x, MIDDLE_CELL.y]], layout + ': walled in on six sides, the party has only the entry');
+    });
+  });
+}
 // ---- end of tabletop kit tests ----
 // ---- crowd + craft (kit/crowd.js, kit/craft.js): crowd pathing, grid collision, view sync, build-crafting decisions ----
 // ---- the 2D board: camera, geometry, picture, gestures (kit/board-*.js) ----
