@@ -2667,6 +2667,27 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', 'board-sample.
     same([boardSample.reachOf(scene, 'ann', 'warden'), boardSample.reachOf(scene, 'zed', 'wren'), boardSample.reachOf(scene, 'ann', 'lurker'), boardSample.reachOf(scene, 'ann', null)], [null, null, null, null], 'no reach for a piece that is not hers to move, for a spectator, or for a piece she is not shown');
     assert.ok(boardSample.reachOf(scene, 'gm', 'warden').cells.length > 0, 'the game master is told the reach of any piece');
   });
+  test('board sample areas: a Dash band lies round the walk, a long range round the plain one, and none holds a cell the viewer has not seen', () => {
+    const there = boardSample.moved(scene, 'wren', { x: 19, y: 3 }, 'ann');
+    const ann = boardSample.viewFor(there, 'ann');
+    const isHers = (cell) => boardPicture.isSeen(ann.board, ann.light, cell.x, cell.y);
+    const areas = boardSample.areasFor(there, 'ann', 'wren');
+    same(areas.map((area) => area.id), ['dash', 'range', 'long-range'], 'the Dash band, the plain range, the long range');
+    same(areas.map((area) => area.within || null), ['reach', null, 'range'], 'the bands name what they lie round');
+    areas.forEach((area) => assert.ok(area.cells.length > 0 && area.cells.every(isHers), area.id + ' holds cells, and none she has not seen'));
+    const own = new Set(areas[0].cells.map((cell) => cell.x + ',' + cell.y)), walk = boardSample.reachOf(there, 'ann', 'wren');
+    assert.ok(walk.cells.every((cell) => own.has(cell.x + ',' + cell.y)) && areas[0].cells.length > walk.cells.length, 'the Dash band\'s set holds the walk and more');
+    same([boardSample.areasFor(scene, 'zed', 'wren'), boardSample.areasFor(scene, 'ann', 'warden'), boardSample.areasFor(scene, 'ann', null)], [[], [], []], 'none for a piece that is not hers to move');
+  });
+  test('board sample veils: a game master with the players\' switch on is handed the ground the players are not shown, and nobody else is handed any', () => {
+    const light = boardSample.lightFor(scene, boardSample.PEOPLE.find((person) => person.isGm !== true).id), lit = boardPicture.LIGHT.lit;
+    const veils = boardSample.veilsFor(scene, 'gm', ['players']);
+    const veiled = new Set(veils[0].cells.map((cell) => cell.x + ',' + cell.y)), board = boardSample.boardOf(scene);
+    let unlitCells = 0;
+    for (let y = 0; y < board.h; y++) for (let x = 0; x < board.w; x++) if (Math.fround(light[y * board.w + x]) < Math.fround(lit)) { unlitCells++; assert.ok(veiled.has(x + ',' + y), 'the cell ' + x + ',' + y + ' the players are not shown is veiled'); }
+    same([veils.length, veiled.size], [1, unlitCells], 'one veil, of exactly those cells');
+    same([boardSample.veilsFor(scene, 'ann', ['players']), boardSample.veilsFor(scene, 'watcher', ['players']), boardSample.veilsFor(scene, 'gm', []), boardSample.veilsFor(scene, 'gm', ['wren'])], [[], [], [], []], 'a player and a spectator get none, and a game master none until the players\' switch is on');
+  });
   test('board sample: the page asks who may ask before it answers, whatever a board reports', () => {
     const asks = (viewerId) => ['pieceMoved', 'doorToggled', 'markAdded', 'marksErased', 'fogPainted', 'pinged', 'templatePlaced', 'pieceChosen', 'constructor'].filter((type) => boardSample.allows(scene, viewerId, { type, id: 'wren' }));
     same(asks('gm'), ['pieceMoved', 'doorToggled', 'markAdded', 'marksErased', 'fogPainted', 'pinged', 'templatePlaced', 'pieceChosen', 'constructor']);

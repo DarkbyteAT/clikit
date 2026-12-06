@@ -23,7 +23,7 @@
   const { html, read, classes, css, useRef, useEffect, useSignal } = Kit.ui;
   const { toScreen, toBoard, fit, held, cellsInView, centredOn, between, isSame, opening, tilingOf } = Kit.boardCamera;
   const { isRow, sizeOf, scaleOf, mayMove, PIECE_FILL, NAME_BOX } = Kit.boardGeometry;
-  const { PIECE_EFFECT, PING, TABLES, tablesFor, detailFor, overlayShapes, seenOverlays, pieceRows, effectRows, regionRows, areaRowsOfOverlays, regionWords, cellLabel, seenRange, lookGlows, lookOf, isSeen } = Kit.boardPicture;
+  const { PIECE_EFFECT, PING, TABLES, tablesFor, detailFor, overlayShapes, seenOverlays, pieceRows, effectRows, regionRows, areaRows, areasOfOverlays, regionWords, cellLabel, seenRange, lookGlows, lookOf, isSeen } = Kit.boardPicture;
   const { TUNING, KEYS, initial, step, preview, isPressing, holds, toolOf } = Kit.boardGestures;
   const { BOARD_TOKEN_DEFAULTS, PROPS, palette, paint, channelsOf } = Kit.boardDraw;
   /**
@@ -34,7 +34,7 @@
   const KIT_TABLES = { ...TABLES, objectPainters: PROPS };
 
   /** The props that are data (each may be a signal). The `on...` props are callbacks and are passed as they are. */
-  const DATA_PROPS = ['board', 'light', 'scale', 'art', 'showGrid', 'gridMajorEvery', 'pieces', 'selected', 'overlays', 'marks', 'rulers', 'pings', 'cursors', 'glows', 'effects', 'effectLooks', 'regions', 'regionLooks', 'ambient', 'palette', 'figures', 'fitTo', 'namePlaces', 'tool', 'can', 'viewer', 'camera', 'insets', 'label', 'terrainLooks', 'pieceStates', 'objectPainters', 'showFiguresFrom', 'layers', 'zoomLimits', 'pieceLeastPress', 'class'];
+  const DATA_PROPS = ['board', 'light', 'scale', 'art', 'showGrid', 'gridMajorEvery', 'pieces', 'selected', 'overlays', 'areas', 'areaLooks', 'veils', 'gridStrength', 'marks', 'rulers', 'pings', 'cursors', 'glows', 'effects', 'effectLooks', 'regions', 'regionLooks', 'ambient', 'palette', 'figures', 'fitTo', 'namePlaces', 'tool', 'can', 'viewer', 'camera', 'insets', 'label', 'terrainLooks', 'pieceStates', 'objectPainters', 'showFiguresFrom', 'layers', 'zoomLimits', 'pieceLeastPress', 'class'];
   /** The callback each intent of Kit.boardGestures is delivered to, beside `onIntent` which gets them all. */
   const INTENT_HANDLERS = {
     pieceMoved: 'onPieceMoved', pieceChosen: 'onPieceChosen', pieceHovered: 'onPieceHovered', cellChosen: 'onCellChosen', cellFocused: 'onCellFocused',
@@ -42,7 +42,7 @@
     marksErased: 'onMarksErased', templatePlaced: 'onTemplatePlaced', fogPainted: 'onFogPainted', cameraChanged: 'onCameraChanged', pointerMoved: 'onPointerMoved',
   };
   /** Which named layers each canvas holds, lowest first. The pieces are elements between `regions` and `over`. */
-  const CANVAS_LAYERS = { under: ['ground', 'art', 'grid', 'walls', 'overlays', 'fog', 'marks'], light: ['light'], regions: ['regions'], over: ['pieces', 'regionLabels', 'effects'] };
+  const CANVAS_LAYERS = { under: ['ground', 'art', 'grid', 'walls', 'overlays', 'fog', 'veils', 'marks'], light: ['light'], regions: ['regions'], over: ['pieces', 'regionLabels', 'effects'] };
   /** The canvas that has pixels only while a page hands regions in: most boards (every player's) never do. */
   const REGIONS_CANVAS = 'regions';
   const EVERY_CANVAS = Object.keys(CANVAS_LAYERS);
@@ -53,7 +53,7 @@
    * @type {Object<string, string[]>}
    */
   const PROP_CANVASES = {
-    board: EVERY_CANVAS, light: EVERY_CANVAS, layers: EVERY_CANVAS, palette: EVERY_CANVAS, terrainLooks: ['under', 'light'], objectPainters: ['under'], art: ['under'], showGrid: ['under'], gridMajorEvery: ['under'], overlays: ['under'], areaLooks: ['under'], marks: ['under'],
+    board: EVERY_CANVAS, light: EVERY_CANVAS, layers: EVERY_CANVAS, palette: EVERY_CANVAS, terrainLooks: ['under', 'light'], objectPainters: ['under'], art: ['under'], showGrid: ['under'], gridMajorEvery: ['under'], overlays: ['under'], areas: ['under'], areaLooks: ['under'], veils: ['under'], gridStrength: ['under'], marks: ['under'],
     // A piece's aura is painted under it; the dark between pools of light is part of the fog, which also trims the pools.
     // A region's fill is cleared round each piece, and its label chip keeps clear of the pieces (drawn on 'over', above them): both follow a move.
     pieces: ['under', REGIONS_CANVAS, 'over'], pieceStates: ['under'], glows: ['under', 'light'], ambient: ['under', 'light'], regions: [REGIONS_CANVAS, 'over'], regionLooks: [REGIONS_CANVAS, 'over'],
@@ -296,6 +296,7 @@
       /** @type {{key: Array<*>, rows: Array<Object>}|null} */ regionRows: null,
       /** @type {{key: Array<*>, value: Object<string, Object<string, *>>}|null} */ tables: null,
       /** The outline of each set of cells handed in as a region, kept for as long as the page keeps the array. @type {WeakMap<Array<Object>, Array<Array<{x: number, y: number}>>>} */ outlines: new WeakMap(),
+      /** The two outlines of each band, by the array of the inner area's cells and then the band's own: kept for as long as the page keeps both arrays. @type {WeakMap<Array<Object>, WeakMap<Array<Object>, {fill: Array<Array<Object>>, edge: Array<Array<Object>>}>>} */ bands: new WeakMap(),
       /** The grid those outlines were made for. @type {Object|null} */ outlineTiling: null,
       /** The overlays as they are drawn, worked out once for the overlays, scale, board and light handed in. @type {{key: Array<*>, value: Object}|null} */ drawnOverlays: null,
       /** The areas as they are drawn, worked out once for what they are made of. @type {{key: Array<*>, rows: Array<Object>}|null} */ areaRows: null,
@@ -394,11 +395,20 @@
       const tiling = tilingOf(boardOf());
       if (local.outlineTiling !== tiling) {
         local.outlines = new WeakMap();
+        local.bands = new WeakMap();
         local.outlineTiling = tiling;
       }
       // Looked up on the kit at the moment it is wanted, so a test that counts the outlines worked out sees every one.
       if (!local.outlines.has(cells)) local.outlines.set(cells, Kit.boardGeometry.outline(cells, tiling));
       return local.outlines.get(cells);
+    };
+    /** A band's outlines: worked out once for each pair of arrays of cells, as a region's outline is. */
+    const bandOf = (inner, own) => {
+      outlineOf(inner);
+      if (!local.bands.has(inner)) local.bands.set(inner, new WeakMap());
+      const ofInner = local.bands.get(inner);
+      if (!ofInner.has(own)) ofInner.set(own, Kit.boardGeometry.bandOutlines(inner, own, local.outlineTiling));
+      return ofInner.get(own);
     };
     /**
      * What the overlay layer draws, worked out once for the overlays, the scale, the board and the light handed in: a pan or a zoom
@@ -417,11 +427,11 @@
      */
     const areasOf = () => {
       const overlay = overlayDrawnOf();
-      const key = [overlay, tablesOf().areaLooks, tilingOf(boardOf())];
+      const key = [overlay, local.props.areas, tablesOf().areaLooks, tilingOf(boardOf())];
       const kept = local.areaRows;
       if (kept && key.every((part, index) => part === kept.key[index])) return kept.rows;
-      const options = { looks: tablesOf().areaLooks, outlineOf, tiling: tilingOf(boardOf()) };
-      local.areaRows = { key, rows: areaRowsOfOverlays(overlay, options) };
+      const options = { looks: tablesOf().areaLooks, outlineOf, bandOf, tiling: tilingOf(boardOf()) };
+      local.areaRows = { key, rows: areaRows([...areasOfOverlays(overlay), ...(local.props.areas || [])], options) };
       return local.areaRows.rows;
     };
     /** The rows of the region layer, worked out once for each list of regions and table of looks handed in. */
@@ -848,6 +858,9 @@
         auras: rows().filter((row) => row.auraCells > 0).map((row) => ({ x: row.x, y: row.y, radius: row.auraCells, colour: row.auraColour || row.piece.colour })),
         overlay: overlayDrawnOf(),
         areas: areasOf(),
+        areaLooks: tablesOf().areaLooks,
+        veils: local.props.veils,
+        gridStrength: local.props.gridStrength,
         preview: local.shown || preview(local.gesture, contextOf()),
         marks: local.props.marks,
         hiddenMarkIds: local.hiddenMarkIds,
@@ -1124,7 +1137,16 @@
    * @param {Object} [props.scale]            { unitsPerCell = 5, unitName = 'ft', rule = 'alternating' }
    * @param {Array<Object>} [props.pieces]    { id, x, y, size, name, picture | glyph | figure, colour, states, badges, bar, barLabel, note, aura, facing, elevation }
    * @param {string|null} [props.selected]    id of the chosen piece
-   * @param {Object} [props.overlays]         { reach, path, targets, templates }
+   * @param {Object} [props.overlays]         { reach, path, targets, templates }: the reach and each template are drawn as areas (below), so a page that hands them needs nothing more
+   * @param {Array<{id: string, cells: Array<{x: number, y: number}>, kind: string, tier?: 'could'|'now'|'about', strength?: number, edge?: 'solid'|'dashed', within?: string, shape?: Object, colour?: string}>} [props.areas]
+   *   ground that is covered by something: where a creature may move, may affect, is harmed. One soft fill of the union of the cells, a glow inside its edge and one rounded 2 pixel line; never a mark in a cell. `kind` is a row of `areaLooks`;
+   *   `tier` is how real it is (fill 8, 12 or 25 percent; 'could' is dashed); `strength` (0 to 1) scales all of it; `within` names an earlier area this one lies round (a band: filled outside it, lined round both); `shape` is a template's true shape drawn instead of the cells.
+   *   Drawn on the ground canvas inside the cells the viewer has seen. Never change `cells` in place: a changed set is a new array, its outline is kept for as long as the page keeps the array.
+   *   Cost: a repaint draws from the kept outline, O(corners of the outline) with no cell visited; a new array of cells costs one outline, O(cells)
+   * @param {Object<string, {colour: string}>} [props.areaLooks]  rows laid over Kit.boardPicture.AREA_LOOKS (move, reach, harm): the colour of each kind, a --board-* token, a key of props.palette or a CSS colour
+   * @param {Array<{id: string, cells: Array<{x: number, y: number}>, colour?: string}>} [props.veils]  cells darkened in the game master's hue (`--board-veil`, or `colour`), soft at the edge, with no outline: what the players cannot see, shown to a game master who can.
+   *   The board draws every cell it is handed, seen by this viewer or not, so hand a veil only to a viewer who may know those cells
+   * @param {number} [props.gridStrength]       how strongly the grid lines are drawn, 0 to 1 (kept inside); 0.13 when left out
    * @param {number} [props.ambient]          0..1, default 1: how bright ground is that no pool of props.glows reaches (a scene lit by its own torches)
    * @param {Array<Object>} [props.marks]     drawings; also props.rulers (other people's), props.pings, props.cursors, props.glows, props.art
    * @param {Array<Object>} [props.effects]   passing effects on pieces: { id, pieceId, kind?, text?, colour?, at? }; kind is a row of props.effectLooks (default Kit.boardPicture.PIECE_EFFECTS: hit, miss, heal, note); at absent: the moment the board first saw the id

@@ -183,7 +183,7 @@ type ExtraLayer = {
   animated?: boolean;          // true: redrawn every frame (never under reduced motion, where it is drawn once)
   draw(context: CanvasRenderingContext2D, view: LayerView): void;   // the context is already in board coordinates: one unit is one cell
 };
-type LayerName = 'ground' | 'art' | 'grid' | 'walls' | 'overlays' | 'fog' | 'marks' | 'light' | 'regions' | 'pieces' | 'regionLabels' | 'effects';
+type LayerName = 'ground' | 'art' | 'grid' | 'walls' | 'overlays' | 'fog' | 'veils' | 'marks' | 'light' | 'regions' | 'pieces' | 'regionLabels' | 'effects';
 type LayerView = { camera: Camera; pixelsPerCell: number; cells: { x0: number; y0: number; x1: number; y1: number }; time: number; reducedMotion: boolean };
 
 type BoardProps = {
@@ -196,6 +196,10 @@ type BoardProps = {
   pieces?: Piece[];
   selected?: string | null;           // id of the chosen piece (drawn chosen; arrow keys move it when it may be moved)
   overlays?: Overlays;
+  areas?: Area[];                     // ground that is covered by something, each one soft fill and one rounded 2 pixel line: { id, cells, kind, tier?, strength?, edge?, within?, shape?, colour? }; a new array of cells for a changed set (see "Areas")
+  areaLooks?: Record<string, { colour: string }>;   // rows laid over Kit.boardPicture.AREA_LOOKS (move, reach, harm)
+  veils?: Array<{ id: string; cells: Cell[]; colour?: string }>;   // cells darkened in the game master's hue, soft at the edge, no outline; drawn on every cell handed, seen or not
+  gridStrength?: number;              // default 0.13: how strongly the grid lines are drawn, 0 to 1
   marks?: Mark[];
   rulers?: LiveRuler[];
   pings?: Ping[];
@@ -275,7 +279,7 @@ type BoardHandle = {
 };
 ```
 
-Named layers, in drawing order: **ground, art, grid, walls, overlays, fog, marks, light, regions, pieces, regionLabels, effects**. Rulers, pings,
+Named layers, in drawing order: **ground, art, grid, walls, overlays, fog, veils, marks, light, regions, pieces, regionLabels, effects**. Rulers, pings,
 cursors and the preview of the tool in hand are `effects`, above everything. All colours come from theme tokens
 (`--board-*`, defaults in `Kit.boardDraw.BOARD_TOKEN_DEFAULTS`, dark by default); a page restyles the board by setting
 them. The elements (pieces, names, the rail) are restyled with one class of the page's own as every `Kit.ui` component is:
@@ -407,6 +411,7 @@ Kit.boardGeometry.chipPlaces(chips, { blocked?, opening?, margin? }): Array<{ id
 Kit.boardPicture.regionRows(regions: Region[], { looks?, outlineOf? }?): Array<{ id; label; look: RegionLook; order: number; loops: Point[][]; anchors: Point[]; hatchParts: RegionPart[]; tintParts: RegionPart[] }>
 type RegionPart = { shared: number; loops: Point[][] };   // the region's cells that 'shared' hatched (or tinted) regions lie on, 1 to 4, as outlines
 Kit.boardPicture.areaRows(areas: Array<{ id; cells: Cell[]; kind: string; tier?: string; strength?: number; edge?: string }>, { looks?, outlineOf?, tiling? }?): Array<{ id; kind; colour; tier; fill; strength; edge; loops: Point[][] }>   // the kinds are the rows of AREA_LOOKS (move, reach, harm), the tiers those of AREA_TIERS (could, now, about); a kind or tier with no row throws, naming the rows
+Kit.boardGeometry.bandOutlines(inner: Cell[], own: Cell[], tiling?: Tiling): { fill: Point[][]; edge: Point[][] }   // a band: the outline of its own cells less the inner set, and of the two sets together
 Kit.boardPicture.edgePlaces(loops: Point[][], within?: { x0; y0; x1; y1 }): Point[]   // where a label may ride an outline: the middle of each straight run, or of its part inside a box
 Kit.boardPicture.labelPlaces(loops: Point[][], within: { x0; y0; x1; y1 }): Point[]   // edgePlaces in the box; for a region that holds the whole box, the box's points nearest its edge
 Kit.boardCamera.insetsClearOf(size: { width; height }, covers: Array<{ x0; y0; x1; y1 }>, { least?: Insets, gap?: number }?): Required<Insets>   // insets leaving the most room clear of measured panels
@@ -439,12 +444,34 @@ module exports a name this table does not hold, or the table holds one that is n
 
 | Module | A page may rely on | The kit's own |
 |---|---|---|
-| `Kit.boardGeometry` | `DEFAULT_SCALE` `DEFAULT_CELL_PIXELS` `PIECE_FILL` `NAME_PLACES` `cellAt` `snap` `footprint` `stackSlots` `pieceAt` `pieceNear` `rulerDistance` `pathDistance` `templateCells` `marksAt` `erasable` `doorAt` `outline` `inset` `chipPlaces` `pieceCentre` `rimSegments` `sideSegment` | `SNAPS` `STACK_SLOTS` `NAME_BOX` `CONE_OPENING` `TEMPLATE_SHAPES` `isRow` `centreOf` `sizeOf` `placedPieces` `nameBox` `namePlaces` `nameAt` `mayMove` `scaleOf` `pathExtended` `markDistance` `isOpenDoor` `brushCells` `rounded` |
+| `Kit.boardGeometry` | `DEFAULT_SCALE` `DEFAULT_CELL_PIXELS` `PIECE_FILL` `NAME_PLACES` `cellAt` `snap` `footprint` `stackSlots` `pieceAt` `pieceNear` `rulerDistance` `pathDistance` `templateCells` `marksAt` `erasable` `doorAt` `outline` `bandOutlines` `inset` `chipPlaces` `pieceCentre` `rimSegments` `sideSegment` | `SNAPS` `STACK_SLOTS` `NAME_BOX` `CONE_OPENING` `TEMPLATE_SHAPES` `isRow` `centreOf` `sizeOf` `placedPieces` `nameBox` `namePlaces` `nameAt` `mayMove` `scaleOf` `pathExtended` `markDistance` `isOpenDoor` `brushCells` `rounded` |
 | `Kit.boardCamera` | `ZOOM_LIMITS` `limitsOf` `toScreen` `toBoard` `panned` `zoomedAt` `fit` `cellsInView` `insetsClearOf` `tilingOf` `isSquareGrid` `boxOfRange` | `opening` `keptInOpening` `focusOf` `pinched` `centredOn` `held` `revealed` `between` `isSame` |
-| `Kit.boardPicture` | `LAYERS` `LIGHT` `TERRAIN_LOOKS` `PIECE_STATES` `PIECE_EFFECTS` `REGION_LOOKS` `AREA_LOOKS` `AREA_TIERS` `TARGET_LOOKS` `FIGURES` `TABLES` `tablesFor` `regionRows` `areaRows` `regionWords` `edgePlaces` `labelPlaces` `cut` | `gridEdges` `shadeTexels` `PIECE_EFFECT` `DETAIL_BANDS` `PING` `areaRowsOfOverlays` `lightAt` `isSeen` `lookOf` `lookGlows` `detailFor` `ground` `walls` `fog` `veil` `rimOf` `seenRuns` `seenOverlays` `overlayShapes` `gridLines` `rulerShape` `pingRings` `effectRows` `pieceRows` `cellLabel` `seenRange` `isInside` |
+| `Kit.boardPicture` | `LAYERS` `LIGHT` `TERRAIN_LOOKS` `PIECE_STATES` `PIECE_EFFECTS` `REGION_LOOKS` `AREA_LOOKS` `AREA_TIERS` `TARGET_LOOKS` `FIGURES` `TABLES` `tablesFor` `regionRows` `areaRows` `regionWords` `edgePlaces` `labelPlaces` `cut` | `gridEdges` `shadeTexels` `PIECE_EFFECT` `DETAIL_BANDS` `PING` `areaRowsOfOverlays` `lightAt` `isSeen` `lookOf` `lookGlows` `detailFor` `ground` `walls` `fog` `veil` `rimOf` `seenRuns` `seenOverlays` `overlayShapes` `cellsShade` `areasOfOverlays` `gridLines` `rulerShape` `pingRings` `effectRows` `pieceRows` `cellLabel` `seenRange` `isInside` |
 | `Kit.boardGestures` | none: the tools and what a hand does are typed above, as the tool prop and the events | `TUNING` `TOOLS` `KEYS` `initial` `step` `preview` `isPressing` `holds` `toolOf` |
-| `Kit.boardDraw` | `BOARD_TOKEN_DEFAULTS` `PROPS` `palette` | `TEXTURES` `GROUND` `EDGE` `OVERLAY` `AREA` `INK` `EFFECT` `POOL` `REGION` `HATCHES` `PAINTERS` `paint` `regionChips` `channelsOf` `cellNoise` |
+| `Kit.boardDraw` | `BOARD_TOKEN_DEFAULTS` `PROPS` `palette` | `TEXTURES` `GROUND` `EDGE` `OVERLAY` `AREA` `VEIL` `INK` `EFFECT` `POOL` `REGION` `HATCHES` `PAINTERS` `paint` `regionChips` `channelsOf` `cellNoise` |
 
+
+## Areas
+
+An area is ground that is covered by something a person must read at a glance: where a piece may walk, what it may affect, what harms.
+A page hands them as `areas`, and the board also draws what it already hands in `overlays` the same way: `overlays.reach` is an area of kind `move`,
+each `overlays.templates` row an area of kind `harm` in the template's true shape.
+
+- **One fill, one line, never a mark in a cell.** The union of an area's cells is filled once, a glow runs just inside its edge, and one line
+  with rounded corners (a quarter of a cell) runs round it, 2 CSS pixels wide at any zoom. On squares and on both hexagon tilings from one look.
+- **The glow** is three strokes of the outline (a named constant of the painter), each wider than the last and clipped to the fill, so the edge brightens
+  inwards. It costs O(corners of the outline), never a shadow blur, a filter or a gradient a cell.
+- **Kind** names a row of `areaLooks` (the kit's: `move` ember, `reach` steel blue, `harm` red); a kind with no row is refused naming the rows.
+  **Tier** is how real the area is: `could` fills at 8 percent with a dashed line, `now` at 12, `about` at 25. Only what is not yet real is dashed.
+  `strength` (0 to 1) scales fill, glow and line together.
+- **A band** is an area with `within` naming an earlier area (or `'reach'`, the one `overlays.reach` makes): it is filled only outside the inner area and
+  lined round both, so the inner area's own line is the line between them and no side is drawn twice.
+- **A shape** (a template) is drawn as it is, with the same soft fill and one line; no cells are looked at.
+- The cells array of an area is never changed in place; a changed set is a new array. Its outline is worked out once for the array and the board's grid.
+- Areas are clipped to the cells the viewer has seen and are painted on the ground canvas, so a change of `areas` repaints that canvas and no other.
+
+**Veils** are not areas: `veils` darkens cells in the game master's hue (`--board-veil`), soft at the edge by being a one-pixel-a-cell image scaled with
+smoothing as the fog is, with no outline. A veil is not clipped to seen cells and the board draws every cell it is handed, so a page hands one only to a viewer who may know those cells.
 
 ## Regions
 

@@ -410,6 +410,18 @@ const pixelUnder = ([canvasName, anchorId, anchorAt, point]) => {
   const ratio = canvas.width / box.width;
   return Array.from(canvas.getContext('2d').getImageData(Math.round(x * ratio), Math.round(y * ratio), 1, 1).data);
 };
+/** The same, on the board a test mounted itself (see mountBare): the first board in the window is the screen's. */
+const pixelUnderBare = ([canvasName, anchorId, anchorAt, point]) => {
+  const root = document.querySelector('#bare-board .ui-board');
+  const cell = parseFloat(root.style.getPropertyValue('--board-cell'));
+  const piece = root.querySelector('[data-piece="' + anchorId + '"]').getBoundingClientRect();
+  const box = root.getBoundingClientRect();
+  const x = piece.left + piece.width / 2 - box.left + (point.x - anchorAt.x) * cell;
+  const y = piece.top + piece.height / 2 - box.top + (point.y - anchorAt.y) * cell;
+  const canvas = root.querySelector('.ui-board-' + canvasName);
+  const ratio = canvas.width / box.width;
+  return Array.from(canvas.getContext('2d').getImageData(Math.round(x * ratio), Math.round(y * ratio), 1, 1).data);
+};
 /** Runs in the page: where a piece's middle is, in the window. */
 const middleOf = (id) => {
   const box = document.querySelector('.ui-board [data-piece="' + id + '"]').getBoundingClientRect();
@@ -860,10 +872,13 @@ async function showChecks({ page, settle, shot, state }) {
   await settle();
   check('handed the fog brush, a player\'s rail shows the plain tool and no fog options; handed the pen, the pen and its options', String(playersRail.pressed) === 'Move and choose' && playersRail.options.length === 0 && String(pensRail.pressed) === 'Draw' && pensRail.options.length === 1, { playersRail, pensRail });
   // ---- the reach a player's board is handed holds no cell she has not seen, wherever she stands
+  await page.evaluate(() => Kit.boardShow.set({ ranges: true }));
+  await settle();
   const reach = await page.evaluate(() => {
-    const handed = Kit.boardShow.handed(), cells = handed.overlays.reach ? handed.overlays.reach.cells : [];
+    const handed = Kit.boardShow.handed(), cells = [...(handed.overlays.reach ? handed.overlays.reach.cells : []), ...(handed.areas || []).flatMap((area) => area.cells), ...(handed.veils || []).flatMap((veil) => veil.cells)];
     return { cells: cells.length, unseen: cells.filter((cell) => !Kit.boardPicture.isSeen(handed.board, handed.light, cell.x, cell.y)).length };
   });
+  await page.evaluate(() => Kit.boardShow.set({ ranges: false }));
   check('her own piece goes where she asks (the page answers what she may ask)', String(await placeOf('wren')) === String([ASKED.wrenTo.x, ASKED.wrenTo.y]), await placeOf('wren'));
   check('by the vestry door, where a walk on the whole map runs into unseen ground, the reach she is handed holds no unseen cell', reach.cells > 0 && reach.unseen === 0, reach);
   await page.evaluate((to) => Kit.boardShow.ask({ type: 'pieceMoved', id: 'wren', to }), { x: wrenAt.x - HALF_CELL, y: wrenAt.y - HALF_CELL });
@@ -2122,6 +2137,78 @@ async function hexChecks({ page, settle, shot }) {
   }
 }
 
+/**
+ * The overlays that lie over the ground: an area's outline is worked out once for the array of cells a page keeps, a change of areas
+ * repaints the ground canvas and no other, a veil darkens the ground it names, and the grid is drawn as strongly as the page asks.
+ * @param {{page: Object, settle: function(): Promise<void>}} tools
+ */
+async function areaChecks({ page, settle }) {
+  const ABOVE_AT = { x: 5, y: 3 };
+  const AREA_CELLS = [{ x: 7, y: 2 }, { x: 8, y: 2 }, { x: 7, y: 3 }, { x: 8, y: 3 }, { x: 9, y: 3 }];
+  const OUTSIDE_CELL = { x: 10, y: 6 };
+  const under = (point) => page.evaluate(pixelUnderBare, ['under', 'above', ABOVE_AT, point]);
+  const stats = () => page.evaluate(() => window.bare.handle.stats());
+  await page.evaluate(mountBare, [BARE.desk, BARE, { areas: [], veils: [], gridStrength: undefined, showGrid: true }]);
+  await settle();
+  await page.evaluate(() => {
+    window.outlineCalls = 0;
+    const real = Kit.boardGeometry.outline;
+    window.restoreOutline = () => (Kit.boardGeometry.outline = real);
+    Kit.boardGeometry.outline = (...args) => {
+      window.outlineCalls += 1;
+      return real(...args);
+    };
+  });
+  const calls = () => page.evaluate(() => window.outlineCalls);
+  const area = (cells) => [{ id: 'walk', cells, kind: 'reach' }];
+  const kept = AREA_CELLS.slice();
+  await page.evaluate(setBare, { areas: area(kept) });
+  await settle();
+  const first = await calls();
+  await page.evaluate(setBare, { gridStrength: 0.5 });
+  await settle();
+  await page.evaluate(setBare, { gridStrength: 0.3 });
+  await settle();
+  check('an area is outlined once for the array of cells the page keeps, however often the board is painted again', first === 1 && (await calls()) === 1, { first, later: await calls() });
+  await page.evaluate(setBare, { areas: area(kept.slice()) });
+  await settle();
+  check('the outline is worked out again when the page hands a new array of cells', (await calls()) === 2, await calls());
+  await page.evaluate(() => window.restoreOutline());
+
+  const before = await stats();
+  await page.evaluate(setBare, { areas: area(AREA_CELLS.slice(0, 3)) });
+  await settle();
+  const after = await stats();
+  check('a change of areas repaints the ground canvas and no other', after.underMs !== before.underMs && after.lightMs === before.lightMs && after.regionsMs === before.regionsMs && after.overMs === before.overMs, { before, after });
+
+  const inside = await under(AREA_CELLS[0]);
+  const outside = await under(OUTSIDE_CELL);
+  await page.evaluate(setBare, { areas: [] });
+  await settle();
+  const bareInside = await under(AREA_CELLS[0]);
+  check('the ground of an area is tinted and the ground beside it is not', inside.join() !== bareInside.join(), { inside, bareInside });
+  const bareOutside = await under(OUTSIDE_CELL);
+  check('ground the area does not cover is as it was without one', outside.join() === bareOutside.join(), { outside, bareOutside });
+
+  await page.evaluate(setBare, { veils: [{ id: 'unseen', cells: AREA_CELLS }] });
+  await settle();
+  const veiled = await under(AREA_CELLS[0]);
+  const beside = await under(OUTSIDE_CELL);
+  check('a veil darkens the ground it names and leaves the rest as it was', veiled.join() !== bareInside.join() && beside.join() === bareOutside.join(), { veiled, bareInside, beside, bareOutside });
+  await page.evaluate(setBare, { veils: [] });
+  await settle();
+
+  // The grid line between two open cells lies on the boundary of cells 1 and 2 in row 6: its pixel is brighter when it is asked for more.
+  const lineAt = async (strength) => {
+    await page.evaluate(setBare, { gridStrength: strength });
+    await settle();
+    return under({ x: 4, y: 6.5 }).then((pixel) => pixel);
+  };
+  const faint = await lineAt(0.05), strong = await lineAt(0.9);
+  check('the grid is drawn at the strength the page asks for: the line between two cells changes with it', faint.join() !== strong.join(), { faint, strong });
+  await page.evaluate(() => window.bare.dispose());
+}
+
 async function main() {
   const session = await openArcade({ size: WINDOW });
   const { page } = session;
@@ -2135,6 +2222,7 @@ async function main() {
     await showChecks(tools);
     await bareChecks(tools);
     await hexChecks(tools);
+    await areaChecks(tools);
     await regionChecks(tools);
     await adoptionChecks(tools);
     await barbGreyChecks(tools);

@@ -63,6 +63,11 @@ const KIT_FILES = [
   'sculpt',
   'figure-detail',
   'figure-sculpt',
+  'tiling',
+  'walk',
+  'board-camera',
+  'board-geometry',
+  'board-picture',
 ];
 /** Timing: each sample runs the operation in batches for about this long; each benchmark takes ROUNDS rounds. */
 const SAMPLE_MS = 80;
@@ -76,7 +81,7 @@ const TOLERANCE = 0.5;
 const MS_PER_SECOND = 1000;
 
 /** Sizes of the benchmark inputs, chosen to match what games actually build. */
-const SIZES = { gridSide: 32, wallChance: 0.2, linePoints: 200, statModifiers: 40, netKeys: 50, seed: 7, sightRadius: 8, edgeChance: 0.1, boardSide: 40, largeBoardSide: 128 };
+const SIZES = { gridSide: 32, wallChance: 0.2, linePoints: 200, statModifiers: 40, netKeys: 50, seed: 7, sightRadius: 8, edgeChance: 0.1, boardSide: 40, largeBoardSide: 128, areaBoardSide: 40, reachCells: 600 };
 
 /** A samples human and its layout at a level of detail: what the sculpt benchmarks sculpt. */
 const sculptCase = (Kit, level) => {
@@ -199,6 +204,26 @@ const BENCHMARKS = {
       const table = Kit.tabletop.configured({ boardMax: SIZES.largeBoardSide });
       const entries = buildSceneEntries(Kit, SIZES.largeBoardSide, true);
       return () => table.boardOf((key) => entries.get(key), 'bench');
+    },
+  },
+  'board.areas': {
+    about: `what a changed set of areas costs on a ${SIZES.areaBoardSide} by ${SIZES.areaBoardSide} hexagon board: a reach of about ${SIZES.reachCells} cells, a band round it and a veil, outlined and shaded (a pan costs none of it)`,
+    cost: 'O(cells)',
+    setup: (Kit) => {
+      const tiling = Kit.boardCamera.tilingOf({ tiling: 'hex-pointy' });
+      const side = SIZES.areaBoardSide, middle = side / 2;
+      const radiusFor = (cellCount) => Math.sqrt(cellCount / Math.PI);
+      const disc = (radius) => {
+        const cells = [];
+        for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) if (Math.hypot(x - middle, y - middle) <= radius) cells.push({ x, y });
+        return cells;
+      };
+      const reach = disc(radiusFor(SIZES.reachCells));
+      const band = disc(radiusFor(SIZES.reachCells * 2));
+      const veil = disc(radiusFor(SIZES.reachCells * 3));
+      const areas = [{ id: 'reach', cells: reach, kind: 'move' }, { id: 'band', cells: band, kind: 'move', tier: 'could', within: 'reach' }];
+      const range = { x0: 0, y0: 0, x1: side, y1: side };
+      return () => [Kit.boardPicture.areaRows(areas, { tiling }), Kit.boardPicture.cellsShade(veil, range, 0.35)];
     },
   },
   'line.nearest': {

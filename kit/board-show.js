@@ -18,7 +18,7 @@
   if (!Kit.ui.html) return;
   const { html, signal, computed, css, classes } = Kit.ui;
   const { Board, BoardTools, boardToolForKey } = Kit.ui;
-  const { PEOPLE, WALK_UNITS, scene: firstScene, viewFor, regionsFor, sightSwitches, reachOf, allows, personOf, moved, doorToggled, marked, erased, veiled, large } = Kit.boardSample;
+  const { PEOPLE, WALK_UNITS, scene: firstScene, viewFor, regionsFor, sightSwitches, reachOf, areasFor, veilsFor, allows, personOf, moved, doorToggled, marked, erased, veiled, large } = Kit.boardSample;
   const { PING, PIECE_EFFECT, REGION_LOOKS } = Kit.boardPicture;
 
   const BACKDROP_COLOR = 0x06070c;
@@ -176,6 +176,8 @@
     const report = signal(['Nothing yet: drag a piece, or pick a tool']);
     const cost = signal({ underMs: 0, lightMs: 0, regionsMs: 0, overMs: 0 });
     const isLarge = signal(false);
+    /** Whether the chosen piece's Dash band and ranges are shown: off at rest, so the board holds only its pieces, as the contract's last rule says. */
+    const isRangeShown = signal(false);
     const isPhone = signal(window.innerWidth < PHONE_WIDTH);
     /** How tall the rail stands in the page, CSS pixels: one row until it is measured. */
     const railTall = signal(PHONE_RAIL.oneRow);
@@ -208,6 +210,11 @@
       const isSeen = (cell) => Kit.boardPicture.isSeen(view.value.board, view.value.light, Math.floor(cell.x), Math.floor(cell.y));
       return { reach, templates: areas.value.filter((area) => isSeen(area.origin)), targets: [{ x: 13, y: 7, kind: 'danger' }].filter(isSeen) };
     });
+
+    /** The ground the chosen piece covers: its walk, the band a Dash adds, a bow's range and the long range round it. Only for a piece this seat may move. */
+    const covered = computed(() => (isLarge.value || !isRangeShown.value ? [] : areasFor(table.value, seat.value, selected.value)));
+    /** What the players are not shown, laid over the ground for a game master who has their switch on. */
+    const veils = computed(() => (isLarge.value ? [] : veilsFor(table.value, seat.value, sight.value)));
 
     const nameOf = (id) => (table.value.pieces.find((piece) => piece.id === id) || { name: 'A piece' }).name;
     const say = (intent) => {
@@ -332,7 +339,7 @@
       const shown = view.value, others = company.value;
       return html`<${Board} label=${isLarge.value ? 'A board ' + LARGE_SIDE + ' cells a side' : table.value.name}
         board=${shown.board} light=${shown.light} scale=${shown.scale} art=${shown.art} pieces=${shown.pieces} marks=${shown.marks} glows=${shown.glows} ambient=${shown.ambient} palette=${PALETTE}
-        selected=${selected.value} overlays=${overlays.value} pings=${pings.value} effects=${isLarge.value ? [] : effects.value} rulers=${isLarge.value ? [] : others.rulers} cursors=${isLarge.value ? [] : others.cursors}
+        selected=${selected.value} overlays=${overlays.value} areas=${covered.value} veils=${veils.value} pings=${pings.value} effects=${isLarge.value ? [] : effects.value} rulers=${isLarge.value ? [] : others.rulers} cursors=${isLarge.value ? [] : others.cursors}
         regions=${regions.value} tool=${tool.value} can=${shown.can} viewer=${shown.viewer} insets=${insets.value}
         onIntent=${onIntent} onReady=${onReady} />`;
     };
@@ -340,6 +347,7 @@
     const Seats = () => html`<div class="board-show-seats" role="group" aria-label="Whose board">
       ${SEATS.map((row) => html`<button type="button" class="board-show-seat" aria-pressed=${!isLarge.value && seat.value === row.id ? 'true' : 'false'} onClick=${() => set({ seat: row.id, large: false })}>${row.label}</button>`)}
       <button type="button" class="board-show-seat" aria-pressed=${isLarge.value ? 'true' : 'false'} onClick=${() => set({ large: !isLarge.value })}>Largest board</button>
+      <button type="button" class="board-show-seat" aria-pressed=${isRangeShown.value ? 'true' : 'false'} onClick=${() => set({ ranges: !isRangeShown.value })}>Dash and range</button>
     </div>`;
 
     const Title = () => {
@@ -417,7 +425,7 @@
 
     /**
      * Change what the screen shows: for the switch, and for a script or a console.
-     * @param {{seat?: string, large?: boolean, tool?: Object, selected?: string|null, sight?: string[]}} options
+     * @param {{seat?: string, large?: boolean, tool?: Object, selected?: string|null, sight?: string[], ranges?: boolean}} options
      */
     const set = (options) => {
       if (options.seat !== undefined) seat.value = options.seat;
@@ -425,6 +433,7 @@
       if (options.tool !== undefined) tool.value = options.tool;
       if (options.selected !== undefined) selected.value = options.selected;
       if (options.sight !== undefined) sight.value = options.sight;
+      if (options.ranges !== undefined) isRangeShown.value = options.ranges;
       if (options.seat === undefined && options.large === undefined) return;
       // A seat that may not use the tool in hand is given the plain one, and the view goes to what that seat sees.
       tool.value = options.tool || { id: 'select' };
@@ -474,7 +483,7 @@
     /** Ping as one of the company: Di, by the nave's east wall, unless told otherwise. */
     const ping = (personId = 'di', point = PING_AT, pullsView = false) => pingFrom(personId, point, pullsView);
     /** Everything this seat's board is handed that says something of the table: for a script that checks nothing leaks. */
-    const handed = () => ({ ...view.value, overlays: overlays.value, selected: selected.value, regions: regions.value });
+    const handed = () => ({ ...view.value, overlays: overlays.value, areas: covered.value, veils: veils.value, selected: selected.value, regions: regions.value });
     return { view: view_, set, tick, ping, land: landOn, ask: onIntent, handed, state: () => ({ seat: seat.value, tool: tool.value.id, selected: selected.value, isLarge: isLarge.value, pieces: view.value.pieces.length, report: report.value[0], cost: cost.value, camera: handle.current ? handle.current.camera() : null, insets: insets.value, labels: handle.current ? handle.current.labels() : [] }) };
   };
 
@@ -485,8 +494,9 @@
   Kit.boardShow = {
     /**
      * Change what the screen shows.
-     * @param {{seat?: string, large?: boolean, tool?: Object, selected?: string|null, sight?: string[]}} _options  a seat ('gm', 'ann', 'watcher'), the largest board, the tool in hand, the chosen piece,
-     *   the sight switches that are on (a hero's piece id, 'players'; 'large' on the largest board): only a game master's seat is handed their regions
+     * @param {{seat?: string, large?: boolean, tool?: Object, selected?: string|null, sight?: string[], ranges?: boolean}} _options  a seat ('gm', 'ann', 'watcher'), the largest board, the tool in hand, the chosen piece,
+     *   the sight switches that are on (a hero's piece id, 'players'; 'large' on the largest board): only a game master's seat is handed their regions;
+     *   `ranges`: show the chosen piece's Dash band and ranges (off at rest)
      */
     set: (_options) => {},
     /**

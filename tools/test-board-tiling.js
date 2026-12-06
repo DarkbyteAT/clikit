@@ -465,7 +465,7 @@ test('reach is one soft area on every grid: one fill, one outline, a rounded cor
     const corners = boardGeometry.outline(cells, boardCamera.tilingOf(boardOn(id)))[0].length;
     const afterClip = calls.slice(calls.findIndex((call) => call.op === 'clip') + 1);
     // Nothing is drawn a cell at a time: no dot, no square, no rim of one cell.
-    ['arc', 'fillRect', 'strokeRect', 'ellipse'].forEach((op) => assert.strictEqual(countOf(afterClip, op), 0, id + ': no ' + op + ' for a cell'));
+    ['arc', 'rect', 'fillRect', 'strokeRect', 'ellipse'].forEach((op) => assert.strictEqual(countOf(afterClip, op), 0, id + ': no ' + op + ' for a cell'));
     const fills = afterClip.filter((call) => call.op === 'fill');
     assert.strictEqual(fills.length, 1, id + ': one fill for the whole of the reach');
     // The fill is the one outline: a start, and a rounded corner at each of its corners.
@@ -532,6 +532,183 @@ test('an area of a kind with no row of areaLooks is refused naming the rows, and
   same(rows.map((row) => row.colour), ['--board-area-move', '--board-area-reach', '--board-area-harm', '--board-good'], 'each kind has its own colour');
   same(rows.map((row) => row.tier), ['now', 'now', 'now', 'now'], 'a tier left out is "now"');
   same(rows.map((row) => row.strength), [1, 1, 1, 1], 'a strength left out is 1');
+});
+
+// ---- bands, shapes, veils and the grid's strength --------------------------------------------------------------------
+
+/** A set of cells as keys, to tell what a set holds. */
+const keyOf = (cell) => cell.x + ',' + cell.y;
+/** The cells of a block that a ring of one cell lies round: the block grown by one column and row each side, less the block. */
+const ringAround = (cells) => {
+  const held = new Set(cells.map(keyOf));
+  const ring = new Map();
+  cells.forEach((cell) => {
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const near = { x: cell.x + dx, y: cell.y + dy };
+      if (!held.has(keyOf(near))) ring.set(keyOf(near), near);
+    }
+  });
+  return [...ring.values()];
+};
+/** The sides of closed loops as undirected pairs of corners, to tell whether two outlines draw the same side. */
+const sidesOf = (loops) => loops.flatMap((loop) => loop.map((corner, index) => {
+  const next = loop[(index + 1) % loop.length];
+  return [corner.x.toFixed(4) + ',' + corner.y.toFixed(4), next.x.toFixed(4) + ',' + next.y.toFixed(4)].sort().join('>');
+}));
+/** Every path's calls up to the stroke or fill that made it: the lists of calls between a beginPath and the fill or stroke it ends in. */
+const pathsOf = (calls) => {
+  const paths = [];
+  calls.forEach((call, index) => {
+    if (call.op === 'fill' || call.op === 'stroke') paths.push({ op: call.op, call, path: pathBefore(calls, index) });
+  });
+  return paths;
+};
+/** The cells of the ring of cells round a block on a grid: the band round an area. */
+const BAND_BLOCK = { x: 4, y: 4, columns: 3, rows: 2 };
+
+test('a band is outlined as the two sets together and filled as the cells the inner set does not hold, so no side is drawn twice', () => {
+  EVERY_GRID.forEach((id) => {
+    const grid = boardCamera.tilingOf(boardOn(id));
+    const inner = blockOf(BAND_BLOCK), own = ringAround(inner);
+    const band = boardGeometry.bandOutlines(inner, own, grid);
+    same(band.edge, boardGeometry.outline([...inner, ...own], grid), id + ': the line is the outline of both sets together');
+    same(band.fill, boardGeometry.outline(own, grid), id + ': the fill is the outline of the ring alone');
+    const innerSides = new Set(sidesOf(boardGeometry.outline(inner, grid)));
+    assert.strictEqual(sidesOf(band.edge).filter((side) => innerSides.has(side)).length, 0, id + ': no side of the band\'s line lies on the inner area\'s line');
+    // A band handed cells the inner set holds is filled only outside it: the inner cells are taken away.
+    same(boardGeometry.bandOutlines(inner, [...own, ...inner], grid).fill, band.fill, id + ': cells the inner set holds are not filled twice');
+  });
+});
+
+test('a band paints its fill outside the inner area and strokes only its own outer line, dashed when the tier is could', () => {
+  EVERY_GRID.forEach((id) => {
+    const grid = boardCamera.tilingOf(boardOn(id));
+    const inner = blockOf(BAND_BLOCK);
+    const areas = [{ id: 'near', cells: inner, kind: 'move' }, { id: 'far', cells: ringAround(inner), kind: 'move', tier: 'could', within: 'near' }];
+    const frame = { ...overlayFrame(id, { zoom: DESK_ZOOM }), areas: boardPicture.areaRows(areas, { tiling: grid }) };
+    const rows = frame.areas;
+    const paths = pathsOf(paintedOverlays(frame));
+    const arcsOf = (path) => countOf(path, 'arcTo');
+    const cornersOf = (loops) => loops.reduce((total, loop) => total + loop.length, 0);
+    const fills = paths.filter((entry) => entry.op === 'fill');
+    same(fills.map((entry) => arcsOf(entry.path)), rows.map((row) => cornersOf(row.fillLoops)), id + ': each fill follows its own fill outline, the band\'s being the ring alone');
+    const edges = paths.filter((entry) => entry.op === 'stroke' && Math.abs(entry.call.lineWidth * DESK_ZOOM - EDGE_PIXELS) < TOLERANCE);
+    same(edges.map((entry) => arcsOf(entry.path)), rows.map((row) => cornersOf(row.loops)), id + ': one line each, the band\'s round both');
+    same(edges.map((entry) => entry.call.dash.length > 0), [false, true], id + ': only the band\'s line, a tier of could, is dashed');
+  });
+});
+
+test('an area handed edge dashed dashes its line and nothing else', () => {
+  EVERY_GRID.forEach((id) => {
+    const grid = boardCamera.tilingOf(boardOn(id));
+    const dashedStrokes = (edge) => {
+      const frame = { ...overlayFrame(id, { zoom: DESK_ZOOM }), areas: boardPicture.areaRows([{ id: 'a', cells: blockOf(), kind: 'reach', edge }], { tiling: grid }) };
+      return paintedOverlays(frame).filter((call) => (call.op === 'stroke' || call.op === 'fill') && call.dash.length > 0).map((call) => call.op + ':' + (call.lineWidth * DESK_ZOOM).toFixed(1));
+    };
+    same(dashedStrokes('dashed'), ['stroke:' + EDGE_PIXELS.toFixed(1)], id + ': one dashed stroke, the ' + EDGE_PIXELS + ' pixel line');
+    same(dashedStrokes('solid'), [], id + ': nothing dashed for a solid line');
+  });
+});
+
+test('an area with a shape is the shape itself, soft filled and lined once: no cell, no cell union and no second rim', () => {
+  const SHAPES = {
+    circle: { shape: 'circle', origin: { x: 6, y: 5 }, length: 2.5 },
+    cone: { shape: 'cone', origin: { x: 4, y: 5 }, length: 4, direction: 0.3 },
+    line: { shape: 'line', origin: { x: 3, y: 4 }, length: 5, direction: 0.2, width: 1 },
+    square: { shape: 'square', origin: { x: 6, y: 5 }, length: 3 },
+  };
+  EVERY_GRID.forEach((id) => {
+    const grid = boardCamera.tilingOf(boardOn(id));
+    Object.entries(SHAPES).forEach(([name, shape]) => {
+      const frame = { ...overlayFrame(id, { zoom: DESK_ZOOM }), areas: boardPicture.areaRows([{ id: name, cells: blockOf(), kind: 'harm', shape }], { tiling: grid }) };
+      const afterClip = ((calls) => calls.slice(calls.findIndex((call) => call.op === 'clip') + 1))(paintedOverlays(frame));
+      const fills = afterClip.filter((call) => call.op === 'fill');
+      assert.strictEqual(fills.length, 1, id + ' ' + name + ': one fill');
+      assert.strictEqual(countOf(afterClip, 'arcTo'), 0, id + ' ' + name + ': no rounded cell outline under a shape');
+      ['fillRect', 'strokeRect'].forEach((op) => assert.strictEqual(countOf(afterClip, op), 0, id + ' ' + name + ': no ' + op));
+      const lines = afterClip.filter((call) => call.op === 'stroke' && Math.abs(call.lineWidth * DESK_ZOOM - EDGE_PIXELS) < TOLERANCE);
+      assert.strictEqual(lines.length, 1, id + ' ' + name + ': one ' + EDGE_PIXELS + ' pixel line');
+    });
+    const circle = boardPicture.areaRows([{ id: 'c', cells: blockOf(), kind: 'harm', shape: SHAPES.circle }], { tiling: grid })[0];
+    same(circle.loops, [], id + ': a shape is not outlined from cells: its row holds none');
+  });
+});
+
+test('the template a page hands in overlays is drawn as an area of the harm kind, in its true shape', () => {
+  EVERY_GRID.forEach((id) => {
+    const template = { shape: 'circle', origin: { x: 6, y: 5 }, length: 2, cells: blockOf() };
+    const frame = overlayFrame(id, { zoom: DESK_ZOOM, overlays: { templates: [template] } });
+    assert.strictEqual(frame.areas.length, 1, id + ': one area for one template');
+    same([frame.areas[0].kind, frame.areas[0].shape.shape], ['harm', 'circle'], id + ': of the harm kind, in the template\'s shape');
+    const calls = paintedOverlays(frame);
+    assert.strictEqual(countOf(calls, 'fillRect'), 0, id + ': no square for any cell of it');
+  });
+});
+
+/**
+ * Every image a shade has been written as. The painter keeps its scratch canvas from one frame to the next, so the canvas is one
+ * object for the whole run and writes here, whichever test made it.
+ */
+const writtenImages = [];
+const SHADE_CANVAS = { width: 0, height: 0, getContext: () => ({ createImageData: (columns, rows) => ({ columns, rows, data: new Uint8ClampedArray(columns * rows * 4) }), putImageData: (image) => writtenImages.push(image) }) };
+/** Runs a test with a document that has just enough canvas for the shade painter; hands it the images written during the run. */
+const withShadeCanvas = (run) => {
+  writtenImages.length = 0;
+  const before = globalThis.document;
+  globalThis.document = { createElement: () => SHADE_CANVAS };
+  try {
+    run({ images: writtenImages });
+  } finally {
+    globalThis.document = before;
+  }
+};
+
+test('a veil darkens exactly its cells and leaves the rest alone, with no outline, on every grid', () => {
+  EVERY_GRID.forEach((id) => {
+    withShadeCanvas(({ images }) => {
+      const frame = { ...overlayFrame(id, { zoom: DESK_ZOOM }), palette: { ...PALETTE, '--board-veil': 'rgb(138, 124, 255)' }, fogChannels: [0, 0, 0], veils: [{ id: 'unseen', cells: blockOf() }] };
+      const recorded = recordingContext();
+      Kit.boardDraw.PAINTERS.veils(recorded.context, frame);
+      assert.strictEqual(countOf(recorded.calls, 'drawImage'), 1, id + ': one image laid over the board');
+      ['stroke', 'arc', 'arcTo', 'fillRect'].forEach((op) => assert.strictEqual(countOf(recorded.calls, op), 0, id + ': no ' + op));
+      const alphas = [];
+      const image = images[images.length - 1];
+      for (let index = 3; index < image.data.length; index += 4) alphas.push(image.data[index]);
+      const level = Math.round(Kit.boardDraw.VEIL.strength * 255);
+      same([...new Set(alphas.filter((alpha) => alpha > 0))], [level], id + ': every darkened texel is at the veil\'s strength');
+      assert.ok(alphas.some((alpha) => alpha === 0), id + ': ground outside the veil is left clear');
+      if (id === 'square') assert.strictEqual(alphas.filter((alpha) => alpha > 0).length, blockOf().length, 'a darkened pixel for each cell of the veil, and no other');
+    });
+  });
+});
+
+test('a veil is drawn for a viewer who sees none of the ground: it is not cut to what is seen', () => {
+  EVERY_GRID.forEach((id) => {
+    withShadeCanvas(() => {
+      const unseen = Array.from({ length: 12 * 10 }, () => 0);
+      const frame = { ...overlayFrame(id, { zoom: DESK_ZOOM, light: unseen }), palette: { ...PALETTE, '--board-veil': 'rgb(138, 124, 255)' }, fogChannels: [0, 0, 0], veils: [{ id: 'unseen', cells: blockOf() }] };
+      const recorded = recordingContext();
+      Kit.boardDraw.PAINTERS.veils(recorded.context, frame);
+      assert.strictEqual(countOf(recorded.calls, 'drawImage'), 1, id + ': drawn');
+      assert.strictEqual(countOf(recorded.calls, 'clip'), 0, id + ': and not clipped');
+    });
+  });
+});
+
+test('the grid is drawn at the strength the page asks for, kept between 0 and 1, and at 0.13 when it asks for none', () => {
+  EVERY_GRID.forEach((id) => {
+    const alphaOf = (gridStrength) => {
+      const frame = { ...overlayFrame(id, { zoom: DESK_ZOOM }), showGrid: true, gridMajorEvery: 0, gridStrength };
+      const recorded = recordingContext();
+      Kit.boardDraw.PAINTERS.grid(recorded.context, frame);
+      const stroke = recorded.calls.find((call) => call.op === 'stroke');
+      return stroke ? stroke.globalAlpha : 0;
+    };
+    near(alphaOf(undefined), 0.13, id + ': none asked for, the usual 0.13');
+    near(alphaOf(0.42), 0.42, id + ': 0.42 asked for, 0.42');
+    near(alphaOf(3), 1, id + ': more than 1 is kept at 1');
+    near(alphaOf(-1), 0, id + ': less than 0 is kept at 0');
+  });
 });
 
 let failed = 0;

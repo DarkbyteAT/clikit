@@ -107,7 +107,7 @@
    * The regions' label chips lie above the pieces, so a chip that has nowhere free to go hides part of a piece
    * rather than a piece hiding its words.
    */
-  const LAYERS = ['ground', 'art', 'grid', 'walls', 'overlays', 'fog', 'marks', 'light', 'regions', 'pieces', 'regionLabels', 'effects'];
+  const LAYERS = ['ground', 'art', 'grid', 'walls', 'overlays', 'fog', 'veils', 'marks', 'light', 'regions', 'pieces', 'regionLabels', 'effects'];
 
   /**
    * Named light levels, as brightness from 0 (never seen: nothing of the cell is drawn) to 1 (seen now).
@@ -494,6 +494,20 @@
   const veil = (board, light, range = wholeRange(board)) => darknessOver(range, (x, y) => (isSeen(board, light, x, y) ? 0 : 1));
 
 
+
+  /**
+   * The darkness map of a set of cells: every cell of the set at one strength and every other cell clear. Drawn scaled up with smoothing
+   * (as the fog is), its edge is soft; it has no outline. What a game master's veil is made of.
+   * @param {Cell[]} cells
+   * @param {CellRange} range  the cells in view
+   * @param {number} strength  0 to 1: how dark the veiled cells are
+   * @returns {DarknessMap}
+   * @complexity O(cells of the range + cells of the set) time and space
+   */
+  const cellsShade = (cells, range, strength) => {
+    const held = new Set(cells.map((cell) => cell.x + ',' + cell.y));
+    return darknessOver(range, (x, y) => (held.has(x + ',' + y) ? strength : 0));
+  };
 
   /**
    * The rim of a set of cells: each side of a cell that faces a cell outside the set, as a segment.
@@ -1131,18 +1145,21 @@
    * @property {number} fill      the tier's fill share, 0 to 1
    * @property {number} strength  0 to 1: what the whole area (fill, feather and outline) is scaled by
    * @property {string} edge      'solid' or 'dashed'
-   * @property {Point[][]} loops  the outline of the area's cells: closed loops of corners, the set on the right (Kit.boardGeometry.outline)
+   * @property {Point[][]} loops  the outline of the area's cells, where its line runs: closed loops of corners, the set on the right (Kit.boardGeometry.outline); none for an area with a shape. For a band, the outline of both sets together
+   * @property {Point[][]} fillLoops  the outline of what is filled: the same as loops, but for a band, the outline of its own cells less the inner area's
+   * @property {?Object} shape  a template's true shape (shape, origin, length, direction, width), drawn instead of the cells' union, or null
    */
 
   /**
    * The rows of the areas a page handed in: each checked against the looks in force and given its outline. The outline is worked
    * out here, once, and kept by the caller for as long as the page keeps the area's cells: a pan or a zoom draws from it and never
    * walks a cell again. An area is never changed in place (a changed set is a new array), which is what lets a caller key on it.
-   * @param {Array<{id: string, cells: Cell[], kind: string, tier?: string, strength?: number, edge?: string}>} [areas]
+   * @param {Array<{id: string, cells: Cell[], kind: string, tier?: string, strength?: number, edge?: string, within?: string, shape?: Object, colour?: string}>} [areas]  `within` names an earlier area of the list this one lies round; `shape` is drawn instead of the cells; `colour` replaces the look's
    * @param {Object} [options]
    * @param {Object<string, AreaLook>} [options.looks]  the looks in force: the kit's AREA_LOOKS with a page's laid over them
    * @param {Object} [options.tiling]  a Kit.tiling; squares when left out
    * @param {function(Cell[]): Point[][]} [options.outlineOf]  how a set of cells is outlined, where a caller keeps what it worked out
+   * @param {function(Cell[], Cell[]): {fill: Point[][], edge: Point[][]}} [options.bandOf]  the same for a band: from the inner cells and its own
    * @returns {AreaRow[]}
    * @throws naming the area and the rows there are, when a kind or a tier has no row, or an edge is not one the board draws
    * @complexity O(cells) time and space for an outline not yet worked out, O(areas) when the caller has kept it
@@ -1151,27 +1168,47 @@
   const areaRows = (areas = [], options = {}) => {
     const looks = options.looks || AREA_LOOKS;
     const outlineOf = options.outlineOf || ((cells) => Kit.boardGeometry.outline(cells, options.tiling));
-    return areas.map((area) => {
+    const bandOf = options.bandOf || ((inner, own) => Kit.boardGeometry.bandOutlines(inner, own, options.tiling));
+    return areas.map((area, position) => {
       if (!Kit.boardGeometry.isRow(looks, area.kind)) throw new Error('Kit.boardPicture.areaRows: area "' + area.id + '" is of kind "' + area.kind + '", which has no row of areaLooks; the rows are ' + Object.keys(looks).join(', '));
       const tier = area.tier === undefined ? AREA_USUAL_TIER : area.tier;
       if (!Kit.boardGeometry.isRow(AREA_TIERS, tier)) throw new Error('Kit.boardPicture.areaRows: area "' + area.id + '" has tier "' + tier + '"; the tiers are ' + Object.keys(AREA_TIERS).join(', '));
       const edge = area.edge === undefined ? AREA_TIERS[tier].edge : area.edge;
       if (!AREA_EDGES.includes(edge)) throw new Error('Kit.boardPicture.areaRows: area "' + area.id + '" has edge "' + edge + '"; the edges are ' + AREA_EDGES.join(', '));
       const strength = typeof area.strength === 'number' ? Kit.math.clamp(area.strength, 0, 1) : 1;
-      return { id: area.id, kind: area.kind, colour: looks[area.kind].colour, tier, fill: AREA_TIERS[tier].fill, strength, edge, loops: outlineOf(area.cells) };
+      const row = { id: area.id, kind: area.kind, colour: area.colour || looks[area.kind].colour, tier, fill: AREA_TIERS[tier].fill, strength, edge, shape: area.shape || null };
+      if (area.shape) return { ...row, loops: [], fillLoops: [] };
+      if (area.within === undefined) {
+        const loops = outlineOf(area.cells);
+        return { ...row, loops, fillLoops: loops };
+      }
+      const inner = areas.slice(0, position).find((earlier) => earlier.id === area.within);
+      if (!inner) throw new Error('Kit.boardPicture.areaRows: area "' + area.id + '" lies within "' + area.within + '", which is not an area before it; the ones before it are ' + (areas.slice(0, position).map((earlier) => earlier.id).join(', ') || 'none'));
+      const band = bandOf(inner.cells, area.cells);
+      return { ...row, loops: band.edge, fillLoops: band.fill };
     });
   };
 
   /**
-   * The areas the overlays a page already hands in are drawn as: the reach of the piece whose turn it is, as an area of kind move.
-   * So the page of today needs no change to have its reach drawn as one soft area.
+   * The areas the overlays a page already hands in are drawn as: the reach of the piece whose turn it is, as an area of kind move, and
+   * each area template, as an area of kind harm in the template's true shape. So the page of today needs no change.
    * @param {{reach: ?{cells: Cell[], strength: number}}} shapes  what overlayShapes gives
    * @param {Object} [options]  as areaRows
    * @returns {AreaRow[]}
    * @complexity as areaRows
    */
-  const areaRowsOfOverlays = (shapes, options = {}) =>
-    areaRows(shapes.reach ? [{ id: 'reach', cells: shapes.reach.cells, kind: 'move', tier: 'now', strength: shapes.reach.strength }] : [], options);
+  const areaRowsOfOverlays = (shapes, options = {}) => areaRows(areasOfOverlays(shapes), options);
+  /**
+   * The area definitions of the overlays, before they are made into rows: so a page's own areas can lie round the reach (`within: 'reach'`).
+   * @param {{reach: ?{cells: Cell[], strength: number}, templates?: Object[]}} shapes  what overlayShapes gives
+   * @returns {Array<Object>}  areas as areaRows takes them
+   * @complexity O(templates)
+   */
+  const areasOfOverlays = (shapes) => {
+    const reach = shapes.reach ? [{ id: 'reach', cells: shapes.reach.cells, kind: 'move', tier: 'now', strength: shapes.reach.strength }] : [];
+    const templates = (shapes.templates || []).map((template, index) => ({ id: 'template-' + index, cells: template.cells, kind: 'harm', tier: 'about', shape: template, colour: template.colour }));
+    return [...reach, ...templates];
+  };
 
   /**
    * The kit's tables a product may add rows to, by the prop of Kit.ui.Board that carries the product's rows.
@@ -1193,6 +1230,6 @@
 
   Kit.boardPicture = {
     LAYERS, LIGHT, TERRAIN_LOOKS, PIECE_STATES, PIECE_EFFECTS, PIECE_EFFECT, REGION_LOOKS, AREA_LOOKS, AREA_TIERS, TARGET_LOOKS, FIGURES, DETAIL_BANDS, PING, TABLES, tablesFor,
-    lightAt, isSeen, lookOf, lookGlows, detailFor, ground, walls, fog, veil, rimOf, seenRuns, seenOverlays, overlayShapes, gridLines, gridEdges, shadeTexels, rulerShape, pingRings, effectRows, pieceRows, regionRows, regionWords, areaRows, areaRowsOfOverlays, edgePlaces, labelPlaces, isInside, cellLabel, seenRange, cut,
+    lightAt, isSeen, lookOf, lookGlows, detailFor, ground, walls, fog, veil, rimOf, seenRuns, seenOverlays, cellsShade, overlayShapes, gridLines, gridEdges, shadeTexels, rulerShape, pingRings, effectRows, pieceRows, regionRows, regionWords, areaRows, areasOfOverlays, areaRowsOfOverlays, edgePlaces, labelPlaces, isInside, cellLabel, seenRange, cut,
   };
 })();

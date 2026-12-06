@@ -382,6 +382,60 @@
     return piece && Kit.boardGeometry.mayMove(shown.can, piece.id) ? reachFor(shown.board, piece, shown.scale, budget) : null;
   };
 
+  /** How far the sample's bow reaches: a plain shot and a long one, in cells. */
+  const RANGE_CELLS = { plain: 4, long: 8 };
+  /** How many walks a Dash gives: a Dash band is the ground a piece reaches by spending its action to walk as far again. */
+  const DASH_WALKS = 2;
+
+  /**
+   * The ground one piece covers, as the areas a board draws, for one person: the band of ground a Dash
+   * adds to the walk (kind move, a tier of could, round the walk, which a board already draws from the reach its overlays hold: `within: 'reach'`), and a bow's plain range (kind reach) with the long range round it (could).
+   * Worked out on the board that person is shown, so no cell they have not seen is in any area. Nothing for a piece that is not theirs to move.
+   * @param {SampleScene} scene
+   * @param {string} viewerId
+   * @param {string|null} pieceId
+   * @returns {Array<{id: string, cells: Array<{x: number, y: number}>, kind: string, tier?: string, within?: string}>}
+   * @complexity two reaches and one pass over the board: O(cells of the board)
+   */
+  const areasFor = (scene, viewerId, pieceId) => {
+    const walk = reachOf(scene, viewerId, pieceId, WALK_UNITS);
+    if (!walk) return [];
+    const shown = viewFor(scene, viewerId);
+    const piece = shown.pieces.find((candidate) => candidate.id === pieceId);
+    const dash = reachOf(scene, viewerId, pieceId, WALK_UNITS * DASH_WALKS);
+    const within = (radius) => {
+      const cells = [];
+      for (let y = 0; y < shown.board.h; y++) for (let x = 0; x < shown.board.w; x++) {
+        const isNear = Math.hypot(x - piece.x, y - piece.y) <= radius;
+        if (isNear && shown.board.get(x, y) && Kit.boardPicture.isSeen(shown.board, shown.light, x, y)) cells.push({ x, y });
+      }
+      return cells;
+    };
+    return [
+      { id: 'dash', cells: dash.cells, kind: 'move', tier: 'could', within: 'reach' },
+      { id: 'range', cells: within(RANGE_CELLS.plain), kind: 'reach' },
+      { id: 'long-range', cells: within(RANGE_CELLS.long), kind: 'reach', tier: 'could', within: 'range' },
+    ];
+  };
+
+  /**
+   * The veils a person's board is handed: for a game master with the players' switch on, the ground the players are not shown, laid in the
+   * game master's hue. Anyone else gets none: a board draws every cell of a veil it is handed, so who may have one is decided here.
+   * @param {SampleScene} scene
+   * @param {string} viewerId
+   * @param {string[]} [shown]  ids of sightSwitches that are on
+   * @returns {Array<{id: string, cells: Array<{x: number, y: number}>}>}
+   * @complexity O(cells of the board)
+   */
+  const veilsFor = (scene, viewerId, shown = []) => {
+    if (personOf(viewerId).isGm !== true || !shown.includes(PLAYERS_SWITCH)) return [];
+    const board = boardOf(scene);
+    const light = lightFor(scene, PEOPLE.find((person) => person.isGm !== true).id);
+    const cells = [];
+    for (let y = 0; y < board.h; y++) for (let x = 0; x < board.w; x++) if (Math.fround(light[y * board.w + x]) < Math.fround(Kit.boardPicture.LIGHT.lit)) cells.push({ x, y });
+    return [{ id: 'players-dark', cells }];
+  };
+
   /**
    * May this person ask this of the table? A board's word is a request: the page checks it against what the
    * person may do before it answers, whatever their board let them try. One row an intent type that changes
@@ -535,5 +589,5 @@
     return { board, pieces, light, glows, scale: { unitsPerCell: 5, unitName: 'ft', rule: 'alternating' }, regions };
   };
 
-  Kit.boardSample = { TERRAIN, PEOPLE, VEIL, WALK_UNITS, ASKS, scene, boardOf, lightFor, capabilitiesFor, viewFor, regionsFor, sightSwitches, reachFor, reachOf, allows, personOf, moved, doorToggled, marked, erased, veiled, large };
+  Kit.boardSample = { TERRAIN, PEOPLE, VEIL, WALK_UNITS, ASKS, scene, boardOf, lightFor, capabilitiesFor, viewFor, regionsFor, sightSwitches, reachFor, reachOf, areasFor, veilsFor, RANGE_CELLS, allows, personOf, moved, doorToggled, marked, erased, veiled, large };
 })();

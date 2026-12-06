@@ -53,6 +53,8 @@
     '--board-area-move': 'var(--board-accent, #ffc27a)',
     '--board-area-reach': '#6fa3d8',
     '--board-area-harm': 'var(--board-danger, #ff7466)',
+    // What a game master's veil is laid in: ground a viewer cannot see, that the game master can. A page that sets --gm moves it.
+    '--board-veil': 'var(--gm, #8a7cff)',
     '--board-turn': '#ffd596', // the halo of whoever's turn it is
     '--board-danger': 'var(--hot, #ff7466)',
     '--board-barb-edge': '#f3e6c8', // the pale edge round a foe's barbs: they read on a halo of their own hue, and without colour
@@ -116,7 +118,7 @@
    * pathPastDash (cells drawn, cells left); a step's label is stepText of a cell high with a dark edge of
    * stepTextEdge, and its foot is stepTextRise of a cell above the step's dot so the two do not touch.
    */
-  const OVERLAY = { rimWidth: 0.035, pathWidth: 0.1, pathDot: 0.09, pathPastDash: [0.16, 0.14], stepText: 0.3, stepTextEdge: 0.08, stepTextRise: 0.16, targetCorner: 0.26, targetWidth: 0.06, targetInset: 0.06, targetFill: 0.12, templateFill: 0.18, templateRim: 0.7, auraFill: 0.07, auraRim: 0.45, brushFill: 0.28, outlinePixels: 1.5, outlineDash: [0.14, 0.1] };
+  const OVERLAY = { pathWidth: 0.1, pathDot: 0.09, pathPastDash: [0.16, 0.14], stepText: 0.3, stepTextEdge: 0.08, stepTextRise: 0.16, targetCorner: 0.26, targetWidth: 0.06, targetInset: 0.06, targetFill: 0.12, auraFill: 0.07, auraRim: 0.45, outlinePixels: 1.5, outlineDash: [0.14, 0.1] };
   /** Marks: default width in cells, text height in cells, dash of a private mark in cells, how much of a closed shape is filled. */
   const INK = { width: 0.08, edge: 0.05, edgeAlpha: 0.55, textHeight: 0.42, textEdge: 0.09, dash: [0.18, 0.14], boxFill: 0.07 };
   /** Rulers, pings, what lands on a piece, cursors and labels. Lengths in CSS pixels; the words of an effect are a share of a cell within a least and a most, and their dark edge a share of their size. */
@@ -130,8 +132,6 @@
    * How the board looks on hexagons: one table, so a restyle is an edit to a row. What lies over the ground is a soft
    * tint with at most one line, never a dot in each cell and never an outline round each cell. Opacities are 0 to 1; lengths in
    * cells unless they say CSS pixels.
-   *   templateFill, templateRim              an area template's cells: the tint and the line round them
-   *   brushFill                              the fog brush's cells
    *   targetFill, targetRim, targetRimWidth, targetInset   a target: the tint, and one line a little inside its cell
    *   raisedOutlineWidth                     the dark line between raised ground (a wall cell) and open ground
    *   propScale                              a thing standing on a cell is drawn for a square; on a hexagon it is drawn at this share of its size, so it stands inside the hexagon
@@ -139,8 +139,6 @@
    *   fogTexelsPerCell, fogMostTexels        the fog is an image sampled a few times a cell (more are softer-edged and costlier), and never more texels than fogMostTexels in all
    */
   const HEX_LOOK = {
-    templateFill: 0.2, templateRim: 0.55,
-    brushFill: 0.3,
     targetFill: 0.2, targetRim: 0.8, targetRimWidth: 0.05, targetInset: 0.08,
     raisedOutlineWidth: 0.05,
     propScale: 0.82,
@@ -161,6 +159,12 @@
    *   dashPixels      the dash and the gap of an outline that is not yet real (rule 3)
    * @type {Object<string, *>}
    */
+  /**
+   * A game master's veil: how dark the veiled cells are (0 to 1) and its usual hue, a token. Soft at its edge by being an image scaled up
+   * with smoothing, as the fog is; it has no outline and no hatching.
+   * @type {{strength: number, colour: string}}
+   */
+  const VEIL = { strength: 0.35, colour: '--board-veil' };
   const AREA = { cornerRadius: 0.25, edgePixels: 2, edgeAlpha: 0.85, featherPixels: 6, featherSteps: 3, featherAlpha: 0.3, dashPixels: [6, 5] };
   const { isSquareGrid } = Kit.boardCamera;
   /** The grid a frame is drawn on: the frame's own, else the board's, else squares. */
@@ -284,8 +288,6 @@
     }
     for (let index = 0; index < cells.length; index += 2) context.rect(cells[index], cells[index + 1], 1 + grow, 1 + grow);
   };
-  /** One path holding cells given as { x, y } objects, as traceCells holds a flat list. */
-  const traceCellObjects = (context, cells, tiling) => traceCells(context, cells.flatMap((cell) => [cell.x, cell.y]), 0, tiling);
 
   /** The stones of one tile of cobbles: rows of uneven stones, each a little lighter or darker than the floor. */
   const cobbleStones = () => {
@@ -883,7 +885,8 @@
     toBoardSpace(context, frame);
     const hairline = 1 / frame.camera.zoom;
     context.strokeStyle = frame.palette['--board-grid'];
-    context.globalAlpha = GRID_FADE.alpha * strength;
+    const asked = typeof frame.gridStrength === 'number' ? Kit.math.clamp(frame.gridStrength) : GRID_FADE.alpha;
+    context.globalAlpha = asked * strength;
     context.lineWidth = hairline;
     if (!isSquareFrame(frame)) {
       // Hexagons have no heavier line every so many cells: one hairline along each side, each shared side once.
@@ -952,35 +955,6 @@
     context.globalAlpha = 1;
   };
 
-  /**
-   * Fill a list of cells ({x, y}) and stroke their rim, in one colour. On hexagons the cells are one soft tint (a single
-   * path, so where hexagons meet nothing is laid twice) and the rim is the one line round the whole set, at the width given.
-   * @param {CanvasRenderingContext2D} context  in board space
-   * @param {Array<{x: number, y: number}>} cells
-   * @param {Array<{x0: number, y0: number, x1: number, y1: number}>} rim  Kit.boardPicture.rimOf
-   * @param {string} colour
-   * @param {number} fillAlpha
-   * @param {number} rimAlpha
-   * @param {Object} [tiling]  a Kit.tiling; default squares
-   * @param {number} [rimWidth]  in cells; default OVERLAY.rimWidth
-   */
-  const paintCells = (context, cells, rim, colour, fillAlpha, rimAlpha, tiling, rimWidth = OVERLAY.rimWidth) => {
-    context.fillStyle = colour;
-    context.globalAlpha = fillAlpha;
-    if (tiling && !isSquareGrid(tiling)) {
-      traceCellObjects(context, cells, tiling);
-      context.fill();
-    } else {
-      cells.forEach((cell) => context.fillRect(cell.x, cell.y, 1, 1));
-    }
-    context.strokeStyle = colour;
-    context.globalAlpha = rimAlpha;
-    context.lineWidth = rimWidth;
-    context.lineCap = 'round';
-    strokeSegments(context, rim);
-    context.globalAlpha = 1;
-  };
-
   /** The true outline of a template, by shape: what the cells stand for. */
   const TEMPLATE_OUTLINES = {
     circle: (context, template) => context.arc(template.origin.x, template.origin.y, template.length, 0, FULL_TURN),
@@ -998,22 +972,6 @@
       corners.forEach((point, index) => (index ? context.lineTo(point.x, point.y) : context.moveTo(point.x, point.y)));
       context.closePath();
     },
-  };
-
-  /** One area template: its cells, their rim, and the shape itself as a fine dashed line. */
-  const paintTemplate = (context, frame, template) => {
-    const colour = colourOf(frame, template.colour, '--board-danger');
-    if (isSquareFrame(frame)) paintCells(context, template.cells, template.rim, colour, OVERLAY.templateFill, OVERLAY.templateRim);
-    else paintCells(context, template.cells, template.rim, colour, HEX_LOOK.templateFill, HEX_LOOK.templateRim, tilingOfFrame(frame));
-    const outline = TEMPLATE_OUTLINES[template.shape];
-    if (!outline) return;
-    context.strokeStyle = colour;
-    context.lineWidth = OVERLAY.outlinePixels / frame.camera.zoom;
-    context.setLineDash(OVERLAY.outlineDash);
-    context.beginPath();
-    outline(context, template);
-    context.stroke();
-    context.setLineDash([]);
   };
 
   /** A path through points: a line with a dot at each cell it crosses and a larger one where it ends. */
@@ -1144,8 +1102,9 @@
 
   /**
    * One area: a soft fill of the whole of it, a glow inside its edge and one rounded line round it, over the cells it covers, which the
-   * overlay layer has clipped to what the viewer has seen. The outline is inset by half the line's width so the line lies inside the
-   * area and not on its neighbours. Everything is scaled by the area's strength.
+   * overlay layer has clipped to what the viewer has seen. The line is inset by half its width so it lies inside the area and not on its
+   * neighbours. An area with a shape (a template) is that shape, drawn as it is, and not a union of cells. A band is filled on its own
+   * ring only and lined round the inner area and itself together. Everything is scaled by the area's strength.
    * @param {CanvasRenderingContext2D} context  in board space
    * @param {Object} frame
    * @param {Object} row  a Kit.boardPicture.AreaRow
@@ -1154,16 +1113,18 @@
   const paintArea = (context, frame, row) => {
     const pixel = 1 / frame.camera.zoom;
     const colour = colourOf(frame, row.colour, '--board-accent');
-    const loops = row.loops.map((loop) => Kit.boardGeometry.inset(loop, AREA.edgePixels * HALF * pixel));
+    const inset = (loops) => loops.map((loop) => Kit.boardGeometry.inset(loop, AREA.edgePixels * HALF * pixel));
+    const fillPath = row.shape ? () => traceShape(context, row.shape) : () => traceRoundedLoops(context, inset(row.fillLoops), AREA.cornerRadius);
+    const edgePath = row.shape ? fillPath : () => traceRoundedLoops(context, inset(row.loops), AREA.cornerRadius);
     context.save();
     context.fillStyle = colour;
     context.strokeStyle = colour;
     context.lineJoin = 'round';
     context.lineCap = 'round';
-    traceRoundedLoops(context, loops, AREA.cornerRadius);
+    fillPath();
     context.globalAlpha = row.fill * row.strength;
     context.fill();
-    // The glow: the same outline stroked wider and wider, kept inside the fill, so the edge brightens towards the line.
+    // The glow: the outline of the fill stroked wider and wider, kept inside the fill, so the edge brightens towards the line.
     context.save();
     context.clip();
     for (let step = 1; step <= AREA.featherSteps; step++) {
@@ -1172,11 +1133,18 @@
       context.stroke();
     }
     context.restore();
+    edgePath();
     context.globalAlpha = AREA.edgeAlpha * row.strength;
     context.lineWidth = AREA.edgePixels * pixel;
     context.setLineDash(row.edge === 'dashed' ? AREA.dashPixels.map((length) => length * pixel) : []);
     context.stroke();
     context.restore();
+  };
+
+  /** Lay a template's true shape as a path: a circle, a square, a cone or a line, as it is, so the picture is what the rule means. */
+  const traceShape = (context, template) => {
+    context.beginPath();
+    TEMPLATE_OUTLINES[template.shape](context, template);
   };
 
   /** How many numbers Kit.boardPicture.seenRuns gives for a run: its row, its first column, the column after its last. */
@@ -1222,15 +1190,13 @@
     });
     const shapes = frame.overlay, preview = frame.preview;
     (frame.areas || []).forEach((row) => paintArea(context, frame, row));
-    shapes.templates.forEach((template) => paintTemplate(context, frame, template));
     shapes.targets.forEach((target) => paintTarget(context, frame, target));
     if (shapes.path) paintStepPath(context, frame, shapes.path);
-    if (preview.template) paintTemplate(context, frame, preview.template);
-    if (preview.fog) {
-      const colour = preview.fog.reveal ? frame.palette['--board-good'] : frame.palette['--board-danger'];
-      const tiling = tilingOfFrame(frame);
-      paintCells(context, preview.fog.cells, Kit.boardPicture.rimOf(preview.fog.cells, tiling), colour, isSquareFrame(frame) ? OVERLAY.brushFill : HEX_LOOK.brushFill, isSquareFrame(frame) ? OVERLAY.templateRim : HEX_LOOK.templateRim, tiling);
-    }
+    // What a hand is placing is an area too, the same look as when it is placed: a template in its true shape, the fog brush's cells as one.
+    const placing = [];
+    if (preview.template) placing.push({ id: 'placing', cells: preview.template.cells, kind: 'harm', tier: 'about', shape: preview.template, colour: preview.template.colour });
+    if (preview.fog) placing.push({ id: 'brush', cells: preview.fog.cells, kind: 'move', tier: 'now', colour: preview.fog.reveal ? '--board-good' : '--board-danger' });
+    Kit.boardPicture.areaRows(placing, { tiling: tilingOfFrame(frame), looks: frame.areaLooks }).forEach((row) => paintArea(context, frame, row));
     if (preview.drag) paintPath(context, preview.drag.path.map((cell) => Kit.boardGeometry.centreOf(cell, tilingOfFrame(frame))), preview.drag.isOutOfReach ? frame.palette['--board-danger'] : accent);
   };
 
@@ -1373,18 +1339,20 @@
    * @param {CanvasRenderingContext2D} context
    * @param {Object} frame
    * @param {string} kind  a row of SHADES
+   * @param {Object} [options]  `key` names the scratch image kept (a veil of its own hue has its own), `makeMap` makes the darkness map from the frame, `channels` is the colour
    * @complexity O(cells in view + cells inside each pool of light) the first time in a frame, O(1) after
    */
-  const drawShade = (context, frame, kind) => {
-    const kept = shadeScratch[kind];
+  const drawShade = (context, frame, kind, { key = kind, makeMap = SHADES[kind], channels = frame.fogChannels } = {}) => {
+    if (!shadeScratch[key]) shadeScratch[key] = { canvas: null, frame: null, map: null, texels: null };
+    const kept = shadeScratch[key];
     if (kept.frame !== frame) {
       kept.frame = frame;
-      kept.map = SHADES[kind](frame);
+      kept.map = makeMap(frame);
       kept.canvas = kept.canvas || document.createElement('canvas');
       if (!kept.map.isClear && kept.map.columns && kept.map.rows) {
         // On hexagons the map is re-sampled to a texel grid over its box, so a hexagon's darkness fills the hexagon.
         kept.texels = isSquareFrame(frame) ? null : Kit.boardPicture.shadeTexels(kept.map, tilingOfFrame(frame), HEX_LOOK.fogTexelsPerCell, HEX_LOOK.fogMostTexels);
-        writeShade(kept.canvas, kept.texels || kept.map, frame.fogChannels);
+        writeShade(kept.canvas, kept.texels || kept.map, channels);
       }
     }
     const map = kept.map;
@@ -1401,6 +1369,22 @@
   };
   /** The fog: darkness over every cell by how little light it has. */
   const paintFog = (context, frame) => drawShade(context, frame, 'fog');
+  /**
+   * A game master's veils: each a set of cells darkened in the veil's hue, soft at its edge as the fog is, and with no outline. They are
+   * drawn for a viewer who may see the whole board, so they are not cut to the cells seen; a page hands a veil only to a viewer who may know
+   * those cells. Veils of one hue are one image.
+   * @complexity O(cells in view + cells of the veils) a frame, as the fog is
+   */
+  const paintVeils = (context, frame) => {
+    const byColour = new Map();
+    (frame.veils || []).forEach((veil) => {
+      const colour = colourOf(frame, veil.colour, VEIL.colour);
+      byColour.set(colour, [...(byColour.get(colour) || []), ...veil.cells]);
+    });
+    byColour.forEach((cells, colour) => {
+      drawShade(context, frame, 'veils', { key: 'veils:' + colour, makeMap: () => Kit.boardPicture.cellsShade(cells, frame.range, VEIL.strength), channels: channelsOf(/^rgba?\(/.test(colour) ? colour : resolved(colour)) });
+    });
+  };
 
   /** A millisecond, in seconds. */
   const SECONDS = 0.001;
@@ -1877,7 +1861,7 @@
    * drawn by kit/ui/board.js between the layers before it and after it.
    * @type {Object<string, function(CanvasRenderingContext2D, Object): void>}
    */
-  const PAINTERS = { ground: paintGround, art: paintArt, grid: paintGrid, walls: paintWalls, overlays: paintOverlays, fog: paintFog, marks: paintMarks, light: paintLight, regions: paintRegions, regionLabels: paintRegionChips, effects: paintEffects };
+  const PAINTERS = { ground: paintGround, art: paintArt, grid: paintGrid, walls: paintWalls, overlays: paintOverlays, fog: paintFog, veils: paintVeils, marks: paintMarks, light: paintLight, regions: paintRegions, regionLabels: paintRegionChips, effects: paintEffects };
 
   /**
    * Paint some of a board's layers on one canvas context, in order, with the page's own layers after the
@@ -1908,5 +1892,5 @@
     });
   };
 
-  Kit.boardDraw = { BOARD_TOKEN_DEFAULTS, TEXTURES, PROPS, GROUND, EDGE, OVERLAY, AREA, INK, EFFECT, POOL, REGION, HATCHES, PAINTERS, palette, paint, regionChips, channelsOf, cellNoise };
+  Kit.boardDraw = { BOARD_TOKEN_DEFAULTS, TEXTURES, PROPS, GROUND, EDGE, OVERLAY, AREA, VEIL, INK, EFFECT, POOL, REGION, HATCHES, PAINTERS, palette, paint, regionChips, channelsOf, cellNoise };
 })();

@@ -583,6 +583,23 @@
    */
   const outline = (cells, tiling) => (isSquares(tiling) ? outlineOfSquares(cells) : outlineOfHexagons(cells, tiling));
 
+  /**
+   * The two outlines of a band: an area that lies round another (an area of kind and tier of its own with `within` naming the inner one).
+   * The band is filled only on the cells the inner set does not hold, and its line runs round the two sets together, so the inner area's
+   * own line is the line between them and no side is drawn twice.
+   * @param {Cell[]} inner  the cells of the area the band lies round
+   * @param {Cell[]} own  the band's own cells (those the inner set holds are not filled twice)
+   * @param {Object} [tiling]  a Kit.tiling; squares when left out
+   * @returns {{fill: Point[][], edge: Point[][]}}  the outline of the band's cells less the inner set, and of the two sets together
+   * @complexity O(n) time and space, n = the cells of both sets: two outlines
+   * @example Kit.boardGeometry.bandOutlines([{ x: 1, y: 1 }], [{ x: 2, y: 1 }]).edge.length // 1: one loop round both cells
+   */
+  const bandOutlines = (inner, own, tiling) => {
+    const held = new Set(inner.map((cell) => cell.x + ',' + cell.y));
+    const ring = own.filter((cell) => !held.has(cell.x + ',' + cell.y));
+    return { fill: outline(ring, tiling), edge: outline([...inner, ...ring], tiling) };
+  };
+
   /** Decimal places a corner is keyed at: Kit.tiling already rounds each corner to nine, so one corner named from three cells is one key. */
   const CORNER_KEY_DECIMALS = 9;
   /** A corner as the key of a map. @param {Point} corner @returns {string} */
@@ -953,6 +970,6 @@
   Kit.boardGeometry = {
     DEFAULT_SCALE, DEFAULT_CELL_PIXELS, SNAPS, STACK_SLOTS, PIECE_FILL, NAME_PLACES, NAME_BOX, CONE_OPENING, TEMPLATE_SHAPES,
     isRow, cellAt, centreOf, snap, sizeOf, footprint, pieceCentre, stackSlots, placedPieces, nameBox, namePlaces, nameAt, pieceAt, pieceNear, mayMove, scaleOf, rulerDistance, pathDistance, pathExtended,
-    templateCells, markDistance, marksAt, erasable, isOpenDoor, doorAt, brushCells, rounded, outline, rimSegments, sideSegment, inset, chipPlaces,
+    templateCells, markDistance, marksAt, erasable, isOpenDoor, doorAt, brushCells, rounded, outline, bandOutlines, rimSegments, sideSegment, inset, chipPlaces,
   };
 })();
