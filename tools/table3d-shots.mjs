@@ -23,7 +23,21 @@ for (const run of plan) {
     for (const step of run.steps) {
       if (step.wait) await page.waitForTimeout(step.wait);
       if (step.key) await page.keyboard.press(step.key);
-      if (step.click) await page.getByText(step.click, { exact: true }).first().click({ timeout: 4000 }).catch((error) => notes.push('click ' + step.click + ': ' + error.message.split('\n')[0]));
+      if (step.click) await (step.within ? page.locator(step.within) : page).getByText(step.click, { exact: true }).first().click({ timeout: 4000 }).catch((error) => notes.push('click ' + step.click + ': ' + error.message.split('\n')[0]));
+      // Drag a piece by id to a cell, or tap a cell, at the screen places the game reports (Kit.currentGame.debugState).
+      const cellAt = (x, y) => page.evaluate(([cellX, cellY]) => Kit.currentGame.debugState().cellScreen(cellX, cellY), [x, y]);
+      if (step.dragPiece) {
+        const from = await page.evaluate((id) => Kit.currentGame.debugState().pieces.find((piece) => piece.id === id).screen, step.dragPiece);
+        const to = await cellAt(...step.toCell);
+        await page.mouse.move(from.x, from.y);
+        await page.mouse.down();
+        for (let index = 1; index <= 16; index++) await page.mouse.move(from.x + ((to.x - from.x) * index) / 16, from.y + ((to.y - from.y) * index) / 16);
+        await page.mouse.up();
+      }
+      if (step.tapCell) {
+        const at = await cellAt(...step.tapCell);
+        await page.mouse.click(at.x, at.y);
+      }
       if (step.at) await page.mouse.click(step.at[0], step.at[1]);
       if (step.drag) {
         await page.mouse.move(...step.drag[0]);
@@ -35,7 +49,7 @@ for (const run of plan) {
         await page.mouse.move(step.wheel[0], step.wheel[1]);
         await page.mouse.wheel(0, step.wheel[2]);
       }
-      if (step.eval) notes.push('eval: ' + JSON.stringify(await page.evaluate(step.eval)));
+      if (step.eval) notes.push('eval: ' + JSON.stringify(await page.evaluate(step.eval)).slice(0, 1500));
       if (step.shot) await page.screenshot({ path: outFolder + '/' + step.shot + '.png' });
     }
   } catch (error) {

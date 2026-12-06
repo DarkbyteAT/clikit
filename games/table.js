@@ -75,6 +75,8 @@
     DRAG_CELLS_PER_SECOND: 3.2,
     STROLL_CELLS: 4,
     ROLL_CHANCE: 0.35,
+    FIGHT_CHANCE: 0.6, // with a creature in reach, how often a bot uses one of its moves on it
+    FIGHT_REACH_CELLS: 8,
     PING_CHANCE: 0.15,
   };
   /**
@@ -88,6 +90,12 @@
   /** A shot or spell looks for its mark this far away, in cells, when the roll names none. */
   const AIM_REACH_CELLS = 12;
   const DEFAULT_PLAYER_COLOR = '#c39a4a';
+  /** Who waits in the Hollow Keep: one archer in the hall in sight of the party, a captain and a witch behind doors. */
+  const KEEP_CREATURES = [
+    { id: 'keep-archer', token: { name: 'Bandit Archer', color: '#8c2f39', x: 8, y: 2, hp: 11, hpMax: 11, kind: 'npc' }, stats: [0, 3, 0, 0], guard: 13, speed: 6, moves: [{ name: 'Shortbow', notation: '1d6+3' }] },
+    { id: 'keep-captain', token: { name: 'Bandit Captain', color: '#7a2430', x: 13, y: 2, hp: 30, hpMax: 30, kind: 'npc' }, stats: [3, 2, 1, 1], guard: 15, speed: 6, moves: [{ name: 'Longblade', notation: '1d10+3' }] },
+    { id: 'keep-witch', token: { name: 'Hedge Witch', color: '#5b3a8c', x: 14, y: 10, hp: 18, hpMax: 18, kind: 'npc' }, stats: [-1, 1, 3, 2], guard: 12, speed: 6, moves: [{ name: 'Fire bolt', notation: '2d8' }, { name: 'Mend', notation: '1d8+2' }] },
+  ];
   const HOSTED_TABLE = 'main';
   /** Names under which this game keeps things in its own storage (ctx.save). */
   const SAVED = { CAMPAIGN: 'campaign', EXPLORED: 'explored', GM_NOTES: 'gm-notes', VIEW: 'view' };
@@ -158,9 +166,17 @@
       travelled = 0;
       phase = 'reach';
     }
-    /** After dropping the piece: sometimes roll, sometimes ping, and pass the turn if there is one. */
+    /** A creature this bot's character could fight: standing, not hidden, in its scene and within reach. */
+    function foeInReach(token) {
+      const foes = tabletop.tokensOf(seat.net, token.scene).filter(([, other]) => other.kind === 'npc' && !other.hidden && other.hp > 0 && Math.hypot(other.x - token.x, other.y - token.y) <= BOT.FIGHT_REACH_CELLS);
+      return foes.length ? foes[0] : null;
+    }
+    /** After dropping the piece: sometimes roll (a move at a foe in reach, else a check), sometimes ping, and pass the turn if there is one. */
     function afterMove(token) {
-      if (rng.chance(BOT.ROLL_CHANCE)) seat.net.emit('roll', { notation: Kit.dice.check(rng.int(0, 3)), seed: randomSeed(), label: token.name + ': Agility', tokenId: profile.tokenId });
+      const sheet = tabletop.cleanSheet(seat.read(KEYS.sheet(profile.tokenId)));
+      const move = sheet && sheet.moves.length && foeInReach(token) ? sheet.moves[rng.int(0, sheet.moves.length - 1)] : null;
+      if (move && rng.chance(BOT.FIGHT_CHANCE)) seat.net.emit('roll', { notation: move.notation, seed: randomSeed(), label: token.name + ': ' + move.name, tokenId: profile.tokenId });
+      else if (rng.chance(BOT.ROLL_CHANCE)) seat.net.emit('roll', { notation: Kit.dice.check(rng.int(0, 3)), seed: randomSeed(), label: token.name + ': Agility', tokenId: profile.tokenId });
       else if (rng.chance(BOT.PING_CHANCE)) seat.net.emit('ping', { x: token.x, y: token.y });
       const turn = tabletop.cleanTurn(seat.read(KEYS.turn));
       if (turn) seat.put(KEYS.turn, tabletop.nextTurn(turn, (id) => !!seat.read(KEYS.token(id))));
@@ -207,7 +223,7 @@
   /**
    * Build the tabletop for one play session.
    * @param {Object} ctx  the game context from the kit shell
-   * @returns {{update: function(number, number): void, dispose: function(): void}}
+   * @returns {{update: function(number, number): void, dispose: function(): void, debugState: function(): Object}}
    */
   function create(ctx) {
     const { ui, input, fx, sfx, make, math } = ctx;
@@ -241,7 +257,6 @@
       sheetOf: (id) => sheetOf(id),
       routeOf: (from, to) => (state.board ? tabletop.walkRoute(state.board, from, to, { rule: scene() ? scene().rule : undefined, maxCost: PLAY.ROUTE_SEARCH_COST }) : null),
       walkSpeed: FIGURE_WALK_CELLS_PER_SECOND,
-      labelHeight: parts.FIGURE_HEIGHT + 0.32,
     });
     const pathPreview = parts.pathView(ctx, space), dice = parts.diceView(ctx);
     const inkLines = parts.lineViews(ctx, space, parts.RIBBON_WIDTH.INK), rulerLines = parts.lineViews(ctx, space, parts.RIBBON_WIDTH.RULER);
@@ -1032,9 +1047,23 @@
       markDirty(...REFRESH_ORDER);
       chooseTool('move');
     }
-    /** Lay out the starter campaign (game masters, on an empty table). */
+    /** Lay out the starter campaign (game masters, on an empty table), with the keep on stage when it is bundled. */
     function layStarterScene(owners) {
       tabletop.starterEntries(owners).forEach(([key, value]) => put(key, value));
+      if (parts.HEARTHSIDE_KEEP) layKeep();
+    }
+    /**
+     * The Hollow Keep: a map laid by Hearthside's maps layer (games/table-keep.js), its creatures, and the party
+     * brought there. Walls and doors stand on cell boundaries, so this is the scene that shows edges.
+     */
+    function layKeep() {
+      const keep = parts.HEARTHSIDE_KEEP;
+      keep.entries.forEach(([key, value]) => put(key, value));
+      KEEP_CREATURES.forEach(({ id, token, stats, guard, speed, moves }) => {
+        put(KEYS.token(id), { ...tabletop.TOKEN_DEFAULTS, ...token, scene: keep.scene });
+        put(KEYS.sheet(id), { ...tabletop.blankSheet(), stats: Object.fromEntries(tabletop.STATS.map((stat, index) => [stat.id, stats[index]])), guard, speed, moves });
+      });
+      goToScene(keep.scene, true);
     }
     /** Cells across the screen at the opening zoom: a wide screen shows proportionally more, so pieces keep their size. */
     const openingCellsAcross = () => CAMERA.START_CELLS_ACROSS * Math.max(1, ctx.size.aspect);
@@ -1139,6 +1168,27 @@
         missiles.update(dt);
         flushPresence(dt);
         if (cast) cast.prepare();
+      },
+      /**
+       * For tools and tests (kit/dev.js reads `debugState`): where things are on screen, in CSS pixels.
+       * @returns {Object} { scene, camera, pieces: [{ id, name, cell, screen, isFigure }] }
+       */
+      debugState() {
+        const toScreen = (x, z, y = 0.4) => {
+          const projected = new THREE.Vector3(x, y, z).project(ctx.camera);
+          return { x: Math.round(((projected.x + 1) / 2) * ctx.size.w), y: Math.round(((1 - projected.y) / 2) * ctx.size.h) };
+        };
+        const cellScreen = (x, y) => {
+          const at = space.toWorld(x, y);
+          return toScreen(at.x, at.z, 0.05);
+        };
+        return {
+          scene: state.sceneId,
+          camera: { heading: rig.headingDegrees(), tilt: rig.state.pitch, distance: rig.state.distance },
+          view: { ...viewSettings },
+          pieces: state.board ? tokens().map(([id, token]) => ({ id, name: token.name, cell: { x: token.x, y: token.y }, hp: token.hp, screen: cellScreen(token.x, token.y), isFigure: !!pieces.actorOf(id) })) : [],
+          cellScreen,
+        };
       },
       dispose() {
         leaveTable();

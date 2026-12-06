@@ -15,9 +15,9 @@
   // ---- tunables ----------------------------------------------------------------------------------------------------
 
   /** Figures are drawn larger than life against a 1-unit cell, as miniatures are, so a body reads from above. */
-  const FIGURE_SCALE = 0.6;
+  const FIGURE_SCALE = 0.72;
   /** World units a figure stands tall at FIGURE_SCALE (a kit body is about 1.7 m). Labels sit above this. */
-  const FIGURE_HEIGHT = 1.05;
+  const FIGURE_HEIGHT = 1.25;
   const MOTION = {
     WALK_CELLS_PER_SECOND: 2.6, // a walk, not a slide: the gait is read from the speed
     TURN_RATE: 9, // per second, how quickly a figure turns to face where it goes
@@ -198,6 +198,10 @@
       const figure = Kit.figure.build(view, bake, { level: DETAIL_LEVEL });
       figure.root.scale.setScalar(FIGURE_SCALE);
       const motion = Kit.act.cast(Kit.motion.state(bake, Kit.act.character()), draft.recipe.seed);
+      // How tall this body stands, in world units, measured once at rest: a label goes just above its head.
+      figure.root.updateMatrixWorld(true);
+      const restHeight = new THREE.Box3().setFromObject(figure.root).max.y;
+      const standingHeight = Number.isFinite(restHeight) && restHeight > 0 ? restHeight : FIGURE_HEIGHT;
       // A new piece faces the camera's default side, so faces are what a table first sees.
       const state = { x: 0, z: 0, heading: 0, wantHeading: 0, fall: 0, isDown: false, isPlaced: false, isShown: true, lift: 0 };
       const self = {
@@ -252,6 +256,8 @@
         setShown(isShown) {
           figure.root.visible = isShown;
         },
+        /** How tall it stands at rest, in world units. */
+        height: () => standingHeight,
         /** Where it stands now, in the world. */
         position: () => ({ x: state.x, z: state.z }),
         dispose() {

@@ -1,0 +1,688 @@
+{
+ "type": "map",
+ "version": "1.10",
+ "tiledversion": "1.10.2",
+ "orientation": "orthogonal",
+ "renderorder": "right-down",
+ "infinite": false,
+ "width": 18,
+ "height": 13,
+ "tilewidth": 32,
+ "tileheight": 32,
+ "nextlayerid": 4,
+ "nextobjectid": 13,
+ "compressionlevel": -1,
+ "layers": [
+  {
+   "id": 1,
+   "name": "ground",
+   "type": "tilelayer",
+   "x": 0,
+   "y": 0,
+   "width": 18,
+   "height": 13,
+   "opacity": 1,
+   "visible": true,
+   "data": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    2,
+    2,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    4,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    2,
+    2,
+    2,
+    1,
+    4,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    2,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    4,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    4,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    4,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    4,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ]
+  },
+  {
+   "id": 2,
+   "name": "walls and doors",
+   "type": "objectgroup",
+   "draworder": "index",
+   "x": 0,
+   "y": 0,
+   "opacity": 1,
+   "visible": true,
+   "objects": [
+    {
+     "id": 1,
+     "name": "wall",
+     "type": "",
+     "x": 0,
+     "y": 0,
+     "width": 0,
+     "height": 0,
+     "rotation": 0,
+     "visible": true,
+     "polyline": [
+      {
+       "x": 0,
+       "y": 0
+      },
+      {
+       "x": 576,
+       "y": 0
+      },
+      {
+       "x": 576,
+       "y": 416
+      },
+      {
+       "x": 0,
+       "y": 416
+      },
+      {
+       "x": 0,
+       "y": 0
+      }
+     ],
+     "properties": [
+      {
+       "name": "play",
+       "type": "string",
+       "value": "wall"
+      }
+     ]
+    },
+    {
+     "id": 2,
+     "name": "wall",
+     "type": "",
+     "x": 0,
+     "y": 0,
+     "width": 0,
+     "height": 0,
+     "rotation": 0,
+     "visible": true,
+     "polyline": [
+      {
+       "x": 320,
+       "y": 0
+      },
+      {
+       "x": 320,
+       "y": 416
+      }
+     ],
+     "properties": [
+      {
+       "name": "play",
+       "type": "string",
+       "value": "wall"
+      }
+     ]
+    },
+    {
+     "id": 3,
+     "name": "wall",
+     "type": "",
+     "x": 0,
+     "y": 0,
+     "width": 0,
+     "height": 0,
+     "rotation": 0,
+     "visible": true,
+     "polyline": [
+      {
+       "x": 320,
+       "y": 192
+      },
+      {
+       "x": 576,
+       "y": 192
+      }
+     ],
+     "properties": [
+      {
+       "name": "play",
+       "type": "string",
+       "value": "wall"
+      }
+     ]
+    },
+    {
+     "id": 4,
+     "name": "door",
+     "type": "",
+     "x": 0,
+     "y": 0,
+     "width": 0,
+     "height": 0,
+     "rotation": 0,
+     "visible": true,
+     "polyline": [
+      {
+       "x": 320,
+       "y": 96
+      },
+      {
+       "x": 320,
+       "y": 128
+      }
+     ],
+     "properties": [
+      {
+       "name": "play",
+       "type": "string",
+       "value": "door"
+      }
+     ]
+    },
+    {
+     "id": 5,
+     "name": "door",
+     "type": "",
+     "x": 0,
+     "y": 0,
+     "width": 0,
+     "height": 0,
+     "rotation": 0,
+     "visible": true,
+     "polyline": [
+      {
+       "x": 320,
+       "y": 288
+      },
+      {
+       "x": 320,
+       "y": 320
+      }
+     ],
+     "properties": [
+      {
+       "name": "play",
+       "type": "string",
+       "value": "door"
+      }
+     ]
+    },
+    {
+     "id": 6,
+     "name": "door",
+     "type": "",
+     "x": 0,
+     "y": 0,
+     "width": 0,
+     "height": 0,
+     "rotation": 0,
+     "visible": true,
+     "polyline": [
+      {
+       "x": 448,
+       "y": 192
+      },
+      {
+       "x": 480,
+       "y": 192
+      }
+     ],
+     "properties": [
+      {
+       "name": "play",
+       "type": "string",
+       "value": "door"
+      }
+     ]
+    },
+    {
+     "id": 7,
+     "name": "window",
+     "type": "",
+     "x": 0,
+     "y": 0,
+     "width": 0,
+     "height": 0,
+     "rotation": 0,
+     "visible": true,
+     "polyline": [
+      {
+       "x": 320,
+       "y": 352
+      },
+      {
+       "x": 320,
+       "y": 384
+      }
+     ],
+     "properties": [
+      {
+       "name": "play",
+       "type": "string",
+       "value": "window"
+      }
+     ]
+    },
+    {
+     "id": 8,
+     "name": "wall",
+     "type": "",
+     "x": 0,
+     "y": 0,
+     "width": 0,
+     "height": 0,
+     "rotation": 0,
+     "visible": true,
+     "polyline": [
+      {
+       "x": 96,
+       "y": 128
+      },
+      {
+       "x": 224,
+       "y": 128
+      }
+     ],
+     "properties": [
+      {
+       "name": "play",
+       "type": "string",
+       "value": "wall"
+      }
+     ]
+    },
+    {
+     "id": 9,
+     "name": "wall",
+     "type": "",
+     "x": 0,
+     "y": 0,
+     "width": 0,
+     "height": 0,
+     "rotation": 0,
+     "visible": true,
+     "polyline": [
+      {
+       "x": 96,
+       "y": 288
+      },
+      {
+       "x": 128,
+       "y": 288
+      }
+     ],
+     "properties": [
+      {
+       "name": "play",
+       "type": "string",
+       "value": "wall"
+      }
+     ]
+    },
+    {
+     "id": 12,
+     "name": "wall",
+     "type": "",
+     "x": 0,
+     "y": 0,
+     "width": 0,
+     "height": 0,
+     "rotation": 0,
+     "visible": true,
+     "polyline": [
+      {
+       "x": 160,
+       "y": 288
+      },
+      {
+       "x": 192,
+       "y": 288
+      },
+      {
+       "x": 192,
+       "y": 416
+      }
+     ],
+     "properties": [
+      {
+       "name": "play",
+       "type": "string",
+       "value": "wall"
+      }
+     ]
+    },
+    {
+     "id": 10,
+     "name": "curtain",
+     "type": "",
+     "x": 0,
+     "y": 0,
+     "width": 0,
+     "height": 0,
+     "rotation": 0,
+     "visible": true,
+     "polyline": [
+      {
+       "x": 128,
+       "y": 288
+      },
+      {
+       "x": 160,
+       "y": 288
+      }
+     ],
+     "properties": [
+      {
+       "name": "play",
+       "type": "string",
+       "value": "curtain"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "name": "places",
+   "type": "objectgroup",
+   "draworder": "index",
+   "x": 0,
+   "y": 0,
+   "opacity": 1,
+   "visible": true,
+   "objects": [
+    {
+     "id": 11,
+     "name": "party",
+     "type": "",
+     "x": 80,
+     "y": 208,
+     "width": 0,
+     "height": 0,
+     "rotation": 0,
+     "visible": true,
+     "point": true,
+     "properties": [
+      {
+       "name": "place",
+       "type": "string",
+       "value": "spawn"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "tilesets": [
+  {
+   "firstgid": 1,
+   "name": "keep-ground",
+   "tilewidth": 32,
+   "tileheight": 32,
+   "tilecount": 4,
+   "columns": 4,
+   "margin": 0,
+   "spacing": 0,
+   "image": "keep-ground.png",
+   "imagewidth": 128,
+   "imageheight": 32,
+   "tiles": [
+    {
+     "id": 0,
+     "properties": [
+      {
+       "name": "play",
+       "type": "string",
+       "value": "floor"
+      }
+     ]
+    },
+    {
+     "id": 1,
+     "properties": [
+      {
+       "name": "play",
+       "type": "string",
+       "value": "rough"
+      }
+     ]
+    },
+    {
+     "id": 2,
+     "properties": [
+      {
+       "name": "play",
+       "type": "string",
+       "value": "wall"
+      }
+     ]
+    },
+    {
+     "id": 3,
+     "properties": [
+      {
+       "name": "play",
+       "type": "string",
+       "value": "obstacle"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

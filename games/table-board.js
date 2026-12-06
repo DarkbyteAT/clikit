@@ -49,6 +49,18 @@
     crate: { tile: 0x6f6757, prop: 'crate' },
     brazier: { tile: 0x6f6757, prop: 'brazier' },
   };
+  /**
+   * The look of a terrain this table has no row for (a map's own kinds, such as Hearthside's "obstacle"), from what
+   * it stops: never from its name.
+   * @param {{blocksMove: boolean, blocksSight: boolean, moveCost: number, isDoor?: boolean}} terrain
+   * @returns {TerrainLook}
+   */
+  const lookByStopping = (terrain) => {
+    if (terrain.isDoor) return TERRAIN_LOOK.door;
+    if (terrain.blocksMove && terrain.blocksSight) return TERRAIN_LOOK.wall;
+    if (terrain.blocksMove) return TERRAIN_LOOK.crate;
+    return terrain.moveCost > 1 ? TERRAIN_LOOK.rough : TERRAIN_LOOK.floor;
+  };
   /** Alternate tiles are this much darker, which makes distances readable without drawing grid lines. */
   const CHECKER_SHADE = 0.9;
   const PROP_COLORS = { pillar: 0x7d7464, crate: 0x8a5a2b, brazier: 0x4a4038, door: 0x7a4f2a, ember: 0xff9a3c };
@@ -67,6 +79,7 @@
     CURTAIN: { height: SIZE.WALL_HEIGHT * 0.92, color: 0x7d3b3b },
     DOOR: { height: SIZE.WALL_HEIGHT * 0.92, color: PROP_COLORS.door, swingRate: 6 },
   };
+  const CURTAIN_PLEATS = 6;
   /** Which look an edge takes, from what it stops. */
   const edgeLookOf = (edge) => (edge.isDoor ? 'DOOR' : edge.blocksMove && edge.blocksSight ? 'WALL' : edge.blocksMove ? 'WINDOW' : edge.blocksSight ? 'CURTAIN' : null);
   /** A wall that hides a piece from the camera sinks to this share of its height. */
@@ -230,6 +243,16 @@
         const inset = lookId === 'DOOR' ? EDGE_LOOK.POST_SIZE / 2 : 0;
         slab.position.set(isNorth ? inset + length / 2 : 0, look.height / 2, isNorth ? 0 : inset + length / 2);
         hinge.add(slab);
+        if (lookId === 'CURTAIN') {
+          // Cloth hangs in pleats: a slab with folds standing out of it on alternate sides.
+          slab.scale.set(isNorth ? 1 : 0.4, 1, isNorth ? 0.4 : 1);
+          Array.from({ length: CURTAIN_PLEATS }, (unused, index) => {
+            const along = (index + 0.5) / CURTAIN_PLEATS, side = index % 2 ? 1 : -1;
+            const fold = owned(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, look.height, 6), material));
+            fold.position.set(isNorth ? along : side * 0.035, look.height / 2, isNorth ? side * 0.035 : along);
+            hinge.add(fold);
+          });
+        }
         if (lookId === 'WINDOW') {
           const glass = owned(new THREE.Mesh(new THREE.BoxGeometry(isNorth ? 0.9 : 0.04, SIZE.WALL_HEIGHT - look.height, isNorth ? 0.04 : 0.9), make.mat(look.glass, { fresh: true, opacity: 0.35, rough: 0.1 })));
           glass.position.set(isNorth ? 0.5 : 0, look.height + (SIZE.WALL_HEIGHT - look.height) / 2, isNorth ? 0 : 0.5);
@@ -272,7 +295,7 @@
       }
       root = make.group();
       const cells = board.find(() => true);
-      const lookOf = (cell) => TERRAIN_LOOK[cell.v.id] || TERRAIN_LOOK.wall;
+      const lookOf = (cell) => TERRAIN_LOOK[cell.v.id] || lookByStopping(cell.v);
 
       tileColors = cells.map((cell) => make.color(lookOf(cell).tile).multiplyScalar((cell.x + cell.y) % 2 ? CHECKER_SHADE : 1));
       floor = owned(make.instanced(new THREE.BoxGeometry(SIZE.TILE, SIZE.TILE_THICKNESS, SIZE.TILE), fogMaterial(), cellCount, { parent: root, shadow: true }));
@@ -429,6 +452,15 @@
     },
   };
   const GHOST_OPACITY = 0.45;
+  /** A figure's name is smaller than a pawn's: the figure itself says much of who it is. */
+  const FIGURE_LABEL_SCALE = 0.72;
+  /** World units between the top of a figure's head and its name. */
+  const FIGURE_LABEL_GAP = 0.12;
+  /**
+   * A figure stands on a miniature's base: dark wood with a band of the token's colour at its foot, so the colour
+   * still says whose piece it is without a bright disc competing with the figure. Radii in world units.
+   */
+  const FIGURE_BASE = { RADIUS: 0.3, HEIGHT: 0.07, BAND: 0.035, BAND_HEIGHT: 0.045, WOOD: 0x2b2119, RING_GAP: 0.07 };
   const CONDITION_COLORS = Object.fromEntries(Kit.tabletop.CONDITIONS.map((condition) => [condition.id, condition.color]));
 
   /**
@@ -443,7 +475,7 @@
     /** Pieces are kit figures when the table asks for them and a cast exists; otherwise the classic pawns. */
     const isFigureMode = () => !!figures.cast && !!figures.isOn && figures.isOn();
     const sheetOf = figures.sheetOf || (() => ({ moves: [] }));
-    const ringGeometry = (fraction) => new THREE.RingGeometry(SIZE.TOKEN_BASE_RADIUS + 0.06, SIZE.TOKEN_BASE_RADIUS + 0.15, 40, 1, 0, TAU * clamp(fraction, 0.001, 1));
+    const ringGeometry = (fraction, baseRadius = SIZE.TOKEN_BASE_RADIUS) => new THREE.RingGeometry(baseRadius + 0.06, baseRadius + (baseRadius < SIZE.TOKEN_BASE_RADIUS ? 0.11 : 0.15), 40, 1, 0, TAU * clamp(fraction, 0.001, 1));
     const flat = (mesh) => {
       mesh.rotation.x = -Math.PI / 2;
       return mesh;
@@ -463,11 +495,21 @@
       make.cyl(SIZE.TOKEN_BASE_RADIUS, SIZE.TOKEN_BASE_RADIUS + 0.03, 0.1, material, { at: [0, 0.05, 0], parent: parts, seg: 24 });
       // A hidden piece the game master sees stays a ghostly pawn: a figure cannot be drawn half there.
       const asFigure = isFigureMode() && !look.isGhost;
-      if (asFigure) view.actor = figures.cast.actor(id, token, sheetOf(id));
-      else BODY_BUILDERS[token.kind](make, material, parts);
+      if (asFigure) {
+        parts.clear();
+        make.cyl(FIGURE_BASE.RADIUS + FIGURE_BASE.BAND, FIGURE_BASE.RADIUS + FIGURE_BASE.BAND, FIGURE_BASE.BAND_HEIGHT, material, { at: [0, FIGURE_BASE.BAND_HEIGHT / 2, 0], parent: parts, seg: 28 });
+        make.cyl(FIGURE_BASE.RADIUS, FIGURE_BASE.RADIUS + 0.015, FIGURE_BASE.HEIGHT, make.mat(FIGURE_BASE.WOOD, { fresh: true, rough: 0.7 }), { at: [0, FIGURE_BASE.HEIGHT / 2 + 0.01, 0], parent: parts, seg: 28 });
+        view.actor = figures.cast.actor(id, token, sheetOf(id));
+      } else BODY_BUILDERS[token.kind](make, material, parts);
+      view.baseRadius = asFigure ? FIGURE_BASE.RADIUS + FIGURE_BASE.BAND + FIGURE_BASE.RING_GAP - 0.06 : SIZE.TOKEN_BASE_RADIUS;
       parts.children.forEach(owned); // the fresh material and these geometries belong to this figure alone
       const label = textSprite(ctx, token.name || 'Unnamed');
-      label.position.y = asFigure ? figures.labelHeight : SIZE.LABEL_HEIGHT;
+      label.position.y = asFigure ? view.actor.height() + FIGURE_LABEL_GAP : SIZE.LABEL_HEIGHT;
+      if (asFigure) {
+        // Anchored by its bottom edge: from any tilt, even straight down, the name sits above the head, not on it.
+        label.center.set(0.5, -0.15);
+        label.scale.multiplyScalar(FIGURE_LABEL_SCALE);
+      }
       figure.add(parts, label);
       view.group.add(figure);
     }
@@ -477,8 +519,8 @@
       const fraction = token.hp / token.hpMax;
       const ringColor = HP_RING_COLORS.find((row) => fraction > row.above).color;
       const ring = (view.ring = new THREE.Group());
-      ring.add(owned(flat(new THREE.Mesh(ringGeometry(1), make.unlit(0x1a120b, { opacity: 0.55 })))));
-      if (token.hp > 0) ring.add(owned(flat(new THREE.Mesh(ringGeometry(fraction), make.unlit(ringColor)))));
+      ring.add(owned(flat(new THREE.Mesh(ringGeometry(1, view.baseRadius), make.unlit(0x1a120b, { opacity: 0.55 })))));
+      if (token.hp > 0) ring.add(owned(flat(new THREE.Mesh(ringGeometry(fraction, view.baseRadius), make.unlit(ringColor)))));
       // Start the arc at the top and run clockwise, like a clock face emptying.
       ring.children.forEach((arc) => (arc.rotation.z = Math.PI / 2));
       ring.position.y = SIZE.OVERLAY_Y;
@@ -515,7 +557,7 @@
     function sync(id, token, look) {
       const view = views.get(id) || createView(id);
       const signature = figureSignature(token, look, id);
-      if (signature !== view.signature) buildFigure(view, token, look, id), (view.signature = signature);
+      if (signature !== view.signature) buildFigure(view, token, look, id), (view.signature = signature), (view.ringSignature = '');
       // A figure feels a hit and falls when it is down; a pawn shows both on its ring alone.
       if (view.actor && view.hp !== null && token.hp < view.hp) view.actor.flinch();
       view.hp = token.hp;
@@ -532,7 +574,9 @@
       if (!view.goal) view.group.position.set(at.x, 0, at.z); // first appearance: no glide from the origin
       else if (view.goal.x !== token.x || view.goal.y !== token.y) {
         // A figure walks the way a person would (around walls); a pawn glides straight, as it always has.
-        const route = view.actor && figures.routeOf ? figures.routeOf(view.goal, { x: token.x, y: token.y }) : null;
+        // The walk starts where the figure stands now (a dragged piece is already there), not where it last stood.
+        const standing = space.toCells(view.group.position.x, view.group.position.z);
+        const route = view.actor && figures.routeOf ? figures.routeOf({ x: Math.round(standing.x), y: Math.round(standing.y) }, { x: token.x, y: token.y }) : null;
         view.path = route && route.length > 1 ? route.slice(1).map((cell) => space.toWorld(cell.x, cell.y)) : [at];
       }
       view.goal = { x: token.x, y: token.y };
