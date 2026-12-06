@@ -229,13 +229,44 @@
   }
 
   /**
-   * Zoom keys on the right edge (the kit has no pinch gesture).
+   * The camera keys on the right edge: zoom, and with a free camera, turn, tilt and a compass that turns back to
+   * north. Two fingers and the wheel do the same; the keys are for a mouse with no wheel and for finding out.
    * @param {Object} ui
    * @param {function(number): void} onZoom  called with +1 (closer) or -1 (further)
+   * @param {{onTurn: function(number): void, onTilt: function(): void, onNorth: function(): void, onView: function(): void}} handlers
+   * @returns {{setFree: function(boolean): void, setHeading: function(number): void}}
    */
-  function zoomKeys(ui, onZoom) {
+  function zoomKeys(ui, onZoom, handlers) {
     const column = ui.el('div', 'tt-zoom');
-    column.append(Object.assign(pressKey(ui.h, 'tt-key', '+', () => onZoom(1)), { title: 'Zoom in' }), Object.assign(pressKey(ui.h, 'tt-key', '−', () => onZoom(-1)), { title: 'Zoom out' }));
+    const titled = (key, title) => Object.assign(key, { title, ariaLabel: title });
+    const compass = titled(pressKey(ui.h, 'tt-key tt-compass', '', handlers.onNorth), 'Turn back to north');
+    const needle = ui.h('span', 'tt-needle', 'N');
+    compass.append(needle);
+    const freeKeys = [
+      titled(pressKey(ui.h, 'tt-key', '↺', () => handlers.onTurn(1)), 'Turn left (Q)'),
+      compass,
+      titled(pressKey(ui.h, 'tt-key', '↻', () => handlers.onTurn(-1)), 'Turn right (E)'),
+      titled(pressKey(ui.h, 'tt-key', '⤢', handlers.onTilt), 'Tilt: low, steep, straight down (R, F)'),
+    ];
+    column.append(
+      titled(pressKey(ui.h, 'tt-key', '+', () => onZoom(1)), 'Zoom in'),
+      titled(pressKey(ui.h, 'tt-key', '−', () => onZoom(-1)), 'Zoom out'),
+      ...freeKeys,
+      titled(pressKey(ui.h, 'tt-key tt-view', 'View', handlers.onView), 'Figures or pawns, free or fixed camera'),
+    );
+    let shownHeading = null;
+    return {
+      setFree(isFree) {
+        freeKeys.forEach((key) => (key.hidden = !isFree));
+      },
+      /** Point the needle north on screen, given the camera's turn in degrees. */
+      setHeading(degrees) {
+        const rounded = Math.round(degrees);
+        if (rounded === shownHeading) return;
+        shownHeading = rounded;
+        needle.style.transform = `rotate(${rounded}deg)`;
+      },
+    };
   }
 
   /**

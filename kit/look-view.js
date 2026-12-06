@@ -35,7 +35,9 @@
    * @property {function(string, Object=): Object} use switch to a preset, with optional knob overrides; returns the settings
    * @property {function(string, *): Object} set change one knob; returns the settings
    * @property {function(): Object} settings the settings in force (after any degrade)
-   * @property {function(THREE.Camera, {clearColor?: number}=): void} render draw one frame onto the current target
+   * @property {function(THREE.Camera, {clearColor?: number}=): void} render draw one frame onto the current target (a view of its own)
+   * @property {boolean} isInline whether the view draws into a game's own scene (option `scene`)
+   * @property {function(THREE.Camera): void} prepare inline views: ready the figures for the game's own draw of this frame
    * @property {function(): boolean} degrade drop to the cheaper variant of the current look; false when there is none
    * @property {function(): Object} stats `{ path, scale, targets }` of the last frame
    * @property {function(): {width: number, height: number, data: Uint8Array}|null} readTexels the indexed path's resolved
@@ -45,7 +47,8 @@
 
   /**
    * Creates a view.
-   * @param {{renderer: THREE.WebGLRenderer, preset?: string, atlasRows?: number}} options
+   * @param {{renderer: THREE.WebGLRenderer, preset?: string, atlasRows?: number, scene?: THREE.Scene}} options `scene`: make
+   *   the view inline, its figures added to that scene and drawn by the game through its post chain (see `prepare`)
    * @returns {LookView}
    * @complexity render: O(figures + meshes) on the CPU (snapping and the depth fit) plus one scene draw on the
    *   direct path, or one scene draw and two full-target passes on the indexed path
@@ -56,13 +59,18 @@
    * view.shading.dress(headMesh, { ramp: rows.skin, anchor });
    * return { render: () => view.render(camera, { clearColor: 0x2a3050 }) };   // from a game's create()
    */
-  const view = ({ renderer, preset = 'toon', atlasRows }) => {
+  const view = ({ renderer, preset = 'toon', atlasRows, scene: hostScene }) => {
     let chosen = Kit.look.settings(preset);
     let isReduced = false;
     const atlas = Kit.palette.atlas({ rows: atlasRows, toneCount: chosen.toneCount });
-    const shading = Kit.look.shading({ atlas });
+    // Inline: the figures stand in a game's own scene and are drawn by its HDR post chain, so colours leave the
+    // shader linear and are tone mapped with everything else (look-toon.js `output`). Depth is shared with the
+    // game's own meshes, so a wall can hide a figure. The cost: colours only approximate the palette, and the
+    // indexed (pixel) path is not available.
+    const isInline = Boolean(hostScene);
+    const shading = Kit.look.shading({ atlas, output: isInline ? 'linear' : 'display' });
     const ink = Kit.look.inkPass(shading);
-    const scene = new THREE.Scene();
+    const scene = hostScene || new THREE.Scene();
     let lastStats = { path: 'direct', scale: 1, targets: [] };
 
     // Scratch objects, so a frame allocates nothing.
@@ -170,7 +178,26 @@
         return effective();
       },
       settings: effective,
+      isInline,
+      /**
+       * Inline views only: get the figures ready for the game's own draw of this frame (their level of detail and
+       * the look's uniforms at the drawing buffer's size). The game then renders its scene as it always does.
+       * @param {THREE.Camera} camera
+       */
+      prepare(camera) {
+        const settings = effective();
+        if (settings.isIndexed) throw new Error(`Kit.look.view: an inline view cannot draw the indexed look "${settings.preset}"; fix: use a direct preset (toon, softToon) or a view of its own`);
+        if (atlas.toneCount !== settings.toneCount) atlas.retone(settings.toneCount);
+        renderer.getDrawingBufferSize(bufferSize);
+        const target = { width: bufferSize.x, height: bufferSize.y, scale: 1, bufferHeight: bufferSize.y };
+        camera.updateMatrixWorld();
+        sizeFigures(camera, target);
+        shading.apply(settings, { width: target.width, height: target.height, lineWidth: settings.inkWidth * renderer.getPixelRatio(), depthRange: [camera.near, camera.far] });
+        shading.uniforms.uTexelWorld.value = 0;
+        shading.uniforms.uTexelSlope.value = Kit.look.texelSlope((camera.fov * Math.PI) / HALF_TURN_DEGREES, bufferSize.y);
+      },
       render(camera, options = {}) {
+        if (isInline) throw new Error('Kit.look.view: an inline view is drawn by its game; fix: call prepare(camera) each frame and render the game scene');
         const settings = effective();
         if (atlas.toneCount !== settings.toneCount) atlas.retone(settings.toneCount);
         renderer.getDrawingBufferSize(bufferSize);

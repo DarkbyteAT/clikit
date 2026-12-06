@@ -77,10 +77,20 @@
     ROLL_CHANCE: 0.35,
     PING_CHANCE: 0.15,
   };
+  /**
+   * How this viewer sees the table: each is this viewer's own choice, kept on this device. `pieces`: 'figures' (the
+   * kit's characters) or 'pawns' (the classic pieces); `camera`: 'free' (turn and tilt) or 'fixed' (north up, one tilt);
+   * `cutaway`: walls between the camera and a piece sink so the piece shows.
+   */
+  const VIEW_DEFAULTS = { pieces: 'figures', camera: 'free', cutaway: true };
+  /** Pieces drawn as figures walk this many cells a second (pawns keep their quick glide). */
+  const FIGURE_WALK_CELLS_PER_SECOND = 2.6;
+  /** A shot or spell looks for its mark this far away, in cells, when the roll names none. */
+  const AIM_REACH_CELLS = 12;
   const DEFAULT_PLAYER_COLOR = '#c39a4a';
   const HOSTED_TABLE = 'main';
   /** Names under which this game keeps things in its own storage (ctx.save). */
-  const SAVED = { CAMPAIGN: 'campaign', EXPLORED: 'explored', GM_NOTES: 'gm-notes' };
+  const SAVED = { CAMPAIGN: 'campaign', EXPLORED: 'explored', GM_NOTES: 'gm-notes', VIEW: 'view' };
 
   /** Which parts of the screen each kind of shared key affects. A key kind missing here changes nothing on screen. */
   const DIRTY_BY_KEY_KIND = {
@@ -208,7 +218,31 @@
     ctx.camera.fov = CAMERA.FIELD_OF_VIEW;
     ctx.camera.updateProjectionMatrix();
     const space = parts.boardSpace();
-    const boardView = parts.boardView(ctx, space), pieces = parts.tokenViews(ctx, space), cursors = parts.cursorViews(ctx, space);
+    /** This viewer's view settings: saved ones over the defaults, and an address's `view=` (for links and shots) over both. */
+    const askedView = Object.fromEntries(new URLSearchParams((/[?&]view=([^&#]*)/.exec(location.search) || ['', ''])[1].replace(/,/g, '&').replace(/:/g, '=')));
+    const viewSettings = { ...VIEW_DEFAULTS, ...ctx.save.get(SAVED.VIEW, {}), ...askedView, ...(askedView.cutaway ? { cutaway: askedView.cutaway !== 'off' } : {}) };
+    // The kit's figures need WebGL2 and the look's shaders; a device without them keeps the pawns, and says so.
+    const cast = (() => {
+      try {
+        return parts.figureCast(ctx);
+      } catch (figureError) {
+        console.warn('Lampwick Table: figures are not available on this device:', figureError.message);
+        return null;
+      }
+    })();
+    const missiles = parts.missiles(ctx);
+    const rig = parts.cameraRig({ tilt: CAMERA.TILT_DEGREES, minDistance: CAMERA.MIN_DISTANCE, maxDistance: CAMERA.MAX_DISTANCE });
+    rig.setFree(viewSettings.camera === 'free');
+    const rigGestures = rig.attach(ctx.renderer.domElement);
+    const boardView = parts.boardView(ctx, space), cursors = parts.cursorViews(ctx, space);
+    const pieces = parts.tokenViews(ctx, space, {
+      cast,
+      isOn: () => viewSettings.pieces === 'figures',
+      sheetOf: (id) => sheetOf(id),
+      routeOf: (from, to) => (state.board ? tabletop.walkRoute(state.board, from, to, { rule: scene() ? scene().rule : undefined, maxCost: PLAY.ROUTE_SEARCH_COST }) : null),
+      walkSpeed: FIGURE_WALK_CELLS_PER_SECOND,
+      labelHeight: parts.FIGURE_HEIGHT + 0.32,
+    });
     const pathPreview = parts.pathView(ctx, space), dice = parts.diceView(ctx);
     const inkLines = parts.lineViews(ctx, space, parts.RIBBON_WIDTH.INK), rulerLines = parts.lineViews(ctx, space, parts.RIBBON_WIDTH.RULER);
     const areaTints = parts.areaViews(ctx, space);
@@ -247,10 +281,7 @@
       history: Kit.history(),
       /** @type {Object|null} */ gesture: null,
       hasOfferedSeat: false,
-      focus: { x: 0, z: 0 },
       /** @type {{x: number, z: number}|null} */ followTarget: null,
-      distance: 0,
-      distanceGoal: 0,
       presencePatch: {},
       presenceTimer: 0,
       shouldFrame: false, // set when a new scene comes on stage: the camera is pointed at it on the next frame
@@ -277,7 +308,13 @@
     const ribbon = parts.ribbon(ui, { onPick: selectAndShow, onEndTurn: endTurn, onRollOrder: rollOrder });
     const dock = parts.dock(ui, { onTool: chooseTool, onGmAction: (actionId) => GM_ACTION_HANDLERS[actionId](), onSheet: openSheet, onGmView: toggleGmView, onRoll: (notation) => rollDice(notation, '', null), onLog: () => parts.openLog(ui, state.rollLog) });
     dock.setLastRoll(null);
-    parts.zoomKeys(ui, (direction) => (state.distanceGoal = math.clamp(state.distanceGoal * (direction > 0 ? 1 / CAMERA.ZOOM_STEP : CAMERA.ZOOM_STEP), CAMERA.MIN_DISTANCE, CAMERA.MAX_DISTANCE)));
+    const viewKeys = parts.zoomKeys(ui, (direction) => rig.zoomBy(direction > 0 ? 1 / CAMERA.ZOOM_STEP : CAMERA.ZOOM_STEP), {
+      onTurn: (steps) => rig.turn(steps),
+      onTilt: () => rig.nextTilt(),
+      onNorth: () => rig.north(),
+      onView: openView,
+    });
+    viewKeys.setFree(rig.state.isFree);
     const readout = parts.readout(ui);
     /** Say why something did not happen, in the status line, and return false so callers can pass the refusal on. */
     const refuse = (reason) => {
@@ -451,7 +488,8 @@
       if (!roll || !allowEvent(sender.peer, ctx.time)) return;
       const result = Kit.dice.roll(roll.plan, Kit.rng(roll.seed));
       const epoch = state.tableEpoch;
-      dice.throwDice(result.dice, state.focus);
+      dice.throwDice(result.dice, rig.state.focus);
+      performRoll(roll);
       sfx.play('whoosh');
       ctx.after(parts.DICE.SETTLE_SECONDS, () => {
         if (epoch !== state.tableEpoch) return; // the table was switched while the dice were in the air
@@ -472,6 +510,71 @@
       const at = space.toWorld(ping.x, ping.y);
       PLAY.PING_RINGS.forEach((size, index) => ctx.after(index * PLAY.PING_RING_GAP_SECONDS, () => fx.ring({ x: at.x, y: 0.05, z: at.z }, { color, size, life: 0.7 })));
       sfx.play('tap');
+    }
+
+    // ---- figures acting out rolls ----
+
+    /** Which side a piece is on, for aiming: player characters against the game master's creatures. */
+    const sideOf = (token) => (token.kind === 'pc' ? 'party' : 'foes');
+    /**
+     * A roll naming one of a piece's moves is acted out by its figure: it turns to its mark, swings, shoots or casts,
+     * and what it throws flies there. Display only: whether it hits is still the table's to say (Harm).
+     * @param {{label: string, tokenId: string}} roll  a cleaned roll
+     */
+    function performRoll(roll) {
+      const actor = roll.tokenId ? pieces.actorOf(roll.tokenId) : null, roller = tokenOf(roll.tokenId);
+      if (!actor || !roller) return;
+      const moveName = roll.label.includes(': ') ? roll.label.slice(roll.label.indexOf(': ') + 2) : roll.label;
+      const move = actor.draft.moveOf[moveName];
+      if (!move) return; // a check of a stat is not acted out
+      const target = markFor(roll.tokenId, roller, move.aim);
+      const from = actor.position();
+      const at = target ? pieces.positionOf(target) : null;
+      const mark = at ? { x: at.x, z: at.z } : null;
+      actor.act(move.act, mark && target !== roll.tokenId ? mark : null, () => {
+        if (!mark) return;
+        if (move.missile) return missiles.launch(move.missile, from, mark, () => sfx.play(move.aim === 'friend' ? 'up' : 'hit'));
+        ctx.fx.burst({ x: mark.x, y: 0.5, z: mark.z }, { count: 10, color: 0xf1e6c8, speed: 2, life: 0.3, size: 0.06 });
+        sfx.play('hit');
+      });
+    }
+    /**
+     * Who a move is aimed at: the selected piece when it is on the right side, else the nearest piece this viewer
+     * can see on that side, standing and within reach. A move for a friend falls back to the roller itself.
+     */
+    function markFor(rollerId, roller, aim) {
+      const wantedSide = aim === 'friend' ? sideOf(roller) : sideOf(roller) === 'party' ? 'foes' : 'party';
+      const candidates = tokens().filter(([id, token]) => id !== rollerId && sideOf(token) === wantedSide && token.hp > 0 && state.board && tabletop.isTokenShown(token, viewer(), state.visible, state.board.w));
+      const selected = candidates.find(([id]) => id === state.selectedId);
+      if (selected) return selected[0];
+      const distanceTo = ([, token]) => Math.hypot(token.x - roller.x, token.y - roller.y);
+      const near = candidates.filter((entry) => distanceTo(entry) <= AIM_REACH_CELLS).sort((first, second) => (aim === 'friend' ? first[1].hp / first[1].hpMax - second[1].hp / second[1].hpMax : distanceTo(first) - distanceTo(second)));
+      return near.length ? near[0][0] : aim === 'friend' ? rollerId : null;
+    }
+
+    // ---- this viewer's view ----
+
+    /** Apply the view settings now and keep them on this device. */
+    function applyView() {
+      rig.setFree(viewSettings.camera === 'free');
+      viewKeys.setFree(rig.state.isFree);
+      pieces.refreshAll();
+      markDirty('tokens');
+      ctx.save.set(SAVED.VIEW, { pieces: viewSettings.pieces, camera: viewSettings.camera, cutaway: viewSettings.cutaway });
+    }
+    /** The view menu: pieces, camera and cutaway, each one tap. */
+    function openView() {
+      const options = [
+        { title: viewSettings.pieces === 'figures' ? 'Show pawns' : 'Show figures', desc: viewSettings.pieces === 'figures' ? 'Simple pieces in each colour: lightest to draw, easiest to count.' : "Characters that walk, swing, shoot and cast as you play.", toggle: () => (viewSettings.pieces = viewSettings.pieces === 'figures' ? 'pawns' : 'figures') },
+        { title: viewSettings.camera === 'free' ? 'Fix the camera' : 'Free the camera', desc: viewSettings.camera === 'free' ? 'North up at one tilt, as on a printed map.' : 'Turn with Q and E or two fingers; tilt with R and F.', toggle: () => (viewSettings.camera = viewSettings.camera === 'free' ? 'fixed' : 'free') },
+        { title: viewSettings.cutaway ? 'Keep walls standing' : 'Lower walls in the way', desc: viewSettings.cutaway ? 'Walls stay full height even when they hide a piece.' : 'A wall between you and a piece sinks so the piece shows.', toggle: () => (viewSettings.cutaway = !viewSettings.cutaway) },
+      ];
+      if (!cast) options.shift();
+      ui.choose({ title: 'View', sub: 'Only your screen changes.', options: options.map(({ title, desc }) => ({ title, desc })) }).then((choice) => {
+        if (!options[choice]) return;
+        options[choice].toggle();
+        applyView();
+      });
     }
 
     // ---- turn order ----
@@ -615,12 +718,7 @@
       return ground ? space.toCells(ground.x, ground.z) : null;
     }
     /** Put the camera where the focus and distance say, at once (pan needs this before the next ground lookup). */
-    function placeCamera() {
-      const tilt = (CAMERA.TILT_DEGREES * Math.PI) / 180;
-      ctx.camera.position.set(state.focus.x, Math.sin(tilt) * state.distance, state.focus.z + Math.cos(tilt) * state.distance);
-      ctx.camera.lookAt(state.focus.x, 0, state.focus.z);
-      ctx.camera.updateMatrixWorld();
-    }
+    const placeCamera = () => rig.place(ctx.camera);
 
     /** Dragging the table itself: the grabbed point stays under the finger. Every tool falls back to this. */
     const PAN = {
@@ -630,10 +728,11 @@
       },
       move() {
         const ground = input.ground(0);
-        if (!ground || !state.gesture || !state.board) return;
-        const halfWidth = state.board.w / 2, halfHeight = state.board.h / 2;
-        state.focus.x = math.clamp(state.focus.x + state.gesture.grab.x - ground.x, -halfWidth, halfWidth);
-        state.focus.z = math.clamp(state.focus.z + state.gesture.grab.z - ground.z, -halfHeight, halfHeight);
+        // Two fingers, or a turning or tilting drag, belong to the camera rig: the table does not also pan.
+        if (!ground || !state.gesture || !state.board || rigGestures.isBusy()) return;
+        const halfWidth = state.board.w / 2, halfHeight = state.board.h / 2, focus = rig.state.focus;
+        focus.x = math.clamp(focus.x + state.gesture.grab.x - ground.x, -halfWidth, halfWidth);
+        focus.z = math.clamp(focus.z + state.gesture.grab.z - ground.z, -halfHeight, halfHeight);
         state.followTarget = null;
         placeCamera();
       },
@@ -649,7 +748,7 @@
      */
     function routeFor(from, to) {
       if (viewer().isGm) return Kit.sight.cellsBetween(from, to);
-      return Kit.measure.route(state.board, from, to, { passable: tabletop.isWalkable, costOf: tabletop.moveCostOf, maxCost: PLAY.ROUTE_SEARCH_COST });
+      return tabletop.walkRoute(state.board, from, to, { rule: scene().rule, maxCost: PLAY.ROUTE_SEARCH_COST });
     }
     /** Preview the held piece's route to the cell under the finger, with its length under the scene's distance rule. */
     function previewMove(gesture, hover) {
@@ -670,6 +769,7 @@
     const MOVE_TOOL = {
       start() {
         const ground = input.ground(0);
+        if (rigGestures.isBusy()) return (state.gesture = null);
         const id = ground && pieces.nearest(ground.x, ground.z, PLAY.GRAB_REACH);
         const token = tokenOf(id);
         if (!token || !canControl(token)) return PAN.start();
@@ -681,6 +781,7 @@
       move() {
         const gesture = state.gesture, at = pointerCells();
         if (!gesture || gesture.kind !== 'piece') return PAN.move();
+        if (rigGestures.isBusy()) return;
         if (!at) return;
         pieces.hold(gesture.id, at.x, at.y);
         sharePresence({ drag: [gesture.id, at.x, at.y] });
@@ -708,7 +809,14 @@
         if (id) return selectAndShow(id);
         state.selectedId = null; // a tap on open table lets go of the selection
         markDirty('tokens');
-        const cell = roundCell(space.toCells(ground.x, ground.z));
+        const point = space.toCells(ground.x, ground.z), cell = roundCell(point);
+        // A door on a cell boundary is tapped near the boundary; it opens for anyone standing on either side.
+        const edgeDoor = boardView.edgeDoorNear(point.x, point.y);
+        if (edgeDoor) {
+          const edgeKey = KEYS.edgeDoor(state.sceneId, edgeDoor.x, edgeDoor.y, edgeDoor.side, state.board.tiling);
+          if (put(edgeKey, read(edgeKey) === 1 ? undefined : 1, 'Stand beside a door to open or close it.')) sfx.play('click');
+          return;
+        }
         const terrain = state.board.get(cell.x, cell.y);
         if (!terrain || !terrain.isDoor) return;
         const doorKey = KEYS.door(state.sceneId, cell.x, cell.y);
@@ -940,8 +1048,10 @@
       const lit = !state.board ? [] : isFogOn || !party.length ? state.board.find((terrain, x, y) => isCellInView({ x, y })) : party;
       const middleOf = (values) => (Math.min(...values) + Math.max(...values)) / 2;
       const at = lit.length ? space.toWorld(middleOf(lit.map((cell) => cell.x)), middleOf(lit.map((cell) => cell.y))) : { x: 0, z: 0 };
-      state.focus = { x: at.x - (ctx.size.portrait ? 0 : openingCellsAcross() * CAMERA.LANDSCAPE_SHIFT), z: at.z };
-      state.distance = state.distanceGoal = openingDistance();
+      rig.state.focus = { x: at.x - (ctx.size.portrait ? 0 : openingCellsAcross() * CAMERA.LANDSCAPE_SHIFT), z: at.z };
+      rig.state.distance = rig.state.distanceGoal = openingDistance() * (askedView.zoom ? Number(askedView.zoom) || 1 : 1);
+      if (askedView.turn) rig.state.step = rig.state.yaw = 0, rig.turn(Number(askedView.turn) || 0), (rig.state.yaw = (rig.state.step * parts.CAMERA_RIG.TURN_STEP_DEGREES * Math.PI) / 180);
+      if (askedView.tilt) rig.state.pitch = rig.state.pitchGoal = math.clamp(Number(askedView.tilt) || CAMERA.TILT_DEGREES, parts.CAMERA_RIG.TILT_MIN, parts.CAMERA_RIG.TILT_MAX);
       state.shouldFrame = false;
       placeCamera();
     }
@@ -1001,7 +1111,7 @@
     }
 
     openLocalTable();
-    ctx.on('resize', () => (state.distanceGoal = openingDistance())); // turning the phone keeps pieces the same size
+    ctx.on('resize', () => (rig.state.distanceGoal = openingDistance())); // turning the phone keeps pieces the same size
     Kit.net.claude({ table: HOSTED_TABLE }).then((transport) => transport && openHostedTable(transport));
 
     return {
@@ -1014,18 +1124,28 @@
         state.saveTimer -= dt;
         if (state.saveTimer <= 0) (state.saveTimer = PLAY.SAVE_SECONDS), saveToDevice();
         if (state.followTarget) {
-          state.focus.x = math.damp(state.focus.x, state.followTarget.x, CAMERA.FOLLOW_RATE, dt);
-          state.focus.z = math.damp(state.focus.z, state.followTarget.z, CAMERA.FOLLOW_RATE, dt);
+          rig.state.focus.x = math.damp(rig.state.focus.x, state.followTarget.x, CAMERA.FOLLOW_RATE, dt);
+          rig.state.focus.z = math.damp(rig.state.focus.z, state.followTarget.z, CAMERA.FOLLOW_RATE, dt);
         }
-        state.distance = math.damp(state.distance, state.distanceGoal, CAMERA.ZOOM_RATE, dt);
+        rig.ease(dt);
         placeCamera();
+        viewKeys.setHeading(rig.headingDegrees());
         boardView.update(dt);
         pieces.update(dt, time);
+        if (viewSettings.cutaway) boardView.cutaway(ctx.camera, pieces.shownPositions(), dt);
+        else boardView.cutaway(ctx.camera, [], dt);
         cursors.update(dt);
         dice.update(dt);
+        missiles.update(dt);
         flushPresence(dt);
+        if (cast) cast.prepare();
       },
-      dispose: leaveTable,
+      dispose() {
+        leaveTable();
+        rigGestures.detach();
+        missiles.clear();
+        if (cast) cast.dispose();
+      },
     };
   }
 

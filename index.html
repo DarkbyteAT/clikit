@@ -2,7 +2,8 @@
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=IBM+Plex+Sans:wght@400;600&display=swap">
 <style>
-  /* Layout: full-bleed 3D stage; HUD floats in the safe area; menu is a left-aligned stack of numbered cabinets. */
+  /* An element marked hidden stays hidden whatever display a class gives it (the menu over a running game). */
+  [hidden] { display: none !important; }  /* Layout: full-bleed 3D stage; HUD floats in the safe area; menu is a left-aligned stack of numbered cabinets. */
   :root {
     color-scheme: dark;
     --bg: #070a18;
@@ -422,6 +423,8 @@
 <script src="games/souls-theme.js"></script>
 <script src="games/souls.js"></script>
 <script src="games/table-theme.js"></script>
+<script src="games/table-camera.js"></script>
+<script src="games/table-figures.js"></script>
 <script src="games/table-board.js"></script>
 <script src="games/table-hud.js"></script>
 <script src="games/table.js"></script>

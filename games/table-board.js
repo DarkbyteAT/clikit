@@ -53,6 +53,25 @@
   const CHECKER_SHADE = 0.9;
   const PROP_COLORS = { pillar: 0x7d7464, crate: 0x8a5a2b, brazier: 0x4a4038, door: 0x7a4f2a, ember: 0xff9a3c };
 
+  /**
+   * How a wall, window, curtain or door standing on the boundary between two cells is drawn: a slab along the
+   * boundary. Chosen by what the edge stops, never by its name, so any map's own kinds draw sensibly.
+   * Heights in world units; THICKNESS across the boundary.
+   */
+  const EDGE_LOOK = {
+    THICKNESS: 0.16,
+    POST_SIZE: 0.22, // a post where slabs meet hides the joint
+    POST_LIFT: 0.06, // posts stand a little prouder than the slabs
+    WALL: { height: SIZE.WALL_HEIGHT, color: 0x6b6152 },
+    WINDOW: { height: SIZE.WALL_HEIGHT * 0.38, color: 0x6b6152, glass: 0x9fc4c8 },
+    CURTAIN: { height: SIZE.WALL_HEIGHT * 0.92, color: 0x7d3b3b },
+    DOOR: { height: SIZE.WALL_HEIGHT * 0.92, color: PROP_COLORS.door, swingRate: 6 },
+  };
+  /** Which look an edge takes, from what it stops. */
+  const edgeLookOf = (edge) => (edge.isDoor ? 'DOOR' : edge.blocksMove && edge.blocksSight ? 'WALL' : edge.blocksMove ? 'WINDOW' : edge.blocksSight ? 'CURTAIN' : null);
+  /** A wall that hides a piece from the camera sinks to this share of its height. */
+  const CUTAWAY = { KEEP: 0.16, RATE: 9, CHEST_HEIGHT: 0.55 };
+
   /** Hit point ring colour by remaining fraction: the first row whose `above` the fraction exceeds. */
   const HP_RING_COLORS = [
     { above: 0.5, color: 0x6fae5a },
@@ -154,7 +173,7 @@
    * The map: floor tiles, wall blocks and props, each dimmed by a per-cell light level (1 lit, 0 unexplored).
    * @param {Object} ctx    the game context
    * @param {Object} space  from boardSpace()
-   * @returns {{rebuild: function(Object): void, setLight: function(Float32Array, boolean=): void, update: function(number): void, clear: function(): void}}
+   * @returns {{rebuild: function(Object): void, setLight: function(Float32Array, boolean=): void, update: function(number): void, clear: function(): void, cutaway: function(Object, Array<{x: number, z: number}>, number): void, edgeDoorNear: function(number, number): ({x: number, y: number, side: string}|null)}}
    */
   function boardView(ctx, space) {
     const { THREE, make } = ctx;
@@ -168,11 +187,68 @@
     let wallCells = [], tileColors = [], wallColor = null;
     let lightNow = new Float32Array(0), lightGoal = new Float32Array(0);
     let isSettling = false;
+    /** @type {Array<{mesh: Object, cells: number[], baseColor: Object, door: Object|null}>} */
+    let edgeSlabs = [];
+    /** Everything that can sink for the cutaway: a box in the world and its current share of height. */
+    let sinkers = [];
+    /** Door angles by boundary, kept across a rebuild so a door that was just opened swings instead of jumping. */
+    const doorAngles = new Map();
 
     function clear() {
+      edgeSlabs.forEach(({ door }) => door && doorAngles.set(door.x + ',' + door.y + ',' + door.side, door.angle));
       if (root) discard(root);
       root = floor = walls = null;
       props = [];
+      edgeSlabs = [];
+      sinkers = [];
+    }
+
+    /**
+     * Slabs for the walls, windows, curtains and doors on cell boundaries (board.edges), with a post at each end.
+     * A slab is lit as brightly as the brighter of the two cells it parts, so a wall you can see from one side shows.
+     */
+    function buildEdges(board) {
+      if (!board.edges || board.tiling && board.tiling !== 'square') return;
+      const posts = new Map();
+      const cellIndex = (x, y) => (board.inside(x, y) ? y * board.w + x : -1);
+      board.edges.rows.forEach((edge) => {
+        const lookId = edgeLookOf(edge);
+        if (!lookId) return;
+        const look = EDGE_LOOK[lookId];
+        const isNorth = edge.side === 'north';
+        // The boundary in board coordinates: the north side of (x, y) runs from its top left to its top right corner.
+        const start = { x: edge.x - 0.5, y: edge.y - 0.5 }, end = isNorth ? { x: edge.x + 0.5, y: edge.y - 0.5 } : { x: edge.x - 0.5, y: edge.y + 0.5 };
+        const cells = [cellIndex(edge.x, edge.y), isNorth ? cellIndex(edge.x, edge.y - 1) : cellIndex(edge.x - 1, edge.y)].filter((index) => index >= 0);
+        const startWorld = space.toWorld(start.x, start.y);
+        const material = make.mat(look.color, { fresh: true, rough: 0.85 });
+        const hinge = new THREE.Group();
+        hinge.position.set(startWorld.x, 0, startWorld.z);
+        root.add(hinge);
+        const length = 1 - (lookId === 'DOOR' ? EDGE_LOOK.POST_SIZE : 0);
+        const slab = owned(new THREE.Mesh(new THREE.BoxGeometry(isNorth ? length : EDGE_LOOK.THICKNESS, look.height, isNorth ? EDGE_LOOK.THICKNESS : length), material));
+        slab.castShadow = slab.receiveShadow = true;
+        const inset = lookId === 'DOOR' ? EDGE_LOOK.POST_SIZE / 2 : 0;
+        slab.position.set(isNorth ? inset + length / 2 : 0, look.height / 2, isNorth ? 0 : inset + length / 2);
+        hinge.add(slab);
+        if (lookId === 'WINDOW') {
+          const glass = owned(new THREE.Mesh(new THREE.BoxGeometry(isNorth ? 0.9 : 0.04, SIZE.WALL_HEIGHT - look.height, isNorth ? 0.04 : 0.9), make.mat(look.glass, { fresh: true, opacity: 0.35, rough: 0.1 })));
+          glass.position.set(isNorth ? 0.5 : 0, look.height + (SIZE.WALL_HEIGHT - look.height) / 2, isNorth ? 0 : 0.5);
+          hinge.add(glass);
+        }
+        const goal = edge.id === 'door-open' ? 1 : 0, doorKey = edge.x + ',' + edge.y + ',' + edge.side;
+        const door = lookId === 'DOOR' ? { hinge, isNorth, angle: doorAngles.has(doorKey) ? doorAngles.get(doorKey) : goal, goal, x: edge.x, y: edge.y, side: edge.side } : null;
+        if (door) hinge.rotation.y = (isNorth ? 1 : -1) * door.angle * (Math.PI / 2) * 0.92;
+        edgeSlabs.push({ mesh: slab, cells, baseColor: material.color.clone(), door });
+        if (lookId !== 'DOOR') sinkers.push({ object: slab, height: look.height, share: 1, box: new THREE.Box3().setFromObject(slab) });
+        [start, end].forEach((corner) => posts.set(corner.x + ',' + corner.y, { corner, cells }));
+      });
+      posts.forEach(({ corner, cells }) => {
+        const at = space.toWorld(corner.x, corner.y);
+        const height = SIZE.WALL_HEIGHT + EDGE_LOOK.POST_LIFT;
+        const post = owned(make.box(EDGE_LOOK.POST_SIZE, height, EDGE_LOOK.POST_SIZE, make.mat(0x5e5547, { fresh: true, rough: 0.9 }), { at: [at.x, height / 2, at.z], parent: root }));
+        edgeSlabs.push({ mesh: post, cells, baseColor: post.material.color.clone(), door: null });
+        sinkers.push({ object: post, height, share: 1, box: new THREE.Box3().setFromObject(post) });
+      });
     }
 
     /** Does the passage through this door cell run north-south (so the door panel lies along x)? */
@@ -216,6 +292,12 @@
       });
       walls.commit();
 
+      buildEdges(board);
+      // Cell walls sink too: one box per wall cell, drawn through its instance matrix.
+      blocks.forEach((cell, index) => {
+        const at = space.toWorld(cell.x, cell.y);
+        sinkers.push({ instance: index, at, height: SIZE.WALL_HEIGHT, share: 1, box: new THREE.Box3(new THREE.Vector3(at.x - 0.5, 0, at.z - 0.5), new THREE.Vector3(at.x + 0.5, SIZE.WALL_HEIGHT, at.z + 0.5)) });
+      });
       props = cells.filter((cell) => lookOf(cell).prop).map((cell) => {
         const mesh = owned(PROP_BUILDERS[lookOf(cell).prop](ctx, { alongX: doorLiesAlongX(board, cell.x, cell.y) }));
         const at = space.toWorld(cell.x, cell.y);
@@ -238,11 +320,66 @@
         prop.mesh.material.color.copy(prop.baseColor).multiplyScalar(lightNow[prop.cell]);
         prop.mesh.visible = lightNow[prop.cell] > 0.03; // an unexplored prop must not show as a black silhouette
       });
+      edgeSlabs.forEach((slab) => {
+        const light = slab.cells.reduce((brightest, cell) => Math.max(brightest, lightNow[cell]), 0);
+        slab.mesh.material.color.copy(slab.baseColor).multiplyScalar(light);
+        slab.mesh.visible = light > 0.03;
+      });
+    }
+
+    const eyeRay = new THREE.Ray(), towards = new THREE.Vector3(), scratchMatrix = new THREE.Matrix4(), hitPoint = new THREE.Vector3();
+    /**
+     * Sink every wall that stands between the camera and one of these points, and raise the rest back.
+     * @param {Object} camera
+     * @param {Array<{x: number, z: number}>} points  world positions of the pieces this viewer can see
+     * @param {number} dt
+     */
+    function cutaway(camera, points, dt) {
+      if (!sinkers.length) return;
+      const targets = points.flatMap((point) => [new THREE.Vector3(point.x, 0.12, point.z), new THREE.Vector3(point.x, CUTAWAY.CHEST_HEIGHT, point.z)]);
+      let isInstanceChanged = false;
+      sinkers.forEach((sinker) => {
+        const isHiding = targets.some((target) => {
+          towards.copy(target).sub(camera.position);
+          const reach = towards.length();
+          eyeRay.set(camera.position, towards.normalize());
+          // A wall right beside the piece hides only what is behind it; a ray that meets the box before the piece hides it.
+          return !!eyeRay.intersectBox(sinker.box, hitPoint) && camera.position.distanceTo(hitPoint) < reach - 0.05;
+        });
+        const goal = isHiding ? CUTAWAY.KEEP : 1;
+        if (Math.abs(sinker.share - goal) < 0.002) return;
+        sinker.share = damp(sinker.share, goal, CUTAWAY.RATE, dt);
+        if (sinker.object) {
+          sinker.object.scale.y = sinker.share;
+          sinker.object.position.y = (sinker.height * sinker.share) / 2;
+        } else if (walls) {
+          scratchMatrix.makeScale(1, sinker.share, 1).setPosition(sinker.at.x, (SIZE.WALL_HEIGHT * sinker.share) / 2, sinker.at.z);
+          walls.setMatrixAt(sinker.instance, scratchMatrix);
+          isInstanceChanged = true;
+        }
+      });
+      if (isInstanceChanged) walls.instanceMatrix.needsUpdate = true;
+    }
+
+    /** Swing edge doors toward their goal. */
+    function swingDoors(dt) {
+      edgeSlabs.forEach(({ door }) => {
+        if (!door || Math.abs(door.angle - door.goal) < 0.001) return;
+        door.angle = damp(door.angle, door.goal, EDGE_LOOK.DOOR.swingRate, dt);
+        door.hinge.rotation.y = (door.isNorth ? 1 : -1) * door.angle * (Math.PI / 2) * 0.92;
+      });
     }
 
     return {
       rebuild,
       clear,
+      cutaway,
+      /** The door on a cell boundary nearest a board point, within half a cell: { x, y, side } or null. */
+      edgeDoorNear(cellX, cellY) {
+        const doors = edgeSlabs.filter((slab) => slab.door).map(({ door }) => ({ door, distance: Math.hypot(door.x - (door.side === 'west' ? 0.5 : 0) - cellX, door.y - (door.side === 'north' ? 0.5 : 0) - cellY) }));
+        const nearest = doors.reduce((best, entry) => (!best || entry.distance < best.distance ? entry : best), null);
+        return nearest && nearest.distance < 0.5 ? { x: nearest.door.x, y: nearest.door.y, side: nearest.door.side } : null;
+      },
       /**
        * Set the light every cell should fade to.
        * @param {Float32Array} levels      one value per cell, 0 (unexplored, black) to 1 (in view)
@@ -254,6 +391,7 @@
         isSettling = true;
       },
       update(dt) {
+        swingDoors(dt);
         if (!isSettling || !floor) return;
         let largestGap = 0;
         for (let cell = 0; cell < lightNow.length; cell++) {
@@ -299,9 +437,12 @@
    * @param {Object} space
    * @returns {Object} { sync, remove, clear, ids, hold, release, isHeld, nearest, positionOf, update }
    */
-  function tokenViews(ctx, space) {
+  function tokenViews(ctx, space, figures = {}) {
     const { THREE, make } = ctx;
     const views = new Map();
+    /** Pieces are kit figures when the table asks for them and a cast exists; otherwise the classic pawns. */
+    const isFigureMode = () => !!figures.cast && !!figures.isOn && figures.isOn();
+    const sheetOf = figures.sheetOf || (() => ({ moves: [] }));
     const ringGeometry = (fraction) => new THREE.RingGeometry(SIZE.TOKEN_BASE_RADIUS + 0.06, SIZE.TOKEN_BASE_RADIUS + 0.15, 40, 1, 0, TAU * clamp(fraction, 0.001, 1));
     const flat = (mesh) => {
       mesh.rotation.x = -Math.PI / 2;
@@ -309,19 +450,24 @@
     };
 
     /** Everything about a token that changes its body or label; when this text changes the figure is rebuilt. */
-    const figureSignature = (token, look) => [token.name, token.color, token.kind, look.isGhost].join('|');
+    const figureSignature = (token, look, id) => [token.name, token.color, token.kind, look.isGhost, isFigureMode(), isFigureMode() ? (sheetOf(id).moves || []).map((move) => move.name).join(',') : ''].join('|');
 
-    function buildFigure(view, token, look) {
+    function buildFigure(view, token, look, id) {
       if (view.figure) discard(view.figure);
+      if (view.actor) view.actor.dispose();
+      view.actor = null;
       const figure = (view.figure = new THREE.Group());
       const colorNumber = parseInt(token.color.slice(1), 16);
       const material = make.mat(colorNumber, { fresh: true, rough: 0.55, opacity: look.isGhost ? GHOST_OPACITY : 1 });
       const parts = new THREE.Group();
       make.cyl(SIZE.TOKEN_BASE_RADIUS, SIZE.TOKEN_BASE_RADIUS + 0.03, 0.1, material, { at: [0, 0.05, 0], parent: parts, seg: 24 });
-      BODY_BUILDERS[token.kind](make, material, parts);
+      // A hidden piece the game master sees stays a ghostly pawn: a figure cannot be drawn half there.
+      const asFigure = isFigureMode() && !look.isGhost;
+      if (asFigure) view.actor = figures.cast.actor(id, token, sheetOf(id));
+      else BODY_BUILDERS[token.kind](make, material, parts);
       parts.children.forEach(owned); // the fresh material and these geometries belong to this figure alone
       const label = textSprite(ctx, token.name || 'Unnamed');
-      label.position.y = SIZE.LABEL_HEIGHT;
+      label.position.y = asFigure ? figures.labelHeight : SIZE.LABEL_HEIGHT;
       figure.add(parts, label);
       view.group.add(figure);
     }
@@ -355,7 +501,7 @@
       const selectRing = owned(flat(new THREE.Mesh(new THREE.RingGeometry(0.56, 0.6, 40), make.unlit(0xf1e6c8))));
       turnRing.position.y = selectRing.position.y = SIZE.OVERLAY_Y;
       group.add(turnRing, selectRing);
-      const view = { group, turnRing, selectRing, figure: null, ring: null, beads: null, signature: '', ringSignature: '', beadSignature: '', path: [], goal: null, held: null, lift: 0 };
+      const view = { group, turnRing, selectRing, figure: null, actor: null, ring: null, beads: null, signature: '', ringSignature: '', beadSignature: '', path: [], goal: null, held: null, lift: 0, hp: null, isDown: false };
       views.set(id, view);
       return view;
     }
@@ -368,8 +514,13 @@
      */
     function sync(id, token, look) {
       const view = views.get(id) || createView(id);
-      const signature = figureSignature(token, look);
-      if (signature !== view.signature) buildFigure(view, token, look), (view.signature = signature);
+      const signature = figureSignature(token, look, id);
+      if (signature !== view.signature) buildFigure(view, token, look, id), (view.signature = signature);
+      // A figure feels a hit and falls when it is down; a pawn shows both on its ring alone.
+      if (view.actor && view.hp !== null && token.hp < view.hp) view.actor.flinch();
+      view.hp = token.hp;
+      view.isDown = token.conditions.includes('down') || token.hp <= 0;
+      if (view.actor) view.actor.setDown(view.isDown);
       const ringSignature = `${token.hp}/${token.hpMax}`;
       if (ringSignature !== view.ringSignature) buildRing(view, token), (view.ringSignature = ringSignature);
       const beadSignature = token.conditions.join();
@@ -379,13 +530,18 @@
       view.selectRing.visible = look.isSelected && !look.isActing;
       const at = space.toWorld(token.x, token.y);
       if (!view.goal) view.group.position.set(at.x, 0, at.z); // first appearance: no glide from the origin
-      else if (view.goal.x !== token.x || view.goal.y !== token.y) view.path = [at];
+      else if (view.goal.x !== token.x || view.goal.y !== token.y) {
+        // A figure walks the way a person would (around walls); a pawn glides straight, as it always has.
+        const route = view.actor && figures.routeOf ? figures.routeOf(view.goal, { x: token.x, y: token.y }) : null;
+        view.path = route && route.length > 1 ? route.slice(1).map((cell) => space.toWorld(cell.x, cell.y)) : [at];
+      }
       view.goal = { x: token.x, y: token.y };
     }
 
     function remove(id) {
       const view = views.get(id);
       if (!view) return;
+      if (view.actor) view.actor.dispose();
       discard(view.group);
       views.delete(id);
     }
@@ -398,7 +554,7 @@
         position.z = damp(position.z, view.held.z, MOTION.HOLD_FOLLOW_RATE, dt);
         view.lift = damp(view.lift, SIZE.TOKEN_LIFT, MOTION.HOLD_FOLLOW_RATE, dt);
       } else {
-        let travel = MOTION.WALK_CELLS_PER_SECOND * dt;
+        let travel = (view.actor ? figures.walkSpeed : MOTION.WALK_CELLS_PER_SECOND) * dt;
         while (view.path.length && travel > 0) {
           const next = view.path[0];
           const gap = Math.hypot(next.x - position.x, next.z - position.z);
@@ -406,11 +562,15 @@
           else (position.x += ((next.x - position.x) / gap) * travel), (position.z += ((next.z - position.z) / gap) * travel);
           travel -= gap;
         }
-        const hop = view.path.length ? Math.abs(Math.sin(time * MOTION.WALK_CELLS_PER_SECOND * Math.PI)) * MOTION.HOP_HEIGHT : 0;
+        const hop = view.path.length && !view.actor ? Math.abs(Math.sin(time * MOTION.WALK_CELLS_PER_SECOND * Math.PI)) * MOTION.HOP_HEIGHT : 0;
         view.lift = damp(view.lift, hop, MOTION.SETTLE_RATE, dt);
       }
       position.y = view.lift;
       if (view.turnRing.visible) view.turnRing.scale.setScalar(1 + 0.06 * Math.sin(time * 3));
+      if (view.actor) {
+        view.actor.setShown(view.group.visible);
+        view.actor.follow(position.x, position.z, view.lift, dt);
+      }
     }
 
     return {
@@ -441,6 +601,14 @@
         return closest.id;
       },
       positionOf: (id) => (views.has(id) ? views.get(id).group.position : null),
+      /** The figure standing for a piece, or null when it is drawn as a pawn. */
+      actorOf: (id) => (views.has(id) ? views.get(id).actor : null),
+      /** World positions of the pieces drawn now, for the cutaway. */
+      shownPositions: () => [...views.values()].filter((view) => view.group.visible).map((view) => ({ x: view.group.position.x, z: view.group.position.z })),
+      /** Rebuild every piece on its next sync (the table switched between pawns and figures). */
+      refreshAll() {
+        views.forEach((view) => (view.signature = ''));
+      },
       update(dt, time) {
         views.forEach((view) => advance(view, dt, time));
       },

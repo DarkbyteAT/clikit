@@ -89,6 +89,11 @@
     & .tt-status.is-alert { color: #f0c9a0; }
     & .tt-zoom { position: absolute; right: 0; top: 34%; display: flex; flex-direction: column; gap: 4px; }
     & .tt-zoom .tt-key { min-width: 34px; padding: 0; font-size: 18px; }
+    & .tt-zoom .tt-key[hidden] { display: none; }
+    & .tt-zoom .tt-key.tt-view { font-size: 10px; letter-spacing: .04em; }
+    & .tt-zoom .tt-compass { display: grid; place-items: center; }
+    & .tt-needle { display: block; font: 700 11px/1 var(--display); color: var(--accent); transition: transform .2s; }
+    & .tt-needle::before { content: ''; display: block; width: 0; height: 0; margin: 0 auto 1px; border: 4px solid transparent; border-bottom: 7px solid var(--accent); border-top: 0; }
 
     /* --- dice tray --- */
     & .tt-die {
