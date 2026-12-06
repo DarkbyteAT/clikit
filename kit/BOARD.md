@@ -105,7 +105,7 @@ type Piece = {
   glyph?: string;              // one or two characters, drawn when there is no picture
   figure?: string;             // what it is: a row of the figures table (props.figures, default Kit.boardPicture.FIGURES), used when there is no picture and no glyph
   colour?: string;             // the ring: whose it is, or which side it is on. A CSS colour, or a key of props.palette
-  states?: string[];           // ids of the drawn-states table: 'turn', 'hidden', 'foe' (barbs round the disc with a pale edge: told from a friend by shape, not by ring colour, and in grey; how long they are at each size is under What is not proven), 'down', 'dead', 'remembered' (last seen here, not in sight now), 'ghost' (the board sets it, on the piece that walks a path: see The visual language; a page does not), or rows the product adds
+  states?: string[];           // ids of the drawn-states table: 'turn' (a soft ring and a still chevron on the ground under the piece, one ripple when the turn begins), 'hidden' (faint, and says so),  'foe' (a notched ring of teeth round the disc: told from a friend by shape, not by ring colour, and in grey; how long they are at each size is under What is not proven), 'down', 'dead', 'remembered' (last seen here, not in sight now), 'ghost' (the board sets it, on the piece that walks a path: see The visual language; a page does not), or rows the product adds
   badges?: Badge[];            // small marks on its rim
   bar?: number | null;         // 0..1: its health, as the page hands it, drawn as arcs of its one ring (the part lost is darkened below full, always; the part kept is lightened while the piece is attended to); null or absent draws none, in every state
   barLabel?: string;           // short text beside the name, such as '21/22'; spoken after the name. Shown on a name only where the page hands props.showFiguresFrom: on every name from that many pixels a cell, and below that on the piece pointed at, chosen, tapped or focused
@@ -376,9 +376,10 @@ Every button is 40 CSS pixels a side, 44 where the pointer is a finger, and none
 | Enter or Space | any | the tool's tap at the cursor: choose, ping, add a ruler point |
 | Shift and arrows; 0; Escape | any | pan; fit the board; put away what is in hand (a gesture under way, a ruler, the cell cursor, the chosen piece: `pieceChosen` with `id: null`). Escape is taken from the page (default prevented, not passed on) only when something was in hand; with nothing in hand the board leaves it untouched |
 
-Reduced motion (`prefers-reduced-motion`): no flicker, no pulse, no glide; pings show as a still ring that fades.
-No rule of the board outranks it: the style sheet's only animations are the chosen ring and the turn halo, both
-switched off by a rule of the same weight that comes later, and every moving thing on the canvases reads one flag.
+Reduced motion (`prefers-reduced-motion`): no flicker, no ripple, no scale-in, no glide; pings show as a still ring that fades.
+No rule of the board outranks it: the style sheet's only animations are the chosen ring's scale-in (150 ms, once) and the turn
+marker's ripple (600 ms, once), both switched off by a rule of the same weight that comes later, and every moving
+thing on the canvases reads one flag. Nothing on a piece loops: `tools/test-board.js` counts the animations of the board that never end, and the rules of the style sheet that name a piece and loop, and holds both at none.
 
 ## Pure functions (import without a browser)
 
@@ -463,17 +464,17 @@ hexagon tilings) and `tools/test-board.js` (in a browser) fail when a painter br
 |---|---|---|---|---|
 | 1 | **Areas, never cells.** Anything that covers more than one cell is one area: a union fill, a glow inside its edge and one line with corners rounded to a quarter of a cell. No rim, dot, square or number is drawn in a cell, except the one cell a keyboard cursor stands on. | `areas`, and the `reach` and `templates` of `overlays`, through the `AREA` look of the painter; `veils` (no outline at all) | which cells, which kind, which tier | draw a cell |
 | 2 | **Two line weights.** A hairline (the grid, quiet dividers) and 2 CSS pixels for the edge of anything: an area's line, the ring at a path's end, a target's reticle. A path's ribbon is 4 pixels because it is a body, not an edge. Widths are screen pixels, so a phone and a desk match. | `AREA.edgePixels`, `PATH.ribbonPixels`, `PATH.ringPixels`, `TARGET.ringPixels`; the grid's hairline | nothing | set a width |
-| 3 | **One meaning for dashes.** A dashed line is "not yet real": the `could` tier of an area (a Dash band, a long range, a planned template), a hidden or remembered piece's ring, a private mark. A path past its budget is red and solid, a ruler is solid; nothing permanent is dashed. | `AREA_TIERS`, `AREA.dashPixels`, `PIECE_STATES` | the tier | dash a thing that is real |
+| 3 | **One meaning for dashes.** A dashed line is "not yet real": the `could` tier of an area (a Dash band, a long range, a planned template), a private mark. A path past its budget is red and solid, a ruler is solid; nothing permanent is dashed. | `AREA_TIERS`, `AREA.dashPixels` | the tier | dash a thing that is real |
 | 4 | **Three fills, three strengths.** Ember is you (your move, your path), steel blue your reach to affect, red harm and foes; one desaturated violet is the game master's. 8 percent is a band you could add, 12 what you have now, 25 what is about to happen. | `AREA_LOOKS` (`move`, `reach`, `harm`), `AREA_TIERS`, `--board-veil`, `strength` | the hue of a kind (`areaLooks`, the `--board-*` tokens); a new kind | a fourth strength |
 | 5 | **Show on intent, fade at rest.** A page hands reach and range while a person is choosing and none otherwise, or hands them with a `strength` that fades them. A token's name shows on the piece that is hovered, tapped, chosen, acting or aimed at, and on every piece while a key is held; its health (the lost part of its ring darkened) shows below full health and its kept part on those same pieces, only where the page handed a `bar`. Zoomed far out, a name shows only on a piece that is hovered or chosen (`data-detail`). A page that hands no `showFiguresFrom` has no figures on its names. | `areas`, `overlays`, `strength`, `bar`; `namesShow`, `namesKey`, `showFiguresFrom`; `data-detail` | when; whether names show at rest | draw a health mark for a piece it handed no bar |
 | 6 | **Mark the creature, not the floor.** A target is one reticle on its creature: a ring and four ticks on the diagonals, a 2 pixel line in the target's hue. It tints no cell and has no corners. The piece that walks a path stands at its end as a ghost: its own face at 40 percent, with no name, no press and nothing for a screen reader. | `overlays.targets` through the `TARGET` look of the painter; `PIECE_STATES.ghost`; `overlays.path` | which creature; the reticle's hue (`kind`); `path.piece` | tint a cell for a target |
 | 7 | **One label style.** One dark pill, pale text of 12 pixels or more and a 1 pixel edge in the hue of what it labels, never inside a cell: the words of a path, a ruler's distance, a ping's owner, another person's cursor, a drag's cost and a region's name. | `EFFECT` and `REGION` of the painter; `path.label` | the words (`path.label`, `rulers[].label`, `name`) | draw its own text on the board; the kit has no words of its own |
-| 8 | **Animate state changes, not states.** A new target's reticle scales from 1.15 to 1 over 150 ms, once, and then holds still. A ping and what lands on a piece pass; light flickers. Reduced motion stops every one of them. | `TARGET.scaleMs`, `frame.isStill` | | loop a state |
-| 9 | **Shape before colour, one shape cue each.** A foe has barbs; a hidden piece and a remembered one have a dashed ring (a remembered one also says "last seen"); colour then confirms. | `PIECE_STATES.foe`, `hidden`, `remembered` | the colour of a piece | |
+| 8 | **Animate state changes, not states.** A new target's reticle scales from 1.15 to 1 over 150 ms, once, and then holds still. The chosen ring scales in over 150 ms, once, and holds still; it does not turn. The turn marker (a soft ring on the ground and a small chevron) is still, and ripples once, for 600 ms, when a turn begins. A ping and what lands on a piece pass; light flickers. Reduced motion stops every one of them. | `TARGET.scaleMs`, `frame.isStill`, `CHOSEN_LOOK`, `TURN_LOOK` in `ui/board.js` | the turn colour (`--board-turn`) | loop a state |
+| 9 | **Shape before colour, one shape cue each.** A foe has a notched ring (six to eight teeth standing out from its disc, a named constant that scales with the token); a hidden piece and a remembered one are faint and say so in words ("hidden", "last seen"), not in a dashed rim; the piece whose turn it is wears a ring on the ground and a chevron; the chosen one a solid ring. Colour then confirms. | `PIECE_STATES.foe`, `hidden`, `remembered`, `turn` | the colour of a piece | draw a dashed rim round a token |
 | 10 | **The art wins at rest.** With nothing chosen and nothing aimed a page hands no `overlays` and no `areas`, and the board holds its pieces, one ring each, the fog and the light. The kit's own screen shows ranges only on request (`Kit.boardShow.set({ ranges: true })`). | what a page hands | | |
 
 Where the board does not yet hold a rule, and says so: a ruler's line is 3 pixels with a 3 pixel dark casing, a ping's rings 3 and the keyboard cursor
-3 pixels (rule 2); the acting piece's halo beats, and its chosen ring turns, for as long as they are shown (rule 8; reduced motion stops both); a
+3 pixels (rule 2); the turn marker and the chosen ring each move once and then hold still (rule 8; reduced motion stops both); a
 region's look is a pattern of dashes and hatching that tells one region from another, not a statement that it is unreal (rule 3), and regions
 have a label chip of their own look beside the swatch (rule 7 holds for its pill and edge). A page's own elements laid over the board (a walk's
 squares, a tray) are outside these rules until the page removes them.
@@ -628,15 +629,15 @@ The board decides nothing about the game. The page:
   keep the places they had, so a name can pass under a panel until the view stops. A name whose piece stands
   under a panel is not moved out. Region chips, rulers, cursors and pings are kept inside the insets.
 - A region's chip is placed against pieces, names and other chips, not against rulers, cursors or pings.
-- A foe's barb stands past its disc the larger of three tenths of the disc and 12 CSS pixels, but never more
-  than half the disc: so 12 pixels for a disc from 24 to 40 pixels across, three tenths of it above, and half of
-  it below 24 (a cell under 29, a piece sharing its cell, a far zoom). Below a 24 pixel disc the barbs are
-  therefore the largest they are beside the disc, not small: a foe with barbs spans twice a hero's width. At a
-  phone's whole-board fit (14 pixels a cell, a disc of about 12) a foe is about 24 pixels across and a hero 12.
-  This is kept on purpose: a barb shorter than half the disc is a speck that no longer reads as a spike. A state that
-  scales the piece (`down`, `dead`) scales its barbs with it. At every size a pale edge and a dark line round
-  it (`--board-barb-edge`) keep them apart from a halo of their own hue and from the ground, in grey. A barb reaches over the rim of a piece on the next cell: by 4 pixels
-  at 48 a cell, by about 7 between 29 and 36 a cell.
+- A foe's tooth stands past its disc by 12 percent of the disc's width, but never under 4 CSS pixels and never over 30 percent
+  of the disc: so 4 pixels for a disc from about 13 to 33 pixels across, 12 percent above that, and 30 percent below 13. Eight teeth stand round the rim
+  (`TOOTH_LOOK.teeth` in `ui/board.js`), each half its step round the rim, one at the top. At a phone's whole-board fit (14 pixels a cell,
+  a disc of about 12) a tooth is about 3.6 pixels long, which still reads as a notched edge beside a hero's plain ring; this has been
+  looked at in a screenshot, not proven on a real phone's screen. A state that scales the piece (`down`, `dead`) scales its teeth with
+  it. The teeth are the foe's colour mixed with a quarter white, with a 1 pixel dark line round them, so that in grey they stand out from
+  floor of any lightness (`tools/test-board.js` reads them across at a fitted and a far zoom, and holds the least reading well over the
+  bar). The rings of the chosen piece and of the turn stand clear of the teeth (`--piece-teeth-room`). A tooth reaches over the rim of a
+  piece on the next cell by up to 4 pixels.
 - On the largest board with regions of thousands of cells, a step of zoom takes about half a second to reach
   the screen in headless Chromium with software rendering (see Regions): a wheel zoom there is not smooth. Not
   looked into, and not measured on a real GPU.

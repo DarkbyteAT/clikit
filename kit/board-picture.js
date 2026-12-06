@@ -153,14 +153,16 @@
    * @type {Object<string, PieceState>}
    */
   const PIECE_STATES = {
-    turn: { label: 'their turn', vars: { '--piece-halo': 'var(--board-turn, #ffd77a)', '--piece-halo-beat': 'running' } },
-    hidden: { label: 'hidden from players', vars: { '--piece-opacity': '0.5', '--piece-ring-style': 'dashed' } },
-    // Told from a friend by shape, not by the colour of its ring alone: four barbs stand out from its disc.
-    foe: { label: 'foe', vars: { '--piece-barbs': 'block' } },
+    // The marker on the ground under whoever's turn it is: a soft ring and a still chevron in the turn colour, and one ripple when the turn begins.
+    turn: { label: 'their turn', vars: { '--piece-turn': 'block', '--piece-turn-colour': 'var(--board-turn, #fffaf0)' } },
+    // Faded, and said in words (as a remembered one is): the fade alone is not a cue to someone who cannot tell it from a poor screen.
+    hidden: { label: 'hidden from players', words: 'hidden', vars: { '--piece-opacity': '0.5' } },
+    // Told from a friend by shape, not by the colour of its ring alone: a notched ring, teeth standing out from its disc. The rings of the chosen and of the turn stand clear of the teeth (--piece-teeth-room).
+    foe: { label: 'foe', vars: { '--piece-teeth': 'block', '--piece-teeth-room': '1' } },
     down: { label: 'down', under: true, mark: '✕', vars: { '--piece-filter': 'grayscale(0.85) brightness(0.72)', '--piece-scale': '0.86', '--piece-lift': '0px' } },
     dead: { label: 'dead', under: true, mark: '†', vars: { '--piece-filter': 'grayscale(1) brightness(0.5)', '--piece-scale': '0.8', '--piece-lift': '0px', '--piece-opacity': '0.75' } },
-    // Where a creature was when it was last seen, by someone who does not see it now: faded, its ring broken, and said in words.
-    remembered: { label: 'last seen here, not in sight now', words: 'last seen', vars: { '--piece-opacity': '0.62', '--piece-ring-style': 'dashed', '--piece-filter': 'grayscale(0.75) brightness(0.85)' } },
+    // Where a creature was when it was last seen, by someone who does not see it now: faded and grey, and said in words.
+    remembered: { label: 'last seen here, not in sight now', words: 'last seen', vars: { '--piece-opacity': '0.62', '--piece-filter': 'grayscale(0.75) brightness(0.85)' } },
     // Where a piece will stand if it walks the path in view: the piece's own picture at 40 percent. It has no name, cannot be pressed and is not read aloud; the board places it (kit/ui/board.js).
     ghost: { label: 'ghost', isGhost: true, vars: { '--piece-opacity': '0.4' } },
   };

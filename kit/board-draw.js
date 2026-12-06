@@ -55,9 +55,8 @@
     '--board-area-harm': 'var(--board-danger, #ff7466)',
     // What a game master's veil is laid in: ground a viewer cannot see, that the game master can. A page that sets --gm moves it.
     '--board-veil': 'var(--gm, #8a7cff)',
-    '--board-turn': '#ffd596', // the halo of whoever's turn it is
+    '--board-turn': '#fffaf0', // the ring on the ground under whoever's turn it is: ivory, which stays well apart from torchlight and from the chosen ring's ember for every kind of sight (tools/test-kit.js holds that)
     '--board-danger': 'var(--hot, #ff7466)',
-    '--board-barb-edge': '#f3e6c8', // the pale edge round a foe's barbs: they read on a halo of their own hue, and without colour
     '--board-good': '#8fdca6',
     '--board-glow': '#ffb060', // a pool of torchlight
     '--board-ink': '#f5ecdc', // text of labels on the board
@@ -137,8 +136,8 @@
    * size and settles to 1 over scaleMs, once, when it is first shown; under reduced motion it does not move at all. It tints no cell and has
    * no corners. Radii are in cells from the middle of the cell.
    *   ringPixels      the ring's and the ticks' line: 2
-   *   ringCells       the ring's radius: outside a piece's disc (0.42 of a cell) and the root of a foe's barbs, so the piece is not hidden by its own mark
-   *   tickFromCells, tickToCells   each tick runs from the first radius to the second, outside the ring, on the diagonals: a foe's barbs stand on the compass points
+   *   ringCells       the ring's radius: outside a piece's disc (0.42 of a cell) and the tips of a foe's teeth (about 0.1 of a cell past the disc where a cell is 48 pixels), so the piece is not hidden by its own mark
+   *   tickFromCells, tickToCells   each tick runs from the first radius to the second, outside the ring, on the diagonals
    *   scaleFrom, scaleMs   the size it appears at, and how long it takes to settle, in milliseconds
    * @type {Object<string, number>}
    */

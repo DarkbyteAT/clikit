@@ -2177,13 +2177,13 @@ for (const file of ['board-camera', 'board-geometry', 'walk', 'board-picture', '
     const wren = rows[1];
     assert.strictEqual(wren.label, 'Wren, their turn, Poisoned, height +10');
     same(wren.stateIds, ['turn'], 'a state with no row is left out');
-    assert.strictEqual(wren.vars['--piece-halo'], 'var(--board-turn, #ffd77a)');
+    same([wren.vars['--piece-turn'], wren.vars['--piece-turn-colour']], ['block', 'var(--board-turn, #fffaf0)'], 'the turn state shows the marker in the turn colour');
     same([wren.isSelected, wren.isUnder, wren.auraCells], [true, false, 2.5], 'a 10 ft aura reaches two cells from the edge of a one-cell piece');
     same([rows[0].isUnder, rows[0].marks.length, rows[0].label], [true, 1, 'Gnawer, down']);
     same([rows[2].auraCells, rows[2].auraColour], [2, '#f00'], 'a size 2 piece adds its own half');
-    const custom = boardPicture.pieceRows(pieces, { states: { ...boardPicture.PIECE_STATES, 'made-up': { label: 'on fire', vars: { '--piece-halo': 'orange' } } } })[1];
+    const custom = boardPicture.pieceRows(pieces, { states: { ...boardPicture.PIECE_STATES, 'made-up': { label: 'on fire', vars: { '--piece-turn-colour': 'orange' } } } })[1];
     assert.strictEqual(custom.label, 'Wren, their turn, on fire, Poisoned, height +10', 'a product adds a row');
-    assert.strictEqual(custom.vars['--piece-halo'], 'orange', 'a later state wins a shared property');
+    assert.strictEqual(custom.vars['--piece-turn-colour'], 'orange', 'a later state wins a shared property');
     assert.strictEqual(boardPicture.pieceRows(pieces, { scale: { unitsPerCell: 10 } })[1].auraCells, 1.5);
   });
   test('board picture: the words for a cell say where, what and who, and nothing of a cell not seen', () => {
@@ -2577,7 +2577,7 @@ for (const file of ['board-camera', 'board-geometry', 'walk', 'board-picture', '
     same(rows.map((row) => row.words), [['last seen'], ['two rounds ago'], []], "the state's words, or the piece's own note in their place");
     same(rows[0].label, 'Cinder Wisp, last seen here, not in sight now');
     same(rows[1].label, 'Wisp, last seen here, not in sight now, two rounds ago', 'a screen reader hears the note too');
-    same([rows[0].vars['--piece-ring-style'], Number(rows[0].vars['--piece-opacity']) < 1], ['dashed', true], 'faded, with a broken ring');
+    same([rows[0].vars['--piece-ring-style'], Number(rows[0].vars['--piece-opacity']) < 1], [undefined, true], 'faded and said in words, with no dashed rim');
     const renamed = boardPicture.pieceRows([{ id: 'w', x: 1, y: 1, name: 'Wisp', states: ['remembered'] }], { states: { ...boardPicture.PIECE_STATES, remembered: { ...boardPicture.PIECE_STATES.remembered, words: 'was here' } } });
     same(renamed[0].words, ['was here'], 'a product changes the words by replacing the row');
   });
@@ -3001,39 +3001,74 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', 'board-draw.js
     const regions = [{ id: 'a', label: 'Wren sees', cells: [{ x: 1, y: 1 }, { x: 2, y: 1 }] }, { id: 'b', label: 'Players see', cells: [{ x: 2, y: 1 }] }, { id: 'c', cells: [{ x: 2, y: 1 }] }];
     same([boardPicture.regionWords(regions, { x: 2, y: 1 }), boardPicture.regionWords(regions, { x: 1, y: 1 }), boardPicture.regionWords(regions, { x: 0, y: 0 }), boardPicture.regionWords(undefined, { x: 0, y: 0 })], [' In: Wren sees, Players see.', ' In: Wren sees.', '', '']);
   });
+  // Colours as seen with full protanopia, deuteranopia and tritanopia (Machado, Oliveira and Fernandes 2009,
+  // severity 1, on linear RGB), compared in CIELAB by the plain distance (delta E 1976).
+  const SEEN = {
+    normal: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+    protan: [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]],
+    deutan: [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.01182, 0.04294, 0.968881]],
+    tritan: [[1.255528, -0.076749, -0.178779], [-0.078411, 0.930809, 0.147602], [0.004733, 0.691367, 0.3039]],
+  };
+  const linear = (channel) => (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+  const channels = (colour) => [1, 3, 5].map((at) => linear(parseInt(colour.slice(at, at + 2), 16) / 255));
+  const through = (matrix, [red, green, blue]) => matrix.map((row) => Kit.math.clamp(row[0] * red + row[1] * green + row[2] * blue, 0, 1));
+  const lab = ([red, green, blue]) => {
+    const x = (0.4124564 * red + 0.3575761 * green + 0.1804375 * blue) / 0.95047, y = 0.2126729 * red + 0.7151522 * green + 0.072175 * blue, z = (0.0193339 * red + 0.119192 * green + 0.9503041 * blue) / 1.08883;
+    const curve = (value) => (value > 216 / 24389 ? Math.cbrt(value) : ((24389 / 27) * value + 16) / 116);
+    return [116 * curve(y) - 16, 500 * (curve(x) - curve(y)), 200 * (curve(y) - curve(z))];
+  };
+  const apart = (first, second, kind) => { const a = lab(through(SEEN[kind], channels(first))), b = lab(through(SEEN[kind], channels(second))); return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); };
+  /** Any two default colours are at least this far apart for every kind of sight: about seven times a just noticeable difference. */
+  const LEAST_APART = 15;
+  /** Two looks whose colours come closer than this for some kind of sight must differ in line and in hatching both. */
+  const NEEDS_PATTERN = 25;
   test('region looks: six that differ in colour and in pattern, and stay apart for the common kinds of colour blindness', () => {
     const looks = Object.values(boardPicture.REGION_LOOKS);
     same(new Set(looks.map((look) => look.line + ' ' + look.hatch)).size, 6, 'no two looks share a line and a hatching');
     same(new Set(looks.slice(0, 4).map((look) => look.line)).size + new Set(looks.slice(0, 4).map((look) => look.hatch)).size, 8, 'the first four differ from each other in line and in hatching both');
     assert.ok(looks.every((look) => look.stroke === look.fill && /^--board-region-[1-6]$/.test(look.stroke) && typeof boardDraw.BOARD_TOKEN_DEFAULTS[look.stroke] === 'string'), 'each is coloured by a token of its own that has a default');
     assert.ok(looks.every((look) => Object.keys(boardDraw.REGION.dashes).includes(look.line) && (look.hatch === 'none' || Object.keys(boardDraw.HATCHES).includes(look.hatch))), 'every line and hatching named is one the painter draws');
-    // Colours as seen with full protanopia, deuteranopia and tritanopia (Machado, Oliveira and Fernandes 2009,
-    // severity 1, on linear RGB), compared in CIELAB by the plain distance (delta E 1976).
-    const SEEN = {
-      normal: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
-      protan: [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]],
-      deutan: [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.01182, 0.04294, 0.968881]],
-      tritan: [[1.255528, -0.076749, -0.178779], [-0.078411, 0.930809, 0.147602], [0.004733, 0.691367, 0.3039]],
-    };
-    const linear = (channel) => (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
-    const channels = (colour) => [1, 3, 5].map((at) => linear(parseInt(colour.slice(at, at + 2), 16) / 255));
-    const through = (matrix, [red, green, blue]) => matrix.map((row) => Kit.math.clamp(row[0] * red + row[1] * green + row[2] * blue, 0, 1));
-    const lab = ([red, green, blue]) => {
-      const x = (0.4124564 * red + 0.3575761 * green + 0.1804375 * blue) / 0.95047, y = 0.2126729 * red + 0.7151522 * green + 0.072175 * blue, z = (0.0193339 * red + 0.119192 * green + 0.9503041 * blue) / 1.08883;
-      const curve = (value) => (value > 216 / 24389 ? Math.cbrt(value) : ((24389 / 27) * value + 16) / 116);
-      return [116 * curve(y) - 16, 500 * (curve(x) - curve(y)), 200 * (curve(y) - curve(z))];
-    };
-    const apart = (first, second, kind) => { const a = lab(through(SEEN[kind], channels(first))), b = lab(through(SEEN[kind], channels(second))); return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); };
     assert.ok(Math.abs(apart('#ffffff', '#000000', 'normal') - 100) < 0.01 && apart('#ff0000', '#00ff00', 'normal') > 80 && apart('#ff0000', '#00a000', 'deutan') < 0.4 * apart('#ff0000', '#00a000', 'normal'), 'control: the measure reads white from black as 100, and red from green as far closer for a deuteranope');
     const colours = looks.map((look) => boardDraw.BOARD_TOKEN_DEFAULTS[look.stroke]);
-    /** Any two default colours are at least this far apart for every kind of sight: about seven times a just noticeable difference. */
-    const LEAST_APART = 15;
-    /** Two looks whose colours come closer than this for some kind of sight must differ in line and in hatching both. */
-    const NEEDS_PATTERN = 25;
     const pairs = looks.flatMap((look, index) => looks.slice(index + 1).map((other, offset) => ({ look, other, worst: Math.min(...Object.keys(SEEN).map((kind) => apart(colours[index], colours[index + 1 + offset], kind))) })));
     same(pairs.filter((pair) => pair.worst < LEAST_APART).map((pair) => [pair.look.stroke, pair.other.stroke, Math.round(pair.worst)]), [], 'no two default colours come close for any kind of sight');
     same(pairs.filter((pair) => pair.worst < NEEDS_PATTERN && (pair.look.line === pair.other.line || pair.look.hatch === pair.other.hatch)).map((pair) => [pair.look.stroke, pair.other.stroke]), [], 'where two colours come nearer, line and hatching both tell the looks apart');
     assert.ok(pairs.some((pair) => pair.worst < NEEDS_PATTERN), 'control: some pairs do come that near, so the rule above is held by something');
+  });
+  test('board turn marker: its colour stays apart from torchlight and from the chosen ring for every kind of sight', () => {
+    /** The least distance (delta E 1976) between the turn marker's default colour and torchlight's, or the chosen ring's, for any kind of sight: about three times a just noticeable difference, so the marker is not taken for a lamp's pool or for the ring of the chosen. */
+    const LEAST_TURN_APART = 30;
+    const turn = boardDraw.BOARD_TOKEN_DEFAULTS['--board-turn'];
+    const hexOf = (token) => boardDraw.BOARD_TOKEN_DEFAULTS[token].match(/#[0-9a-f]{6}/i)[0];
+    const worst = (other) => Math.min(...Object.keys(SEEN).map((kind) => apart(turn, other, kind)));
+    const glow = worst(hexOf('--board-glow'));
+    const accent = worst(hexOf('--board-accent'));
+    assert.ok(glow >= LEAST_TURN_APART, 'the turn marker and torchlight are ' + glow.toFixed(1) + ' apart at the nearest sight; at least ' + LEAST_TURN_APART);
+    assert.ok(accent >= LEAST_TURN_APART, 'the turn marker and the chosen ring are ' + accent.toFixed(1) + ' apart at the nearest sight; at least ' + LEAST_TURN_APART);
+    const normalGlow = apart(turn, hexOf('--board-glow'), 'normal');
+    assert.ok(normalGlow >= LEAST_TURN_APART, 'with normal sight too: ' + normalGlow.toFixed(1));
+    assert.ok(apart('#ffd596', hexOf('--board-glow'), 'protan') < LEAST_TURN_APART, 'control: the old gold of the turn halo was too near torchlight for a protanope, so this check can fail');
+  });
+  test('board foe ring: a foe is told from every friend of the sample by shape wherever colour comes near for some kind of sight', () => {
+    const scene = boardSample.scene();
+    const foeColour = scene.pieces.find((piece) => piece.side === 'foe').colour;
+    const heroColours = [...new Set(scene.pieces.filter((piece) => piece.side === 'hero').map((piece) => piece.colour))];
+    const nearest = heroColours.map((colour) => ({ colour, worst: Math.min(...Object.keys(SEEN).map((kind) => apart(colour, foeColour, kind))) }));
+    assert.ok(nearest.some((entry) => entry.worst < NEEDS_PATTERN), 'control: some hero colour comes near the foe colour for some kind of sight, so colour alone does not tell them apart: ' + JSON.stringify(nearest));
+    const states = boardPicture.PIECE_STATES;
+    assert.strictEqual(states.foe.vars['--piece-teeth'], 'block', 'the foe state turns on the notched ring');
+    assert.deepStrictEqual(Object.keys(states).filter((id) => states[id].vars && states[id].vars['--piece-teeth'] !== undefined), ['foe'], 'no other state carries the notched ring');
+    assert.strictEqual(states.foe.vars['--piece-barbs'], undefined, 'the barbs are gone');
+    const rows = boardPicture.pieceRows(scene.pieces.filter((piece) => piece.side === 'hero' || piece.side === 'foe'), { states });
+    assert.ok(rows.filter((row) => row.piece.side === 'foe' && (row.piece.states || []).includes('foe')).every((row) => row.vars['--piece-teeth'] === 'block'), 'every foe of the sample wears it');
+    assert.ok(rows.filter((row) => row.piece.side === 'hero').every((row) => row.vars['--piece-teeth'] === undefined), 'no hero does');
+  });
+  test('board piece states: no state draws a dashed rim, and a faded one says why in words', () => {
+    const states = boardPicture.PIECE_STATES;
+    assert.deepStrictEqual(Object.entries(states).filter(([, state]) => Object.keys(state.vars || {}).includes('--piece-ring-style')).map(([id]) => id), [], 'no state sets the ring style');
+    assert.strictEqual(states.hidden.words, 'hidden', 'a hidden creature says so in words, as a remembered one says "last seen"');
+    assert.ok(Object.values(states).every((state) => !('--piece-halo' in (state.vars || {})) && !('--piece-halo-beat' in (state.vars || {}))), 'nothing beats: no state hands the board a halo');
+    assert.strictEqual(states.turn.vars['--piece-turn'], 'block', 'the turn state shows the turn marker');
   });
   test('board tables: a product\'s rows are laid over the kit\'s, table by table, so handing a few loses none', () => {
     const own = { pieceStates: { blessed: { label: 'blessed' } }, terrainLooks: { mud: { fill: '--board-rough' } }, figures: { owl: 'M0 0' }, effectLooks: { burn: { colour: 'orange' } }, regionLooks: { hazard: { ...boardPicture.REGION_LOOKS.sixth } }, areaLooks: { calm: { colour: '--board-good' } } };
@@ -3051,12 +3086,12 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', 'board-draw.js
     const painter = () => {};
     same(Object.keys(boardPicture.tablesFor({ objectPainters: { anvil: painter } }, { objectPainters: boardDraw.PROPS }).objectPainters), [...Object.keys(boardDraw.PROPS), 'anvil'], 'a caller adds a table of its own layer: the painter\'s objects');
     const rows = boardPicture.pieceRows([{ id: 'a', x: 1, y: 1, name: 'Wren', states: ['turn', 'blessed'] }], { states: merged.pieceStates });
-    same([rows[0].label, rows[0].vars['--piece-halo-beat']], ['Wren, their turn, blessed', 'running'], 'a piece in a kit state and a product state is drawn and spoken in both');
+    same([rows[0].label, rows[0].vars['--piece-turn']], ['Wren, their turn, blessed', 'block'], 'a piece in a kit state and a product state is drawn and spoken in both');
   });
   test('board pieces: a foe is told by shape, hit points are spoken, and the objects include hay and a trough', () => {
     const rows = boardPicture.pieceRows([{ id: 'f', x: 1, y: 1, name: 'Gnawer', states: ['foe'], barLabel: '4/9' }, { id: 'h', x: 3, y: 1, name: 'Wren', barLabel: '27/30', states: ['turn'], elevation: '+10' }, { id: 'n', x: 5, y: 1, name: 'Bram' }]);
     same(rows.map((row) => row.label), ['Gnawer, 4/9, foe', 'Wren, 27/30, their turn, height +10', 'Bram'], 'the bar\'s figures follow the name when the piece carries them, and nothing is said of a bar it does not');
-    same([rows[0].vars['--piece-barbs'], rows[1].vars['--piece-barbs']], ['block', undefined], 'the foe state turns on the barbs round a disc; no other state does');
+    same([rows[0].vars['--piece-teeth'], rows[1].vars['--piece-teeth']], ['block', undefined], 'the foe state turns on the notched ring round a disc; no other state does');
     ['hay', 'trough'].forEach((id) => assert.ok(boardPicture.TERRAIN_LOOKS[id].prop === id && typeof boardDraw.PROPS[id] === 'function', id + ' has a look and a painter'));
     assert.ok(Object.values(boardPicture.TERRAIN_LOOKS).every((look) => !look.prop || typeof boardDraw.PROPS[look.prop] === 'function'), 'every object a kit look names is one the painter draws');
   });

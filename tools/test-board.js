@@ -57,12 +57,11 @@ const PINCH = { first: { id: 11, x: 600 }, second: { id: 12, x: 700 }, y: 700, s
  * time are made on. The map is open floor with one crate; a letter is a row of Kit.boardSample.TERRAIN.
  */
 /**
- * A foe's barbs (kit/ui/board.js, .ui-board-piece-barbs), read at three sizes of cell in CSS pixels. Where there
- * is room a barb stands `share.reach` of the disc past it and is `share.half` of the barbs' box to each side
- * at its root; zoomed out it is never under `least` (CSS pixels), unless the disc is so small that this would
- * pass `most` (the same shares, at their largest).
+ * A foe's notched ring (kit/ui/board.js, .ui-board-piece-teeth), read at three sizes of cell in CSS pixels. A tooth stands past the
+ * disc by its share of the disc's width where there is room (`share`), never under `least` CSS pixels until that would pass `most` of
+ * the disc's width (the same lengths as TOOTH_LOOK in the board). `count`: the teeth round the rim, six to eight.
  */
-const BARBS = { zooms: { roomy: 72, fitted: 30, far: 14 }, share: { reach: 0.3, half: 0.14 }, least: { reach: 12, half: 9 }, most: { reach: 0.5, half: 0.19 }, slack: 0.75 };
+const TEETH = { zooms: { roomy: 72, fitted: 30, far: 14 }, count: 8, share: 0.12, least: 4, most: 0.3, slack: 0.75, fewest: 6, mostTeeth: 8 };
 /**
  * Figures beside names (kit/ui/board.js, showFiguresFrom). `oldDefault` is the bar before it was lowered: the
  * game master's fitted desk lies under it, so a test there shows the lowered default at work. `crowded` is a cell
@@ -74,20 +73,14 @@ const FIGURES = { oldDefault: 44, pageBar: 28, crowded: 24, least: 4, zoomSlack:
 /** Milliseconds a test waits to watch a reticle scale in: soon after it is shown (still moving), after it has settled (150 plus the board's few frames more), then once more to see nothing is repainted. */
 const RETICLE_WATCH = { early: 60, settled: 400, after: 300 };
 /**
- * A foe's barbs read without colour (kit/ui/board.js, .ui-board-piece-barbs): read in grey off two screenshots,
- * as drawn and with the barbs hidden. Across each barb, halfway along it, the spread of grey (0 to 255) as drawn,
- * less the spread on the same line with what lies under the barbs alone (halo, rings, floor). `contrast` is the
- * least that must be on every barb of a foe, and what no side of a non-foe may reach: a fifth of the scale. Barbs
- * of the foe's colour alone measured 0 to 30 here (the targeted foe's lost in its halo), with the pale edge 55 and
- * over (the least where the chosen ring crosses a barb far out). Why 55 against 50 is a safe margin here: two
- * runs of this check read every one of the twenty numbers the same to the unit (the software renderer of the
- * headless browser draws a still board the same each time, and the halo is held still), and every friend reads
- * 0 at both zooms, so nothing but a barb puts grey there. A barb without its edge reads 30 or less, which the
- * bar refuses. The check prints its readings, so a margin that shrinks is seen before it is crossed. `margin`:
- * CSS pixels scanned past the barb's own half-width on each side. Zooms in CSS pixels a cell: a desk's fitted
- * zoom, and far out where discs are small.
+ * A foe's notched ring read without colour (kit/ui/board.js, .ui-board-piece-teeth): read in grey off two screenshots, as drawn and with the
+ * teeth hidden. Across each of the four teeth on the compass points, halfway along it, the spread of grey (0 to 255) as drawn, less the
+ * spread on the same line with what lies under the teeth alone (turn ring, chosen ring, floor). `contrast` is the least that must be on
+ * every tooth of a foe, and what no side of a non-foe may reach: a fifth of the scale. `margin`: CSS pixels scanned past the tooth's
+ * own half-width on each side. The check prints its readings, so a margin that shrinks is seen before it is crossed. Zooms in CSS
+ * pixels a cell: a desk's fitted zoom, and far out where discs are small.
  */
-const BARB_GREY = { contrast: 50, margin: 4, zooms: { fitted: 30, far: 14 } };
+const TOOTH_GREY = { contrast: 50, margin: 4, zooms: { fitted: 30, far: 14 } };
 const BARE = {
   /** Where it is mounted in the window, CSS pixels: a desktop's worth, and a phone's. */
   desk: { left: 300, top: 120, width: 800, height: 600 },
@@ -581,19 +574,14 @@ const cellsBox = ([from, to]) => {
   return { left: box.left + first.x, top: box.top + first.y, right: box.left + last.x, bottom: box.top + last.y };
 };
 /**
- * Runs in the page: a piece's disc and the barbs round it, CSS pixels: how wide the disc is, how wide the box
- * of the barbs, how far a barb stands past the disc, and half the width of a barb where it leaves the middle.
- * The last is read off a probe laid in the barbs' own box, where the style's share of that box is a length.
+ * Runs in the page: a piece's disc and the teeth round it, CSS pixels: how wide the disc is, how wide the box of the teeth, how far a
+ * tooth stands past the disc, how many teeth there are, what share of its step round the rim each is, and whether they are shown.
  */
-const barbsOf = (id) => {
-  const piece = document.querySelector('#bare-board [data-piece="' + id + '"]'), barbs = piece.querySelector('.ui-board-piece-barbs');
-  const probe = document.createElement('i');
-  probe.style.cssText = 'position: absolute; left: 0; top: 0; height: 1px; width: var(--barb-half);';
-  barbs.appendChild(probe);
-  const half = probe.getBoundingClientRect().width;
-  probe.remove();
-  const disc = piece.getBoundingClientRect().width, box = barbs.getBoundingClientRect().width;
-  return { disc, box, reach: (box - disc) / 2, half };
+const teethOf = (id) => {
+  const piece = document.querySelector('#bare-board [data-piece="' + id + '"]'), teeth = piece.querySelector('.ui-board-piece-teeth');
+  const style = getComputedStyle(teeth);
+  const disc = piece.getBoundingClientRect().width, box = teeth.getBoundingClientRect().width;
+  return { disc, box, reach: (box - disc) / 2, count: Number(style.getPropertyValue('--tooth-count')), share: Number(style.getPropertyValue('--tooth-share')), display: style.display };
 };
 /**
  * Runs in the page: where a piece of the bare board stands, CSS pixels of the window, and the side its name sits
@@ -606,14 +594,14 @@ const standing = (id) => {
   return { id, x: box.left + box.width / 2, y: box.top + box.height / 2, place };
 };
 /**
- * Runs in the page: how well each piece's barbs read in grey, off two screenshots of the window (PNGs as base64):
- * as drawn, and with every barb hidden (what lies under them: halo, rings, floor). For each side (up, right, down,
- * left) but the one its name sits on: the spread of grey across the barb halfway along it as drawn, less the
- * spread across the same line with the barbs hidden. Returns, by piece id, the least and the most over its sides.
- * @param {[string, string, Array<{id: string, x: number, y: number, disc: number, box: number, reach: number, half: number, place: string}>, number]} input
+ * Runs in the page: how well each piece's teeth read in grey, off two screenshots of the window (PNGs as base64): as drawn, and with
+ * every tooth hidden (what lies under them: rings, floor). For each side (up, right, down, left) but the one its name sits on: the
+ * spread of grey across the tooth halfway along it as drawn, less the spread across the same line with the teeth hidden. Returns, by
+ * piece id, the least and the most over its sides.
+ * @param {[string, string, Array<{id: string, x: number, y: number, disc: number, reach: number, count: number, share: number, place: string}>, number]} input
  * @returns {Promise<Object<string, {least: number, most: number}>>}
  */
-const barbGrey = async ([drawnPng, underPng, pieces, margin]) => {
+const toothGrey = async ([drawnPng, underPng, pieces, margin]) => {
   /** A PNG's pixels and the device pixels to a CSS pixel. */
   const pixelsOf = async (png) => {
     const image = new Image();
@@ -643,10 +631,10 @@ const barbGrey = async ([drawnPng, underPng, pieces, margin]) => {
   const SIDES = { right: 0, below: Math.PI / 2, left: Math.PI, above: -Math.PI / 2 };
   return Object.fromEntries(
     pieces.map((piece) => {
-      // A barb runs from its tip (the edge of its box) to where its sides meet the diagonals, `half` from the middle
-      // each way; halfway along, its half-width is that share of `half`.
-      const tip = piece.box / 2, distance = piece.disc / 2 + piece.reach / 2;
-      const reach = (piece.half * (tip - distance)) / (tip - piece.half) + margin;
+      // A tooth is a wedge of `share` of its step round the rim: halfway along it, half its width is the radius there times the sine of half its angle.
+      const distance = piece.disc / 2 + piece.reach / 2;
+      const halfAngle = (Math.PI * piece.share) / piece.count;
+      const reach = distance * Math.sin(halfAngle) + margin;
       const sides = Object.entries(SIDES).filter(([side]) => side !== piece.place);
       const scores = sides.map(([, angle]) => spread(drawn, piece, angle, distance, reach) - spread(under, piece, angle, distance, reach));
       return [piece.id, { least: Math.round(Math.min(...scores)), most: Math.round(Math.max(...scores)) }];
@@ -740,6 +728,8 @@ const canvasSum = (canvasName) => {
 };
 /** Runs in the page: how many animations of the screen's board are running. */
 const runningAnimations = () => document.querySelector('.ui-board').getAnimations({ subtree: true }).filter((animation) => animation.playState === 'running').length;
+/** Runs in the page: how many animations of the board (the first one on the page, or the one the selector names) never end: a count of iterations that is infinite. */
+const loopingAnimations = (selector = '.ui-board') => document.querySelector(selector).getAnimations({ subtree: true }).filter((animation) => animation.effect.getComputedTiming().iterations === Infinity).length;
 
 /**
  * The checks made on the board screen as it ships (kit/board-show.js): the address, a player's cut board, the
@@ -1454,35 +1444,37 @@ async function adoptionChecks({ page, settle, shot }) {
   await page.evaluate(mountBare, [BARE.desk, BARE, { ...tables, pieces, objectPainters: null, effects: [] }]);
   await settle();
   const drawnAs = () => bare(() => Object.fromEntries(Array.from(document.querySelectorAll('#bare-board [data-piece]')).map((element) => {
-    const style = getComputedStyle(element), barbs = element.querySelector('.ui-board-piece-barbs'), disc = element.querySelector('.ui-board-piece-disc');
+    const style = getComputedStyle(element), teeth = element.querySelector('.ui-board-piece-teeth'), disc = element.querySelector('.ui-board-piece-disc');
     return [element.dataset.piece, {
-      halo: style.getPropertyValue('--piece-halo').trim() !== '', beats: getComputedStyle(element.querySelector('.ui-board-piece-halo')).animationPlayState, opacity: Number(style.opacity),
-      spoken: element.getAttribute('aria-label'), drawing: !!element.querySelector('.ui-board-piece-face svg'), barbs: getComputedStyle(barbs).display,
-      barbsReach: Math.round(barbs.getBoundingClientRect().width - disc.getBoundingClientRect().width), figures: Array.from(element.querySelectorAll('.ui-board-piece-name em')).map((aside) => getComputedStyle(aside).display),
+      turn: getComputedStyle(element.querySelector('.ui-board-piece-turn')).display, opacity: Number(style.opacity),
+      spoken: element.getAttribute('aria-label'), drawing: !!element.querySelector('.ui-board-piece-face svg'), teeth: getComputedStyle(teeth).display,
+      teethReach: Math.round(teeth.getBoundingClientRect().width - disc.getBoundingClientRect().width), loose: element.querySelectorAll('.ui-board-piece-barbs, .ui-board-piece-halo').length,
+      figures: Array.from(element.querySelectorAll('.ui-board-piece-name em')).map((aside) => getComputedStyle(aside).display),
     }];
   })));
   const first = await drawnAs();
-  check('with only a row of the page\'s own in pieceStates, the kit\'s states are still drawn and spoken: a turn\'s halo beats, a hidden creature is faint, and the page\'s row applies',
-    first.acting.halo && first.acting.beats === 'running' && first.unseen.opacity === 0.5 && /hidden from players/.test(first.unseen.spoken) && first.own.opacity === 0.9 && /blessed/.test(first.own.spoken), first);
-  check('with only a row of the page\'s own in figures, a kit figure and the page\'s figure are both drawings', first.acting.drawing && first.own.drawing, first);
-  check('a foe carries barbs that stand out past its disc, and no other piece does; a screen reader hears "foe" and the hit points', first.unseen.barbs === 'block' && first.unseen.barbsReach > 4 && first.acting.barbs === 'none' && first.own.barbs === 'none' && /, foe/.test(first.unseen.spoken) && /^Wren, 27\/30, their turn$/.test(first.acting.spoken), first);
-  await shot('board-foe-barbs');
-  // The barbs keep their share of the disc where there is room, and a least size in CSS pixels zoomed out.
-  const barbsAt = async (zoom) => {
+  check('with only a row of the page\'s own in pieceStates, the kit\'s states are still drawn and spoken: a turn shows its marker, a hidden creature is faint, and the page\'s row applies',
+    first.acting.turn === 'block' && first.unseen.turn === 'none' && first.unseen.opacity === 0.5 && /hidden from players/.test(first.unseen.spoken) && first.own.opacity === 0.9 && /blessed/.test(first.own.spoken), first);
+  check('with only a row of the page\'s own in figures, a kit figure and the page\'s figure are both drawn', first.acting.drawing && first.own.drawing, first);
+  check('a foe carries a notched ring that stands out past its disc, and no other piece does; no piece has barbs or a halo; a screen reader hears "foe" and the hit points',
+    first.unseen.teeth === 'block' && first.unseen.teethReach > 4 && first.acting.teeth === 'none' && first.own.teeth === 'none' && Object.values(first).every((state) => state.loose === 0) && /, foe/.test(first.unseen.spoken) && /^Wren, 27\/30, their turn$/.test(first.acting.spoken), first);
+  await shot('board-foe-teeth');
+  // The teeth keep their share of the disc where there is room, and a least size in CSS pixels zoomed out.
+  const teethAt = async (zoom) => {
     await bare((cellPixels) => window.bare.handle.centreOn({ x: 6, y: 4 }, cellPixels), zoom);
     await settle();
-    return bare(barbsOf, 'unseen');
+    return bare(teethOf, 'unseen');
   };
-  const barbs = { roomy: await barbsAt(BARBS.zooms.roomy), fitted: await barbsAt(BARBS.zooms.fitted), far: await barbsAt(BARBS.zooms.far) };
-  await shot('board-foe-barbs-fitted');
-  const isAbout = (value, wanted) => Math.abs(value - wanted) <= BARBS.slack;
+  const teeth = { roomy: await teethAt(TEETH.zooms.roomy), fitted: await teethAt(TEETH.zooms.fitted), far: await teethAt(TEETH.zooms.far) };
+  await shot('board-foe-teeth-fitted');
+  const expectedReach = (disc) => Math.max(TEETH.share * disc, Math.min(TEETH.least, TEETH.most * disc));
+  const isAbout = (value, wanted) => Math.abs(value - wanted) <= TEETH.slack;
   check(
-    'a foe\'s barbs are three tenths of its disc where a cell is large, never under 12 CSS pixels long and 18 across at a fitted zoom, and half the disc when the disc is too small to carry that',
-    isAbout(barbs.roomy.reach, barbs.roomy.disc * BARBS.share.reach) && isAbout(barbs.roomy.half, barbs.roomy.box * BARBS.share.half) &&
-      isAbout(barbs.fitted.reach, BARBS.least.reach) && isAbout(barbs.fitted.half, BARBS.least.half) &&
-      isAbout(barbs.far.reach, barbs.far.disc * BARBS.most.reach) && isAbout(barbs.far.half, barbs.far.box * BARBS.most.half),
-    barbs,
+    'a foe\'s teeth stand past its disc by an eighth of its width where a cell is large, never under 4 CSS pixels at a fitted zoom, and by under a third of the disc when the disc is too small to carry that',
+    Object.values(teeth).every((entry) => isAbout(entry.reach, expectedReach(entry.disc))) && isAbout(teeth.fitted.reach, TEETH.least) && teeth.roomy.reach > teeth.fitted.reach && teeth.far.reach < TEETH.most * teeth.far.disc + TEETH.slack,
+    teeth,
   );
+  check('a foe\'s ring has six to eight teeth, each about half its step round the rim', Object.values(teeth).every((entry) => entry.count >= TEETH.fewest && entry.count <= TEETH.mostTeeth && entry.count === TEETH.count && entry.share > 0.3 && entry.share < 0.7), teeth);
   await bare(() => window.bare.handle.fit());
   await settle();
 
@@ -1518,13 +1510,18 @@ async function adoptionChecks({ page, settle, shot }) {
   await settle();
   await page.evaluate(() => Array.from(document.querySelectorAll('.board-show button')).find((button) => button.textContent.trim() === 'Fit').click());
   await settle();
+  // At rest a name shows on intent only (rule 5): hold the key that shows every name, as a game master reading the whole board would.
+  await page.keyboard.down('Alt');
+  await settle();
   const desk = await page.evaluate(() => {
     const named = Array.from(document.querySelectorAll('.board-show .ui-board [data-piece]')).filter((piece) => piece.querySelector('.ui-board-piece-name em'));
     const hidden = named.filter((piece) => Array.from(piece.querySelectorAll('.ui-board-piece-name em')).some((aside) => getComputedStyle(aside).display === 'none'));
     return { zoom: Kit.boardShow.state().camera.zoom, withFigures: named.length, hidden: hidden.map((piece) => piece.dataset.piece) };
   });
   await shot('board-figures-desk');
-  check("the game master's board fitted to a desk (under the old bar of 44 a cell) shows the figures of every piece that has them", desk.zoom < FIGURES.oldDefault && desk.withFigures >= FIGURES.least && desk.hidden.length === 0, desk);
+  await page.keyboard.up('Alt');
+  await settle();
+  check("the game master's board fitted to a desk (under the old bar of 44 a cell), with every name shown, shows the figures of every piece that has them", desk.zoom < FIGURES.oldDefault && desk.withFigures >= FIGURES.least && desk.hidden.length === 0, desk);
   // The page's own bar (a page that hands none has no figures on its names: the token checks hold that). null, not undefined: a value that is not there is not carried to the page, and the prop would have no signal to set.
   await page.evaluate(mountBare, [BARE.phone, BARE, { pieces, showFiguresFrom: FIGURES.pageBar }]);
   // The board hands over its handle once it has mounted.
@@ -1915,12 +1912,12 @@ async function pathChecks({ page, settle }) {
 }
 
 /**
- * A foe told from a friend without colour: in grey, its barbs stand out from what lies under them in every state
- * a foe is drawn in (under a halo of its own hue, a row the page adds; acting; chosen; far out, where its disc is small), and
- * a friend in the same states has nothing there.
+ * A foe told from a friend without colour: in grey, its teeth stand out from what lies under them in every state a foe is drawn in
+ * (with a ring of its own hue under it, a row the page adds; acting; chosen; far out, where its disc is small), and a friend in the same
+ * states has nothing there.
  * @param {{page: Object, settle: function(): Promise<void>, shot: function(string): Promise<*>}} tools
  */
-async function barbGreyChecks({ page, settle, shot }) {
+async function toothGreyChecks({ page, settle, shot }) {
   const bare = (expression, argument) => page.evaluate(expression, argument);
   const RED = '#e05252';
   const pieces = [
@@ -1932,36 +1929,138 @@ async function barbGreyChecks({ page, settle, shot }) {
   ];
   const foes = pieces.filter((piece) => piece.states.includes('foe')).map((piece) => piece.id);
   const friends = pieces.filter((piece) => !piece.states.includes('foe')).map((piece) => piece.id);
-  // Plain floor and no grid: the only thing under a barb is then the halo, and a cobble's own spread of grey
-  // neither hides a barb nor fakes one where a friend has none.
+  // Plain floor and no grid: the only thing under a tooth is then a ring, and a cobble's own spread of grey
+  // neither hides a tooth nor fakes one where a friend has none.
   const plainFloor = { floor: { fill: '--board-floor', detail: 'plain' } };
-  await page.evaluate(mountBare, [BARE.desk, BARE, { pieces, selected: 'chosen-foe', terrainLooks: plainFloor, showGrid: false, pieceStates: { ringed: { label: 'ringed', vars: { '--piece-halo': 'var(--board-danger, #ff5d73)' } } } }]);
-  // A beating halo grows and fades: held still, the foe and the friend under it are read alike.
+  await page.evaluate(mountBare, [BARE.desk, BARE, { pieces, selected: 'chosen-foe', terrainLooks: plainFloor, showGrid: false, pieceStates: { ringed: { label: 'ringed', vars: { '--piece-turn': 'block', '--piece-turn-colour': 'var(--board-danger, #ff5d73)' } } } }]);
+  // A ripple grows and fades: held still (the ripple is not drawn), the foe and the friend under it are read alike.
   await page.emulateMedia({ reducedMotion: 'reduce' });
   // The board hands over its handle once it has mounted.
   await settle();
   const greyAt = async (zoom) => {
     await bare((cellPixels) => window.bare.handle.centreOn({ x: 6, y: 4 }, cellPixels), zoom);
     await settle();
-    // A friend has no barbs to measure: its lines are laid where a foe's of the same size are.
-    const size = await bare(barbsOf, foes[0]);
+    // A friend has no teeth to measure: its lines are laid where a foe's of the same size are.
+    const size = await bare(teethOf, foes[0]);
     const where = await Promise.all(pieces.map((piece) => bare(standing, piece.id)));
     const drawnPng = (await page.screenshot()).toString('base64');
-    const hiding = await page.addStyleTag({ content: '.ui-board-piece-barbs { visibility: hidden !important; }' });
+    const hiding = await page.addStyleTag({ content: '.ui-board-piece-teeth { visibility: hidden !important; }' });
     const underPng = (await page.screenshot()).toString('base64');
     await hiding.evaluate((element) => element.remove());
-    return bare(barbGrey, [drawnPng, underPng, where.map((spot) => ({ ...spot, ...size })), BARB_GREY.margin]);
+    return bare(toothGrey, [drawnPng, underPng, where.map((spot) => ({ ...spot, ...size })), TOOTH_GREY.margin]);
   };
-  const seen = { fitted: await greyAt(BARB_GREY.zooms.fitted) };
-  await shot('board-foe-barbs-grey-fitted');
-  seen.far = await greyAt(BARB_GREY.zooms.far);
-  await shot('board-foe-barbs-grey-far');
-  const readAt = (zoom) => foes.every((id) => seen[zoom][id].least >= BARB_GREY.contrast);
-  const noneAt = (zoom) => friends.every((id) => seen[zoom][id].most < BARB_GREY.contrast);
-  check("in grey, every barb of a foe stands out from what lies under it, ringed (a halo of its own hue), acting and chosen, at a desk's fitted zoom and far out", readAt('fitted') && readAt('far'), seen);
-  check('in grey, a friend in the same states and colour has nothing standing out where a barb would be', noneAt('fitted') && noneAt('far'), seen);
+  const seen = { fitted: await greyAt(TOOTH_GREY.zooms.fitted) };
+  await shot('board-foe-teeth-grey-fitted');
+  seen.far = await greyAt(TOOTH_GREY.zooms.far);
+  await shot('board-foe-teeth-grey-far');
+  const readAt = (zoom) => foes.every((id) => seen[zoom][id].least >= TOOTH_GREY.contrast);
+  const noneAt = (zoom) => friends.every((id) => seen[zoom][id].most < TOOTH_GREY.contrast);
+  check("in grey, every tooth of a foe stands out from what lies under it, ringed (a turn ring of its own hue), acting and chosen, at a desk's fitted zoom and far out", readAt('fitted') && readAt('far'), seen);
+  check('in grey, a friend in the same states and colour has nothing standing out where a tooth would be', noneAt('fitted') && noneAt('far'), seen);
   // The readings, passed or not: the margin over the bar is a number to watch, not only a verdict.
-  console.log('       barb grey readings (least on each foe, most on each friend; bar ' + BARB_GREY.contrast + '): ' + JSON.stringify(seen));
+  console.log('       tooth grey readings (least on each foe, most on each friend; bar ' + TOOTH_GREY.contrast + '): ' + JSON.stringify(seen));
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await bare(() => window.bare.dispose());
+}
+
+/**
+ * The turn marker and the chosen ring (kit/ui/board.js, TURN_LOOK and CHOSEN_LOOK), on the bare board. The marker: a soft ring and a small
+ * chevron on the ground under the creature whose turn it is, still, in the colour of `--board-turn`, with one ripple of 600 ms when the
+ * turn begins. The chosen ring: solid, 2 pixels, the focus colour, a soft glow, one scale-in of 150 ms, and no rotation. Nothing of a piece
+ * loops; reduced motion turns every one-off motion off.
+ */
+/** The bare board of these checks: the page's first board may be another (the kit's screen). */
+const BARE_BOARD = '#bare-board .ui-board';
+const MOTION = { rippleMs: 600, scaleInMs: 150, chosenPixels: 2, soonMs: 40, afterMs: 900, laterMs: 250, turnColour: '#00ff00' };
+/**
+ * Runs in the page: the animations of one piece and what it draws, by name, with each one's duration, iteration count and state.
+ * @param {string} id
+ */
+const motionOf = (id) => {
+  const piece = document.querySelector('#bare-board [data-piece="' + id + '"]');
+  const animations = piece.getAnimations({ subtree: true }).map((animation) => {
+    const timing = animation.effect.getComputedTiming();
+    return { name: animation.animationName, duration: timing.duration, iterations: timing.iterations, state: animation.playState };
+  });
+  const chosen = piece.querySelector('.ui-board-piece-chosen'), turn = piece.querySelector('.ui-board-piece-turn');
+  const glide = getComputedStyle(piece).transitionDuration;
+  const ring = chosen && getComputedStyle(chosen);
+  return {
+    animations, glide,
+    chosen: ring && { style: ring.borderTopStyle, width: ring.borderTopWidth, colour: ring.borderTopColor, shadow: ring.boxShadow, transform: ring.transform, name: ring.animationName },
+    turn: turn && { display: getComputedStyle(turn).display, chevron: getComputedStyle(turn, '::before').content, rippleName: getComputedStyle(turn, '::after').animationName, rippleColour: getComputedStyle(turn, '::after').borderTopColor, ringColour: getComputedStyle(turn).borderTopColor },
+  };
+};
+/** Runs in the page: how many rules of the page's style sheets that name a piece of the board also loop (an infinite animation). */
+const loopingPieceRules = () => Array.from(document.styleSheets).flatMap((sheet) => { try { return Array.from(sheet.cssRules); } catch (error) { return []; } })
+  .filter((rule) => /ui-board-piece/.test(rule.cssText) && /infinite/.test(rule.cssText)).length;
+/**
+ * @param {{page: Object, settle: function(): Promise<void>, shot: function(string): Promise<*>}} tools
+ */
+async function turnChecks({ page, settle, shot }) {
+  const bare = (expression, argument) => page.evaluate(expression, argument);
+  const pieces = [
+    { id: 'hero', x: 3, y: 3, name: 'Wren', colour: '#4fd1c5', bar: 0.8, states: [] },
+    { id: 'foe', x: 7, y: 3, name: 'Gnawer', colour: '#e05252', states: ['foe'] },
+  ];
+  const acting = [{ ...pieces[0], states: ['turn'] }, pieces[1]];
+  await page.evaluate(mountBare, [BARE.desk, BARE, { pieces, namesShow: 'always' }]);
+  await settle();
+  const quiet = await bare(motionOf, 'hero');
+  check('a piece with no turn has no ripple running and no chosen ring', quiet.animations.length === 0 && quiet.chosen === null && quiet.turn.display === 'none', quiet);
+
+  // ---- the turn begins: one ripple, 600 ms, once; then still
+  await page.evaluate(setBare, { pieces: acting });
+  await page.waitForTimeout(MOTION.soonMs);
+  const started = await bare(motionOf, 'hero');
+  const ripples = started.animations.filter((animation) => animation.name === 'ui-board-ripple');
+  check('when a turn begins the marker plays one ripple of 600 ms, once', ripples.length === 1 && ripples[0].duration === MOTION.rippleMs && ripples[0].iterations === 1 && started.animations.length === 1, started);
+  await page.waitForTimeout(MOTION.afterMs);
+  const still = await bare(motionOf, 'hero');
+  check('after the ripple the marker is still: a ring and a chevron, and nothing running', still.animations.every((animation) => animation.state === 'finished') && still.turn.display === 'block' && still.turn.chevron !== 'none' && (await bare(loopingAnimations, BARE_BOARD)) === 0, still);
+  await page.evaluate(setBare, { pieces: acting.map((piece) => ({ ...piece })) });
+  await page.waitForTimeout(MOTION.soonMs);
+  const handedAgain = await bare(motionOf, 'hero');
+  check('the same turn handed again does not ripple again', handedAgain.animations.every((animation) => animation.state === 'finished'), handedAgain);
+  await shot('board-turn-still');
+
+  // ---- the marker's colour is the board's turn colour
+  await bare((colour) => document.querySelector('#bare-board .ui-board').style.setProperty('--board-turn', colour), MOTION.turnColour);
+  const coloured = await bare(motionOf, 'hero');
+  const [, red, green, blue] = (coloured.turn.rippleColour.match(/(\d+)\D+(\d+)\D+(\d+)/) || []).map(Number);
+  check('the marker is drawn in the colour of --board-turn, read from the board', red === 0 && green === 255 && blue === 0, coloured.turn);
+  await bare(() => document.querySelector('#bare-board .ui-board').style.removeProperty('--board-turn'));
+
+  // ---- the chosen ring: solid, 2 pixels, the focus colour, a soft glow, one scale-in of 150 ms, no rotation
+  await page.evaluate(setBare, { selected: 'foe' });
+  await page.waitForTimeout(MOTION.soonMs);
+  const choosing = await bare(motionOf, 'foe');
+  const scaleIn = choosing.animations.filter((animation) => animation.name === 'ui-board-chosen-in');
+  check('a piece that is chosen gets one scale-in of 150 ms', scaleIn.length === 1 && scaleIn[0].duration === MOTION.scaleInMs && scaleIn[0].iterations === 1, choosing);
+  await page.waitForTimeout(MOTION.afterMs);
+  const chosen = await bare(motionOf, 'foe');
+  await page.waitForTimeout(MOTION.laterMs);
+  const later = await bare(motionOf, 'foe');
+  const accent = await bare(tokenBytes, '--board-accent');
+  const ringColour = (chosen.chosen.colour.match(/\d+/g) || []).slice(0, 3).map(Number);
+  check('the chosen ring is solid, 2 pixels, in the focus colour, with a soft glow', chosen.chosen.style === 'solid' && chosen.chosen.width === MOTION.chosenPixels + 'px' && isNear(ringColour, accent) && chosen.chosen.shadow !== 'none', { chosen: chosen.chosen, accent });
+  check('the chosen ring does not turn: its transform is the same a quarter of a second on, and has no rotation in it', chosen.chosen.transform === later.chosen.transform && /^(none|matrix\(1, 0, 0, 1, 0, 0\))$/.test(later.chosen.transform) && later.animations.every((animation) => animation.state === 'finished'), { chosen: chosen.chosen, later: later.chosen });
+  check('nothing of a piece loops: no animation of the board is infinite, and no rule of a piece names one', (await bare(loopingAnimations, BARE_BOARD)) === 0 && (await bare(loopingPieceRules)) === 0, { looping: await bare(loopingAnimations, BARE_BOARD), rules: await bare(loopingPieceRules) });
+  await shot('board-chosen-ring');
+
+  // ---- the measure can see a loop: one that is added is counted
+  const sheet = await page.addStyleTag({ content: '@keyframes test-loop { to { opacity: 0.5; } } #bare-board .ui-board-piece-name { animation: test-loop 1s linear infinite; }' });
+  check('control: both measures count an animation that never ends', (await bare(loopingAnimations, BARE_BOARD)) > 0 && (await bare(loopingPieceRules)) > 0, { looping: await bare(loopingAnimations, BARE_BOARD), rules: await bare(loopingPieceRules) });
+  await sheet.evaluate((element) => element.remove());
+
+  // ---- reduced motion: no one-off motion at all
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.evaluate(setBare, { selected: null, pieces: pieces });
+  await settle();
+  await page.evaluate(setBare, { selected: 'hero', pieces: acting });
+  await page.waitForTimeout(MOTION.soonMs);
+  const calm = await bare(motionOf, 'hero');
+  check('with reduced motion a turn has no ripple, a chosen piece no scale-in and a piece no glide: nothing of the piece animates, and the ring and chevron stay', calm.animations.length === 0 && calm.glide === '0s' && calm.chosen.name === 'none' && calm.turn.display === 'block' && calm.turn.chevron !== 'none', calm);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await bare(() => window.bare.dispose());
 }
@@ -1979,14 +2078,12 @@ async function stillChecks({ page, settle, shot }) {
   };
   await page.evaluate(() => Kit.boardShow.set({ selected: 'wren' }));
   await settle();
-  const lively = { animations: await page.evaluate(runningAnimations), lightMoves: await twoLooks() };
-  check('with motion allowed the chosen ring turns and the firelight flickers (the measures can see motion)', lively.animations > 0 && lively.lightMoves, lively);
+  const lively = { loops: await page.evaluate(loopingAnimations), lightMoves: await twoLooks() };
+  check('with motion allowed no piece of the board animates on and on, and the firelight flickers (the measure can see motion)', lively.loops === 0 && lively.lightMoves, lively);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await settle();
   const calm = { animations: await page.evaluate(runningAnimations), lightMoves: await twoLooks() };
   check('with reduced motion no animation of the board runs and the firelight holds still', calm.animations === 0 && !calm.lightMoves, calm);
-  const still = await page.evaluate(() => getComputedStyle(document.querySelector('.ui-board [data-piece="wren"] .ui-board-piece-halo')).animationName);
-  check('reduced motion stops the halo beating', still === 'none', still);
   await shot('board-still');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
 }
@@ -2328,7 +2425,7 @@ const tokenStates = () =>
           lost: !!element.querySelector('.ui-board-piece-health.is-lost'),
           kept: !!element.querySelector('.ui-board-piece-health.is-kept'),
           oldBar: element.querySelectorAll('.ui-board-piece-bar, .ui-board-piece-bar-track').length,
-          rings: element.querySelectorAll('.ui-board-piece-rings').length,
+          rings: element.querySelectorAll('.ui-board-piece-chosen').length,
         },
       ];
     })
@@ -2662,7 +2759,7 @@ async function main() {
   try {
     // `--only=token,pan` runs just those groups (the group's name without "Checks"), for working on one; with none, every group runs.
     const only = (process.argv.find((argument) => argument.startsWith('--only=')) || '').slice('--only='.length).split(',').filter(Boolean);
-    const groups = { show: showChecks, bare: bareChecks, hex: hexChecks, area: areaChecks, pan: panChecks, token: tokenChecks, path: pathChecks, region: regionChecks, adoption: adoptionChecks, barbGrey: barbGreyChecks, surface: surfaceChecks, rail: railChecks, opening: openingChecks, still: stillChecks };
+    const groups = { show: showChecks, bare: bareChecks, hex: hexChecks, area: areaChecks, pan: panChecks, token: tokenChecks, path: pathChecks, region: regionChecks, adoption: adoptionChecks, toothGrey: toothGreyChecks, turn: turnChecks, surface: surfaceChecks, rail: railChecks, opening: openingChecks, still: stillChecks };
     const unknown = only.filter((name) => !groups[name]);
     if (unknown.length) throw new Error('test-board: no check group named ' + unknown.join(', ') + '. Groups: ' + Object.keys(groups).join(', '));
     for (const [name, run] of Object.entries(groups)) if (!only.length || only.includes(name)) await run(tools);

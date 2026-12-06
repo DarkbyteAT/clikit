@@ -19881,8 +19881,8 @@ A chosen target (rule 6): one still reticle on the creature, a ring and four sho
 size and settles to 1 over scaleMs, once, when it is first shown; under reduced motion it does not move at all. It tints no cell and has
 no corners. Radii are in cells from the middle of the cell.
   ringPixels      the ring's and the ticks' line: 2
-  ringCells       the ring's radius: outside a piece's disc (0.42 of a cell) and the root of a foe's barbs, so the piece is not hidden by its own mark
-  tickFromCells, tickToCells   each tick runs from the first radius to the second, outside the ring, on the diagonals: a foe's barbs stand on the compass points
+  ringCells       the ring's radius: outside a piece's disc (0.42 of a cell) and the tips of a foe's teeth (about 0.1 of a cell past the disc where a cell is 48 pixels), so the piece is not hidden by its own mark
+  tickFromCells, tickToCells   each tick runs from the first radius to the second, outside the ring, on the diagonals
   scaleFrom, scaleMs   the size it appears at, and how long it takes to settle, in milliseconds
 
 ### `Kit.boardDraw.VEIL`

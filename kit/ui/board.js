@@ -72,14 +72,42 @@
    */
   const NAME_OPENING_GRAIN = 0.05;
   /**
-   * How a foe's barbs are outlined, so they read without colour (a page sets `--board-barb-edge`, or
-   * `--piece-barb-edge` and `--piece-barb-edge-width` in a pieceStates row).
-   *   edgePixels   width of the pale edge, CSS pixels: one and a half reads at a desk's fitted zoom and is a quarter
-   *                of the shortest barb drawn (half of a 12 pixel disc is 6 long)
-   *   shadePixels  blur of the dark line round the pale edge, CSS pixels: what keeps the edge from melting into pale floor
-   *   shade        that line's colour
+   * A foe's notched ring: teeth standing out from the rim of its token, in the foe's colour, so a foe is told from a friend by shape and not by colour alone
+   * (a page sets `--piece-teeth` in a pieceStates row to turn them on). Every length scales with the token.
+   *   teeth           how many teeth stand round the rim: six to eight read as a notched ring; fewer look like a star, more like a cog
+   *   toothShare      the share of each tooth's step round the rim that is tooth (the rest is notch): near half, so tooth and notch are as wide as each other
+   *   reachShare      how far a tooth stands past the rim, as a share of the token's width, where there is room
+   *   leastPixels     but at least this many CSS pixels, so a tooth does not shrink to a speck at a fitted zoom (until it would pass `mostShare`)
+   *   mostShare       and never more than this share of the token's width, so a small token is not buried in its own teeth
+   *   edgePixels      width of the dark line round the teeth, CSS pixels: what keeps them apart from the ground in grey, as a pale floor and a dark one both lie beside it
+   *   edge            that line's colour
+   *   whiteShare      percent of white mixed into the foe's colour for the teeth: a lighter tooth stands out from the ground in grey where the colour alone is as dark as the floor
    */
-  const BARB_LOOK = { edgePixels: 1.5, shadePixels: 1, shade: 'rgba(0, 0, 0, 0.9)' };
+  const TOOTH_LOOK = { teeth: 8, toothShare: 0.5, reachShare: 0.12, leastPixels: 4, mostShare: 0.3, edgePixels: 1, edge: 'rgba(0, 0, 0, 0.9)', whiteShare: 25 };
+  /**
+   * The mark on the ground under the creature whose turn it is: a soft ring and a small still chevron over it, in the turn colour (`--board-turn`, read in
+   * `--piece-turn-colour`), and one ripple when the turn begins. None of it loops.
+   *   ringPixels      width of the ring, CSS pixels
+   *   gapPixels       how far outside the token (and its notched ring) the ring lies, CSS pixels: clear of the chosen ring, which lies closer in
+   *   glowPixels      blur of the soft light round the ring, CSS pixels
+   *   edgePixels, edge  a dark hairline each side of the ring, so it reads on pale floor as well as dark: its width in CSS pixels and its colour
+   *   ringShare       percent of the turn colour in the ring itself (the glow is half of it again): soft, not a hard line
+   *   chevronPixels   the chevron's side, CSS pixels
+   *   rippleMs        how long the one ripple at the start of a turn runs
+   *   rippleFromScale, rippleToScale   the ripple's ring grows from the first to the second, as a multiple of the turn ring
+   *   rippleAlpha     how opaque the ripple starts; it fades to nothing
+   */
+  const TURN_LOOK = { ringPixels: 3, gapPixels: 9, glowPixels: 9, edgePixels: 1, edge: 'rgba(0, 0, 0, 0.4)', ringShare: 70, chevronPixels: 8, rippleMs: 600, rippleFromScale: 0.92, rippleToScale: 1.9, rippleAlpha: 0.85 };
+  /**
+   * The ring of the chosen piece: solid, in the focus colour, with a soft glow, and one short scale-in when it appears. It does not turn.
+   *   ringPixels   width, CSS pixels
+   *   gapPixels    how far outside the token (and its notched ring) it lies, CSS pixels
+   *   glowPixels   blur of the glow, CSS pixels
+   *   glowShare    percent of the focus colour in the glow
+   *   scaleInMs    how long the one scale-in runs
+   *   scaleFrom    the ring starts at this multiple of its size
+   */
+  const CHOSEN_LOOK = { ringPixels: 2, gapPixels: 3, glowPixels: 8, glowShare: 55, scaleInMs: 150, scaleFrom: 0.88 };
   /** How far past a piece's rim, in cells, a target's cell centre may be and the piece still count as aimed at: rounding only. */
   const TARGET_ON_PIECE_SLACK = 1e-6;
   /** The key that shows every name while it is held, when the page names none (`props.namesKey`): an event's `key`. */
@@ -137,26 +165,31 @@
     .ui-board-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
     .ui-board-light { mix-blend-mode: screen; }
     .ui-board-pieces { position: absolute; left: 0; top: 0; width: 0; height: 0; }
-    .ui-board-piece { --piece-unit: calc(var(--piece-span) * var(--board-cell)); position: absolute; left: calc(var(--piece-x) * var(--board-cell)); top: calc(var(--piece-y) * var(--board-cell));
+    .ui-board-piece { --piece-unit: calc(var(--piece-span) * var(--board-cell)); --piece-d: calc(var(--piece-unit) * var(--piece-fill)); --piece-ring-room: calc(var(--tooth-reach) * var(--piece-teeth-room, 0)); --piece-turn-colour: var(--board-turn);
+      --tooth-reach: max(calc(var(--piece-d) * ${TOOTH_LOOK.reachShare}), min(${TOOTH_LOOK.leastPixels}px, calc(var(--piece-d) * ${TOOTH_LOOK.mostShare}))); position: absolute; left: calc(var(--piece-x) * var(--board-cell)); top: calc(var(--piece-y) * var(--board-cell));
       width: calc(var(--piece-unit) * var(--piece-fill)); height: calc(var(--piece-unit) * var(--piece-fill));
       padding: 0; border: 0; background: none; border-radius: 50%; opacity: var(--piece-opacity, 1); cursor: inherit; -webkit-tap-highlight-color: transparent;
       transform: translate(-50%, -50%) translateY(var(--piece-lift, 0px)) scale(var(--piece-scale, 1)); transition: transform 0.12s ease-out; }
     .ui-board-piece.is-ghost { pointer-events: none; z-index: 0; }
     .ui-board-piece:focus-visible { outline: 2px solid var(--board-ink); outline-offset: calc(var(--piece-unit) * 0.1); }
-    .ui-board-piece-halo { position: absolute; inset: -50%; border-radius: 50%; pointer-events: none;
-      background: radial-gradient(circle closest-side, transparent 44%, color-mix(in srgb, var(--piece-halo, transparent) 96%, transparent) 50%, color-mix(in srgb, var(--piece-halo, transparent) 50%, transparent) 70%, transparent 100%);
-      animation: ui-board-beat 2.4s ease-in-out infinite; animation-play-state: var(--piece-halo-beat, paused); }
-    @keyframes ui-board-beat { 0%, 100% { opacity: 0.8; } 38% { opacity: 1; transform: scale(1.04); } 62% { opacity: 0.66; } 80% { opacity: 0.94; } }
-    /* A foe's barbs stand three tenths of the disc past it. Zoomed out they are never smaller than they are at the default 48 pixels a cell (12 CSS pixels long, 18 across the root), until a disc under 24 pixels, which carries barbs half its own width.
-       They are cut out on a child (::before) and outlined on this box: a filter is drawn before a clip on the same box, so an edge drawn there would be cut away.
-       The pale edge, then a dark line round it, keeps them readable without colour: on a halo of their own hue (a foe whose turn it is), on pale floor and on dark. */
-    .ui-board-piece-barbs { --barb-reach: max(30%, min(12px, 50%)); --barb-half: max(14%, min(9px, 19%)); --barb-near: calc(50% - var(--barb-half)); --barb-far: calc(50% + var(--barb-half));
-      --barb-edge: var(--piece-barb-edge, var(--board-barb-edge)); --barb-edge-width: var(--piece-barb-edge-width, ${BARB_LOOK.edgePixels}px);
-      display: var(--piece-barbs, none); position: absolute; inset: calc(-1 * var(--barb-reach)); pointer-events: none;
-      filter: drop-shadow(var(--barb-edge-width) 0 0 var(--barb-edge)) drop-shadow(calc(-1 * var(--barb-edge-width)) 0 0 var(--barb-edge)) drop-shadow(0 var(--barb-edge-width) 0 var(--barb-edge)) drop-shadow(0 calc(-1 * var(--barb-edge-width)) 0 var(--barb-edge))
-        drop-shadow(0 0 ${BARB_LOOK.shadePixels}px ${BARB_LOOK.shade}); }
-    .ui-board-piece-barbs::before { content: ''; position: absolute; inset: 0; background: var(--piece-colour);
-      clip-path: polygon(50% 0, var(--barb-far) var(--barb-near), 100% 50%, var(--barb-far) var(--barb-far), 50% 100%, var(--barb-near) var(--barb-far), 0 50%, var(--barb-near) var(--barb-near)); }
+    /* A foe's notched ring: teeth in the foe's colour, cut out of a child (::before) by a ring (radial) crossed with the wedges of the teeth (conic), and outlined by a dark line on this box (a filter is
+       drawn before a mask on the same box, so a line drawn there would be cut away). The ring starts a pixel inside the rim so no hairline of ground shows between them. */
+    .ui-board-piece-teeth { --tooth-count: ${TOOTH_LOOK.teeth}; --tooth-share: ${TOOTH_LOOK.toothShare}; --tooth-angle: calc(360deg * var(--tooth-share) / var(--tooth-count));
+      --tooth-from: calc(var(--piece-d) / 2 - 1px); --tooth-to: calc(var(--piece-d) / 2 + var(--tooth-reach));
+      display: var(--piece-teeth, none); position: absolute; inset: calc(-1 * var(--tooth-reach)); pointer-events: none; filter: drop-shadow(${TOOTH_LOOK.edgePixels}px 0 0 ${TOOTH_LOOK.edge}) drop-shadow(-${TOOTH_LOOK.edgePixels}px 0 0 ${TOOTH_LOOK.edge}) drop-shadow(0 ${TOOTH_LOOK.edgePixels}px 0 ${TOOTH_LOOK.edge}) drop-shadow(0 -${TOOTH_LOOK.edgePixels}px 0 ${TOOTH_LOOK.edge}); }
+    .ui-board-piece-teeth::before { content: ''; position: absolute; inset: 0; background: color-mix(in srgb, var(--piece-colour) ${100 - TOOTH_LOOK.whiteShare}%, white);
+      -webkit-mask-image: radial-gradient(circle closest-side, transparent var(--tooth-from), #000 var(--tooth-from), #000 var(--tooth-to), transparent var(--tooth-to)), repeating-conic-gradient(from calc(var(--tooth-angle) / -2), #000 0 var(--tooth-angle), transparent 0 calc(360deg / var(--tooth-count)));
+      mask-image: radial-gradient(circle closest-side, transparent var(--tooth-from), #000 var(--tooth-from), #000 var(--tooth-to), transparent var(--tooth-to)), repeating-conic-gradient(from calc(var(--tooth-angle) / -2), #000 0 var(--tooth-angle), transparent 0 calc(360deg / var(--tooth-count)));
+      -webkit-mask-composite: source-in; mask-composite: intersect; }
+    /* The turn marker lies under the token. The ring is soft; the chevron over it points down at the token and is still; the ripple is the ring's twin, grown and faded once when the marker first shows (a display change restarts it). */
+    .ui-board-piece-turn { display: var(--piece-turn, none); position: absolute; inset: calc(-1 * (var(--piece-ring-room) + ${TURN_LOOK.gapPixels}px)); border-radius: 50%; pointer-events: none;
+      border: ${TURN_LOOK.ringPixels}px solid color-mix(in srgb, var(--piece-turn-colour) ${TURN_LOOK.ringShare}%, transparent);
+      box-shadow: 0 0 0 ${TURN_LOOK.edgePixels}px ${TURN_LOOK.edge}, inset 0 0 0 ${TURN_LOOK.edgePixels}px ${TURN_LOOK.edge}, 0 0 ${TURN_LOOK.glowPixels}px color-mix(in srgb, var(--piece-turn-colour) ${TURN_LOOK.ringShare / 2}%, transparent), inset 0 0 ${TURN_LOOK.glowPixels}px color-mix(in srgb, var(--piece-turn-colour) ${TURN_LOOK.ringShare / 2}%, transparent); }
+    .ui-board-piece-turn::before { content: ''; position: absolute; left: 50%; top: calc(${-TURN_LOOK.chevronPixels}px - ${TURN_LOOK.ringPixels}px / 2); width: ${TURN_LOOK.chevronPixels}px; height: ${TURN_LOOK.chevronPixels}px;
+      border: solid var(--piece-turn-colour); border-width: 0 ${TURN_LOOK.ringPixels}px ${TURN_LOOK.ringPixels}px 0; transform: translate(-50%, 35%) rotate(45deg); filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.7)); }
+    .ui-board-piece-turn::after { content: ''; position: absolute; inset: -${TURN_LOOK.ringPixels}px; border: ${TURN_LOOK.ringPixels}px solid var(--piece-turn-colour); border-radius: 50%; opacity: 0;
+      filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.55)); animation: ui-board-ripple ${TURN_LOOK.rippleMs}ms ease-out 1 both; }
+    @keyframes ui-board-ripple { from { transform: scale(${TURN_LOOK.rippleFromScale}); opacity: ${TURN_LOOK.rippleAlpha}; } to { transform: scale(${TURN_LOOK.rippleToScale}); opacity: 0; } }
     .ui-board-piece-disc { position: absolute; inset: 0; border-radius: 50%; background: var(--board-piece-rim); filter: var(--piece-filter, none);
       box-shadow: 0 calc(var(--piece-unit) * 0.09) calc(var(--piece-unit) * 0.1) rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(0, 0, 0, 0.5); }
     .ui-board-piece-face { position: absolute; inset: 3%; border-radius: 50%; overflow: hidden; display: grid; place-items: center;
@@ -167,7 +200,6 @@
     .ui-board-piece-face img { width: 100%; height: 100%; object-fit: cover; -webkit-user-drag: none; }
     .ui-board-piece-face svg { width: 72%; height: 72%; fill: color-mix(in srgb, var(--piece-colour) 24%, var(--board-ink)); filter: drop-shadow(0 calc(var(--piece-unit) * 0.025) calc(var(--piece-unit) * 0.02) rgba(0, 0, 0, 0.75)); }
     .ui-board-piece-glyph { font: 700 calc(var(--piece-unit) * 0.4) var(--display); line-height: 1; color: color-mix(in srgb, var(--piece-colour) 24%, var(--board-ink)); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); }
-    .ui-board-piece-rings { position: absolute; inset: -22%; width: 144%; height: 144%; overflow: visible; pointer-events: none; fill: none; }
     /* Health is two arcs of the token's one ring: the same box and border width as the face's, masked to a sector from the top. The lost part is darkened (below full health, at rest too);
        the kept part is lightened (only on a piece being attended to). --health-share is 0 to 1. */
     .ui-board-piece-health { position: absolute; inset: 3%; border-radius: 50%; pointer-events: none; border: max(2px, calc(var(--piece-unit) * 0.05)) solid transparent; }
@@ -177,8 +209,10 @@
     .ui-board-piece-health.is-kept { border-color: color-mix(in srgb, var(--piece-colour) ${100 - HEALTH_LOOK.keptWhiteShare}%, white);
       -webkit-mask-image: conic-gradient(#000 calc(var(--health-share) * 360deg), transparent 0);
       mask-image: conic-gradient(#000 calc(var(--health-share) * 360deg), transparent 0); }
-    .ui-board-piece-chosen { stroke: var(--board-accent); stroke-width: 3; stroke-dasharray: 10 7.3; stroke-linecap: round; transform-box: fill-box; transform-origin: center; animation: ui-board-turn 14s linear infinite; }
-    @keyframes ui-board-turn { to { transform: rotate(360deg); } }
+    /* The chosen ring: solid, the focus colour, a soft glow, and one scale-in (it does not turn). */
+    .ui-board-piece-chosen { position: absolute; inset: calc(-1 * (var(--piece-ring-room) + ${CHOSEN_LOOK.gapPixels}px)); border-radius: 50%; pointer-events: none; border: ${CHOSEN_LOOK.ringPixels}px solid var(--board-accent);
+      box-shadow: 0 0 ${CHOSEN_LOOK.glowPixels}px color-mix(in srgb, var(--board-accent) ${CHOSEN_LOOK.glowShare}%, transparent); animation: ui-board-chosen-in ${CHOSEN_LOOK.scaleInMs}ms ease-out 1 both; }
+    @keyframes ui-board-chosen-in { from { transform: scale(${CHOSEN_LOOK.scaleFrom}); opacity: 0; } to { transform: scale(1); opacity: 1; } }
     .ui-board-piece.is-selected { --piece-lift: calc(var(--board-cell) * -0.05); z-index: 2; }
     .ui-board-piece.is-dragging { --piece-lift: calc(var(--board-cell) * -0.12); --piece-scale: 1.08; z-index: 3; transition: none; }
     .ui-board-piece.is-dragging .ui-board-piece-disc { box-shadow: 0 calc(var(--piece-unit) * 0.22) calc(var(--piece-unit) * 0.2) rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(0, 0, 0, 0.5); }
@@ -207,9 +241,11 @@
     .ui-board-piece.is-name-held:not(.is-selected, .is-hovered, .is-attended, :focus-visible) .ui-board-piece-name { display: none; }
     .ui-board-piece.is-selected .ui-board-piece-name { box-shadow: 0 0 0 1.5px var(--board-accent), 0 2px 6px rgba(0, 0, 0, 0.55); }
     .ui-board[data-detail="plain"] .ui-board-piece:not(.is-selected, .is-hovered, :focus-visible) .ui-board-piece-name,
-    .ui-board[data-detail="flat"] .ui-board-piece-name, .ui-board[data-detail="flat"] .ui-board-piece-badges, .ui-board[data-detail="flat"] .ui-board-piece-rings, .ui-board[data-detail="flat"] .ui-board-piece-face > * { display: none; }
+    .ui-board[data-detail="flat"] .ui-board-piece-name, .ui-board[data-detail="flat"] .ui-board-piece-badges, .ui-board[data-detail="flat"] .ui-board-piece-chosen, .ui-board[data-detail="flat"] .ui-board-piece-face > * { display: none; }
     .ui-board-piece.is-hovered, .ui-board-piece:focus-visible { z-index: 2; }
-    @media (prefers-reduced-motion: reduce) { .ui-board-piece-chosen, .ui-board-piece-halo { animation: none; } .ui-board-piece { transition: none; } }
+    @media (prefers-reduced-motion: reduce) { .ui-board-piece-chosen, .ui-board-piece-turn::after { animation: none; } .ui-board-piece { transition: none; } }
+    /* Reduced motion (above) turns every one-off motion off: the chosen ring's scale-in, the turn ripple and the glide of a piece. The ring and the chevron stay, still.
+       (A comment may not stand before an at-rule here: the low-specificity pass reads it as part of the rule's head.) */
   `, { lowSpecificity: true });
 
   /**
@@ -244,16 +280,8 @@
     return html`<span class="ui-board-piece-glyph">${(piece.name || '?').slice(0, 1)}</span>`;
   };
 
-  /**
-   * The rings round a piece, on a square where 50 is the rim of its disc: its bar as an arc from the top,
-   * and a dashed ring when it is the chosen one.
-   */
-  const RINGS = { box: '-72 -72 144 144', bar: 55.5, chosen: 67, whole: 100 };
-  const pieceRings = (row) => {
-    if (!row.isSelected) return null;
-    return html`<svg class="ui-board-piece-rings" viewBox=${RINGS.box} aria-hidden="true"><circle class="ui-board-piece-chosen" r=${RINGS.chosen} /></svg>`;
-  };
-
+  /** The ring of the chosen piece (CHOSEN_LOOK): drawn by the style sheet, on the piece that is chosen and no other. */
+  const pieceChosenRing = (row) => (row.isSelected ? html`<span class="ui-board-piece-chosen" aria-hidden="true"></span>` : null);
   /**
    * The health of a piece as arcs of its one ring, from what the page handed (`piece.bar`, 0 to 1): the lost part darkened when below full, the kept
    * part lightened when the piece is attended to (Kit.boardPicture.revealOf). A piece handed no bar gets none.
@@ -279,11 +307,11 @@
     const asides = [piece.barLabel, piece.elevation].filter(Boolean).map((aside) => html`<em>${aside}</em>`);
     return html`<button type="button" class=${classes('ui-board-piece', 'is-name-' + row.namePlace, row.isSelected && 'is-selected', row.isUnder && 'is-under', isDragging && 'is-dragging', isHovered && 'is-hovered', isTapped && 'is-tapped', reveal.attended && 'is-attended', reveal.name && 'is-named', row.words.length > 0 && 'has-words')}
       data-piece=${row.id} aria-label=${row.label} aria-pressed=${row.isSelected ? 'true' : 'false'} style=${pieceStyle(row, named)}>
-      <span class="ui-board-piece-halo"></span>
-      <span class="ui-board-piece-barbs"></span>
+      <span class="ui-board-piece-turn"></span>
+      <span class="ui-board-piece-teeth"></span>
       <span class="ui-board-piece-disc"><span class="ui-board-piece-face">${pieceFace(piece, figures)}</span></span>
       ${pieceHealth(row, reveal)}
-      ${pieceRings(row)}
+      ${pieceChosenRing(row)}
       ${facing}
       ${row.marks.map((mark) => html`<span class="ui-board-piece-mark" aria-hidden="true">${mark}</span>`)}
       ${badges}
