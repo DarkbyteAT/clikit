@@ -34,7 +34,7 @@
   const KIT_TABLES = { ...TABLES, objectPainters: PROPS };
 
   /** The props that are data (each may be a signal). The `on...` props are callbacks and are passed as they are. */
-  const DATA_PROPS = ['board', 'light', 'scale', 'art', 'showGrid', 'gridMajorEvery', 'pieces', 'selected', 'overlays', 'areas', 'areaLooks', 'veils', 'gridStrength', 'marks', 'rulers', 'pings', 'cursors', 'glows', 'effects', 'effectLooks', 'regions', 'regionLooks', 'ambient', 'palette', 'figures', 'fitTo', 'namePlaces', 'tool', 'can', 'viewer', 'camera', 'insets', 'label', 'terrainLooks', 'pieceStates', 'objectPainters', 'showFiguresFrom', 'namesShow', 'namesKey', 'layers', 'zoomLimits', 'pieceLeastPress', 'class'];
+  const DATA_PROPS = ['board', 'light', 'scale', 'art', 'showGrid', 'gridMajorEvery', 'pieces', 'selected', 'overlays', 'areas', 'areaLooks', 'veils', 'gridStrength', 'marks', 'rulers', 'pings', 'cursors', 'glows', 'effects', 'effectLooks', 'regions', 'regionLooks', 'ambient', 'palette', 'figures', 'fitTo', 'namePlaces', 'tool', 'can', 'viewer', 'camera', 'insets', 'label', 'terrainLooks', 'pieceStates', 'objectPainters', 'showFiguresFrom', 'vignette', 'namesShow', 'namesKey', 'layers', 'zoomLimits', 'pieceLeastPress', 'class'];
   /** The callback each intent of Kit.boardGestures is delivered to, beside `onIntent` which gets them all. */
   const INTENT_HANDLERS = {
     pieceMoved: 'onPieceMoved', pieceChosen: 'onPieceChosen', pieceHovered: 'onPieceHovered', cellChosen: 'onCellChosen', cellFocused: 'onCellFocused',
@@ -58,7 +58,7 @@
    * @type {Object<string, string[]>}
    */
   const PROP_CANVASES = {
-    board: EVERY_CANVAS, light: EVERY_CANVAS, layers: EVERY_CANVAS, palette: EVERY_CANVAS, terrainLooks: ['under', 'light'], objectPainters: ['under'], art: ['under'], showGrid: ['under'], gridMajorEvery: ['under'], overlays: ['under', 'over'], areas: ['under'], areaLooks: ['under'], veils: ['under'], gridStrength: ['under'], marks: ['under'],
+    board: EVERY_CANVAS, light: EVERY_CANVAS, layers: EVERY_CANVAS, palette: EVERY_CANVAS, terrainLooks: ['under', 'light'], objectPainters: ['under'], art: ['under'], showGrid: ['under'], gridMajorEvery: ['under'], vignette: ['over'], overlays: ['under', 'over'], areas: ['under'], areaLooks: ['under'], veils: ['under'], gridStrength: ['under'], marks: ['under'],
     // A piece's aura is painted under it; the dark between pools of light is part of the fog, which also trims the pools.
     // A region's fill is cleared round each piece, and its label chip keeps clear of the pieces (drawn on 'over', above them): both follow a move.
     pieces: ['under', REGIONS_CANVAS, 'over'], pieceStates: ['under'], glows: ['under', 'light'], ambient: ['under', 'light'], regions: [REGIONS_CANVAS, 'over'], regionLooks: [REGIONS_CANVAS, 'over'],
@@ -223,7 +223,7 @@
     .ui-board-piece-badges { position: absolute; top: -8%; right: -12%; display: flex; gap: 1px; pointer-events: none; }
     .ui-board-piece-badges span { display: grid; place-items: center; width: max(14px, calc(var(--board-cell) * 0.32)); height: max(14px, calc(var(--board-cell) * 0.32)); border-radius: 50%;
       font: 700 max(8px, calc(var(--board-cell) * 0.19)) var(--body); line-height: 1; color: var(--board-ink); background: var(--badge-colour, var(--board-label)); box-shadow: 0 0 0 1.5px var(--board-piece-rim), 0 1px 3px rgba(0, 0, 0, 0.6); }
-    .ui-board-piece-name { position: absolute; left: 50%; top: calc(50% + var(--piece-unit) * ${NAME_BOX.reach}); transform: translateX(-50%); pointer-events: none; white-space: nowrap; max-width: calc(var(--board-cell) * ${NAME_BOX.mostCells}); overflow: hidden; text-overflow: ellipsis;
+    .ui-board-piece-name { position: absolute; left: 50%; top: calc(50% + var(--piece-unit) * ${NAME_BOX.reach}); transform: translateX(-50%); pointer-events: none; white-space: nowrap; max-width: calc(var(--board-cell) * var(--name-cells, ${NAME_BOX.mostCells})); overflow: hidden; text-overflow: ellipsis;
       padding: 0.12em 0.62em 0.2em; border-radius: 99px; font: 600 clamp(${NAME_BOX.font.least}px, calc(var(--board-cell) * ${NAME_BOX.font.share}), ${NAME_BOX.font.most}px) var(--body); letter-spacing: 0.01em; color: var(--board-ink);
       background: color-mix(in srgb, var(--board-label) 93%, transparent); box-shadow: 0 0 0 1px var(--piece-colour), 0 2px 6px rgba(0, 0, 0, 0.55); }
     .ui-board-piece-who { font-weight: inherit; }
@@ -263,7 +263,7 @@
 
   /** The inline style of a piece: where it stands, how large, its colour, and what its states set. */
   const pieceStyle = (row, named) => {
-    const own = { '--piece-x': row.x, '--piece-y': row.y, '--piece-span': row.span, '--piece-colour': cssColour(row.piece.colour, named) };
+    const own = { '--piece-x': row.x, '--piece-y': row.y, '--piece-span': row.span, '--piece-colour': cssColour(row.piece.colour, named), ...(row.nameCells ? { '--name-cells': row.nameCells } : {}) };
     return Object.entries({ ...own, ...row.vars }).map(([name, value]) => name + ': ' + value).join('; ');
   };
 
@@ -1006,6 +1006,7 @@
         fogChannels: local.fogChannels,
         fontFamily: local.fontFamily,
         showGrid: local.props.showGrid !== false,
+        hasVignette: local.props.vignette !== false,
         gridMajorEvery: local.props.gridMajorEvery || 0,
         art: artOf(),
         scale: local.props.scale,
@@ -1390,6 +1391,7 @@
    *   Every one of these tables, and props.regionLooks and props.objectPainters, is the kit's rows with the page's laid over them: handing one row of your own loses none of the kit's; a row of the same name replaces the kit's whole
    * @param {Object<string, function(CanvasRenderingContext2D, {palette: Object<string, string>}, number, number): void>} [props.objectPainters]  things that stand on a cell, by the id a terrain look's `prop` names:
    *   rows laid over Kit.boardDraw.PROPS. Each paints one cell at (x, y) on a context whose unit is one cell; `frame.palette` holds the board's tokens and the page's colours as colours a canvas takes
+   * @param {boolean} [props.vignette=true]  the soft darkening toward the edges of the box, painted by the board over everything on it; false paints none, for a page whose art or own layer has an edge of its own
    * @param {'always'|'hover'|'never'} [props.namesShow='hover']  when a name shows beside its token: 'always'; 'hover': on the piece under the pointer, the chosen one, the one whose turn it is (state `turn`, or the piece the `overlays.reach` is for), the ones aimed at (`overlays.targets`), the one a touch last tapped, and on every piece while `namesKey` is held; 'never'. The words a state gives ("last seen") show whatever this says
    * @param {string} [props.namesKey='Alt']  the `key` of the keyboard event that shows every name while it is held (with 'hover'); released, or when the window loses focus, they go. The release is taken (default prevented) when names were shown for it, so a browser does not open its menu bar
    * @param {number} [props.showFiguresFrom]  the cell size, in CSS pixels, from which every name carries its piece's figures (`barLabel`, `elevation`); below it only the piece pointed at, chosen, tapped or focused shows them. A page that hands none has no figures on its names. 0 shows them always; a name with figures is longer, so fewer fit beside their pieces

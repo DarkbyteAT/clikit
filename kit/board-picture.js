@@ -868,10 +868,11 @@
    * @param {Object} [options.scale]                     Kit.boardGeometry Scale: converts an aura to cells
    * @param {Object} [options.tiling]                    a Kit.tiling: where a cell's middle is; default squares
    * @param {{cellPixels?: number, isBlocked?: function(number, number): boolean, withFigures?: boolean, places?: Array<{id: string, x: number, y: number}>}|null} [options.names]  given: each name is placed
-   *   where it covers no neighbour (Kit.boardGeometry.namePlaces; `withFigures`: the bar's figures and the height are on the label too); absent: each takes the place its slot names
-   * @returns {Array<{id: string, piece: Object, x: number, y: number, span: number, namePlace: string, nameBox: ({x0: number, y0: number, x1: number, y1: number}|null), words: string[], stateIds: string[], vars: Object<string, string>, marks: string[],
+   *   where it covers no neighbour (Kit.boardGeometry.nameLayout; `withFigures`: the bar's figures and the height are on the label too); absent: each takes the place its slot names
+   * @returns {Array<{id: string, piece: Object, x: number, y: number, span: number, namePlace: string, nameCells: (number|null), nameBox: ({x0: number, y0: number, x1: number, y1: number}|null), words: string[], stateIds: string[], vars: Object<string, string>, marks: string[],
    *   isSelected: boolean, isUnder: boolean, isGhost: boolean, label: string, auraCells: number, auraColour: (string|undefined)}>}
    *   x, y: the centre of its drawing in cells; span: cells across; a piece in a ghost state (a `ghost: true` row) has no name, words, figures or label and comes after the others; auraCells: radius from its centre, 0 for none;
+   *   nameCells: how wide its name label is drawn in cells where it has no room whole (cut short with an ellipsis; Kit.boardGeometry.nameLayout), else null
    *   nameBox: the cells its name label is taken to cover (Kit.boardGeometry.nameBox), null when names are not placed or its own is held back
    * @complexity O(n log n), n = pieces
    */
@@ -886,17 +887,18 @@
     const wordsOf = (piece) => (piece.note ? [piece.note] : knownStates(piece).map((id) => states[id].words).filter(Boolean));
     // A label is as long as everything set on it: the name, the words of its states, and its figures where they show.
     const lettersOf = (piece) => [piece.name, ...wordsOf(piece), ...(names && names.withFigures ? [piece.barLabel, piece.elevation] : [])].filter(Boolean).join(' ').length;
-    const places = names ? Kit.boardGeometry.namePlaces(everyPlaced, { ...names, lettersOf }) : null;
+    const layout = names ? Kit.boardGeometry.nameLayout(everyPlaced, { ...names, lettersOf }) : null;
     const placeRows = (names && names.places) || Kit.boardGeometry.NAME_PLACES;
     // Where the label lies, in cells, for a press on a name; none when names are not placed or this one is held back.
     const boxOf = (placed) => {
-      const place = places ? placeRows.find((row) => row.id === places.get(placed.piece.id)) : null;
-      return place ? Kit.boardGeometry.nameBox(placed, place, lettersOf(placed.piece), names.cellPixels || Kit.boardGeometry.DEFAULT_CELL_PIXELS) : null;
+      const laid = layout ? layout.get(placed.piece.id) : null;
+      const place = laid ? placeRows.find((row) => row.id === laid.place) : null;
+      return place ? Kit.boardGeometry.nameBox(placed, place, lettersOf(placed.piece), names.cellPixels || Kit.boardGeometry.DEFAULT_CELL_PIXELS, laid.cells === null ? undefined : laid.cells) : null;
     };
     const ghostRows = Kit.boardGeometry.placedPieces(allPieces.filter(isGhost), () => false, tiling).map((placed) => {
       const piece = /** @type {Object} */ (placed.piece), stateIds = knownStates(piece);
       return {
-        id: piece.id, piece, x: placed.x, y: placed.y, span: placed.span, namePlace: placed.name, stateIds, words: [], nameBox: null, vars: Object.assign({}, ...stateIds.map((id) => states[id].vars || {})), marks: [],
+        id: piece.id, piece, x: placed.x, y: placed.y, span: placed.span, namePlace: placed.name, nameCells: null, stateIds, words: [], nameBox: null, vars: Object.assign({}, ...stateIds.map((id) => states[id].vars || {})), marks: [],
         isSelected: false, isUnder: false, isGhost: true, label: '', auraCells: 0, auraColour: undefined,
       };
     });
@@ -906,7 +908,7 @@
       // The bar's figures (hit points, as a page writes them) are spoken too: a page hands a viewer only what they may know.
       const spoken = [piece.name, piece.barLabel, ...stateIds.map((id) => states[id].label), ...(piece.badges || []).map((badge) => badge.label), piece.elevation ? 'height ' + piece.elevation : '', piece.note];
       return {
-        id: piece.id, piece, x: placed.x, y: placed.y, span: placed.span, namePlace: places ? places.get(piece.id) : placed.name, stateIds,
+        id: piece.id, piece, x: placed.x, y: placed.y, span: placed.span, namePlace: layout ? layout.get(piece.id).place : placed.name, nameCells: layout ? layout.get(piece.id).cells : null, stateIds,
         words: wordsOf(piece),
         nameBox: boxOf(placed),
         vars: Object.assign({}, ...stateIds.map((id) => states[id].vars || {})),

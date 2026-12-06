@@ -892,6 +892,15 @@ test('the cells that touch the whole viewport are the cells in view, on every gr
   });
 });
 
+test('the vignette is painted by default and not at all where the page turns it off, and an effects canvas with none is still fixed to the screen', () => {
+  const FULL_BOX_FILLS = 1;
+  const frameOf = (extra = {}) => ({ ...overlayFrame('square', { zoom: DESK_ZOOM }), ...extra });
+  assert.strictEqual(countOf(paintedEffects(frameOf()), 'fillRect'), FULL_BOX_FILLS, 'a board that says nothing paints the vignette: one fill over the whole box');
+  assert.strictEqual(countOf(paintedEffects(frameOf({ hasVignette: true })), 'fillRect'), FULL_BOX_FILLS, 'asked for, it paints');
+  assert.strictEqual(countOf(paintedEffects(frameOf({ hasVignette: false })), 'fillRect'), 0, 'turned off, it paints nothing');
+  assert.strictEqual(Kit.boardDraw.isFixedToScreen({ hasVignette: false }, ['effects']), true, 'with no vignette and nothing else, the canvas is empty and the same under a pan');
+});
+
 test('the effects canvas is the same picture under a pan only when it holds the vignette alone', () => {
   const layers = ['effects'];
   assert.strictEqual(Kit.boardDraw.isFixedToScreen({}, layers), true, 'nothing placed by the camera');

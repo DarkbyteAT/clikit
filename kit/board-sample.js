@@ -108,12 +108,12 @@
         '</svg>'
     );
 
-  /** The pieces: four heroes, and foes that between them are large, share a cell, lie fallen, fly, and hide. */
+  /** The pieces: four heroes, and foes that between them are large, share a cell, lie fallen, fly, and hide. Bram and Tamsin stand on neighbouring cells, one above the other, so the board's own screen shows two name plates stacking, one above and one below. */
   const PIECES = [
     { id: 'wren', owner: 'ann', side: 'hero', x: 10, y: 9, name: 'Wren', figure: 'blade', colour: '#4fd1c5', states: ['turn'], bar: 0.9, barLabel: '27/30', facing: -Math.PI / 2 },
     { id: 'bram', owner: 'bob', side: 'hero', x: 12, y: 10, name: 'Bram', figure: 'shield', colour: '#f6ad55', bar: 0.32, barLabel: '12/38', badges: [{ id: 'poison', icon: '☠', label: 'poisoned', colour: '#3f7d3a' }] },
     { id: 'isolde', owner: 'cy', side: 'hero', x: 9, y: 11, name: 'Isolde', figure: 'staff', colour: '#b794f4', bar: 1, barLabel: '22/22', aura: { radius: 10, colour: '#b794f4' } },
-    { id: 'tamsin', owner: 'di', side: 'hero', x: 13, y: 12, name: 'Tamsin', figure: 'bow', colour: '#7ddc8a', bar: 0.7, barLabel: '19/27' },
+    { id: 'tamsin', owner: 'di', side: 'hero', x: 12, y: 11, name: 'Tamsin', figure: 'bow', colour: '#7ddc8a', bar: 0.7, barLabel: '19/27' },
     { id: 'warden', owner: 'gm', side: 'foe', x: 11, y: 4, size: 2, name: 'Bone Warden', figure: 'skull', colour: FOE_COLOUR, bar: 0.8, states: ['foe'] },
     { id: 'rat-a', owner: 'gm', side: 'foe', x: 13, y: 7, name: 'Gnawer', figure: 'beast', colour: FOE_COLOUR, bar: 1, states: ['foe'] },
     { id: 'rat-b', owner: 'gm', side: 'foe', x: 13, y: 7, name: 'Gnawer', figure: 'beast', colour: FOE_COLOUR, bar: 0.3, states: ['foe'] },

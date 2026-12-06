@@ -1956,16 +1956,19 @@
     });
   };
 
-  /** The effects layer, in CSS pixels: the keyboard cursor, rulers, pings, what just landed on a piece, other people's cursors, what a drag has used, the vignette. */
+  /** The effects layer, in CSS pixels: the keyboard cursor, rulers, pings, what just landed on a piece, other people's cursors, what a drag has used, the vignette (unless `frame.hasVignette` is false). */
   const paintEffects = (context, frame) => {
     toScreenSpace(context, frame);
     const zoom = frame.camera.zoom;
     const { width, height } = frame.viewport;
-    const shade = context.createRadialGradient(width * HALF, height * HALF, Math.min(width, height) * EFFECT.vignetteFrom, width * HALF, height * HALF, Math.hypot(width, height) * HALF);
-    shade.addColorStop(0, shadeOf(0));
-    shade.addColorStop(1, shadeOf(EFFECT.vignetteAlpha));
-    context.fillStyle = shade;
-    context.fillRect(0, 0, width, height);
+    // The vignette belongs to the screen, and is the board's own finish: a page that paints its own edge darkening (or whose art has one) turns it off.
+    if (frame.hasVignette !== false) {
+      const shade = context.createRadialGradient(width * HALF, height * HALF, Math.min(width, height) * EFFECT.vignetteFrom, width * HALF, height * HALF, Math.hypot(width, height) * HALF);
+      shade.addColorStop(0, shadeOf(0));
+      shade.addColorStop(1, shadeOf(EFFECT.vignetteAlpha));
+      context.fillStyle = shade;
+      context.fillRect(0, 0, width, height);
+    }
     if (frame.cursorCell && !isSquareFrame(frame)) {
       // One line just inside the hexagon's rim: its six corners, brought in by the same inset in CSS pixels.
       const tiling = tilingOfFrame(frame), middle = tiling.centre(frame.cursorCell), shrink = 1 - HEX_LOOK.cursorInset / (zoom * HALF);

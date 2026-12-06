@@ -131,7 +131,7 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [stadium.js](#stadiumjs) (8) - Kit stadium: a sports ground dressed from data.
 - [ui/disclosure.js](#uidisclosurejs) (1) - Kit ui disclosure: one line that opens to show more beneath it, and shuts again.
 - [board-camera.js](#board-camerajs) (22) - Kit board camera: where a flat board sits on a screen, as plain data and the maths over it.
-- [board-geometry.js](#board-geometryjs) (41) - Kit board geometry: the questions a flat tabletop board is asked about points, cells, pieces and ink.
+- [board-geometry.js](#board-geometryjs) (42) - Kit board geometry: the questions a flat tabletop board is asked about points, cells, pieces and ink.
 - [board-gestures.js](#board-gesturesjs) (9) - Kit board gestures: what a person's hand on a flat tabletop board means, as a pure state machine.
 - [walk.js](#walkjs) (10) - Kit walk: a planned walk over a tiling, and what each step of it costs.
 - [board-picture.js](#board-picturejs) (50) - Kit board picture: what is drawn of a flat tabletop board, as plain data, before anything draws it.
@@ -18272,7 +18272,7 @@ a further one. Single-cell pieces on the same cell share it by STACK_SLOTS; a la
 
 **Complexity** O(n log n) time for the ordering, O(n) space, n = pieces
 
-### `Kit.boardGeometry.nameBox(placed, place, letters, cellPixels)`
+### `Kit.boardGeometry.nameBox(placed, place, letters, cellPixels, mostCells = NAME_BOX.mostCells)`
 
 The cells a name label would cover, sitting at one of NAME_PLACES beside a placed piece.
 
@@ -18280,17 +18280,19 @@ The cells a name label would cover, sitting at one of NAME_PLACES beside a place
 - `place` *{x: number, y: number}* - a row of NAME_PLACES
 - `letters` *number* - how many letters the label holds
 - `cellPixels` *number* - CSS pixels a cell is drawn at: a label's type has a least size, so it is larger in cells when the board is small
+- `[mostCells=NAME_BOX.mostCells]` *number* - the widest the label may be, in cells: a label with no room whole is cut to what it has (nameLayout)
 
 **Returns** *{x0: number, y0: number, x1: number, y1: number}* in cells
 
-### `Kit.boardGeometry.namePlaces(placed, { cellPixels = DEFAULT_CELL_PIXELS, isBlocked = () => false, places = NAME_PLACES, lettersOf = (piece) => String(piece.name || '').length, opening = UNBOUNDED } = {})`
+### `Kit.boardGeometry.nameLayout(placed, { cellPixels = DEFAULT_CELL_PIXELS, isBlocked = () => false, places = NAME_PLACES, lettersOf = (piece) => String(piece.name || '').length, opening = UNBOUNDED } = {})`
 
-Where each piece's name sits, so that as few as can be lie on a neighbouring piece, on an object or on
+Where each piece's name sits and how wide it is drawn, so that as few as can be lie on a neighbouring piece, on an object or on
 another name, and none whose piece stands in the opening runs out of it (under a panel). Pieces are placed
 in the order given: an earlier one keeps its place and a later one moves. Of the places a name may take, the
-first that lies in the opening and covers nothing is taken; else the first that lies in the opening (a name
-on a neighbour is still read, one under a panel is not); else the first. A piece whose middle is outside
-the opening is placed as if there were none. A piece whose slot holds its name back (three or more sharing
+first that lies in the opening and covers nothing is taken. Where no place holds the name whole, it is cut short with an ellipsis to the
+widest that does fit at some place (never narrower than `NAME_BOX.leastPixels`), the first such place in order if two fit alike. Where none
+fits even so, the first place that lies in the opening (a name on a neighbour is still read, one under a panel is not), else the first.
+A piece whose middle is outside the opening is placed as if there were none. A piece whose slot holds its name back (three or more sharing
 a cell) stays held.
 
 - `placed` *Array\<{piece: PieceLike, x: number, y: number, span: number, name: string}\>* - rows of placedPieces
@@ -18301,9 +18303,24 @@ a cell) stays held.
 - `[options.lettersOf]` *function(PieceLike): number* - how many letters a piece's label holds; default: its name's
 - `[options.opening]` *{x0: number, y0: number, x1: number, y1: number}* - the part of the board no panel covers, in cells; default: unbounded
 
+**Returns** *Map\<string, {place: string, cells: (number\|null)}\>* piece id to the id of a place, or 'held', and how wide its label is drawn in cells: null where it is drawn whole
+
+**Complexity** O(n * places * widths * k), n = pieces, widths = the tries at one place (a handful), k = pieces and names within a label's length of each (a hash by cell finds them)
+
+```js
+Kit.boardGeometry.nameLayout(Kit.boardGeometry.placedPieces([{ id: 'a', x: 1, y: 1, name: 'Wren' }, { id: 'b', x: 1, y: 2, name: 'Bram' }])).get('a') // { place: 'above', cells: null }: Bram stands below
+```
+
+### `Kit.boardGeometry.namePlaces(placed, options)`
+
+Where each piece's name sits: the places of nameLayout alone, for a caller that does not cut a label short.
+
+- `placed` *Array\<{piece: PieceLike, x: number, y: number, span: number, name: string}\>* - rows of placedPieces
+- `[options]` *Object* - as for nameLayout
+
 **Returns** *Map\<string, string\>* piece id to the id of a place, or 'held'
 
-**Complexity** O(n * places * k), n = pieces, k = pieces and names within a label's length of each (a hash by cell finds them)
+**Complexity** as nameLayout
 
 ```js
 Kit.boardGeometry.namePlaces(Kit.boardGeometry.placedPieces([{ id: 'a', x: 1, y: 1, name: 'Wren' }, { id: 'b', x: 1, y: 2, name: 'Bram' }])).get('a') // 'above': Bram stands below
@@ -19474,9 +19491,9 @@ own `note`, else the words of each state it is in.
 - `[options.states]` *Object\<string, PieceState\>* - default PIECE_STATES
 - `[options.scale]` *Object* - Kit.boardGeometry Scale: converts an aura to cells
 - `[options.tiling]` *Object* - a Kit.tiling: where a cell's middle is; default squares
-- `[options.names]` *{cellPixels?: number, isBlocked?: function(number, number): boolean, withFigures?: boolean, places?: Array\<{id: string, x: number, y: number}\>}\|null* - given: each name is placed where it covers no neighbour (Kit.boardGeometry.namePlaces; `withFigures`: the bar's figures and the height are on the label too); absent: each takes the place its slot names
+- `[options.names]` *{cellPixels?: number, isBlocked?: function(number, number): boolean, withFigures?: boolean, places?: Array\<{id: string, x: number, y: number}\>}\|null* - given: each name is placed where it covers no neighbour (Kit.boardGeometry.nameLayout; `withFigures`: the bar's figures and the height are on the label too); absent: each takes the place its slot names
 
-**Returns** *Array\<{id: string, piece: Object, x: number, y: number, span: number, namePlace: string, nameBox: ({x0: number, y0: number, x1: number, y1: number}\|null), words: string[], stateIds: string[], vars: Object\<string, string\>, marks: string[], isSelected: boolean, isUnder: boolean, isGhost: boolean, label: string, auraCells: number, auraColour: (string\|undefined)}\>* x, y: the centre of its drawing in cells; span: cells across; a piece in a ghost state (a `ghost: true` row) has no name, words, figures or label and comes after the others; auraCells: radius from its centre, 0 for none; nameBox: the cells its name label is taken to cover (Kit.boardGeometry.nameBox), null when names are not placed or its own is held back
+**Returns** *Array\<{id: string, piece: Object, x: number, y: number, span: number, namePlace: string, nameCells: (number\|null), nameBox: ({x0: number, y0: number, x1: number, y1: number}\|null), words: string[], stateIds: string[], vars: Object\<string, string\>, marks: string[], isSelected: boolean, isUnder: boolean, isGhost: boolean, label: string, auraCells: number, auraColour: (string\|undefined)}\>* x, y: the centre of its drawing in cells; span: cells across; a piece in a ghost state (a `ghost: true` row) has no name, words, figures or label and comes after the others; auraCells: radius from its centre, 0 for none; nameCells: how wide its name label is drawn in cells where it has no room whole (cut short with an ellipsis; Kit.boardGeometry.nameLayout), else null nameBox: the cells its name label is taken to cover (Kit.boardGeometry.nameBox), null when names are not placed or its own is held back
 
 **Complexity** O(n log n), n = pieces
 
@@ -20341,6 +20358,7 @@ Every prop, type and event is listed with its shape in the typed declarations a 
 - `[props.terrainLooks]` *Object\<string, Object\>* - how each kind of terrain is drawn, by terrain id: rows laid over Kit.boardPicture.TERRAIN_LOOKS
 - `[props.effectLooks]` *Object\<string, {colour: string, ring?: boolean, text?: string}\>* - passing effects by kind: rows laid over Kit.boardPicture.PIECE_EFFECTS. Every one of these tables, and props.regionLooks and props.objectPainters, is the kit's rows with the page's laid over them: handing one row of your own loses none of the kit's; a row of the same name replaces the kit's whole
 - `[props.objectPainters]` *Object\<string, function(CanvasRenderingContext2D, {palette: Object\<string, string\>}, number, number): void\>* - things that stand on a cell, by the id a terrain look's `prop` names: rows laid over Kit.boardDraw.PROPS. Each paints one cell at (x, y) on a context whose unit is one cell; `frame.palette` holds the board's tokens and the page's colours as colours a canvas takes
+- `[props.vignette=true]` *boolean* - the soft darkening toward the edges of the box, painted by the board over everything on it; false paints none, for a page whose art or own layer has an edge of its own
 - `[props.namesShow='hover']` *'always'\|'hover'\|'never'* - when a name shows beside its token: 'always'; 'hover': on the piece under the pointer, the chosen one, the one whose turn it is (state `turn`, or the piece the `overlays.reach` is for), the ones aimed at (`overlays.targets`), the one a touch last tapped, and on every piece while `namesKey` is held; 'never'. The words a state gives ("last seen") show whatever this says
 - `[props.namesKey='Alt']` *string* - the `key` of the keyboard event that shows every name while it is held (with 'hover'); released, or when the window loses focus, they go. The release is taken (default prevented) when names were shown for it, so a browser does not open its menu bar
 - `[props.showFiguresFrom]` *number* - the cell size, in CSS pixels, from which every name carries its piece's figures (`barLabel`, `elevation`); below it only the piece pointed at, chosen, tapped or focused shows them. A page that hands none has no figures on its names. 0 shows them always; a name with figures is longer, so fewer fit beside their pieces 0 shows them always (a game master reading hit points at a glance on a board fitted small); names with figures are longer, so fewer fit beside their pieces

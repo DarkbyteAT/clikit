@@ -122,15 +122,17 @@
    * style sheet is written from the same numbers.
    *   reach      from a piece's middle to the near edge of its label, in spans of the piece
    *   font       the label's type size in CSS pixels: `share` of a cell, never under `least` (12, the least pale text on a dark pill that reads on a phone) or over `most` (13, the type of the labels on the canvases)
-   *   letter     width of an average letter, in type sizes
-   *   padding    both ends of the pill together, in type sizes
+   *   letter     width of an average letter, in type sizes: a little over the measured average (0.6) so a label is never wider than the room worked out for it
+   *   padding    both ends of the pill together and its edge, in type sizes
    *   height     of the pill, in type sizes
    *   mostCells  the widest a label is drawn, in cells: a longer name is cut short
+   *   leastPixels  the narrowest a label is cut to where it has no room whole, CSS pixels: about four letters and the ellipsis
+   *   stepCells  how much narrower each try is, in cells, when a label is cut to fit
    *   inset      how far, in cells, a label may reach onto a blocked cell before it counts as covering it
    */
   /** The cell size names are placed for when none is given, CSS pixels: a board at an ordinary zoom. */
   const DEFAULT_CELL_PIXELS = 48;
-  const NAME_BOX = { reach: 0.52, font: { least: 12, share: 0.22, most: 13 }, letter: 0.58, padding: 1.3, height: 1.7, mostCells: 3.4, inset: 0.08 };
+  const NAME_BOX = { reach: 0.52, font: { least: 12, share: 0.22, most: 13 }, letter: 0.62, padding: 1.4, height: 1.7, mostCells: 3.4, leastPixels: 56, stepCells: 0.25, inset: 0.08 };
   /**
    * Opening of a cone, in radians: a cone is as wide at any distance as it is long to there (the common tabletop
    * rule), so half its opening is the angle whose tangent is one half.
@@ -264,11 +266,12 @@
    * @param {{x: number, y: number}} place                  a row of NAME_PLACES
    * @param {number} letters      how many letters the label holds
    * @param {number} cellPixels   CSS pixels a cell is drawn at: a label's type has a least size, so it is larger in cells when the board is small
+   * @param {number} [mostCells=NAME_BOX.mostCells]  the widest the label may be, in cells: a label with no room whole is cut to what it has (nameLayout)
    * @returns {{x0: number, y0: number, x1: number, y1: number}} in cells
    */
-  const nameBox = (placed, place, letters, cellPixels) => {
+  const nameBox = (placed, place, letters, cellPixels, mostCells = NAME_BOX.mostCells) => {
     const type = Kit.math.clamp(cellPixels * NAME_BOX.font.share, NAME_BOX.font.least, NAME_BOX.font.most) / cellPixels;
-    const width = Math.min(NAME_BOX.mostCells, (letters * NAME_BOX.letter + NAME_BOX.padding) * type), height = NAME_BOX.height * type;
+    const width = Math.min(mostCells, NAME_BOX.mostCells, (letters * NAME_BOX.letter + NAME_BOX.padding) * type), height = NAME_BOX.height * type;
     const near = NAME_BOX.reach * placed.span;
     // Along the way the label lies it starts at the piece's reach; across it, it is centred on the piece.
     const from = (step, length) => (step === 0 ? -length / 2 : step > 0 ? near : -near - length);
@@ -299,12 +302,13 @@
   const boxesMeet = (first, second) => first.x0 < second.x1 && second.x0 < first.x1 && first.y0 < second.y1 && second.y0 < first.y1;
 
   /**
-   * Where each piece's name sits, so that as few as can be lie on a neighbouring piece, on an object or on
+   * Where each piece's name sits and how wide it is drawn, so that as few as can be lie on a neighbouring piece, on an object or on
    * another name, and none whose piece stands in the opening runs out of it (under a panel). Pieces are placed
    * in the order given: an earlier one keeps its place and a later one moves. Of the places a name may take, the
-   * first that lies in the opening and covers nothing is taken; else the first that lies in the opening (a name
-   * on a neighbour is still read, one under a panel is not); else the first. A piece whose middle is outside
-   * the opening is placed as if there were none. A piece whose slot holds its name back (three or more sharing
+   * first that lies in the opening and covers nothing is taken. Where no place holds the name whole, it is cut short with an ellipsis to the
+   * widest that does fit at some place (never narrower than `NAME_BOX.leastPixels`), the first such place in order if two fit alike. Where none
+   * fits even so, the first place that lies in the opening (a name on a neighbour is still read, one under a panel is not), else the first.
+   * A piece whose middle is outside the opening is placed as if there were none. A piece whose slot holds its name back (three or more sharing
    * a cell) stays held.
    * @param {Array<{piece: PieceLike, x: number, y: number, span: number, name: string}>} placed  rows of placedPieces
    * @param {Object} [options]
@@ -313,11 +317,11 @@
    * @param {Array<{id: string, x: number, y: number}>} [options.places=NAME_PLACES]
    * @param {function(PieceLike): number} [options.lettersOf]  how many letters a piece's label holds; default: its name's
    * @param {{x0: number, y0: number, x1: number, y1: number}} [options.opening]  the part of the board no panel covers, in cells; default: unbounded
-   * @returns {Map<string, string>} piece id to the id of a place, or 'held'
-   * @complexity O(n * places * k), n = pieces, k = pieces and names within a label's length of each (a hash by cell finds them)
-   * @example Kit.boardGeometry.namePlaces(Kit.boardGeometry.placedPieces([{ id: 'a', x: 1, y: 1, name: 'Wren' }, { id: 'b', x: 1, y: 2, name: 'Bram' }])).get('a') // 'above': Bram stands below
+   * @returns {Map<string, {place: string, cells: (number|null)}>} piece id to the id of a place, or 'held', and how wide its label is drawn in cells: null where it is drawn whole
+   * @complexity O(n * places * widths * k), n = pieces, widths = the tries at one place (a handful), k = pieces and names within a label's length of each (a hash by cell finds them)
+   * @example Kit.boardGeometry.nameLayout(Kit.boardGeometry.placedPieces([{ id: 'a', x: 1, y: 1, name: 'Wren' }, { id: 'b', x: 1, y: 2, name: 'Bram' }])).get('a') // { place: 'above', cells: null }: Bram stands below
    */
-  const namePlaces = (placed, { cellPixels = DEFAULT_CELL_PIXELS, isBlocked = () => false, places = NAME_PLACES, lettersOf = (piece) => String(piece.name || '').length, opening = UNBOUNDED } = {}) => {
+  const nameLayout = (placed, { cellPixels = DEFAULT_CELL_PIXELS, isBlocked = () => false, places = NAME_PLACES, lettersOf = (piece) => String(piece.name || '').length, opening = UNBOUNDED } = {}) => {
     // Everything a label might lie on is filed under each cell it touches, so a label looks only at its own cells.
     const filed = new Map();
     const cellsOf = (box) => {
@@ -343,24 +347,54 @@
       }
       return !coversBlocked(box);
     };
-    const chosen = new Map();
+    const leastCells = NAME_BOX.leastPixels / cellPixels;
+    const layout = new Map();
     placed.forEach((row) => {
       if (row.name === 'held') {
-        chosen.set(row.piece.id, 'held');
+        layout.set(row.piece.id, { place: 'held', cells: null });
         return;
       }
       const letters = lettersOf(row.piece);
       const own = places.find((place) => place.id === row.name);
       const order = own ? [own, ...places.filter((place) => place !== own)] : places;
-      const boxOf = (place) => nameBox(row, place, letters, cellPixels);
+      const boxOf = (place, mostCells) => nameBox(row, place, letters, cellPixels, mostCells);
       // A piece out of the opening has no side that keeps its name in view, so every place fits it alike.
-      const fits = isPointInBox(row, opening) ? (place) => isBoxInBox(boxOf(place), opening) : () => true;
-      const place = order.find((candidate) => fits(candidate) && isFree(boxOf(candidate), row)) || order.find(fits) || order[0];
-      chosen.set(row.piece.id, place.id);
+      const fits = isPointInBox(row, opening) ? (box) => isBoxInBox(box, opening) : () => true;
+      const whole = order.find((candidate) => fits(boxOf(candidate)) && isFree(boxOf(candidate), row));
+      if (whole) {
+        layout.set(row.piece.id, { place: whole.id, cells: null });
+        file({ owner: row, box: boxOf(whole) });
+        return;
+      }
+      // No place holds it whole: the widest cut that fits anywhere, the first place in order on a tie.
+      const fullBox = nameBox(row, order[0], letters, cellPixels);
+      const fullCells = fullBox.x1 - fullBox.x0;
+      let cut = null;
+      for (let cells = fullCells - NAME_BOX.stepCells; cells >= leastCells && !cut; cells -= NAME_BOX.stepCells) {
+        const place = order.find((candidate) => fits(boxOf(candidate, cells)) && isFree(boxOf(candidate, cells), row));
+        if (place) cut = { place, cells };
+      }
+      if (cut) {
+        layout.set(row.piece.id, { place: cut.place.id, cells: cut.cells });
+        file({ owner: row, box: boxOf(cut.place, cut.cells) });
+        return;
+      }
+      const place = order.find((candidate) => fits(boxOf(candidate))) || order[0];
+      layout.set(row.piece.id, { place: place.id, cells: null });
       file({ owner: row, box: boxOf(place) });
     });
-    return chosen;
+    return layout;
   };
+
+  /**
+   * Where each piece's name sits: the places of nameLayout alone, for a caller that does not cut a label short.
+   * @param {Array<{piece: PieceLike, x: number, y: number, span: number, name: string}>} placed  rows of placedPieces
+   * @param {Object} [options]  as for nameLayout
+   * @returns {Map<string, string>} piece id to the id of a place, or 'held'
+   * @complexity as nameLayout
+   * @example Kit.boardGeometry.namePlaces(Kit.boardGeometry.placedPieces([{ id: 'a', x: 1, y: 1, name: 'Wren' }, { id: 'b', x: 1, y: 2, name: 'Bram' }])).get('a') // 'above': Bram stands below
+   */
+  const namePlaces = (placed, options) => new Map([...nameLayout(placed, options)].map(([id, entry]) => [id, entry.place]));
 
   /**
    * The piece under a point: the last drawn of those whose disc holds it, so what is on top is what is picked.
@@ -969,7 +1003,7 @@
 
   Kit.boardGeometry = {
     DEFAULT_SCALE, DEFAULT_CELL_PIXELS, SNAPS, STACK_SLOTS, PIECE_FILL, NAME_PLACES, NAME_BOX, CONE_OPENING, TEMPLATE_SHAPES,
-    isRow, cellAt, centreOf, snap, sizeOf, footprint, pieceCentre, stackSlots, placedPieces, nameBox, namePlaces, nameAt, pieceAt, pieceNear, mayMove, scaleOf, rulerDistance, pathDistance, pathExtended,
+    isRow, cellAt, centreOf, snap, sizeOf, footprint, pieceCentre, stackSlots, placedPieces, nameBox, nameLayout, namePlaces, nameAt, pieceAt, pieceNear, mayMove, scaleOf, rulerDistance, pathDistance, pathExtended,
     templateCells, markDistance, marksAt, erasable, isOpenDoor, doorAt, brushCells, rounded, outline, bandOutlines, rimSegments, sideSegment, inset, chipPlaces,
   };
 })();

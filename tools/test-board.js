@@ -462,7 +462,7 @@ const mountOnGrid = ([box, bare, grid]) => {
   const board = Kit.grid(grid.map[0].length, grid.map.length, { fill: (x, y) => Kit.boardSample.TERRAIN[grid.map[y][x]] });
   board.tiling = grid.tiling;
   board.edges = grid.edges.length ? Kit.edges(grid.edges, grid.tiling) : null;
-  const given = { board, pieces: grid.pieces, palette: bare.palette, can: { movePieces: 'all', toggleDoors: true }, selected: null, tool: { id: 'select' }, insets: {}, cursors: [], effects: [], light: grid.light, art: grid.art, zoomLimits: undefined };
+  const given = { board, pieces: grid.pieces, palette: bare.palette, can: { movePieces: 'all', toggleDoors: true }, selected: null, tool: { id: 'select' }, insets: {}, cursors: [], effects: [], light: grid.light, art: grid.art, zoomLimits: undefined, regions: grid.regions || [], namesShow: grid.namesShow || 'hover' };
   const signals = Object.fromEntries(Object.entries(given).map(([name, value]) => [name, signal(value)]));
   const intents = [];
   const kept = { signals, intents, handle: null, dispose: () => {} };
@@ -2169,6 +2169,25 @@ async function openingChecks({ page, settle, shot }) {
   await settle();
 }
 
+/**
+ * Name plates beside their tokens (kit/ui/board.js, Kit.boardGeometry.namePlaces), read off the page on squares and on pointy hexagons: where
+ * three tokens stand in a row and one pair stands across rows, with a region whose label chip lies among them. `zooms` are cells in CSS
+ * pixels (a roomy one, a desk's fitted one, a phone's); `slack` how far, CSS pixels, two boxes may come into each other and still be taken for
+ * touching, not overlapping (the pill's own antialiased edge); `ellipsis` the least a shortened plate may be left, CSS pixels.
+ */
+const PLATES = {
+  tilings: ['square', 'hex-pointy'],
+  zooms: [60, 36, 26],
+  /** At this zoom and below, side by side, two plates would meet below their tokens: they take one side each. At a roomier zoom both may lie below. */
+  stackFrom: 36,
+  slack: 0.5,
+  /** The narrowest a cut-short plate may be left, CSS pixels: a few letters and the ellipsis (NAME_BOX.leastPixels is 56 less the pill's own padding). */
+  leastCutWidth: 48,
+  row: [{ id: 'first', x: 3, y: 3, name: 'Wren' }, { id: 'second', x: 4, y: 3, name: 'Bram' }, { id: 'third', x: 5, y: 3, name: 'Isolde the Unwavering' }],
+  pair: [{ id: 'upper', x: 8, y: 1, name: 'Tamsin' }, { id: 'lower', x: 8, y: 2, name: 'Gnawer' }],
+  region: { id: 'hall', look: 'plain', label: 'Wren sees', cells: [{ x: 2, y: 4 }, { x: 3, y: 4 }, { x: 4, y: 4 }, { x: 2, y: 5 }, { x: 3, y: 5 }, { x: 4, y: 5 }] },
+  colour: '#4fd1c5',
+};
 /** The boards on hexagons: a map of open floor, where things are, and how far a cell's centre may sit from where a press lands. */
 const HEX_BOARD = {
   box: { left: 300, top: 120, width: 800, height: 600 },
@@ -2690,6 +2709,90 @@ const paintWholeNow = () => {
 };
 
 /**
+ * Runs in the page: every plate shown on the bare board and every region chip, as boxes in CSS pixels of the board, and whether a plate is cut short
+ * with an ellipsis (its text is wider than the box it is drawn in).
+ * @returns {{plates: Array<{id: string, place: string, x0: number, y0: number, x1: number, y1: number, isShortened: boolean}>, chips: Array<{id: string, x0: number, y0: number, x1: number, y1: number}>}}
+ */
+const platesAndChips = () => {
+  const root = document.querySelector('#bare-board .ui-board'), board = root.getBoundingClientRect();
+  const relative = (rect) => ({ x0: rect.left - board.left, y0: rect.top - board.top, x1: rect.right - board.left, y1: rect.bottom - board.top });
+  const plates = Array.from(root.querySelectorAll('[data-piece]'))
+    .map((piece) => ({ piece, name: piece.querySelector('.ui-board-piece-name') }))
+    .filter(({ name }) => name && getComputedStyle(name).display !== 'none')
+    .map(({ piece, name }) => ({ id: piece.dataset.piece, place: (Array.from(piece.classList).find((entry) => entry.startsWith('is-name-')) || '').slice('is-name-'.length), ...relative(name.getBoundingClientRect()), isShortened: name.scrollWidth > name.clientWidth + 1 }));
+  const chips = window.bare.handle.labels().map((chip) => ({ id: chip.id, x0: chip.x, y0: chip.y, x1: chip.x + chip.width, y1: chip.y + chip.height }));
+  return { plates, chips };
+};
+/** Do two boxes overlap by more than `slack` CSS pixels in both directions? */
+const boxesOverlap = (first, second, slack) => first.x0 < second.x1 - slack && second.x0 < first.x1 - slack && first.y0 < second.y1 - slack && second.y0 < first.y1 - slack;
+/** The pairs of plates, and plates and chips, that overlap, as text. */
+const overlapsIn = ({ plates, chips }, slack) => [
+  ...plates.flatMap((plate, index) => plates.slice(index + 1).filter((other) => boxesOverlap(plate, other, slack)).map((other) => plate.id + ' on ' + other.id)),
+  ...plates.flatMap((plate) => chips.filter((chip) => boxesOverlap(plate, chip, slack)).map((chip) => plate.id + ' on chip ' + chip.id)),
+];
+/**
+ * Name plates of neighbours do not run into each other or into a region's chip, on squares and on pointy hexagons, from a roomy zoom to a phone's:
+ * two tokens side by side take one plate above and one below; three in a row resolve, the third plate cut short with an ellipsis when it must be.
+ * @param {{page: Object, settle: function(): Promise<void>, shot: function(string): Promise<*>}} tools
+ */
+async function plateChecks({ page, settle, shot }) {
+  const pieces = [...PLATES.row, ...PLATES.pair].map((piece) => ({ ...piece, colour: PLATES.colour }));
+  const seen = {};
+  for (const tilingId of PLATES.tilings) {
+    const grid = { tiling: tilingId, map: HEX_BOARD.map, pieces, edges: [], light: null, art: [], regions: [PLATES.region], namesShow: 'always' };
+    await page.evaluate(mountOnGrid, [HEX_BOARD.box, BARE, grid]);
+    await settle();
+    for (const zoom of PLATES.zooms) {
+      await page.evaluate(([tiling, cell, cellPixels]) => window.bare.handle.centreOn(Kit.tiling.of(tiling).centre(cell), cellPixels), [tilingId, { x: 5, y: 3 }, zoom]);
+      await settle();
+      await settle();
+      seen[tilingId + ' at ' + zoom] = await page.evaluate(platesAndChips);
+      if (zoom === PLATES.zooms[1]) await shot('board-plates-' + tilingId);
+    }
+    await page.evaluate(() => window.bare.dispose());
+  }
+  const found = Object.fromEntries(Object.entries(seen).map(([key, reading]) => [key, overlapsIn(reading, PLATES.slack)]));
+  check('name plates of neighbours and region chips never overlap, on squares and on pointy hexagons, at a roomy, a fitted and a phone zoom', Object.values(found).every((list) => list.length === 0) && Object.values(seen).every((reading) => reading.plates.length === pieces.length), { found, seen });
+  const sidesOf = (reading, ids) => ids.map((id) => reading.plates.find((plate) => plate.id === id).place);
+  const pairs = Object.entries(seen).map(([key, reading]) => [key, sidesOf(reading, ['upper', 'lower'])]);
+  check('two tokens one above the other take one plate above and one below', pairs.every(([, sides]) => new Set(sides).size === 2 && sides.includes('above') && sides.includes('below')), pairs);
+  const sideBySide = Object.entries(seen).filter(([key]) => Number(key.split(' at ')[1]) <= PLATES.stackFrom).map(([key, reading]) => [key, sidesOf(reading, ['first', 'second'])]);
+  check('two tokens side by side, where their plates would meet, take one plate above and one below', sideBySide.length > 0 && sideBySide.every(([, sides]) => sides.includes('above') && sides.includes('below')), sideBySide);
+  const third = Object.entries(seen).map(([key, reading]) => [key, reading.plates.find((plate) => plate.id === 'third')]);
+  check('of three in a row the third resolves: a plate of its own, whole or cut short with an ellipsis to no less than a few letters', third.every(([, plate]) => plate && plate.x1 - plate.x0 >= PLATES.leastCutWidth), third);
+}
+
+/**
+ * Runs in the page: the alpha, 0 to 255, of the corner pixel of the bare board's top canvas, where the vignette is darkest and nothing else of an
+ * empty bare board is drawn.
+ * @returns {number}
+ */
+const topCornerAlpha = () => {
+  const canvas = document.querySelector('#bare-board .ui-board-over');
+  return canvas.getContext('2d').getImageData(0, 0, 1, 1).data[3];
+};
+/**
+ * The vignette is the board's own and a prop turns it off: painted by default and when true, not at all when false, and painted again when
+ * handed back, on a board with nothing else on its top canvas.
+ * @param {{page: Object, settle: function(): Promise<void>}} tools
+ */
+async function vignetteChecks({ page, settle }) {
+  await page.evaluate(mountBare, [BARE.desk, BARE, { pieces: [] }]);
+  await settle();
+  const byDefault = await page.evaluate(topCornerAlpha);
+  await page.evaluate(mountBare, [BARE.desk, BARE, { pieces: [], vignette: true }]);
+  await settle();
+  await page.evaluate(() => (window.bare.signals.vignette.value = false));
+  await settle();
+  const off = await page.evaluate(topCornerAlpha);
+  await page.evaluate(() => (window.bare.signals.vignette.value = true));
+  await settle();
+  const on = await page.evaluate(topCornerAlpha);
+  check('the vignette is painted by default, none is painted when the prop is false, and it comes back when it is true', byDefault > 0 && off === 0 && on > 0, { byDefault, off, on });
+  await page.evaluate(() => window.bare.dispose());
+}
+
+/**
  * A pan moves what is on the canvases and paints only the strips it uncovered, and what it leaves is what a whole paint would have made:
  * the same pixels on every canvas (ground, light, regions), on squares and on hexagons; a pan that lands between pixels is painted whole
  * once the view rests; a zoom and a change of what is drawn are whole paints.
@@ -2759,7 +2862,7 @@ async function main() {
   try {
     // `--only=token,pan` runs just those groups (the group's name without "Checks"), for working on one; with none, every group runs.
     const only = (process.argv.find((argument) => argument.startsWith('--only=')) || '').slice('--only='.length).split(',').filter(Boolean);
-    const groups = { show: showChecks, bare: bareChecks, hex: hexChecks, area: areaChecks, pan: panChecks, token: tokenChecks, path: pathChecks, region: regionChecks, adoption: adoptionChecks, toothGrey: toothGreyChecks, turn: turnChecks, surface: surfaceChecks, rail: railChecks, opening: openingChecks, still: stillChecks };
+    const groups = { show: showChecks, bare: bareChecks, hex: hexChecks, area: areaChecks, pan: panChecks, token: tokenChecks, path: pathChecks, region: regionChecks, adoption: adoptionChecks, toothGrey: toothGreyChecks, turn: turnChecks, plate: plateChecks, vignette: vignetteChecks, surface: surfaceChecks, rail: railChecks, opening: openingChecks, still: stillChecks };
     const unknown = only.filter((name) => !groups[name]);
     if (unknown.length) throw new Error('test-board: no check group named ' + unknown.join(', ') + '. Groups: ' + Object.keys(groups).join(', '));
     for (const [name, run] of Object.entries(groups)) if (!only.length || only.includes(name)) await run(tools);
