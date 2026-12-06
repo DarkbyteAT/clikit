@@ -21,7 +21,7 @@
 (() => {
   if (!Kit.ui.html) return;
   const { html, read, classes, css, useRef, useEffect, useSignal } = Kit.ui;
-  const { toScreen, toBoard, fit, held, cellsInView, centredOn, between, isSame, opening } = Kit.boardCamera;
+  const { toScreen, toBoard, fit, held, cellsInView, centredOn, between, isSame, opening, tilingOf } = Kit.boardCamera;
   const { isRow, sizeOf, scaleOf, mayMove, outline, PIECE_FILL, NAME_BOX } = Kit.boardGeometry;
   const { PIECE_EFFECT, PING, TABLES, tablesFor, detailFor, overlayShapes, seenOverlays, pieceRows, effectRows, regionRows, regionWords, cellLabel, seenRange, lookGlows, lookOf, isSeen } = Kit.boardPicture;
   const { TUNING, KEYS, initial, step, preview, isPressing, holds, toolOf } = Kit.boardGestures;
@@ -296,6 +296,7 @@
       /** @type {{key: Array<*>, rows: Array<Object>}|null} */ regionRows: null,
       /** @type {{key: Array<*>, value: Object<string, Object<string, *>>}|null} */ tables: null,
       /** The outline of each set of cells handed in as a region, kept for as long as the page keeps the array. @type {WeakMap<Array<Object>, Array<Array<{x: number, y: number}>>>} */ outlines: new WeakMap(),
+      /** The grid those outlines were made for. @type {Object|null} */ outlineTiling: null,
       /** Has this board put the page's "nothing can be selected" class on, for a pointer that is down on it? */
       holdsSelection: false,
       /** The cell size names are placed for, in steps of NAME_STEP_PIXELS; 0 while names are not shown. */
@@ -352,7 +353,7 @@
     const shownPieces = () => {
       const drag = local.shown && local.shown.drag;
       return (local.props.pieces || []).map((piece) => {
-        if (drag && drag.id === piece.id) return { ...piece, x: drag.x, y: drag.y };
+        if (drag && drag.id === piece.id) return { ...piece, x: drag.x, y: drag.y, ...(drag.centre ? { centre: drag.centre } : {}) };
         const pending = local.pendingMoves.get(piece.id);
         return pending ? { ...piece, x: pending.x, y: pending.y } : piece;
       });
@@ -386,16 +387,21 @@
       return picksNames ? rows().filter((row) => row.nameBox).map((row) => ({ id: row.id, ...row.nameBox })) : [];
     };
 
-    /** A region's outline: worked out once for each array of cells, so a region that did not change costs nothing when another does. */
+    /** A region's outline: worked out once for each array of cells, so a region that did not change costs nothing when another does. A board on another grid has other outlines, so they are made again. */
     const outlineOf = (cells) => {
-      if (!local.outlines.has(cells)) local.outlines.set(cells, outline(cells));
+      const tiling = tilingOf(boardOf());
+      if (local.outlineTiling !== tiling) {
+        local.outlines = new WeakMap();
+        local.outlineTiling = tiling;
+      }
+      if (!local.outlines.has(cells)) local.outlines.set(cells, outline(cells, tiling));
       return local.outlines.get(cells);
     };
     /** The rows of the region layer, worked out once for each list of regions and table of looks handed in. */
     const regionsOf = () => {
-      const key = [local.props.regions, local.props.regionLooks];
+      const key = [local.props.regions, local.props.regionLooks, tilingOf(boardOf())];
       if (local.regionRows && local.regionRows.key.every((part, index) => part === key[index])) return local.regionRows.rows;
-      local.regionRows = { key, rows: regionRows(local.props.regions, { looks: tablesOf().regionLooks, outlineOf }) };
+      local.regionRows = { key, rows: regionRows(local.props.regions, { looks: tablesOf().regionLooks, outlineOf, tiling: tilingOf(boardOf()) }) };
       return local.regionRows.rows;
     };
     /** Each piece's disc, its middle and radius in cells: what the regions leave clear round. Nothing while no region is handed in. */
@@ -561,7 +567,7 @@
       const lastOf = (points) => points[points.length - 1];
       return {
         under: JSON.stringify([shown.template && [shown.template.origin, shown.template.direction], shown.fog && shown.fog.cells.length, shown.drag && [shown.drag.to, shown.drag.path.length], shown.stroke && [shown.stroke.points.length, lastOf(shown.stroke.points)], shown.erasedIds]),
-        over: JSON.stringify([shown.ruler, shown.drag && [shown.drag.x, shown.drag.y, shown.drag.label], local.isKeyboard && shown.cursor]),
+        over: JSON.stringify([shown.ruler, shown.drag && [shown.drag.x, shown.drag.y, shown.drag.centre, shown.drag.label], local.isKeyboard && shown.cursor]),
       };
     };
 
@@ -598,7 +604,7 @@
       armLongPress();
       local.root.toggleAttribute('data-panning', shown.isPanning);
       local.root.toggleAttribute('data-dragging', !!shown.drag);
-      const dragKey = (drag) => (drag ? drag.id + ':' + drag.x + ':' + drag.y : '');
+      const dragKey = (drag) => (drag ? drag.id + ':' + drag.x + ':' + drag.y + (drag.centre ? ':' + drag.centre.x + ':' + drag.centre.y : '') : '');
       if (dragKey(before && before.drag) !== dragKey(shown.drag)) {
         // The regions leave a clear ring round each piece where it is drawn, the dragged one included.
         if (regionsOf().length) invalidate(REGIONS_CANVAS);
@@ -783,12 +789,12 @@
     const rows = () => {
       const drag = local.shown && local.shown.drag, board = boardOf(), light = local.props.light, looks = tablesOf().terrainLooks;
       const pending = [...local.pendingMoves].map(([id, move]) => id + ':' + move.x + ':' + move.y).join(' ');
-      const key = [local.props.pieces, local.props.selected, statesOf(), local.props.scale, board, light, looks, local.props.namePlaces, local.nameStep, roomyFrom(), pending, drag ? drag.id + ':' + drag.x + ':' + drag.y : '', local.nameOpening];
+      const key = [local.props.pieces, local.props.selected, statesOf(), local.props.scale, board, light, looks, local.props.namePlaces, local.nameStep, roomyFrom(), pending, drag ? drag.id + ':' + drag.x + ':' + drag.y + (drag.centre ? ':' + drag.centre.x + ':' + drag.centre.y : '') : '', local.nameOpening];
       if (local.rows && local.rows.key.every((part, index) => part === key[index])) return local.rows.rows;
       // An object standing on a seen cell is something a name should not lie on.
       const isBlocked = (x, y) => isSeen(board, light, x, y) && !!lookOf(board.get(x, y), looks).look.prop;
       const names = local.nameStep && board ? { cellPixels: local.nameStep * NAME_STEP_PIXELS, isBlocked, withFigures: local.nameStep * NAME_STEP_PIXELS >= roomyFrom(), places: local.props.namePlaces, opening: local.nameOpening || undefined } : null;
-      local.rows = { key, rows: pieceRows(shownPieces(), { selected: local.props.selected, states: statesOf(), scale: local.props.scale, names }) };
+      local.rows = { key, rows: pieceRows(shownPieces(), { selected: local.props.selected, states: statesOf(), scale: local.props.scale, names, tiling: board ? tilingOf(board) : undefined }) };
       return local.rows.rows;
     };
 
@@ -801,6 +807,7 @@
         pixelRatio: local.pixelRatio,
         range: cellsInView(local.camera, local.viewport, boardOf()),
         board: boardOf(),
+        tiling: tilingOf(boardOf()),
         light: local.props.light,
         looks: tablesOf().terrainLooks,
         objectPainters: tablesOf().objectPainters,
@@ -828,6 +835,7 @@
         cursors: local.props.cursors,
         cursorCell: local.isKeyboard && local.shown ? local.shown.cursor : null,
         dragSize: drag ? sizeOf((local.props.pieces || []).find((piece) => piece.id === drag.id) || {}) : 1,
+        dragCentre: drag && drag.centre ? drag.centre : null,
         time: now,
         isStill: local.isStill,
         extraLayers: local.props.layers,
@@ -906,7 +914,7 @@
     const cameraAsked = (previous, next) => {
       if (!next.board) return null;
       if (next.camera && (previous.camera !== next.camera || !local.camera)) return next.camera;
-      const isResized = !previous.board || previous.board.w !== next.board.w || previous.board.h !== next.board.h;
+      const isResized = !previous.board || previous.board.w !== next.board.w || previous.board.h !== next.board.h || tilingOf(previous.board) !== tilingOf(next.board);
       return isResized && local.viewport.width ? fitted() : null;
     };
 
@@ -1083,7 +1091,7 @@
    * Every prop, type and event is listed with its shape in the typed declarations a bundle writes; in short:
    *
    * @param {Object} props
-   * @param {Object} props.board              the ground: { w, h, get(x, y) -> Terrain | null, edges? } (a Kit.grid from Kit.tabletop.boardOf fits)
+   * @param {Object} props.board              the ground: { w, h, get(x, y) -> Terrain | null, edges?, tiling? } (a Kit.grid from Kit.tabletop.boardOf fits). `tiling` is a key of Kit.tiling.KINDS: 'hex-pointy' or 'hex-flat' draw the board on hexagons (a piece's x and y are then its column and row, odd rows or columns lying half a cell over), and absent means squares
    * @param {ArrayLike<number>} [props.light] brightness 0..1 a cell, at y * w + x; a cell at 0 is drawn as fog and nothing else
    * @param {Object} [props.scale]            { unitsPerCell = 5, unitName = 'ft', rule = 'alternating' }
    * @param {Array<Object>} [props.pieces]    { id, x, y, size, name, picture | glyph | figure, colour, states, badges, bar, barLabel, note, aura, facing, elevation }

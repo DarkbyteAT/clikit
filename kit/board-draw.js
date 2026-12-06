@@ -8,6 +8,9 @@
  *        marks, light, regions (named sets of cells: a tint, hatching, an outline just inside the set's edge and a
  *        label chip) and effects (rulers, pings, cursors, the preview of the tool in hand, the keyboard cursor, the
  *        vignette).
+ *        On a board of hexagons (`board.tiling` 'hex-pointy' or 'hex-flat', `frame.tiling`) every cell is a hexagon path, the fog is a
+ *        soft image sampled by hexagon, and what is laid over the ground (reach, an area, a target, the fog brush, the keyboard
+ *        cursor) is a soft tint with at most one line; HEX_LOOK holds every number of that look in one table.
  * Does not own: what is in the picture (kit/board-picture.js decides, and leaves unseen cells out), the pieces
  *        (kit/ui/board.js draws them as elements), the camera or input. A painter reads its frame and never
  *        changes it.
@@ -17,7 +20,7 @@
  * fog is one small image, a pixel a cell, scaled up with smoothing, which is also what makes its edge soft.
  *
  * @layer presentation
- * @needs core board-camera board-geometry board-picture
+ * @needs core sight board-camera board-geometry board-picture
  */
 (() => {
   /**
@@ -120,6 +123,33 @@
   };
   /** A pool of light: how strong, where its hot middle ends, and how it breathes (share of its radius, times a second). */
   const POOL = { alpha: 0.62, coreAt: 0.18, coreAlpha: 0.95, midAt: 0.5, midAlpha: 0.42, flickerShare: 0.045, flickerRate: 2.3, driftRate: 1.3, apart: 1.7 };
+  /**
+   * How the board looks on hexagons: one table, so a restyle is an edit to a row. What lies over the ground is a soft
+   * tint with at most one line, never a dot in each cell and never an outline round each cell. Opacities are 0 to 1; lengths in
+   * cells unless they say CSS pixels.
+   *   reachFill, reachRim, reachRimWidth     where a piece may walk: the tint over its cells, the one line round the whole reach, its width
+   *   templateFill, templateRim              an area template's cells: the tint and the line round them
+   *   brushFill                              the fog brush's cells
+   *   targetFill, targetRim, targetRimWidth, targetInset   a target: the tint, and one line a little inside its cell
+   *   raisedOutlineWidth                     the dark line between raised ground (a wall cell) and open ground
+   *   propScale                              a thing standing on a cell is drawn for a square; on a hexagon it is drawn at this share of its size, so it stands inside the hexagon
+   *   cursorWidth, cursorInset               the keyboard cursor's one line, in CSS pixels, and how far inside the cell's rim it runs
+   *   fogTexelsPerCell, fogMostTexels        the fog is an image sampled a few times a cell (more are softer-edged and costlier), and never more texels than fogMostTexels in all
+   */
+  const HEX_LOOK = {
+    reachFill: 0.2, reachRim: 0.5, reachRimWidth: 0.04,
+    templateFill: 0.2, templateRim: 0.55,
+    brushFill: 0.3,
+    targetFill: 0.2, targetRim: 0.8, targetRimWidth: 0.05, targetInset: 0.08,
+    raisedOutlineWidth: 0.05,
+    propScale: 0.82,
+    cursorWidth: 3, cursorInset: 3,
+    fogTexelsPerCell: 4, fogMostTexels: 120000,
+  };
+  const { isSquareGrid } = Kit.boardCamera;
+  /** The grid a frame is drawn on: the frame's own, else the board's, else squares. */
+  const tilingOfFrame = (frame) => frame.tiling || Kit.boardCamera.tilingOf(frame.board);
+  const isSquareFrame = (frame) => isSquareGrid(tilingOfFrame(frame));
 
   /**
    * The board's tokens as colours a canvas takes, read off an element. A token may be written with var() or
@@ -206,11 +236,40 @@
     });
     context.stroke();
   };
-  /** One path holding every cell of a list (x0, y0, x1, y1...), each grown a little. Hot path: an index loop. */
-  const traceCells = (context, cells, grow) => {
+  /**
+   * Add one hexagon to the current path, grown a little about its middle so that neighbours overlap and no hairline of what lies under shows between them.
+   * @param {CanvasRenderingContext2D} context
+   * @param {{x: number, y: number}} cell
+   * @param {Object} tiling  a Kit.tiling with six sides
+   * @param {number} [grow=0]  how far each side moves out, in cells
+   */
+  const addHexagon = (context, cell, tiling, grow = 0) => {
+    const middle = tiling.centre(cell), scale = 1 + grow / HALF;
+    tiling.corners(cell).forEach((corner, index) => {
+      const x = middle.x + (corner.x - middle.x) * scale, y = middle.y + (corner.y - middle.y) * scale;
+      if (index) context.lineTo(x, y);
+      else context.moveTo(x, y);
+    });
+    context.closePath();
+  };
+  /**
+   * One path holding every cell of a list (x0, y0, x1, y1...), each grown a little: a rectangle on squares, a hexagon
+   * on hexagons. Hot path: an index loop.
+   * @param {CanvasRenderingContext2D} context
+   * @param {number[]} cells  two numbers a cell: its column then its row
+   * @param {number} grow     in cells
+   * @param {Object} [tiling]  a Kit.tiling; default squares
+   */
+  const traceCells = (context, cells, grow, tiling) => {
     context.beginPath();
+    if (tiling && !isSquareGrid(tiling)) {
+      for (let index = 0; index < cells.length; index += 2) addHexagon(context, { x: cells[index], y: cells[index + 1] }, tiling, grow);
+      return;
+    }
     for (let index = 0; index < cells.length; index += 2) context.rect(cells[index], cells[index + 1], 1 + grow, 1 + grow);
   };
+  /** One path holding cells given as { x, y } objects, as traceCells holds a flat list. */
+  const traceCellObjects = (context, cells, tiling) => traceCells(context, cells.flatMap((cell) => [cell.x, cell.y]), 0, tiling);
 
   /** The stones of one tile of cobbles: rows of uneven stones, each a little lighter or darker than the floor. */
   const cobbleStones = () => {
@@ -596,7 +655,7 @@
   };
 
   /** Lay the tone of each cell over a run: lighter and darker in a few goes, so a floor is not one flat sheet. */
-  const paintTones = (context, cells, grow) => {
+  const paintTones = (context, cells, grow, tiling) => {
     const steps = Array.from({ length: GROUND.toneSteps }, () => []);
     for (let index = 0; index < cells.length; index += 2) {
       const step = Math.min(GROUND.toneSteps - 1, Math.floor(cellNoise(cells[index], cells[index + 1]) * GROUND.toneSteps));
@@ -607,9 +666,44 @@
       const lean = (2 * step) / (GROUND.toneSteps - 1) - 1;
       if (lean === 0 || !stepCells.length) return;
       context.fillStyle = lean > 0 ? tintOf(lean * GROUND.toneSwing) : shadeOf(-lean * GROUND.toneSwing);
-      traceCells(context, stepCells, grow);
+      traceCells(context, stepCells, grow, tiling);
       context.fill();
     });
+  };
+
+  /**
+   * Raised ground against open ground on hexagons: the dark line along each side of a raised cell that faces open
+   * ground. A hexagon has no south and east for a shadow to fall to, so the line is all the raising there is: one weight, no lit rim.
+   */
+  const paintRaisedHexagons = (context, frame, cells) => {
+    const outline = [];
+    for (let index = 0; index < cells.length; index += 2) {
+      const cell = { x: cells[index], y: cells[index + 1] };
+      Kit.edges.sidesFor(frame.tiling.id).forEach((side) => {
+        const across = Kit.edges.cellAcross(cell, side, frame.tiling.id);
+        if (isOpenGround(frame, across.x, across.y)) outline.push(Kit.boardGeometry.sideSegment(cell, side, frame.tiling));
+      });
+    }
+    context.lineCap = 'round';
+    context.strokeStyle = frame.palette['--board-edge-shade'];
+    context.lineWidth = HEX_LOOK.raisedOutlineWidth;
+    strokeSegments(context, outline);
+  };
+
+  /** Paint a thing that stands on a cell (a row of PROPS): as it is on squares; on a hexagon, shrunk about its middle and moved to the hexagon's. */
+  const paintProp = (context, frame, prop, x, y) => {
+    if (isSquareGrid(frame.tiling)) {
+      prop(context, frame, x, y);
+      return;
+    }
+    const middle = frame.tiling.centre({ x, y });
+    context.save();
+    context.translate(middle.x, middle.y);
+    context.scale(HEX_LOOK.propScale, HEX_LOOK.propScale);
+    // A prop is painted for the unit square of its cell: move that square's middle to the origin.
+    context.translate(-(x + HALF), -(y + HALF));
+    prop(context, frame, x, y);
+    context.restore();
   };
 
   /** Raised ground against open ground: the shadow it lays to its south and east, a dark outline, and a lit rim on top. */
@@ -659,7 +753,7 @@
     const detail = Kit.boardPicture.detailFor(frame.camera.zoom);
     const runs = Kit.boardPicture.ground(frame.board, frame.light, frame.range, frame.looks);
     runs.forEach((run) => {
-      traceCells(context, run.cells, grow);
+      traceCells(context, run.cells, grow, frame.tiling);
       context.fillStyle = colourOf(frame, run.look.fill, '--board-floor');
       context.fill();
       if (detail === 'flat') return;
@@ -668,16 +762,16 @@
         context.fillStyle = pattern;
         context.fill();
       }
-      paintTones(context, run.cells, grow);
+      paintTones(context, run.cells, grow, frame.tiling);
     });
     if (detail === 'flat') return;
     // Raised ground and props go on last, so a shadow falls over whatever floor lies beside it.
-    runs.filter((run) => run.look.raised).forEach((run) => paintRaised(context, frame, run.cells));
+    runs.filter((run) => run.look.raised).forEach((run) => (isSquareGrid(frame.tiling) ? paintRaised(context, frame, run.cells) : paintRaisedHexagons(context, frame, run.cells)));
     runs.forEach((run) => {
       const painters = frame.objectPainters || PROPS;
       const prop = Kit.boardGeometry.isRow(painters, run.look.prop) ? painters[run.look.prop] : null;
       if (!prop) return;
-      for (let index = 0; index < run.cells.length; index += 2) prop(context, frame, run.cells[index], run.cells[index + 1]);
+      for (let index = 0; index < run.cells.length; index += 2) paintProp(context, frame, prop, run.cells[index], run.cells[index + 1]);
     });
   };
 
@@ -686,22 +780,64 @@
    * cell it covers, so no pixel of it shows where the viewer has not been.
    */
   const paintArt = (context, frame) => {
+    const layers = (frame.art || []).filter((layer) => layer.image);
+    if (!layers.length) return;
     toBoardSpace(context, frame);
     const grow = GROUND.overlapPixels / (frame.camera.zoom * frame.pixelRatio);
-    (frame.art || []).forEach((layer) => {
-      if (!layer.image) return;
+    // A picture placed past the board's edge (a calibrated map whose margin overhangs the grid) shows only where there is board.
+    context.beginPath();
+    clipBoardPath(context, frame);
+    context.clip();
+    layers.forEach((layer) => {
       context.globalAlpha = layer.opacity === undefined ? 1 : layer.opacity;
       context.drawImage(layer.image, layer.x, layer.y, layer.w, layer.h);
       context.globalAlpha = 1;
       context.fillStyle = frame.palette['--board-void'];
-      const x0 = Math.max(frame.range.x0, Math.floor(layer.x)), x1 = Math.min(frame.range.x1, Math.ceil(layer.x + layer.w));
-      const y0 = Math.max(frame.range.y0, Math.floor(layer.y)), y1 = Math.min(frame.range.y1, Math.ceil(layer.y + layer.h));
-      for (let y = y0; y < y1; y++) {
-        for (let x = x0; x < x1; x++) {
-          if (!Kit.boardPicture.isSeen(frame.board, frame.light, x, y)) context.fillRect(x, y, 1 + grow, 1 + grow);
-        }
-      }
+      context.beginPath();
+      unseenCellsUnder(frame, layer).forEach((cell) => addCellOf(context, tilingOfFrame(frame), cell, grow));
+      context.fill();
     });
+  };
+
+  /** Add one cell to the current path: a rectangle, or a hexagon on hexagons, grown by `grow` cells. */
+  const addCellOf = (context, tiling, cell, grow) => {
+    if (isSquareGrid(tiling)) context.rect(cell.x, cell.y, 1 + grow, 1 + grow);
+    else addHexagon(context, cell, tiling, grow);
+  };
+
+  /**
+   * The cells of the board in view that a picture covers and the viewer has not seen: a picture is painted out over
+   * each, so no pixel of it shows where the viewer has not been. A cell counts as covered when any of it can lie
+   * under the picture's box (on hexagons, when the box reaches within a cell of its middle).
+   * @param {Object} frame
+   * @param {{x: number, y: number, w: number, h: number}} layer  the picture's box, in board units
+   * @returns {Array<{x: number, y: number}>}
+   * @complexity O(cells of the range)
+   */
+  const unseenCellsUnder = (frame, layer) => {
+    const tiling = tilingOfFrame(frame), range = frame.range, cells = [];
+    for (let y = range.y0; y < range.y1; y++) {
+      for (let x = range.x0; x < range.x1; x++) {
+        const middle = tiling.centre({ x, y });
+        const isUnder = middle.x + 1 > layer.x && middle.x - 1 < layer.x + layer.w && middle.y + 1 > layer.y && middle.y - 1 < layer.y + layer.h;
+        if (isUnder && !Kit.boardPicture.isSeen(frame.board, frame.light, x, y)) cells.push({ x, y });
+      }
+    }
+    return cells;
+  };
+
+  /**
+   * Add to the current path everything that is board: its rectangle on squares; on hexagons the hexagons in view, since
+   * the rectangle of a hexagonal board has notches along its rim that are not board.
+   */
+  const clipBoardPath = (context, frame) => {
+    const tiling = tilingOfFrame(frame);
+    if (isSquareGrid(tiling)) {
+      context.rect(0, 0, frame.board.w, frame.board.h);
+      return;
+    }
+    const range = frame.range;
+    for (let y = range.y0; y < range.y1; y++) for (let x = range.x0; x < range.x1; x++) addHexagon(context, { x, y }, tiling);
   };
 
   /** How the grid fades as cells shrink: gone at `from` pixels a cell, at full strength from `to`. */
@@ -729,11 +865,18 @@
     const strength = Kit.math.clamp((frame.camera.zoom - GRID_FADE.from) / (GRID_FADE.to - GRID_FADE.from));
     if (!frame.showGrid || strength <= 0) return;
     toBoardSpace(context, frame);
-    const lines = Kit.boardPicture.gridLines(frame.range, frame.gridMajorEvery || 0, { w: frame.board.w, h: frame.board.h });
     const hairline = 1 / frame.camera.zoom;
     context.strokeStyle = frame.palette['--board-grid'];
     context.globalAlpha = GRID_FADE.alpha * strength;
     context.lineWidth = hairline;
+    if (!isSquareFrame(frame)) {
+      // Hexagons have no heavier line every so many cells: one hairline along each side, each shared side once.
+      context.lineCap = 'round';
+      strokeSegments(context, Kit.boardPicture.gridEdges(frame.range, tilingOfFrame(frame)));
+      context.globalAlpha = 1;
+      return;
+    }
+    const lines = Kit.boardPicture.gridLines(frame.range, frame.gridMajorEvery || 0, { w: frame.board.w, h: frame.board.h });
     strokeGridLines(context, frame.range, lines.minor);
     if (lines.major.xs.length + lines.major.ys.length > 0) {
       context.strokeStyle = frame.palette['--board-grid-major'];
@@ -793,14 +936,30 @@
     context.globalAlpha = 1;
   };
 
-  /** Fill a list of cells ({x, y}) and stroke their rim, in one colour. */
-  const paintCells = (context, cells, rim, colour, fillAlpha, rimAlpha) => {
+  /**
+   * Fill a list of cells ({x, y}) and stroke their rim, in one colour. On hexagons the cells are one soft tint (a single
+   * path, so where hexagons meet nothing is laid twice) and the rim is the one line round the whole set, at the width given.
+   * @param {CanvasRenderingContext2D} context  in board space
+   * @param {Array<{x: number, y: number}>} cells
+   * @param {Array<{x0: number, y0: number, x1: number, y1: number}>} rim  Kit.boardPicture.rimOf
+   * @param {string} colour
+   * @param {number} fillAlpha
+   * @param {number} rimAlpha
+   * @param {Object} [tiling]  a Kit.tiling; default squares
+   * @param {number} [rimWidth]  in cells; default OVERLAY.rimWidth
+   */
+  const paintCells = (context, cells, rim, colour, fillAlpha, rimAlpha, tiling, rimWidth = OVERLAY.rimWidth) => {
     context.fillStyle = colour;
     context.globalAlpha = fillAlpha;
-    cells.forEach((cell) => context.fillRect(cell.x, cell.y, 1, 1));
+    if (tiling && !isSquareGrid(tiling)) {
+      traceCellObjects(context, cells, tiling);
+      context.fill();
+    } else {
+      cells.forEach((cell) => context.fillRect(cell.x, cell.y, 1, 1));
+    }
     context.strokeStyle = colour;
     context.globalAlpha = rimAlpha;
-    context.lineWidth = OVERLAY.rimWidth;
+    context.lineWidth = rimWidth;
     context.lineCap = 'round';
     strokeSegments(context, rim);
     context.globalAlpha = 1;
@@ -828,7 +987,8 @@
   /** One area template: its cells, their rim, and the shape itself as a fine dashed line. */
   const paintTemplate = (context, frame, template) => {
     const colour = colourOf(frame, template.colour, '--board-danger');
-    paintCells(context, template.cells, template.rim, colour, OVERLAY.templateFill, OVERLAY.templateRim);
+    if (isSquareFrame(frame)) paintCells(context, template.cells, template.rim, colour, OVERLAY.templateFill, OVERLAY.templateRim);
+    else paintCells(context, template.cells, template.rim, colour, HEX_LOOK.templateFill, HEX_LOOK.templateRim, tilingOfFrame(frame));
     const outline = TEMPLATE_OUTLINES[template.shape];
     if (!outline) return;
     context.strokeStyle = colour;
@@ -893,9 +1053,31 @@
     path.labels.forEach((label) => paintStepLabel(context, frame, label));
   };
 
+  /** A target on a hexagon: the cell tinted, and one line just inside its rim: a bracket at each corner would be six, and heavier than the cell it marks. */
+  const paintHexagonTarget = (context, frame, target, colour) => {
+    const cell = { x: Math.floor(target.x), y: Math.floor(target.y) };
+    context.fillStyle = colour;
+    context.strokeStyle = colour;
+    context.lineWidth = HEX_LOOK.targetRimWidth;
+    context.lineJoin = 'round';
+    context.globalAlpha = HEX_LOOK.targetFill;
+    context.beginPath();
+    addHexagon(context, cell, tilingOfFrame(frame));
+    context.fill();
+    context.globalAlpha = HEX_LOOK.targetRim;
+    context.beginPath();
+    addHexagon(context, cell, tilingOfFrame(frame), -HEX_LOOK.targetInset);
+    context.stroke();
+    context.globalAlpha = 1;
+  };
+
   /** A target: the cell tinted, and a bracket at each of its corners. */
   const paintTarget = (context, frame, target) => {
     const colour = colourOf(frame, target.colour, '--board-danger'), corner = OVERLAY.targetCorner, inset = OVERLAY.targetInset;
+    if (!isSquareFrame(frame)) {
+      paintHexagonTarget(context, frame, target, colour);
+      return;
+    }
     context.fillStyle = colour;
     context.globalAlpha = OVERLAY.targetFill;
     context.fillRect(target.x, target.y, 1, 1);
@@ -917,6 +1099,11 @@
   const paintReach = (context, frame, reach) => {
     const colour = frame.palette['--board-accent'];
     const strong = (alpha) => Kit.math.clamp(alpha * (reach.strength === undefined ? 1 : reach.strength), 0, 1);
+    if (!isSquareFrame(frame)) {
+      // On hexagons a reach is a soft tint with one line round the whole of it: no dot in each cell.
+      paintCells(context, reach.cells, reach.rim, colour, strong(HEX_LOOK.reachFill), strong(HEX_LOOK.reachRim), tilingOfFrame(frame), HEX_LOOK.reachRimWidth);
+      return;
+    }
     paintCells(context, reach.cells, reach.rim, colour, strong(OVERLAY.reachFill), strong(OVERLAY.reachRim));
     context.fillStyle = colour;
     context.globalAlpha = strong(OVERLAY.reachDotAlpha);
@@ -939,9 +1126,16 @@
   const paintOverlays = (context, frame) => {
     toBoardSpace(context, frame);
     context.save();
-    const runs = Kit.boardPicture.seenRuns(frame.board, frame.light, frame.range);
     context.beginPath();
-    for (let index = 0; index < runs.length; index += RUN_NUMBERS) context.rect(runs[index + 1], runs[index], runs[index + 2] - runs[index + 1], 1);
+    if (isSquareFrame(frame)) {
+      const runs = Kit.boardPicture.seenRuns(frame.board, frame.light, frame.range);
+      for (let index = 0; index < runs.length; index += RUN_NUMBERS) context.rect(runs[index + 1], runs[index], runs[index + 2] - runs[index + 1], 1);
+    } else {
+      // Hexagons do not lie in runs of whole cells along a row: the clip is each seen hexagon.
+      for (let y = frame.range.y0; y < frame.range.y1; y++) {
+        for (let x = frame.range.x0; x < frame.range.x1; x++) if (Kit.boardPicture.isSeen(frame.board, frame.light, x, y)) addHexagon(context, { x, y }, tilingOfFrame(frame));
+      }
+    }
     context.clip();
     paintOverlayShapes(context, frame);
     context.restore();
@@ -971,9 +1165,10 @@
     if (preview.template) paintTemplate(context, frame, preview.template);
     if (preview.fog) {
       const colour = preview.fog.reveal ? frame.palette['--board-good'] : frame.palette['--board-danger'];
-      paintCells(context, preview.fog.cells, Kit.boardPicture.rimOf(preview.fog.cells), colour, OVERLAY.brushFill, OVERLAY.templateRim);
+      const tiling = tilingOfFrame(frame);
+      paintCells(context, preview.fog.cells, Kit.boardPicture.rimOf(preview.fog.cells, tiling), colour, isSquareFrame(frame) ? OVERLAY.brushFill : HEX_LOOK.brushFill, isSquareFrame(frame) ? OVERLAY.templateRim : HEX_LOOK.templateRim, tiling);
     }
-    if (preview.drag) paintPath(context, preview.drag.path.map(Kit.boardGeometry.centreOf), preview.drag.isOutOfReach ? frame.palette['--board-danger'] : accent);
+    if (preview.drag) paintPath(context, preview.drag.path.map((cell) => Kit.boardGeometry.centreOf(cell, tilingOfFrame(frame))), preview.drag.isOutOfReach ? frame.palette['--board-danger'] : accent);
   };
 
   /** How each kind of mark lays its path. Text is painted, not stroked, so it has no row here. */
@@ -1091,7 +1286,7 @@
     veil: (frame) => Kit.boardPicture.veil(frame.board, frame.light, frame.range),
   };
   /** For each shade: the small canvas it is written to before it is scaled up, the frame it was last written for, and its map. Kept, so a redraw allocates no canvas. */
-  const shadeScratch = { fog: { canvas: null, frame: null, map: null }, veil: { canvas: null, frame: null, map: null } };
+  const shadeScratch = { fog: { canvas: null, frame: null, map: null, texels: null }, veil: { canvas: null, frame: null, map: null, texels: null } };
   /** Write a darkness map to a canvas as an image, a pixel a cell, in the fog's colour. Hot path: an index loop writing four bytes each. */
   const writeShade = (canvas, map, channels) => {
     if (canvas.width !== map.columns || canvas.height !== map.rows) {
@@ -1123,13 +1318,21 @@
       kept.frame = frame;
       kept.map = SHADES[kind](frame);
       kept.canvas = kept.canvas || document.createElement('canvas');
-      if (!kept.map.isClear && kept.map.columns && kept.map.rows) writeShade(kept.canvas, kept.map, frame.fogChannels);
+      if (!kept.map.isClear && kept.map.columns && kept.map.rows) {
+        // On hexagons the map is re-sampled to a texel grid over its box, so a hexagon's darkness fills the hexagon.
+        kept.texels = isSquareFrame(frame) ? null : Kit.boardPicture.shadeTexels(kept.map, tilingOfFrame(frame), HEX_LOOK.fogTexelsPerCell, HEX_LOOK.fogMostTexels);
+        writeShade(kept.canvas, kept.texels || kept.map, frame.fogChannels);
+      }
     }
     const map = kept.map;
     if (map.isClear || !map.columns || !map.rows) return;
     toBoardSpace(context, frame);
     context.imageSmoothingEnabled = true;
     context.imageSmoothingQuality = 'high';
+    if (kept.texels) {
+      context.drawImage(kept.canvas, kept.texels.x0, kept.texels.y0, kept.texels.width, kept.texels.height);
+      return;
+    }
     // A pixel of the map is one cell, so its centre is the cell's centre and the dark falls off across the boundary.
     context.drawImage(kept.canvas, map.x0, map.y0, map.columns, map.rows);
   };
@@ -1182,7 +1385,8 @@
     toBoardSpace(context, frame);
     const seconds = frame.time * SECONDS;
     (frame.glows || []).forEach((glow, index) => {
-      if (!Kit.boardPicture.isSeen(frame.board, frame.light, Math.floor(glow.x), Math.floor(glow.y))) return;
+      const glowCell = Kit.boardGeometry.cellAt(glow, tilingOfFrame(frame));
+      if (!Kit.boardPicture.isSeen(frame.board, frame.light, glowCell.x, glowCell.y)) return;
       // Two slow waves of different rates, multiplied, never repeat in step: a flame, not a pulse.
       const breath = glow.flicker && !frame.isStill ? Math.sin(seconds * POOL.flickerRate * FULL_TURN + index * POOL.apart) * Math.sin(seconds * POOL.driftRate + index) : 0;
       const radius = glow.radius * (1 + POOL.flickerShare * breath);
@@ -1480,7 +1684,7 @@
     context.fillStyle = colour;
     pixels.forEach((pixel) => dot(context, pixel.x, pixel.y, EFFECT.rulerDot));
     if (pixels.length < 2) return;
-    const shape = Kit.boardPicture.rulerShape(ruler.points, frame.scale);
+    const shape = Kit.boardPicture.rulerShape(ruler.points, frame.scale, tilingOfFrame(frame));
     shape.runs.forEach((run) => paintLabel(context, frame, screenOf(frame, run.at), run.label, PLATES.name(frame, colour)));
     const end = pixels[pixels.length - 1], before = pixels[pixels.length - 2];
     const middle = { x: (end.x + before.x) * HALF, y: (end.y + before.y) * HALF };
@@ -1570,7 +1774,21 @@
     shade.addColorStop(1, shadeOf(EFFECT.vignetteAlpha));
     context.fillStyle = shade;
     context.fillRect(0, 0, width, height);
-    if (frame.cursorCell) {
+    if (frame.cursorCell && !isSquareFrame(frame)) {
+      // One line just inside the hexagon's rim: its six corners, brought in by the same inset in CSS pixels.
+      const tiling = tilingOfFrame(frame), middle = tiling.centre(frame.cursorCell), shrink = 1 - HEX_LOOK.cursorInset / (zoom * HALF);
+      context.strokeStyle = frame.palette['--board-ink'];
+      context.lineWidth = HEX_LOOK.cursorWidth;
+      context.lineJoin = 'round';
+      context.beginPath();
+      tiling.corners(frame.cursorCell).forEach((corner, index) => {
+        const at = screenOf(frame, { x: middle.x + (corner.x - middle.x) * shrink, y: middle.y + (corner.y - middle.y) * shrink });
+        if (index) context.lineTo(at.x, at.y);
+        else context.moveTo(at.x, at.y);
+      });
+      context.closePath();
+      context.stroke();
+    } else if (frame.cursorCell) {
       const corner = screenOf(frame, frame.cursorCell), inset = EFFECT.cursorCellInset;
       context.strokeStyle = frame.palette['--board-ink'];
       context.lineWidth = EFFECT.cursorCellWidth;
@@ -1585,7 +1803,8 @@
     paintCursors(context, frame);
     const drag = frame.preview.drag;
     if (drag) {
-      const top = screenOf(frame, { x: drag.x + (frame.dragSize || 1) * HALF, y: drag.y });
+      // On hexagons the held piece's drawn middle follows the hand, and the label rides half a cell over its top.
+      const top = frame.dragCentre ? screenOf(frame, { x: frame.dragCentre.x, y: frame.dragCentre.y - (frame.dragSize || 1) * HALF }) : screenOf(frame, { x: drag.x + (frame.dragSize || 1) * HALF, y: drag.y });
       paintLabel(context, frame, { x: top.x, y: top.y - EFFECT.labelGap * 1.4 }, drag.label, drag.isOutOfReach ? PLATES.name(frame, frame.palette['--board-danger']) : PLATES.readout(frame));
     }
   };

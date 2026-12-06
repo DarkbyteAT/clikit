@@ -102,10 +102,16 @@
  *   chooses when a picture may show what it covers, such as `art: { cellsOf: (art) => the cells of its rectangle,
  *   shown: (art, viewer, isCellSeen) => true when every one of them is seen, fields: ['id', 'src', 'x', 'y', 'w',
  *   'h', 'opacity'] }`.
- * - Squares. Three of the kit's rows hold a square grid: pieces (a size is a square of cells, size by size from the
- *   piece's top-left cell), doors and walls (a side is north, east, south or west, and the cell across it is one step
- *   that way). A game on hexagons replaces each one's cellsOf: `{ ...Kit.viewerView.RULES.pieces, cellsOf: (piece,
- *   board) => the cells it covers, cut to the board }`, and likewise for its doors and walls with its own sides.
+ * - Tilings. The scene's board may name its grid with `tiling` (a key of Kit.tiling.KINDS: 'square', 'hex-pointy' or
+ *   'hex-flat'; absent is squares), and the view's board carries it. The kit's rows then read it: a piece's size is a
+ *   block of cells, size by size in offset columns and rows from the piece's top-left cell, on any grid; a door or wall
+ *   stands on a side of its cell, named as Kit.edges.sidesFor names the sides of that grid (north, east, south, west on
+ *   squares; northeast, east, southeast, southwest, west, northwest on pointy hexagons; north, northeast, southeast,
+ *   south, southwest, northwest on flat ones), and the cell across it is Kit.edges.cellAcross. A wall has no id field
+ *   and is named by its cell and side: on squares the same boundary named from either side has one name; on hexagons
+ *   the name is that of the side it is given on, so hand each wall once (Kit.mapMake rows already are). A game on
+ *   another shape of cell replaces a row's cellsOf: `{ ...Kit.viewerView.RULES.pieces, cellsOf: (piece, board) => the
+ *   cells it covers, cut to the board }`, and likewise for its doors and walls with its own sides.
  *   Marks take the tiling: the kit's row finds a point's cell on squares, and `Kit.viewerView.marksRule(tiling)` gives
  *   the row over another (Kit.tiling.hex()). Notes have no place; lights stand on a cell and regions list their
  *   cells, so both hold on any tiling.
@@ -134,7 +140,7 @@
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-viewer-view.js.
  *
  * @layer models
- * @needs core seeded doors tiling
+ * @needs core seeded doors sight tiling
  */
 (() => {
   /**
@@ -162,6 +168,7 @@
    * @typedef {Object} BoardSize   the board's size, handed to a rule's cellsOf and check; 0 by 0 for a scene with no board
    * @property {number} w
    * @property {number} h
+   * @property {string} [tiling]  the board's grid, a key of Kit.tiling.KINDS; absent: squares
    */
   /**
    * @typedef {'inSight'|'owned'|'ownedOrInSight'|'always'|'never'|function(Object, Viewer, function(number, number): boolean): boolean} ShownRule
@@ -199,6 +206,7 @@
    * @property {number} w
    * @property {number} h
    * @property {Array<string|null>} tiles     the tile of each cell seen now or remembered; null for the rest
+   * @property {string} [tiling]             the board's grid, as the scene named it; absent for squares
    * @property {number[]} seen                1 for each cell seen now, 0 for the rest
    * @property {Array<number|null>|null} light  the brightness of each cell seen now, null for the rest; null when the scene has no light map
    */
@@ -270,6 +278,10 @@
 
   /** The sides a door or wall can stand on, as Kit.doors names them; a door with no side fills its cell. */
   const SIDES = Kit.doors.SIDES;
+  /** Is this board on hexagons: does it name a grid with six sides to a cell? */
+  const isHexBoard = (board) => Boolean(board) && typeof board.tiling === 'string' && board.tiling !== 'square' && Kit.tiling.of(board.tiling).sides !== SIDES.length;
+  /** The sides a door or wall can stand on on this board: the kit's four on squares, the six of the grid on hexagons. */
+  const sidesOfBoard = (board) => (isHexBoard(board) ? Kit.edges.sidesFor(board.tiling) : SIDES);
 
   /**
    * The first problem a list of checks finds with a thing, or null. Each check is asked only while none has found one.
@@ -295,7 +307,10 @@
     return at + ', off a board ' + board.w + ' by ' + board.h + '; fix: give the cell it stands on as whole numbers on the board';
   };
   const sizeProblem = (piece) => (isAbsent(piece.size) || (Number.isInteger(piece.size) && piece.size >= 1) ? null : 'has size ' + valueWords(piece.size) + '; fix: give a whole number of cells from 1, or leave it out');
-  const sideProblem = (door) => (isAbsent(door.side) || SIDES.includes(door.side) ? null : 'has side ' + valueWords(door.side) + '; fix: use ' + SIDES.join(', ') + ', or leave it out for a door that fills its cell');
+  const sideProblem = (door, board) => {
+    const sides = sidesOfBoard(board);
+    return isAbsent(door.side) || sides.includes(door.side) ? null : 'has side ' + valueWords(door.side) + '; fix: use ' + sides.join(', ') + ', or leave it out for a door that fills its cell';
+  };
   const isPoint = (point) => isPlainObject(point) && Number.isFinite(point.x) && Number.isFinite(point.y);
   const pointsProblem = (mark) => (Array.isArray(mark.points) && mark.points.every(isPoint) ? null : 'has points that are not a list of { x, y } with finite numbers; fix: give points: [{ x, y }, ...]');
   const isReach = (value) => Number.isFinite(value) && value >= 0;
@@ -338,18 +353,30 @@
   };
   /** Where a side of a cell leads: the cell across that boundary. */
   const ACROSS = { north: { x: 0, y: -1 }, south: { x: 0, y: 1 }, west: { x: -1, y: 0 }, east: { x: 1, y: 0 } };
+  /**
+   * The cell across a side of a cell, or null when the side is none of this board's sides.
+   * @param {{x: number, y: number}} cell
+   * @param {string} side
+   * @param {BoardSize} board
+   * @returns {{x: number, y: number}|null}
+   */
+  const cellAcrossOf = (cell, side, board) => {
+    if (isHexBoard(board)) return sidesOfBoard(board).includes(side) ? Kit.edges.cellAcross(cell, side, board.tiling) : null;
+    const across = ownValue(ACROSS, side);
+    return across ? { x: cell.x + across.x, y: cell.y + across.y } : null;
+  };
   /** The cells beside a door: its cell and the one across its side, or only its cell for a door that fills a cell. */
-  const doorCells = (door) => {
-    const across = ownValue(ACROSS, door.side);
-    return across ? [{ x: door.x, y: door.y }, { x: door.x + across.x, y: door.y + across.y }] : [{ x: door.x, y: door.y }];
+  const doorCells = (door, board) => {
+    const across = cellAcrossOf(door, door.side, board);
+    return across ? [{ x: door.x, y: door.y }, across] : [{ x: door.x, y: door.y }];
   };
   /**
    * The cells a thin wall stands on: the cell (x, y) and the one across its side, cut to the board (a wall on the
    * board's rim has only the one).
    */
   const wallCells = (wall, board) => {
-    const across = ownValue(ACROSS, wall.side);
-    const cells = across ? [{ x: wall.x, y: wall.y }, { x: wall.x + across.x, y: wall.y + across.y }] : [{ x: wall.x, y: wall.y }];
+    const across = cellAcrossOf(wall, wall.side, board);
+    const cells = across ? [{ x: wall.x, y: wall.y }, across] : [{ x: wall.x, y: wall.y }];
     return cells.filter((cell) => isCellOf(board, cell.x, cell.y));
   };
   /**
@@ -366,7 +393,10 @@
     const named = ownValue(NAMED_FROM, wall.side);
     return named ? 'wall ' + (wall.x + named.x) + ',' + (wall.y + named.y) + ' ' + named.side : 'wall ' + wall.x + ',' + wall.y + ' ' + wall.side;
   };
-  const wallSideProblem = (wall) => (SIDES.includes(wall.side) ? null : 'has side ' + valueWords(wall.side) + '; fix: a wall stands on a side of its cell: ' + SIDES.join(', '));
+  const wallSideProblem = (wall, board) => {
+    const sides = sidesOfBoard(board);
+    return sides.includes(wall.side) ? null : 'has side ' + valueWords(wall.side) + '; fix: a wall stands on a side of its cell: ' + sides.join(', ');
+  };
   const wallKindProblem = (wall) => (typeof wall.kind === 'string' && wall.kind !== '' ? null : 'has kind ' + valueWords(wall.kind) + '; fix: give the wall kind as text, as Kit.mapMake rows hold it');
   /** The cells a region covers, as it lists them. Its cells are checked first. */
   const regionCells = (region) => region.cells;
@@ -730,13 +760,14 @@
    * Check a board and read it once. A scene with no board (a game with no map) has a board 0 by 0: no cell to see.
    * @param {*} board
    * @param {string} caller
-   * @returns {{w: number, h: number, tiles: Array<string|null>, light: (number[]|null), hasBoard: boolean}}
+   * @returns {{w: number, h: number, tiles: Array<string|null>, light: (number[]|null), hasBoard: boolean, tiling?: string}}
    * @complexity O(cells)
    */
   const checkedBoard = (board, caller) => {
     if (isAbsent(board)) return { w: 0, h: 0, tiles: [], light: null, hasBoard: false };
     if (!isPlainObject(board)) fail(caller, 'the scene\'s board is ' + describe(board) + '; fix: give board: { w, h, tiles }, or leave it out for a game with no map');
-    const { w: columns, h: rows, tiles: givenTiles, light: givenLight } = board;
+    const { w: columns, h: rows, tiles: givenTiles, light: givenLight, tiling } = board;
+    if (!isAbsent(tiling) && !Object.prototype.hasOwnProperty.call(Kit.tiling.KINDS, tiling)) fail(caller, 'the board\'s tiling is ' + valueWords(tiling) + '; fix: use one of ' + Object.keys(Kit.tiling.KINDS).join(', ') + ', or leave it out for squares');
     const isSide = (side) => Number.isInteger(side) && side >= 1;
     if (!isSide(columns) || !isSide(rows)) fail(caller, 'the board is ' + columns + ' by ' + rows + '; fix: give w and h as whole numbers from 1');
     const cellCount = columns * rows;
@@ -744,7 +775,7 @@
     const tiles = Array.from(givenTiles);
     const badTile = tiles.findIndex((tile) => tile !== null && typeof tile !== 'string');
     if (badTile >= 0) fail(caller, 'tile ' + badTile + ' is ' + describe(tiles[badTile]) + '; fix: a tile is a text id, or null for nothing there');
-    return { w: columns, h: rows, tiles, light: checkedLight(givenLight, cellCount, caller), hasBoard: true };
+    return { w: columns, h: rows, tiles, light: checkedLight(givenLight, cellCount, caller), hasBoard: true, ...(isAbsent(tiling) ? {} : { tiling }) };
   };
 
   /** A board's light map read once and checked: null when there is none, else one finite brightness a cell. */
@@ -769,7 +800,7 @@
    * @param {Map<string, KindRule>} rules
    * @param {'drop'|'throw'} kindWithoutRule
    * @param {string} caller
-   * @returns {{w: number, h: number, tiles: Array<string|null>, light: (number[]|null), hasBoard: boolean, placed: Map<string, Placed[]>, ids: Map<string, string[]>}}
+   * @returns {{w: number, h: number, tiles: Array<string|null>, light: (number[]|null), hasBoard: boolean, tiling?: string, placed: Map<string, Placed[]>, ids: Map<string, string[]>}}
    * @complexity O(cells + size of the things + their cells)
    */
   const checkedScene = (scene, rules, kindWithoutRule, caller) => {
@@ -788,7 +819,7 @@
     const unruled = [...lists.keys()].filter((kind) => !rules.has(kind)).sort(byText);
     unruled.forEach((kind) => checkThings(kind, lists.get(kind), caller));
     if (unruled.length && kindWithoutRule === 'throw') fail(caller, 'the scene holds the kind(s) ' + unruled.join(', ') + ' with no rule, so they are not sent; fix: add a row for each in options.rules, or leave kindWithoutRule as \'drop\'');
-    const size = { w: board.w, h: board.h };
+    const size = { w: board.w, h: board.h, ...(board.tiling === undefined ? {} : { tiling: board.tiling }) };
     const ruled = [...lists.keys()].filter((kind) => rules.has(kind));
     const placed = new Map(ruled.map((kind) => [kind, placedThings(kind, rules.get(kind), lists.get(kind), size, caller)]));
     const idsOf = (kind) => (placed.has(kind) ? placed.get(kind).map((entry) => entry.key) : lists.get(kind).map((thing) => thing.id));
@@ -845,7 +876,7 @@
   /**
    * Check a memory's whole shape against the scene, the rules and the viewer it is used for, and copy it once.
    * @param {*} memory
-   * @param {{w: number, h: number}} scene
+   * @param {{w: number, h: number, tiling?: string}} scene
    * @param {Map<string, KindRule>} rules
    * @param {string} viewerId
    * @param {string} caller
@@ -866,7 +897,7 @@
     const badTile = copy.tiles.findIndex((tile) => tile !== null && typeof tile !== 'string');
     if (badTile >= 0) fail(caller, 'the memory\'s tile ' + badTile + ' is ' + describe(copy.tiles[badTile]) + '; ' + notOne);
     if (!isPlainObject(copy.things)) fail(caller, 'the memory has no things by kind; ' + notOne);
-    const size = { w: scene.w, h: scene.h };
+    const size = { w: scene.w, h: scene.h, ...(scene.tiling === undefined ? {} : { tiling: scene.tiling }) };
     Object.keys(copy.things).forEach((kind) => checkRemembered(kind, copy.things[kind], rules.get(kind), size, caller));
     return copy;
   };
@@ -990,7 +1021,7 @@
     const isSeen = (index) => looker.seen[index] === 1;
     const tiles = scene.tiles.map((tile, index) => (isSeen(index) ? tile : memory ? memory.tiles[index] : null));
     const light = scene.light === null ? null : scene.light.map((level, index) => (isSeen(index) ? level : null));
-    return { w: scene.w, h: scene.h, tiles, seen: Array.from(looker.seen), light };
+    return { w: scene.w, h: scene.h, ...(scene.tiling === undefined ? {} : { tiling: scene.tiling }), tiles, seen: Array.from(looker.seen), light };
   };
 
   /**
@@ -1032,7 +1063,7 @@
     const looker = checkedViewer(viewer, checked.w * checked.h, caller);
     const memory = checkedMemory(givenMemory, checked, rules, looker.id, caller);
     const isCellSeen = seenTest(checked.w, checked.h, looker.seen);
-    const size = { w: checked.w, h: checked.h };
+    const size = { w: checked.w, h: checked.h, ...(checked.tiling === undefined ? {} : { tiling: checked.tiling }) };
     const kinds = [...rules.keys()].sort(byText);
     const shownOf = (kind) => {
       const rule = rules.get(kind);

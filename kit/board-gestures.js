@@ -76,6 +76,17 @@
     keyPanShare: 0.2,
     /** How near a boundary, in cells, a press counts as on its door. */
     doorReach: 0.28,
+    /**
+     * The least size, in CSS pixels, of the place a finger presses to work a door (44, as pieceLeastPress): a
+     * touch within half of this of a door's boundary is on it, however small the cells are drawn, so a door on a
+     * phone can be hit with a fingertip. A mouse keeps doorReach, which a pixel-exact pointer needs no more of.
+     */
+    doorLeastPress: 44,
+    /**
+     * The least width, in CSS pixels, of what a finger paints with the fog tool: the brush grows past its
+     * size in cells at a zoom where that is narrower than a fingertip, and is never smaller than one cell.
+     */
+    brushLeastPress: 44,
     /** How near a mark's ink, in cells, an eraser's tip takes it. */
     eraseReach: 0.3,
     /** A drawn stroke keeps a new point only when it is this far, in cells, from the last: a still hand adds nothing. */
@@ -130,7 +141,10 @@
     0: { act: 'fit' },
   };
 
-  const { isRow, cellAt, centreOf, snap, pieceAt, pieceNear, nameAt, mayMove, sizeOf, rulerDistance, pathDistance, pathExtended, marksAt, erasable, doorAt, brushCells, templateCells, scaleOf } = Kit.boardGeometry;
+  const { isRow, cellAt, centreOf, snap, pieceAt, pieceNear, pieceCentre, nameAt, mayMove, sizeOf, rulerDistance, pathDistance, pathExtended, marksAt, erasable, doorAt, brushCells, templateCells, scaleOf } = Kit.boardGeometry;
+  const { tilingOf, isSquareGrid } = Kit.boardCamera;
+  /** The grid the board's cells lie on: squares unless the board names another. */
+  const tilingOfContext = (context) => tilingOf(context.board);
 
   /**
    * A machine at rest.
@@ -160,7 +174,7 @@
   /** A ruler as an intent: its points, with the hand's end when it is still being pulled. */
   const rulerIntent = (type, ruler, context) => {
     const points = ruler.hover ? [...ruler.points, ruler.hover] : ruler.points;
-    const measured = rulerDistance(points, context.scale);
+    const measured = rulerDistance(points, context.scale, tilingOfContext(context));
     return { type, points, distance: measured.distance, cells: measured.cells };
   };
   /** A report of something in motion, held to TUNING.reportEveryMs. */
@@ -182,16 +196,16 @@
    * @returns {{state: Object, intents: Intent[]}}
    */
   const tapped = (state, point, modifiers, context, isPointer = false) => {
-    const tool = toolOf(context), cell = cellAt(point);
+    const tool = toolOf(context), tiling = tilingOfContext(context), cell = cellAt(point, tiling);
     const settled = { ...state, cursor: isOnBoard(cell, context.board) ? cell : state.cursor };
     if (modifiers.alt) return done(settled, pingIntents(point, modifiers.shift, context));
     if (tool.id === 'ping') return done(settled, pingIntents(point, modifiers.shift || tool.pullsView === true, context));
-    if (tool.id === 'ruler') return rulerTapped(settled, snap(point, tool.snap), context);
+    if (tool.id === 'ruler') return rulerTapped(settled, snap(point, tool.snap, tiling), context);
     if (tool.id === 'draw') {
       const isNote = tool.shape === 'text' && typeof tool.text === 'string' && tool.text.length > 0;
       return done(settled, isNote ? [{ type: 'markAdded', mark: { kind: 'text', colour: tool.colour, layer: tool.layer, text: tool.text, points: [point] } }] : []);
     }
-    return done(settled, chosenAt(point, context, isPointer ? pressReachOf(context) : 0));
+    return done(settled, chosenAt(point, context, isPointer ? pressReachOf(context) : 0, isPointer ? modifiers.pointerType : undefined));
   };
 
   /**
@@ -213,6 +227,29 @@
   };
 
   /**
+   * How near a boundary, in cells, a press is on its door: TUNING.doorReach, and for a finger (touch or pen) at
+   * least half of TUNING.doorLeastPress CSS pixels at the zoom the board is drawn at.
+   * @param {GestureContext} context
+   * @param {string} [pointerType]
+   * @returns {number} cells
+   */
+  const doorReachOf = (context, pointerType) => (pointerType === 'touch' || pointerType === 'pen' ? Math.max(TUNING.doorReach, TUNING.doorLeastPress / 2 / context.camera.zoom) : TUNING.doorReach);
+
+  /**
+   * The radius, in cells, a fog brush paints with: the tool's size, and for a finger at least wide enough that the
+   * cells it covers are TUNING.brushLeastPress CSS pixels across at this zoom.
+   * @param {number} size  the tool's radius in cells
+   * @param {GestureContext} context
+   * @param {string} [pointerType]
+   * @returns {number} cells
+   */
+  const brushRadiusOf = (size, context, pointerType) => {
+    if (pointerType !== 'touch' && pointerType !== 'pen') return size;
+    const fingerRadius = Math.max(0, (TUNING.brushLeastPress / context.camera.zoom - 1) / 2);
+    return Math.max(size, fingerRadius);
+  };
+
+  /**
    * What a tap with the choosing tools picks: the piece under it, else a door the person may work, else a piece
    * whose centre is within reach (the nearest: a small piece pressed beside its disc), else the cell. A name
    * label is ground (a press on it goes to the cell beneath) unless the tool says names are being picked
@@ -220,17 +257,19 @@
    * @param {Point} point
    * @param {GestureContext} context
    * @param {number} reach  cells (pressReachOf); 0: only a disc chooses a piece
+   * @param {string} [pointerType]  what pressed: a touch or a pen works a door from as near as a fingertip is wide (TUNING.doorLeastPress)
    */
-  const chosenAt = (point, context, reach) => {
-    const piece = pieceAt(context.pieces || [], point, context.isUnder);
+  const chosenAt = (point, context, reach, pointerType) => {
+    const tiling = tilingOfContext(context);
+    const piece = pieceAt(context.pieces || [], point, context.isUnder, tiling);
     if (piece) return [{ type: 'pieceChosen', id: piece.id }];
     const named = toolOf(context).picksNames === true ? nameAt(context.names || [], point) : null;
     if (named !== null) return [{ type: 'pieceChosen', id: named }];
-    const door = (context.can || {}).toggleDoors === true ? doorAt(context.board, point, TUNING.doorReach) : null;
+    const door = (context.can || {}).toggleDoors === true ? doorAt(context.board, point, doorReachOf(context, pointerType)) : null;
     if (door) return [{ type: 'doorToggled', ...door }];
-    const near = pieceNear(context.pieces || [], point, context.isUnder, reach);
+    const near = pieceNear(context.pieces || [], point, context.isUnder, reach, tiling);
     if (near) return [{ type: 'pieceChosen', id: near.id }];
-    const cell = cellAt(point);
+    const cell = cellAt(point, tiling);
     if (!isOnBoard(cell, context.board)) return [];
     return [{ type: 'cellChosen', x: cell.x, y: cell.y }, ...(context.selected ? [{ type: 'pieceChosen', id: null }] : [])];
   };
@@ -257,9 +296,10 @@
     const base = { pointerId: input.pointerId };
     if (start === 'draw' && tool.shape !== 'text') return { ...base, kind: 'draw', shape: tool.shape, points: tool.shape === 'stroke' ? [point] : [point, point] };
     if (start === 'erase') return { ...base, kind: 'erase', ids: erasedAt([], point, context) };
-    if (start === 'template') return { ...base, kind: 'template', origin: snap(point, tool.snap), direction: 0 };
-    if (start === 'fog') return { ...base, kind: 'fog', cells: brushCells(point, tool.size, context.board) };
-    const piece = tool.id === 'select' ? pieceAt(context.pieces || [], point, context.isUnder) : null;
+    const tiling = tilingOfContext(context);
+    if (start === 'template') return { ...base, kind: 'template', origin: snap(point, tool.snap, tiling), direction: 0 };
+    if (start === 'fog') return { ...base, kind: 'fog', pointerType: input.pointerType || 'mouse', cells: brushCells(point, brushRadiusOf(tool.size, context, input.pointerType), context.board) };
+    const piece = tool.id === 'select' ? pieceAt(context.pieces || [], point, context.isUnder, tiling) : null;
     return { ...base, kind: 'press', start: pixelOf(input), time: input.time || 0, pieceId: piece ? piece.id : null, alt: input.alt === true, shift: input.shift === true, pointerType: input.pointerType || 'mouse' };
   };
 
@@ -274,6 +314,12 @@
     const piece = (context.pieces || []).find((candidate) => candidate.id === gesture.pieceId);
     const from = { x: Math.round(piece.x), y: Math.round(piece.y) };
     const held = Kit.boardCamera.toBoard(context.camera, context.viewport, gesture.start);
+    const tiling = tilingOfContext(context);
+    if (!isSquareGrid(tiling)) {
+      // On hexagons a piece's column and row are not where it is drawn, so the hand holds the piece by its drawn middle: `centre` follows the hand, `at` is the cell it is over.
+      const middle = pieceCentre(piece, tiling);
+      return { kind: 'piece', pointerId: gesture.pointerId, id: piece.id, size: sizeOf(piece), from, grab: { x: held.x - middle.x, y: held.y - middle.y }, path: [from], at: from, centre: middle };
+    }
     return { kind: 'piece', pointerId: gesture.pointerId, id: piece.id, size: sizeOf(piece), from, grab: { x: held.x - piece.x, y: held.y - piece.y }, path: [from], at: { x: piece.x, y: piece.y } };
   };
 
@@ -282,7 +328,7 @@
     const tool = toolOf(context);
     if (gesture.pieceId && mayMove(context.can, gesture.pieceId)) return { ...state, gesture: pieceDragStarted(gesture, context) };
     if (tool.id === 'ruler') {
-      const from = snap(Kit.boardCamera.toBoard(context.camera, context.viewport, gesture.start), tool.snap);
+      const from = snap(Kit.boardCamera.toBoard(context.camera, context.viewport, gesture.start), tool.snap, tilingOfContext(context));
       return { ...state, gesture: { kind: 'ruler', pointerId: gesture.pointerId }, ruler: { points: [from], hover: from, isOpen: false } };
     }
     return { ...state, gesture: { kind: 'pan', pointerId: gesture.pointerId, last: gesture.start } };
@@ -303,13 +349,19 @@
       return done({ ...state, gesture: { ...state.gesture, last: pixelOf(input) } }, [cameraIntent(camera, context, 'pan')]);
     },
     piece: (state, input, context) => {
-      const gesture = state.gesture, point = pointOf(input, context);
+      const gesture = state.gesture, point = pointOf(input, context), tiling = tilingOfContext(context);
       const at = { x: point.x - gesture.grab.x, y: point.y - gesture.grab.y };
+      if (!isSquareGrid(tiling)) {
+        // The cell the held piece's middle is over, kept on the board; the drawn middle itself follows the hand.
+        const over = tiling.cellAt(at);
+        const cell = { x: Kit.math.clamp(over.x, 0, context.board.w - gesture.size), y: Kit.math.clamp(over.y, 0, context.board.h - gesture.size) };
+        return done({ ...state, gesture: { ...gesture, at: cell, centre: at, path: pathExtended(gesture.path, cell, tiling) } });
+      }
       const anchor = { x: Kit.math.clamp(Math.round(at.x), 0, context.board.w - gesture.size), y: Kit.math.clamp(Math.round(at.y), 0, context.board.h - gesture.size) };
       return done({ ...state, gesture: { ...gesture, at, path: pathExtended(gesture.path, anchor) } });
     },
     ruler: (state, input, context) => {
-      const ruler = { ...state.ruler, hover: snap(pointOf(input, context), toolOf(context).snap) };
+      const ruler = { ...state.ruler, hover: snap(pointOf(input, context), toolOf(context).snap, tilingOfContext(context)) };
       return reported({ ...state, ruler }, input, rulerIntent('rulerChanged', ruler, context));
     },
     draw: (state, input, context) => {
@@ -322,13 +374,13 @@
     erase: (state, input, context) => done({ ...state, gesture: { ...state.gesture, ids: erasedAt(state.gesture.ids, pointOf(input, context), context) } }),
     template: (state, input, context) => {
       const gesture = state.gesture, tool = toolOf(context), point = pointOf(input, context);
-      if (TEMPLATES_THAT_FOLLOW.includes(tool.shape)) return done({ ...state, gesture: { ...gesture, origin: snap(point, tool.snap) } });
+      if (TEMPLATES_THAT_FOLLOW.includes(tool.shape)) return done({ ...state, gesture: { ...gesture, origin: snap(point, tool.snap, tilingOfContext(context)) } });
       const reach = Math.hypot(point.x - gesture.origin.x, point.y - gesture.origin.y);
       return done(reach >= TUNING.aimFrom ? { ...state, gesture: { ...gesture, direction: Math.atan2(point.y - gesture.origin.y, point.x - gesture.origin.x) } } : state);
     },
     fog: (state, input, context) => {
       const gesture = state.gesture;
-      const fresh = brushCells(pointOf(input, context), toolOf(context).size, context.board).filter((cell) => !gesture.cells.some((held) => isSameCell(held, cell)));
+      const fresh = brushCells(pointOf(input, context), brushRadiusOf(toolOf(context).size, context, gesture.pointerType), context.board).filter((cell) => !gesture.cells.some((held) => isSameCell(held, cell)));
       return done(fresh.length ? { ...state, gesture: { ...gesture, cells: [...gesture.cells, ...fresh] } } : state);
     },
   };
@@ -355,7 +407,7 @@
     piece: (state, _input, context) => {
       const gesture = state.gesture, to = gesture.path[gesture.path.length - 1];
       if (isSameCell(to, gesture.from)) return done(state, [{ type: 'pieceChosen', id: gesture.id }]);
-      return done(state, [{ type: 'pieceMoved', id: gesture.id, from: gesture.from, to, path: gesture.path, distance: pathDistance(gesture.path, context.scale).distance }]);
+      return done(state, [{ type: 'pieceMoved', id: gesture.id, from: gesture.from, to, path: gesture.path, distance: pathDistance(gesture.path, context.scale, tilingOfContext(context)).distance }]);
     },
     ruler: (state, _input, context) => {
       const ruler = { points: [...state.ruler.points, state.ruler.hover], hover: null, isOpen: false };
@@ -368,7 +420,7 @@
     erase: (state) => done(state, state.gesture.ids.length ? [{ type: 'marksErased', ids: state.gesture.ids }] : []),
     template: (state, _input, context) => {
       const template = templateOf(state.gesture, context);
-      return done(state, [{ type: 'templatePlaced', shape: template.shape, origin: template.origin, direction: template.direction, size: template.size, width: template.width, colour: template.colour, cells: templateCells(template, context.scale) }]);
+      return done(state, [{ type: 'templatePlaced', shape: template.shape, origin: template.origin, direction: template.direction, size: template.size, width: template.width, colour: template.colour, cells: templateCells(template, context.scale, tilingOfContext(context)) }]);
     },
     fog: (state, _input, context) => done(state, [{ type: 'fogPainted', cells: state.gesture.cells, reveal: toolOf(context).reveal !== false }]),
   };
@@ -382,7 +434,7 @@
       const tool = toolOf(context);
       if (input.pieceId && tool.id === 'select') return done(state, [{ type: 'pieceChosen', id: input.pieceId }]);
       const cursor = state.cursor || cursorStart(input, context);
-      return tapped({ ...state, cursor }, centreOf(cursor), { alt: false, shift: input.shift === true }, context);
+      return tapped({ ...state, cursor }, centreOf(cursor, tilingOfContext(context)), { alt: false, shift: input.shift === true }, context);
     },
     // Everything in hand is put away at once: what the hand is doing, a ruler, the cell cursor, and the choice of a piece.
     putAway: (state, _input, context) => {
@@ -398,7 +450,7 @@
   /** Where a keyboard cursor starts: on the focused piece, else the chosen piece, else the cell the camera looks at. */
   const cursorStart = (input, context) => {
     const piece = (context.pieces || []).find((candidate) => candidate.id === input.pieceId) || (context.pieces || []).find((candidate) => candidate.id === context.selected);
-    const cell = piece ? { x: Math.round(piece.x), y: Math.round(piece.y) } : cellAt(context.camera);
+    const cell = piece ? { x: Math.round(piece.x), y: Math.round(piece.y) } : cellAt(context.camera, tilingOfContext(context));
     return { x: Kit.math.clamp(cell.x, 0, context.board.w - 1), y: Kit.math.clamp(cell.y, 0, context.board.h - 1) };
   };
 
@@ -413,13 +465,13 @@
     if (piece && mayMove(context.can, piece.id)) {
       const size = sizeOf(piece), from = { x: Math.round(piece.x), y: Math.round(piece.y) };
       const to = { x: Kit.math.clamp(from.x + step.x, 0, context.board.w - size), y: Kit.math.clamp(from.y + step.y, 0, context.board.h - size) };
-      return done(state, isSameCell(from, to) ? [] : [{ type: 'pieceMoved', id: piece.id, from, to, path: [from, to], distance: pathDistance([from, to], context.scale).distance }]);
+      return done(state, isSameCell(from, to) ? [] : [{ type: 'pieceMoved', id: piece.id, from, to, path: [from, to], distance: pathDistance([from, to], context.scale, tilingOfContext(context)).distance }]);
     }
     const start = state.cursor || cursorStart(input, context);
     const cursor = { x: Kit.math.clamp(start.x + step.x, 0, context.board.w - 1), y: Kit.math.clamp(start.y + step.y, 0, context.board.h - 1) };
-    const camera = Kit.boardCamera.revealed(context.camera, context.viewport, centreOf(cursor));
+    const camera = Kit.boardCamera.revealed(context.camera, context.viewport, centreOf(cursor, tilingOfContext(context)));
     const follow = Kit.boardCamera.isSame(camera, context.camera) ? [] : [cameraIntent(camera, context, 'key')];
-    const ruler = state.ruler && state.ruler.isOpen ? { ...state.ruler, hover: snap(centreOf(cursor), toolOf(context).snap) } : state.ruler;
+    const ruler = state.ruler && state.ruler.isOpen ? { ...state.ruler, hover: snap(centreOf(cursor, tilingOfContext(context)), toolOf(context).snap, tilingOfContext(context)) } : state.ruler;
     return done({ ...state, cursor, ruler }, [{ type: 'cellFocused', x: cursor.x, y: cursor.y }, ...follow]);
   };
 
@@ -492,9 +544,9 @@
   /** A pointer moving with nothing pressed: which piece it is over, the end of a ruler being laid, and where it points. */
   const hovered = (state, input, context) => {
     const point = pointOf(input, context);
-    const piece = pieceAt(context.pieces || [], point, context.isUnder);
+    const piece = pieceAt(context.pieces || [], point, context.isUnder, tilingOfContext(context));
     const hover = piece ? piece.id : null;
-    const ruler = state.ruler && state.ruler.isOpen ? { ...state.ruler, hover: snap(point, toolOf(context).snap) } : state.ruler;
+    const ruler = state.ruler && state.ruler.isOpen ? { ...state.ruler, hover: snap(point, toolOf(context).snap, tilingOfContext(context)) } : state.ruler;
     const moved = reported({ ...state, hover, ruler }, input, { type: 'pointerMoved', point });
     return done(moved.state, [...(hover !== state.hover ? [{ type: 'pieceHovered', id: hover }] : []), ...moved.intents]);
   };
@@ -528,7 +580,7 @@
   const reachWords = (gesture, context) => {
     const reach = context.overlays && context.overlays.reach;
     const whole = scaleOf(context.scale), to = gesture.path[gesture.path.length - 1];
-    const walked = pathDistance(gesture.path, context.scale);
+    const walked = pathDistance(gesture.path, context.scale, tilingOfContext(context));
     if (!reach || (reach.pieceId && reach.pieceId !== gesture.id)) return { label: walked.label, isOutOfReach: false };
     const cell = reach.cells.find((candidate) => isSameCell(candidate, to));
     if (!cell) return { label: walked.label, isOutOfReach: !isSameCell(to, gesture.from) };
@@ -551,11 +603,11 @@
    * What the hand is doing right now, for the view to draw: nothing here has been asked for yet.
    * @param {Object} state            from `step`
    * @param {GestureContext} context
-   * @returns {{drag: ({id: string, x: number, y: number, to: Cell, path: Cell[], label: string, isOutOfReach: boolean}|null),
+   * @returns {{drag: ({id: string, x: number, y: number, centre?: Point, to: Cell, path: Cell[], label: string, isOutOfReach: boolean}|null),
    *   ruler: ({points: Point[], isOpen: boolean}|null), stroke: (Object|null), erasedIds: string[], template: (Object|null),
    *   fog: ({cells: Cell[], reveal: boolean}|null), cursor: (Cell|null), hover: (string|null), isPanning: boolean}}
-   *   drag: the piece held, where its top left is (in cells, following the hand), the cell it would land on, the
-   *   cells crossed and the words for the distance; ruler: its points with the hand's end; stroke: the mark being
+   *   drag: the piece held, where its top left is (in cells, following the hand; on hexagons the cell it is over, with
+   *   `centre`, the drawn middle that follows the hand), the cell it would land on, the cells crossed and the words for the distance; ruler: its points with the hand's end; stroke: the mark being
    *   drawn; erasedIds: marks the eraser has taken; template: the template being aimed; fog: cells under the brush
    * @complexity O(what the gesture holds)
    */
@@ -563,7 +615,7 @@
     const gesture = state.gesture || { kind: 'none' };
     const tool = toolOf(context);
     return {
-      drag: gesture.kind === 'piece' ? { id: gesture.id, x: gesture.at.x, y: gesture.at.y, to: gesture.path[gesture.path.length - 1], path: gesture.path, ...reachWords(gesture, context) } : null,
+      drag: gesture.kind === 'piece' ? { id: gesture.id, x: gesture.at.x, y: gesture.at.y, ...(gesture.centre ? { centre: gesture.centre } : {}), to: gesture.path[gesture.path.length - 1], path: gesture.path, ...reachWords(gesture, context) } : null,
       ruler: state.ruler ? { points: state.ruler.hover ? [...state.ruler.points, state.ruler.hover] : state.ruler.points, isOpen: state.ruler.isOpen } : null,
       stroke: gesture.kind === 'draw' ? { kind: gesture.shape, points: gesture.points, colour: tool.colour, width: tool.width, layer: tool.layer } : null,
       erasedIds: gesture.kind === 'erase' ? gesture.ids : [],
