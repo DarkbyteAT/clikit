@@ -5,13 +5,16 @@
  *        panel covers, and how many pixels a cell is drawn at), the two conversions between board points and
  *        screen pixels, and the moves a person makes: pan, zoom about a point, pinch, fit, centre on, keep in
  *        reach, bring a point into view, and the in-between cameras of a glide.
+ *        Also which grid a board lies on (`tilingOf`): a board that names a `tiling` (a key of Kit.tiling.KINDS) is
+ *        drawn on squares, or on hexagons with points up or flats up, and the camera's points are then the board's
+ *        own: the pixel-like cell units of Kit.tiling, not column and row numbers.
  * Does not own: input (kit/board-gestures.js turns pointers and keys into calls here), drawing, or the board
  *        itself: every function takes sizes as arguments, so the same camera serves any flat map.
  *
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
  *
  * @layer models
- * @needs core
+ * @needs core tiling
  */
 (() => {
   /** @typedef {{x: number, y: number}} Point  a point of the board in cells: (3.5, 2.5) is the centre of cell (3, 2) */
@@ -61,6 +64,52 @@
   const FIT_SHARE = 0.94;
   /** Smallest uncovered width or height a camera works with, in pixels: panels that cover everything leave this much. */
   const SMALLEST_OPENING = 1;
+
+  /** Sides of a cell on a grid of squares: such a cell is the unit square of its column and row, so a point's cell is the floor of its coordinates. */
+  const SQUARE_SIDES = 4;
+  /** The tiling a board lies on when it names none. */
+  const DEFAULT_TILING_ID = 'square';
+  /** Each tiling a board has named, made once: a tiling is a few closures, and it is asked on every pointer move and every frame. */
+  const tilingsById = new Map();
+
+  /**
+   * The grid a board's cells lie on.
+   * @param {{tiling?: (string|Object)}|null|undefined} board  names its grid in `tiling`: a key of Kit.tiling.KINDS ('square', 'square-sides', 'hex-pointy', 'hex-flat'), or a Kit.tiling itself; absent: squares
+   * @returns {Object} a Kit.tiling
+   * @throws when the board names a grid the kit does not have, listing the grids there are
+   * @complexity O(1) after the first ask for each name
+   * @example Kit.boardCamera.tilingOf({ w: 8, h: 8, tiling: 'hex-flat' }).sides // 6
+   */
+  const tilingOf = (board) => {
+    const named = board ? board.tiling : undefined;
+    if (named && typeof named === 'object') return named;
+    const id = named || DEFAULT_TILING_ID;
+    if (!tilingsById.has(id)) tilingsById.set(id, Kit.tiling.of(id));
+    return tilingsById.get(id);
+  };
+
+  /** Does this tiling lie on whole columns and rows of unit squares (a cell is the floor of a point)? @param {{sides: number}} tiling @returns {boolean} */
+  const isSquareGrid = (tiling) => tiling.sides === SQUARE_SIDES;
+
+  /**
+   * The box of the board that a range of cells fills: on squares the range itself; on hexagons the box round the
+   * corners of the cells on the range's four edges, since every extreme of a block of hexagons lies on one of them.
+   * @param {Object} tiling  a Kit.tiling
+   * @param {CellRange} range  a range of at least one cell
+   * @returns {{x0: number, y0: number, x1: number, y1: number}} in cells
+   * @complexity O(columns + rows of the range)
+   */
+  const boxOfRange = (tiling, range) => {
+    if (isSquareGrid(tiling)) return { x0: range.x0, y0: range.y0, x1: range.x1, y1: range.y1 };
+    const along = (first, past) => Array.from({ length: Math.max(0, past - first) }, (_unused, index) => first + index);
+    const edgeCells = [
+      ...along(range.x0, range.x1).flatMap((x) => [{ x, y: range.y0 }, { x, y: range.y1 - 1 }]),
+      ...along(range.y0, range.y1).flatMap((y) => [{ x: range.x0, y }, { x: range.x1 - 1, y }]),
+    ];
+    const corners = edgeCells.flatMap((cell) => tiling.corners(cell));
+    const xs = corners.map((corner) => corner.x), ys = corners.map((corner) => corner.y);
+    return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+  };
 
   /** The four insets of a viewport, each 0 when not given. @param {Viewport} viewport @returns {Required<Insets>} */
   const insetsOf = (viewport) => {
@@ -215,7 +264,7 @@
   /**
    * The camera that shows a whole board in the uncovered part of a viewport, centred, with a margin; or, given a
    * range of cells, just those (the part of a board a player has seen, so a phone is not filled with fog).
-   * @param {{w: number, h: number}} board  columns and rows
+   * @param {{w: number, h: number, tiling?: (string|Object)}} board  columns and rows, and the grid they lie on
    * @param {Viewport} viewport
    * @param {ZoomLimits} [limits]
    * @param {CellRange|null} [range]        the cells to show; default (or an empty range): the whole board
@@ -224,11 +273,12 @@
    */
   const fit = (board, viewport, limits = ZOOM_LIMITS, range = null) => {
     const shown = range && range.x1 > range.x0 && range.y1 > range.y0 ? range : { x0: 0, y0: 0, x1: board.w, y1: board.h };
+    const box = boxOfRange(tilingOf(board), shown);
     const open = opening(viewport);
     const whole = limitsOf(limits);
     // "Fit" never blows a small map up past a comfortable cell: the hand may still zoom in further.
-    const zoom = Kit.math.clamp(FIT_SHARE * Math.min(open.width / (shown.x1 - shown.x0), open.height / (shown.y1 - shown.y0)), whole.min, Math.min(whole.max, whole.fitMax));
-    return { x: (shown.x0 + shown.x1) / 2, y: (shown.y0 + shown.y1) / 2, zoom };
+    const zoom = Kit.math.clamp(FIT_SHARE * Math.min(open.width / (box.x1 - box.x0), open.height / (box.y1 - box.y0)), whole.min, Math.min(whole.max, whole.fitMax));
+    return { x: (box.x0 + box.x1) / 2, y: (box.y0 + box.y1) / 2, zoom };
   };
 
   /**
@@ -244,22 +294,37 @@
    * A camera kept within reach of its board: its point never leaves the board, so a pan cannot lose the map, and
    * its zoom stays inside the limits.
    * @param {Camera} camera
-   * @param {{w: number, h: number}} board
+   * @param {{w: number, h: number, tiling?: (string|Object)}} board
    * @param {ZoomLimits} [limits]
    * @returns {Camera}
    */
-  const held = (camera, board, limits = ZOOM_LIMITS) => ({ x: Kit.math.clamp(camera.x, 0, board.w), y: Kit.math.clamp(camera.y, 0, board.h), zoom: heldZoom(camera.zoom, limits) });
+  const held = (camera, board, limits = ZOOM_LIMITS) => {
+    const size = tilingOf(board).extent(board.w, board.h);
+    return { x: Kit.math.clamp(camera.x, 0, size.width), y: Kit.math.clamp(camera.y, 0, size.height), zoom: heldZoom(camera.zoom, limits) };
+  };
 
   /**
    * The cells that are at least partly inside a viewport, for drawing only those.
    * @param {Camera} camera
    * @param {Viewport} viewport
-   * @param {{w: number, h: number}} board
-   * @returns {CellRange} clipped to the board; x1 <= x0 or y1 <= y0 when none of the board is in view
+   * @param {{w: number, h: number, tiling?: (string|Object)}} board
+   * @returns {CellRange} clipped to the board; x1 <= x0 or y1 <= y0 when none of the board is in view. On hexagons
+   *   the range is wide enough to hold the half-cell shift of every second row or column, so no cell in view is left out
    * @complexity O(1)
    */
   const cellsInView = (camera, viewport, board) => {
     const topLeft = toBoard(camera, viewport, { x: 0, y: 0 }), bottomRight = toBoard(camera, viewport, { x: viewport.width, y: viewport.height });
+    const tiling = tilingOf(board);
+    if (!isSquareGrid(tiling)) {
+      const cells = tiling.cellsTouching({ x0: topLeft.x, y0: topLeft.y, x1: bottomRight.x, y1: bottomRight.y });
+      const columns = cells.map((cell) => cell.x), rows = cells.map((cell) => cell.y);
+      return {
+        x0: Kit.math.clamp(Math.min(...columns), 0, board.w),
+        y0: Kit.math.clamp(Math.min(...rows), 0, board.h),
+        x1: Kit.math.clamp(Math.max(...columns) + 1, 0, board.w),
+        y1: Kit.math.clamp(Math.max(...rows) + 1, 0, board.h),
+      };
+    }
     return {
       x0: Kit.math.clamp(Math.floor(topLeft.x), 0, board.w),
       y0: Kit.math.clamp(Math.floor(topLeft.y), 0, board.h),
@@ -300,5 +365,5 @@
   /** Are two cameras the same view? @param {Camera} first @param {Camera} second @returns {boolean} */
   const isSame = (first, second) => first.x === second.x && first.y === second.y && first.zoom === second.zoom;
 
-  Kit.boardCamera = { ZOOM_LIMITS, limitsOf, opening, insetsClearOf, keptInOpening, focusOf, toScreen, toBoard, panned, zoomedAt, pinched, fit, centredOn, held, cellsInView, revealed, between, isSame };
+  Kit.boardCamera = { ZOOM_LIMITS, tilingOf, isSquareGrid, boxOfRange, limitsOf, opening, insetsClearOf, keptInOpening, focusOf, toScreen, toBoard, panned, zoomedAt, pinched, fit, centredOn, held, cellsInView, revealed, between, isSame };
 })();

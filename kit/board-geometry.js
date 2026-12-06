@@ -8,6 +8,9 @@
  *        touches and which of them a person may erase; the door under a point; which pieces a person may move;
  *        the outline of any set of cells (closed loops along its outer edge and round its holes), a loop moved
  *        into its set, and where the label chips of several such sets go so that none covers another.
+ *        On a board that names a `tiling` ('hex-pointy', 'hex-flat') the same questions are asked of hexagons: the
+ *        functions that take a `tiling` last answer for it (a Kit.tiling, from `Kit.boardCamera.tilingOf(board)`), and
+ *        with none they answer for squares, exactly as before.
  * Does not own: what is allowed in a game (a caller passes capabilities as plain data and decides what to do
  *        with an answer), sight and routes (kit/sight.js), the camera (kit/board-camera.js), input or drawing.
  *        Rulers are straight: nothing here bends round a wall, because a wall a viewer has not seen must not
@@ -16,9 +19,11 @@
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
  *
  * @layer models
- * @needs core space sight
+ * @needs core space sight board-camera
  */
 (() => {
+  const { isSquareGrid } = Kit.boardCamera;
+
   /**
    * Is this key a row of a table? The board's pieces are configured by tables of rows (tools, keys, states,
    * looks, a page's palette), and a key that came from outside is looked up through this: "constructor" is a
@@ -146,28 +151,42 @@
     throw new Error('Kit.boardGeometry: ' + message);
   }
 
-  /** The cell a point lies in. @param {Point} point @returns {Cell} */
-  const cellAt = (point) => ({ x: Math.floor(point.x), y: Math.floor(point.y) });
-  /** The centre of a cell. @param {Cell} cell @returns {Point} */
-  const centreOf = (cell) => ({ x: cell.x + HALF_CELL, y: cell.y + HALF_CELL });
+  /** Is this the grid of unit squares (none given: it is)? Squares keep their own short sums, which hexagons cannot share. */
+  const isSquares = (tiling) => !tiling || isSquareGrid(tiling);
 
   /**
-   * How a point is pulled to the grid, by mode id.
-   * @type {Object<string, function(Point): Point>}
+   * The cell a point lies in.
+   * @param {Point} point
+   * @param {Object} [tiling]  a Kit.tiling; default squares
+   * @returns {Cell}
+   */
+  const cellAt = (point, tiling) => (isSquares(tiling) ? { x: Math.floor(point.x), y: Math.floor(point.y) } : tiling.cellAt(point));
+  /**
+   * The centre of a cell.
+   * @param {Cell} cell
+   * @param {Object} [tiling]  a Kit.tiling; default squares
+   * @returns {Point}
+   */
+  const centreOf = (cell, tiling) => (isSquares(tiling) ? { x: cell.x + HALF_CELL, y: cell.y + HALF_CELL } : tiling.centre(cell));
+
+  /**
+   * How a point is pulled to the grid, by mode id. Each takes the point and the board's tiling (none: squares).
+   * @type {Object<string, function(Point, Object=): Point>}
    */
   const SNAPS = {
-    centre: (point) => centreOf(cellAt(point)),
-    corner: (point) => ({ x: Math.round(point.x), y: Math.round(point.y) }),
+    centre: (point, tiling) => centreOf(cellAt(point, tiling), tiling),
+    corner: (point, tiling) => (isSquares(tiling) ? { x: Math.round(point.x), y: Math.round(point.y) } : tiling.cornerNear(point)),
     none: (point) => ({ x: point.x, y: point.y }),
   };
   /**
    * A point pulled to the grid.
    * @param {Point} point
    * @param {string} [mode='centre']  a key of SNAPS: 'centre' (of the cell it lies in), 'corner' (the nearest grid corner), 'none'
+   * @param {Object} [tiling]  a Kit.tiling; default squares
    * @returns {Point}
    * @throws when the mode is not a key of SNAPS
    */
-  const snap = (point, mode = 'centre') => (SNAPS[mode] || fail('unknown snap "' + mode + '" (known: ' + Object.keys(SNAPS).join(', ') + ')'))(point);
+  const snap = (point, mode = 'centre', tiling) => (SNAPS[mode] || fail('unknown snap "' + mode + '" (known: ' + Object.keys(SNAPS).join(', ') + ')'))(point, tiling);
 
   /** Cells a side of a piece: a whole number, at least 1. @param {PieceLike} piece @returns {number} */
   const sizeOf = (piece) => Math.max(1, Math.round(piece.size || 1));
@@ -181,6 +200,24 @@
   const footprint = (piece) => {
     const size = sizeOf(piece), left = Math.round(piece.x), top = Math.round(piece.y);
     return Array.from({ length: size * size }, (_unused, index) => ({ x: left + (index % size), y: top + Math.floor(index / size) }));
+  };
+
+  /**
+   * The middle of a piece's drawing before it shares a cell: the middle of its footprint, or where the page says
+   * (`centre`, set on a piece the hand is dragging, which follows the hand and not the grid). On hexagons a
+   * footprint is the block of `size` columns and rows of cells from the piece's cell, and its middle is the
+   * middle of those cells' centres.
+   * @param {PieceLike & {centre?: Point}} piece
+   * @param {Object} [tiling]  a Kit.tiling; default squares
+   * @returns {Point}
+   * @complexity O(size^2) on hexagons, O(1) on squares
+   */
+  const pieceCentre = (piece, tiling) => {
+    if (piece.centre) return piece.centre;
+    const size = sizeOf(piece);
+    if (isSquares(tiling)) return { x: piece.x + size / 2, y: piece.y + size / 2 };
+    const centres = footprint(piece).map((cell) => tiling.centre(cell));
+    return { x: centres.reduce((sum, centre) => sum + centre.x, 0) / centres.length, y: centres.reduce((sum, centre) => sum + centre.y, 0) / centres.length };
   };
 
   /**
@@ -200,10 +237,11 @@
    * a further one. Single-cell pieces on the same cell share it by STACK_SLOTS; a large piece is never shrunk.
    * @param {PieceLike[]} pieces
    * @param {function(PieceLike): boolean} [isUnder]  true for a piece drawn beneath the others (fallen); default: none
+   * @param {Object} [tiling]  a Kit.tiling: where a cell's middle is; default squares
    * @returns {PlacedPiece[]}
    * @complexity O(n log n) time for the ordering, O(n) space, n = pieces
    */
-  const placedPieces = (pieces, isUnder = () => false) => {
+  const placedPieces = (pieces, isUnder = () => false, tiling) => {
     const sharing = new Map();
     pieces.filter((piece) => sizeOf(piece) === 1).forEach((piece) => {
       const key = Math.round(piece.x) + ',' + Math.round(piece.y);
@@ -212,8 +250,8 @@
     const placed = pieces.map((piece) => {
       const size = sizeOf(piece);
       const sharers = size === 1 ? sharing.get(Math.round(piece.x) + ',' + Math.round(piece.y)) : [piece];
-      const slot = stackSlots(sharers.length)[sharers.indexOf(piece)];
-      return { piece, x: piece.x + size / 2 + slot.dx, y: piece.y + size / 2 + slot.dy, span: size * slot.scale, name: slot.name };
+      const slot = stackSlots(sharers.length)[sharers.indexOf(piece)], middle = pieceCentre(piece, tiling);
+      return { piece, x: middle.x + slot.dx, y: middle.y + slot.dy, span: size * slot.scale, name: slot.name };
     });
     const layerOf = (row) => (isUnder(row.piece) ? 0 : 1);
     // Sorting is stable, so pieces on one row keep the order the caller gave them.
@@ -329,12 +367,13 @@
    * @param {PieceLike[]} pieces
    * @param {Point} point
    * @param {function(PieceLike): boolean} [isUnder]  as for placedPieces
+   * @param {Object} [tiling]  as for placedPieces
    * @returns {PieceLike|null}
    * @complexity O(n log n), n = pieces (it places them first)
    */
-  const pieceAt = (pieces, point, isUnder) => {
+  const pieceAt = (pieces, point, isUnder, tiling) => {
     const holds = (row) => Math.hypot(point.x - row.x, point.y - row.y) <= (row.span * PIECE_FILL) / 2;
-    const hit = placedPieces(pieces, isUnder).filter(holds).pop();
+    const hit = placedPieces(pieces, isUnder, tiling).filter(holds).pop();
     return hit ? hit.piece : null;
   };
 
@@ -347,16 +386,17 @@
    * @param {Point} point
    * @param {function(PieceLike): boolean} [isUnder]  as for placedPieces
    * @param {number} [reach=0]  cells from a piece's centre within which a press off every disc is still that piece's; 0: discs only
+   * @param {Object} [tiling]  as for placedPieces
    * @returns {PieceLike|null}
    * @complexity O(n log n), n = pieces (it places them first)
    * @example Kit.boardGeometry.pieceNear([{ id: 'scout', x: 2, y: 3 }], { x: 3.05, y: 3.5 }, undefined, 0.85)   // the scout: off its disc, 0.55 cells from its centre
    */
-  const pieceNear = (pieces, point, isUnder, reach = 0) => {
-    const onDisc = pieceAt(pieces, point, isUnder);
+  const pieceNear = (pieces, point, isUnder, reach = 0, tiling) => {
+    const onDisc = pieceAt(pieces, point, isUnder, tiling);
     if (onDisc || !(reach > 0)) return onDisc;
     const distanceOf = (row) => Math.hypot(point.x - row.x, point.y - row.y);
     // Later rows are drawn later, so "<=" lets the one on top win a tie.
-    const nearest = placedPieces(pieces, isUnder).reduce((best, row) => {
+    const nearest = placedPieces(pieces, isUnder, tiling).reduce((best, row) => {
       const isWithin = distanceOf(row) <= reach;
       return isWithin && (best === null || distanceOf(row) <= distanceOf(best)) ? row : best;
     }, null);
@@ -388,7 +428,9 @@
    * columns and rows between the points as Kit.measure counts steps, so two cell centres (or two corners) give
    * exactly what the table's rule gives; a function rule is asked about the two cells the points lie in.
    */
-  const runCells = (from, to, whole) => {
+  const runCells = (from, to, whole, tiling) => {
+    // Hexagons have no diagonals for a rule to count: a run is as many steps as lie between the cells it joins.
+    if (!isSquares(tiling)) return typeof whole.rule === 'function' ? whole.rule(tiling.cellAt(from), tiling.cellAt(to)) : tiling.steps(tiling.cellAt(from), tiling.cellAt(to));
     if (typeof whole.rule === 'function') return whole.rule(cellAt(from), cellAt(to));
     const across = Math.abs(to.x - from.x), down = Math.abs(to.y - from.y);
     return Kit.measure.RULES[whole.rule].between(Math.max(across, down) - Math.min(across, down), Math.min(across, down));
@@ -412,13 +454,14 @@
    * never routes round anything.
    * @param {Point[]} points   the ruler's ends and any waypoints between; fewer than two measure nothing
    * @param {Scale} [scale]
+   * @param {Object} [tiling]  a Kit.tiling; on hexagons a run is the steps between the cells its ends lie in (a named rule has no diagonals to count)
    * @returns {Distance}
    * @complexity O(points)
    * @example Kit.boardGeometry.rulerDistance([{ x: 0.5, y: 0.5 }, { x: 3.5, y: 4.5 }]).label // "25 ft": three diagonals and a straight under 5-10-5
    */
-  const rulerDistance = (points, scale) => {
+  const rulerDistance = (points, scale, tiling) => {
     const whole = scaleOf(scale);
-    const cells = points.slice(1).reduce((total, point, index) => total + runCells(points[index], point, whole), 0);
+    const cells = points.slice(1).reduce((total, point, index) => total + runCells(points[index], point, whole, tiling), 0);
     return distanceOf(cells, whole);
   };
 
@@ -427,12 +470,14 @@
    * corners (Kit.measure.along).
    * @param {Cell[]} cells     each next to the one before; fewer than two measure nothing
    * @param {Scale} [scale]
+   * @param {Object} [tiling]  a Kit.tiling; on hexagons every step costs one cell, whatever the named rule
    * @returns {Distance}
    * @complexity O(cells)
    */
-  const pathDistance = (cells, scale) => {
+  const pathDistance = (cells, scale, tiling) => {
     const whole = scaleOf(scale);
-    const total = typeof whole.rule === 'function' ? cells.slice(1).reduce((sum, cell, index) => sum + /** @type {function(Cell, Cell): number} */ (whole.rule)(cells[index], cell), 0) : Kit.measure.along(cells, whole.rule);
+    const stepCells = (from, to) => (typeof whole.rule === 'function' ? /** @type {function(Cell, Cell): number} */ (whole.rule)(from, to) : tiling.steps(from, to));
+    const total = !isSquares(tiling) ? cells.slice(1).reduce((sum, cell, index) => sum + stepCells(cells[index], cell), 0) : typeof whole.rule === 'function' ? cells.slice(1).reduce((sum, cell, index) => sum + /** @type {function(Cell, Cell): number} */ (whole.rule)(cells[index], cell), 0) : Kit.measure.along(cells, whole.rule);
     return distanceOf(total, whole);
   };
 
@@ -442,14 +487,15 @@
    * retraces its way shortens the path instead of doubling it.
    * @param {Cell[]} path  at least one cell
    * @param {Cell} cell    where the hand is now
+   * @param {Object} [tiling]  a Kit.tiling: the run of cells is the one of that grid (Kit.sight.cellsBetween)
    * @returns {Cell[]} a new list
    * @complexity O(path + cells added)
    */
-  const pathExtended = (path, cell) => {
+  const pathExtended = (path, cell, tiling) => {
     const last = path[path.length - 1], beforeLast = path[path.length - 2];
     if (last.x === cell.x && last.y === cell.y) return path;
     if (beforeLast && beforeLast.x === cell.x && beforeLast.y === cell.y) return path.slice(0, -1);
-    return path.concat(Kit.sight.cellsBetween(last, cell).slice(1));
+    return path.concat((isSquares(tiling) ? Kit.sight.cellsBetween(last, cell) : Kit.sight.cellsBetween(last, cell, tiling)).slice(1));
   };
 
   /**
@@ -490,17 +536,26 @@
    * board; filter with a grid's inside() if needed.
    * @param {TemplateLike} template
    * @param {Scale} [scale]     converts the template's size and width from units to cells
+   * @param {Object} [tiling]   a Kit.tiling: the cells are those of that grid, and a cell is covered when its centre is inside the shape
    * @returns {Cell[]} row by row
    * @throws when the shape is not a key of TEMPLATE_SHAPES
    * @complexity O((size in cells)^2) time and space
    * @example Kit.boardGeometry.templateCells({ shape: 'circle', origin: { x: 5, y: 5 }, size: 10 }).length // 12: the cells whose centres are within 2 cells of the corner (5, 5)
    */
-  const templateCells = (template, scale) => {
+  const templateCells = (template, scale, tiling) => {
     const shape = TEMPLATE_SHAPES[template.shape] || fail('unknown template shape "' + template.shape + '" (known: ' + Object.keys(TEMPLATE_SHAPES).join(', ') + ')');
     const whole = scaleOf(scale);
     const measures = { length: template.size / whole.unitsPerCell, width: template.width === undefined ? 1 : template.width / whole.unitsPerCell, direction: template.direction || 0 };
     // Nothing a shape covers is further from the origin than its length (or half its width, for a short wide line).
     const reach = Math.ceil(Math.max(measures.length, measures.width / 2)) + 1;
+    if (!isSquares(tiling)) {
+      const within = tiling.cellsTouching({ x0: template.origin.x - reach, y0: template.origin.y - reach, x1: template.origin.x + reach, y1: template.origin.y + reach });
+      const covered = within.filter((cell) => {
+        const middle = tiling.centre(cell);
+        return shape.covers(middle.x - template.origin.x, middle.y - template.origin.y, measures);
+      });
+      return covered.sort((first, second) => first.y - second.y || first.x - second.x);
+    }
     const firstX = Math.floor(template.origin.x) - reach, firstY = Math.floor(template.origin.y) - reach;
     const side = 2 * reach + 1;
     return Array.from({ length: side * side }, (_unused, index) => ({ x: firstX + (index % side), y: firstY + Math.floor(index / side) })).filter((cell) =>
@@ -519,12 +574,123 @@
    * that touch only at a corner share one loop that passes through the corner twice. A loop starts at its
    * topmost corner, the leftmost of those; loops come in the order the cells were given.
    * @param {Cell[]} cells  whole-numbered cells in any order; a cell given twice counts once
+   * @param {Object} [tiling]  a Kit.tiling; on hexagons the loops run along the cells' slanted sides, each corner a turn, and the
+   *   same rules hold (the set on the right, holes the other way round, loops start at their topmost corner)
    * @returns {Point[][]} one array of corners a loop; the last corner joins the first
    * @complexity O(n) time and space, n = cells: each cell is looked up a constant number of times by a number
    *   key, and each edge of the outline is walked once. Measured in DECISIONS.md, "Regions on the board".
    * @example Kit.boardGeometry.outline([{ x: 2, y: 3 }]) // [[{ x: 2, y: 3 }, { x: 3, y: 3 }, { x: 3, y: 4 }, { x: 2, y: 4 }]]
    */
-  const outline = (cells) => {
+  const outline = (cells, tiling) => (isSquares(tiling) ? outlineOfSquares(cells) : outlineOfHexagons(cells, tiling));
+
+  /** Decimal places a corner is keyed at: Kit.tiling already rounds each corner to nine, so one corner named from three cells is one key. */
+  const CORNER_KEY_DECIMALS = 9;
+  /** A corner as the key of a map. @param {Point} corner @returns {string} */
+  const cornerKey = (corner) => corner.x.toFixed(CORNER_KEY_DECIMALS) + ',' + corner.y.toFixed(CORNER_KEY_DECIMALS);
+  /** Two corners are the same corner when they are this near, in cells: far under the length of a side. */
+  const CORNER_SLACK = 1e-6;
+  /** A turn this small, in radians, is no turn: three corners in a line. */
+  const STRAIGHT_SLACK = 1e-9;
+  /** @typedef {{from: Point, to: Point, id: string, between: string}} BoundaryEdge  one side of a cell, as the run from one corner to the next going clockwise round its cell; `between` names the side whichever cell it is reached from */
+
+  /**
+   * The sides of a set of cells that face a cell outside the set, each as the run from one corner to the next
+   * clockwise round its own cell on a screen whose y grows down, so the set lies on its right: the edges an outline walks.
+   * @param {Cell[]} cells  any order; a cell given twice counts once
+   * @param {Object} tiling  a Kit.tiling
+   * @returns {BoundaryEdge[]}
+   * @complexity O(n) time and space, n = cells: each side of each cell is keyed once
+   */
+  const boundaryEdges = (cells, tiling) => {
+    const distinct = [...new Map(cells.map((cell) => [cell.x + ',' + cell.y, cell])).values()];
+    const sides = distinct.flatMap((cell) => {
+      const corners = tiling.corners(cell);
+      return corners.map((from, index) => {
+        const to = corners[(index + 1) % corners.length];
+        const keys = [cornerKey(from), cornerKey(to)];
+        return { from, to, id: keys[0] + '>' + keys[1], between: keys.slice().sort().join('|') };
+      });
+    });
+    const held = new Map();
+    sides.forEach((side) => held.set(side.between, (held.get(side.between) || 0) + 1));
+    // A side two cells of the set share is inside the set; only a side held once lies on its edge.
+    return sides.filter((side) => held.get(side.between) === 1);
+  };
+
+  /** The way a run goes, in radians (0 east, turning clockwise on a screen). @param {{from: Point, to: Point}} edge @returns {number} */
+  const headingOf = (edge) => Math.atan2(edge.to.y - edge.from.y, edge.to.x - edge.from.x);
+  /** A turn between two headings brought to between minus half a turn and half a turn: positive is to the right. */
+  const turnBetween = (arriving, leaving) => {
+    const turn = leaving - arriving;
+    return Math.atan2(Math.sin(turn), Math.cos(turn));
+  };
+
+  /**
+   * The outline of a set of hexagons: the same closed loops as on squares, the set always on the right of the way a
+   * loop runs, but with a corner wherever the line turns (every corner of a hexagon is a turn). At a corner where
+   * two hexagons of the set touch only there, the loop turns right, so each keeps a loop of its own.
+   * @param {Cell[]} cells
+   * @param {Object} tiling  a Kit.tiling with six sides
+   * @returns {Point[][]}
+   * @complexity O(n log n) time (each loop is rotated to start at its top corner), O(n) space
+   */
+  const outlineOfHexagons = (cells, tiling) => {
+    const edges = boundaryEdges(cells, tiling);
+    const leaving = new Map();
+    edges.forEach((edge) => leaving.set(cornerKey(edge.from), [...(leaving.get(cornerKey(edge.from)) || []), edge]));
+    const walked = new Set();
+    /** The edge a walk takes after this one: of those leaving its end, the one furthest to the right. */
+    const nextAfter = (edge) => {
+      const arriving = headingOf(edge);
+      return (leaving.get(cornerKey(edge.to)) || []).reduce((best, candidate) => (!best || turnBetween(arriving, headingOf(candidate)) > turnBetween(arriving, headingOf(best)) ? candidate : best), null);
+    };
+    const loopFrom = (first) => {
+      const corners = [];
+      let edge = first;
+      do {
+        walked.add(edge.id);
+        corners.push(edge.from);
+        edge = nextAfter(edge);
+      } while (edge && !walked.has(edge.id));
+      const turns = corners.filter((corner, index) => {
+        const before = corners[(index + corners.length - 1) % corners.length], after = corners[(index + 1) % corners.length];
+        return Math.abs(turnBetween(headingOf({ from: before, to: corner }), headingOf({ from: corner, to: after }))) > STRAIGHT_SLACK;
+      });
+      const top = turns.reduce((best, corner, index) => (corner.y < turns[best].y - CORNER_SLACK || (Math.abs(corner.y - turns[best].y) <= CORNER_SLACK && corner.x < turns[best].x) ? index : best), 0);
+      return [...turns.slice(top), ...turns.slice(0, top)];
+    };
+    return edges.filter((edge) => !walked.has(edge.id)).map(loopFrom).filter((loop) => loop.length > 0);
+  };
+
+  /**
+   * The sides of a set of cells that face outside it, as segments: what a reach, an area or a fog brush is rimmed with.
+   * @param {Cell[]} cells
+   * @param {Object} tiling  a Kit.tiling
+   * @returns {Array<{x0: number, y0: number, x1: number, y1: number}>}
+   * @complexity O(n) time and space, n = cells
+   */
+  const rimSegments = (cells, tiling) => boundaryEdges(cells, tiling).map((edge) => ({ x0: edge.from.x, y0: edge.from.y, x1: edge.to.x, y1: edge.to.y }));
+
+  /**
+   * The segment two neighbouring cells share: the corners their outlines have in common, as the side of the first
+   * that faces the second. The cell across may lie off any board.
+   * @param {Cell} cell
+   * @param {string} side   one of Kit.edges.sidesFor(tiling)
+   * @param {Object} tiling  a Kit.tiling made by Kit.tiling.of(id), so its sides are known by that id
+   * @returns {{x0: number, y0: number, x1: number, y1: number}}
+   * @throws when the side is not a side of the tiling (Kit.edges.cellAcross)
+   * @complexity O(1)
+   */
+  const sideSegment = (cell, side, tiling) => {
+    const across = Kit.edges.cellAcross(cell, side, tiling.id);
+    const others = tiling.corners(across);
+    const shared = tiling.corners(cell).filter((corner) => others.some((other) => Math.hypot(other.x - corner.x, other.y - corner.y) < CORNER_SLACK));
+    if (shared.length < 2) fail('side "' + side + '" of (' + cell.x + ', ' + cell.y + ') shares no side with the cell across it on ' + tiling.id + '; fix: pass a side of Kit.edges.sidesFor("' + tiling.id + '")');
+    return { x0: shared[0].x, y0: shared[0].y, x1: shared[1].x, y1: shared[1].y };
+  };
+
+  /** The outline of a set of squares: the corners where its line turns, every run along a row or a column. @param {Cell[]} cells @returns {Point[][]} */
+  const outlineOfSquares = (cells) => {
     if (!cells.length) return [];
     const left = cells.reduce((least, cell) => Math.min(least, cell.x), Infinity), top = cells.reduce((least, cell) => Math.min(least, cell.y), Infinity);
     const right = cells.reduce((most, cell) => Math.max(most, cell.x), -Infinity);
@@ -582,16 +748,26 @@
    * and both lines are seen.
    * @param {Point[]} loop      one loop of outline(): corners only, the set on the right of the way it runs
    * @param {number} distance   in cells; under half a cell, or a passage one cell wide closes on itself
-   * @returns {Point[]} as many corners, in the same order
+   * @returns {Point[]} as many corners, in the same order. Each corner moves along the bisector of the two edges that meet at it
+   *   (a mitre), so every edge keeps its direction and ends up exactly `distance` from where it was, on squares and hexagons alike
    * @complexity O(corners)
    * @example Kit.boardGeometry.inset([{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 2, y: 1 }, { x: 0, y: 1 }], 0.25)[0] // { x: 0.25, y: 0.25 }
    */
   const inset = (loop, distance) =>
     loop.map((corner, index) => {
       const before = loop[(index + loop.length - 1) % loop.length], after = loop[(index + 1) % loop.length];
-      const arriving = { x: Math.sign(corner.x - before.x), y: Math.sign(corner.y - before.y) }, departing = { x: Math.sign(after.x - corner.x), y: Math.sign(after.y - corner.y) };
+      const direction = (from, to) => {
+        const length = Math.hypot(to.x - from.x, to.y - from.y);
+        return length > 0 ? { x: (to.x - from.x) / length, y: (to.y - from.y) / length } : { x: 0, y: 0 };
+      };
+      const arriving = direction(before, corner), departing = direction(corner, after);
       // With y growing downwards, the right of a heading (x, y) is (-y, x): that is where the set lies.
-      return { x: corner.x - distance * (arriving.y + departing.y), y: corner.y + distance * (arriving.x + departing.x) };
+      const rightOf = (heading) => ({ x: -heading.y, y: heading.x });
+      const arrivingRight = rightOf(arriving), departingRight = rightOf(departing);
+      // The mitre: the sum of the two normals, stretched so each edge moves a whole distance. A reversal (no corner worth the name) has nothing to stretch by.
+      const alignment = arriving.x * departing.x + arriving.y * departing.y;
+      const stretch = 1 + alignment > STRAIGHT_SLACK ? distance / (1 + alignment) : distance;
+      return { x: corner.x + stretch * (arrivingRight.x + departingRight.x), y: corner.y + stretch * (arrivingRight.y + departingRight.y) };
     });
 
   /**
@@ -704,26 +880,47 @@
   const isOpenDoor = (terrain) => terrain.blocksMove !== true && terrain.blocksSight !== true;
 
   /**
+   * Each side of a cell with how far a point is from it, in cells: the four sides of a square (the distance to the
+   * line the side lies on, as it always was), or the six of a hexagon (the distance to the side itself).
+   * @param {Point} point
+   * @param {Cell} cell  the cell the point lies in
+   * @param {Object} tiling  a Kit.tiling
+   * @returns {Array<{side: string, gap: number}>}
+   */
+  const sidesNear = (point, cell, tiling) => {
+    if (isSquares(tiling)) {
+      const insideX = point.x - cell.x, insideY = point.y - cell.y;
+      return [
+        { side: 'north', gap: insideY },
+        { side: 'south', gap: 1 - insideY },
+        { side: 'west', gap: insideX },
+        { side: 'east', gap: 1 - insideX },
+      ];
+    }
+    return Kit.edges.sidesFor(tiling.id).map((side) => {
+      const segment = sideSegment(cell, side, tiling);
+      return { side, gap: Kit.line.nearest([{ x: segment.x0, y: segment.y0 }, { x: segment.x1, y: segment.y1 }], point).d };
+    });
+  };
+
+  /**
    * The door under a point: a door that fills the cell the point lies in, or else a door on the boundary of
-   * that cell nearest the point, when that boundary is within the tolerance.
-   * @param {{get: function(number, number): *, edges?: {at: function(number, number, string): *}|null}} board
+   * that cell nearest the point, when that boundary is within the tolerance. On hexagons the boundary is one of
+   * the cell's six sides (Kit.edges.sidesFor), and its distance is that to the side itself.
+   * @param {{get: function(number, number): *, tiling?: (string|Object), edges?: {at: function(number, number, string): *}|null}} board
    * @param {Point} point
    * @param {number} tolerance  cells from a boundary within which its door is pressed
-   * @returns {{x: number, y: number, side: 'north'|'west'|null, isOpen: boolean}|null} the door as the board stores
-   *   it (an edge is the north or west side of a cell; side null is a door filling a cell); null when none
+   * @returns {{x: number, y: number, side: (string|null), isOpen: boolean}|null} the door as the board stores
+   *   it (on squares an edge is the north or west side of a cell, on hexagons one of the sides Kit.edges stores
+   *   by; side null is a door filling a cell); null when none
    * @complexity O(1)
    */
   const doorAt = (board, point, tolerance) => {
-    const cell = cellAt(point), terrain = board.get(cell.x, cell.y);
+    const tiling = Kit.boardCamera.tilingOf(board);
+    const cell = cellAt(point, tiling), terrain = board.get(cell.x, cell.y);
     if (terrain && terrain.isDoor) return { x: cell.x, y: cell.y, side: null, isOpen: isOpenDoor(terrain) };
     if (!board.edges) return null;
-    const insideX = point.x - cell.x, insideY = point.y - cell.y;
-    const nearest = [
-      { side: 'north', gap: insideY },
-      { side: 'south', gap: 1 - insideY },
-      { side: 'west', gap: insideX },
-      { side: 'east', gap: 1 - insideX },
-    ]
+    const nearest = sidesNear(point, cell, tiling)
       .filter((candidate) => candidate.gap <= tolerance)
       .sort((first, second) => first.gap - second.gap)
       .map((candidate) => board.edges.at(cell.x, cell.y, candidate.side))
@@ -735,11 +932,18 @@
    * The cells within a brush of a point (a fog brush, a wide eraser), clipped to a board.
    * @param {Point} point
    * @param {number} radius            cells; 0 is the one cell under the point
-   * @param {{w: number, h: number}} board
+   * @param {{w: number, h: number, tiling?: (string|Object)}} board  on hexagons the brush is a hexagon of cells: those at most
+   *   as many steps from the cell under the point as the radius rounds to (a radius of 1 is seven cells)
    * @returns {Cell[]}
    * @complexity O(radius^2)
    */
   const brushCells = (point, radius, board) => {
+    const tiling = Kit.boardCamera.tilingOf(board);
+    if (!isSquares(tiling)) {
+      const centre = tiling.cellAt(point), steps = Math.floor(radius + HALF_CELL);
+      const near = tiling.cellsTouching({ x0: point.x - steps - 1, y0: point.y - steps - 1, x1: point.x + steps + 1, y1: point.y + steps + 1 });
+      return near.filter((cell) => cell.x >= 0 && cell.y >= 0 && cell.x < board.w && cell.y < board.h && tiling.steps(centre, cell) <= steps).sort((first, second) => first.y - second.y || first.x - second.x);
+    }
     const reach = Math.ceil(radius), centre = cellAt(point), side = 2 * reach + 1;
     return Array.from({ length: side * side }, (_unused, index) => ({ x: centre.x - reach + (index % side), y: centre.y - reach + Math.floor(index / side) })).filter(
       (cell) => cell.x >= 0 && cell.y >= 0 && cell.x < board.w && cell.y < board.h && Math.hypot(cell.x + HALF_CELL - point.x, cell.y + HALF_CELL - point.y) <= radius + HALF_CELL
@@ -748,7 +952,7 @@
 
   Kit.boardGeometry = {
     DEFAULT_SCALE, DEFAULT_CELL_PIXELS, SNAPS, STACK_SLOTS, PIECE_FILL, NAME_PLACES, NAME_BOX, CONE_OPENING, TEMPLATE_SHAPES,
-    isRow, cellAt, centreOf, snap, sizeOf, footprint, stackSlots, placedPieces, nameBox, namePlaces, nameAt, pieceAt, pieceNear, mayMove, scaleOf, rulerDistance, pathDistance, pathExtended,
-    templateCells, markDistance, marksAt, erasable, isOpenDoor, doorAt, brushCells, rounded, outline, inset, chipPlaces,
+    isRow, cellAt, centreOf, snap, sizeOf, footprint, pieceCentre, stackSlots, placedPieces, nameBox, namePlaces, nameAt, pieceAt, pieceNear, mayMove, scaleOf, rulerDistance, pathDistance, pathExtended,
+    templateCells, markDistance, marksAt, erasable, isOpenDoor, doorAt, brushCells, rounded, outline, rimSegments, sideSegment, inset, chipPlaces,
   };
 })();

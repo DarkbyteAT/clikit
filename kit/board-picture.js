@@ -17,7 +17,7 @@
  * Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
  *
  * @layer models
- * @needs core sight board-geometry tiling walk
+ * @needs core sight board-camera board-geometry tiling walk
  */
 (() => {
   /** @typedef {{x: number, y: number}} Cell */
@@ -292,19 +292,20 @@
   /**
    * The lights that the ground itself gives: one pool for each seen cell whose look has a `glow` (a brazier,
    * a torch, a campfire). A board draws them beside the glows it is handed.
-   * @param {{w: number, h: number, get: function(number, number): *}} board
+   * @param {{w: number, h: number, get: function(number, number): *, tiling?: (string|Object)}} board
    * @param {ArrayLike<number>|null|undefined} light
    * @param {Object<string, TerrainLook>} [looks]
    * @returns {Array<{id: string, x: number, y: number, radius: number, colour: (string|undefined), flicker: boolean}>}
    * @complexity O(cells of the board): call it when the board, the light or the looks change, not every frame
    */
   const lookGlows = (board, light, looks = TERRAIN_LOOKS) => {
+    const tiling = Kit.boardCamera.tilingOf(board);
     const glows = [];
     for (let y = 0; y < board.h; y++) {
       for (let x = 0; x < board.w; x++) {
         if (!isSeen(board, light, x, y)) continue;
         const glow = lookOf(board.get(x, y), looks).look.glow;
-        if (glow) glows.push({ id: 'ground-' + x + '-' + y, x: x + HALF_CELL, y: y + HALF_CELL, radius: glow.radius, colour: glow.colour, flicker: glow.flicker === true });
+        if (glow) glows.push({ id: 'ground-' + x + '-' + y, ...Kit.boardGeometry.centreOf({ x, y }, tiling), radius: glow.radius, colour: glow.colour, flicker: glow.flicker === true });
       }
     }
     return glows;
@@ -352,9 +353,33 @@
   };
 
   /**
+   * The walls and doors on the sides of hexagons, as segments: each edge row stands on one side of its cell, named
+   * as Kit.edges names the sides of the board's tiling, and is the segment that side shares with the cell across it.
+   * @param {{w: number, h: number, get: function(number, number): *}} board
+   * @param {ArrayLike<number>|null|undefined} light
+   * @param {CellRange} range
+   * @param {Object} tiling  a Kit.tiling with six sides, from Kit.boardCamera.tilingOf
+   * @param {Array<Object>} rows  the board's edge rows
+   * @returns {WallSegment[]}
+   * @complexity O(edge rows)
+   */
+  const hexWalls = (board, light, range, tiling, rows) => {
+    const isInRange = (cell) => cell.x >= range.x0 - 1 && cell.y >= range.y0 - 1 && cell.x <= range.x1 && cell.y <= range.y1;
+    return rows
+      .filter((row) => {
+        const across = Kit.edges.cellAcross(row, row.side, tiling.id);
+        return isInRange(row) && (isSeen(board, light, row.x, row.y) || isSeen(board, light, across.x, across.y));
+      })
+      .map((row) => {
+        const segment = Kit.boardGeometry.sideSegment(row, row.side, tiling);
+        return { ...segment, kind: wallKindOf(row) };
+      });
+  };
+
+  /**
    * The walls and doors on cell boundaries, as segments. A boundary is drawn only when a cell beside it is
-   * seen, so a wall deep in the dark is in no list.
-   * @param {{w: number, h: number, get: function(number, number): *, edges?: {rows: Array<Object>}|null}} board
+   * seen, so a wall deep in the dark is in no list. On hexagons a segment is a side of a hexagon, so it may slant.
+   * @param {{w: number, h: number, get: function(number, number): *, tiling?: (string|Object), edges?: {rows: Array<Object>}|null}} board
    * @param {ArrayLike<number>|null|undefined} light
    * @param {CellRange} [range]  default: the whole board; a boundary on the rim of the range is included
    * @returns {WallSegment[]}
@@ -362,6 +387,8 @@
    */
   const walls = (board, light, range = wholeRange(board)) => {
     const rows = board.edges ? board.edges.rows : [];
+    const tiling = Kit.boardCamera.tilingOf(board);
+    if (!Kit.boardCamera.isSquareGrid(tiling)) return hexWalls(board, light, range, tiling, rows);
     const isInRange = (row) => row.x >= range.x0 - 1 && row.y >= range.y0 - 1 && row.x <= range.x1 && row.y <= range.y1;
     // An edge row is the north or the west side of its cell: the cell across it is the one above or to the left.
     const isBesideSeen = (row) => isSeen(board, light, row.x, row.y) || (row.side === 'north' ? isSeen(board, light, row.x, row.y - 1) : isSeen(board, light, row.x - 1, row.y));
@@ -376,18 +403,22 @@
    * @param {number} y0       row of the map's first cell
    * @param {number} columns
    * @param {number} rows
+   * @param {Object} [tiling]  a Kit.tiling: where a cell's middle is; default squares
    * @returns {Float32Array} one share a cell, row by row
    * @complexity O(cells of the map + the cells inside each pool)
    */
-  const poolLight = (glows, x0, y0, columns, rows) => {
+  const poolLight = (glows, x0, y0, columns, rows, tiling) => {
     const lit = new Float32Array(Math.max(0, columns * rows));
     glows.forEach((glow) => {
-      const reach = Math.ceil(glow.radius);
-      const firstColumn = Math.max(0, Math.floor(glow.x) - reach - x0), lastColumn = Math.min(columns - 1, Math.floor(glow.x) + reach - x0);
-      const firstRow = Math.max(0, Math.floor(glow.y) - reach - y0), lastRow = Math.min(rows - 1, Math.floor(glow.y) + reach - y0);
+      // A pool reaches this many cells either way along a column or row; on hexagons one more, for the half-cell shift of every second row or column.
+      const reach = Math.ceil(glow.radius) + (tiling && !Kit.boardCamera.isSquareGrid(tiling) ? 1 : 0);
+      const inCell = Kit.boardGeometry.cellAt(glow, tiling);
+      const firstColumn = Math.max(0, inCell.x - reach - x0), lastColumn = Math.min(columns - 1, inCell.x + reach - x0);
+      const firstRow = Math.max(0, inCell.y - reach - y0), lastRow = Math.min(rows - 1, inCell.y + reach - y0);
       for (let row = firstRow; row <= lastRow; row++) {
         for (let column = firstColumn; column <= lastColumn; column++) {
-          const away = Math.hypot(x0 + column + HALF_CELL - glow.x, y0 + row + HALF_CELL - glow.y);
+          const middle = Kit.boardGeometry.centreOf({ x: x0 + column, y: y0 + row }, tiling);
+          const away = Math.hypot(middle.x - glow.x, middle.y - glow.y);
           const share = 1 - away / glow.radius;
           if (share > lit[row * columns + column]) lit[row * columns + column] = share;
         }
@@ -440,7 +471,7 @@
    */
   const fog = (board, light, range = wholeRange(board), shade = {}) => {
     const gloom = 1 - Kit.math.clamp(shade.ambient === undefined ? 1 : shade.ambient);
-    const lit = gloom > 0 ? poolLight(shade.glows || [], range.x0 - 1, range.y0 - 1, range.x1 - range.x0 + 2, range.y1 - range.y0 + 2) : null;
+    const lit = gloom > 0 ? poolLight(shade.glows || [], range.x0 - 1, range.y0 - 1, range.x1 - range.x0 + 2, range.y1 - range.y0 + 2, Kit.boardCamera.tilingOf(board)) : null;
     return darknessOver(range, (x, y, index) => {
       const shown = isSeen(board, light, x, y) ? lightAt(board, light, x, y) : 0;
       // Light eases in towards a pool's middle (smoothstep), so its rim has no visible ring.
@@ -465,10 +496,12 @@
   /**
    * The rim of a set of cells: each side of a cell that faces a cell outside the set, as a segment.
    * @param {Cell[]} cells
+   * @param {Object} [tiling]  a Kit.tiling; on hexagons each side is a slanted segment
    * @returns {Array<{x0: number, y0: number, x1: number, y1: number}>}
    * @complexity O(cells) time and space
    */
-  const rimOf = (cells) => {
+  const rimOf = (cells, tiling) => {
+    if (tiling && !Kit.boardCamera.isSquareGrid(tiling)) return Kit.boardGeometry.rimSegments(cells, tiling);
     const held = new Set(cells.map((cell) => cell.x + ',' + cell.y));
     const sides = [
       { stepX: 0, stepY: -1, of: (cell) => ({ x0: cell.x, y0: cell.y, x1: cell.x + 1, y1: cell.y }) },
@@ -533,6 +566,66 @@
   };
 
   /**
+   * The grid's lines over the hexagons in view: every side of every cell in the range, each shared side once, as
+   * segments. Hexagons have no rows and columns of straight lines to draw instead, and no heavier line every so
+   * many cells (that is a way of counting squares).
+   * @param {CellRange} range  the cells in view
+   * @param {Object} tiling  a Kit.tiling
+   * @returns {Array<{x0: number, y0: number, x1: number, y1: number}>}
+   * @complexity O(cells of the range) time and space
+   * @example Kit.boardPicture.gridEdges({ x0: 0, y0: 0, x1: 2, y1: 1 }, Kit.tiling.of('hex-pointy')).length // 11: two hexagons share one side
+   */
+  const gridEdges = (range, tiling) => {
+    const seen = new Set();
+    const edges = [];
+    for (let y = range.y0; y < range.y1; y++) {
+      for (let x = range.x0; x < range.x1; x++) {
+        const corners = tiling.corners({ x, y });
+        corners.forEach((from, index) => {
+          const to = corners[(index + 1) % corners.length];
+          const key = [from.x + ',' + from.y, to.x + ',' + to.y].sort().join('|');
+          if (seen.has(key)) return;
+          seen.add(key);
+          edges.push({ x0: from.x, y0: from.y, x1: to.x, y1: to.y });
+        });
+      }
+    }
+    return edges;
+  };
+
+  /**
+   * A darkness map re-sampled for hexagons: a grid of texels laid over the map's whole box in board units, each
+   * taking the darkness of the hexagon its middle lies in. Drawn scaled up with smoothing, the texels' steps become
+   * soft edges that follow the hexagons' sides. Hexagons do not lie in rows of whole cells, so the one-pixel-a-cell
+   * map of squares cannot be drawn directly.
+   * @param {{x0: number, y0: number, columns: number, rows: number, darkness: Uint8ClampedArray}} map  from fog or veil
+   * @param {Object} tiling  a Kit.tiling with six sides
+   * @param {number} texelsPerCell  texels along one cell's length; fewer when the whole would pass mostTexels
+   * @param {number} mostTexels  the most texels in all: bounds the memory and the time of one frame
+   * @returns {{x0: number, y0: number, width: number, height: number, columns: number, rows: number, darkness: Uint8ClampedArray}}
+   *   the box in board units, the texel grid, and one darkness (0 to 255) a texel, row by row
+   * @complexity O(texels), at most mostTexels
+   */
+  const shadeTexels = (map, tiling, texelsPerCell, mostTexels) => {
+    const box = Kit.boardCamera.boxOfRange(tiling, { x0: map.x0, y0: map.y0, x1: map.x0 + map.columns, y1: map.y0 + map.rows });
+    const width = box.x1 - box.x0, height = box.y1 - box.y0;
+    const wanted = Math.max(1, texelsPerCell);
+    const affordable = Math.sqrt(mostTexels / Math.max(width * height, 1));
+    const perCell = Math.min(wanted, affordable);
+    const columns = Math.max(1, Math.ceil(width * perCell)), rows = Math.max(1, Math.ceil(height * perCell));
+    const darkness = new Uint8ClampedArray(columns * rows);
+    for (let row = 0; row < rows; row++) {
+      for (let column = 0; column < columns; column++) {
+        const over = tiling.cellAt({ x: box.x0 + ((column + HALF_CELL) * width) / columns, y: box.y0 + ((row + HALF_CELL) * height) / rows });
+        // A texel past the map's cells takes the nearest cell's darkness, so the rim of the box is not a seam.
+        const cellColumn = Kit.math.clamp(over.x - map.x0, 0, map.columns - 1), cellRow = Kit.math.clamp(over.y - map.y0, 0, map.rows - 1);
+        darkness[row * columns + column] = map.darkness[cellRow * map.columns + cellColumn];
+      }
+    }
+    return { x0: box.x0, y0: box.y0, width, height, columns, rows, darkness };
+  };
+
+  /**
    * Overlays less every cell a light map does not show: a reach without its cells in the fog, a path as far as
    * the first cell not seen (with only the step labels on the cells it keeps), and only the targets on seen ground. A page should not hand a viewer such cells at
    * all; this is the board refusing to draw or word them if one does. Templates are left as they are: a template
@@ -569,16 +662,17 @@
    * @param {{cells: Array<{x: number, y: number, isOverBudget?: boolean}>, colour?: string, labels?: Array<{x: number, y: number, text: string, isOverBudget?: boolean}>}} path
    *   cells: bare cells, or a plan's steps (Kit.walk.plan(...).steps), each of which says whether it is past the budget;
    *   labels: what Kit.walk.labels gives; a label on a cell that is not in the path is left out
+   * @param {Object} [tiling]  a Kit.tiling: where a cell's middle is; default squares
    * @returns {{points: Point[], colour: (string|undefined), labels: Array<{x: number, y: number, text: string, isOverBudget: boolean}>, pastFrom: (number|null)}}
    *   pastFrom: the place in points of the first cell past the budget, said by the cell or by its label (Kit.walk.pastFrom); null when none is
    * @complexity O(cells + labels)
    */
-  const pathShape = (path) => {
+  const pathShape = (path, tiling) => {
     const placed = Kit.walk.labelsByPlace(path.cells, path.labels);
     return {
-      points: path.cells.map(Kit.boardGeometry.centreOf),
+      points: path.cells.map((cell) => Kit.boardGeometry.centreOf(cell, tiling)),
       colour: path.colour,
-      labels: placed.map((entry) => ({ ...Kit.boardGeometry.centreOf(path.cells[entry.place]), text: String(entry.label.text), isOverBudget: entry.label.isOverBudget === true })),
+      labels: placed.map((entry) => ({ ...Kit.boardGeometry.centreOf(path.cells[entry.place], tiling), text: String(entry.label.text), isOverBudget: entry.label.isOverBudget === true })),
       pastFrom: Kit.walk.pastFrom(path.cells, path.labels),
     };
   };
@@ -599,18 +693,19 @@
    */
   const overlayShapes = (overlays = {}, scale, ground = null) => {
     const whole = Kit.boardGeometry.scaleOf(scale);
+    const tiling = ground && ground.board ? Kit.boardCamera.tilingOf(ground.board) : undefined;
     const shown = ground ? seenOverlays(overlays, ground.board, ground.light) : overlays;
     const shows = (cell) => !ground || !ground.board || isSeen(ground.board, ground.light, cell.x, cell.y);
     const reachCells = shown.reach && Array.isArray(shown.reach.cells) ? shown.reach.cells : null;
     return {
-      reach: reachCells ? { cells: reachCells, rim: rimOf(reachCells), strength: typeof shown.reach.strength === 'number' ? shown.reach.strength : 1 } : null,
-      path: shown.path && shown.path.cells && shown.path.cells.length ? pathShape(shown.path) : null,
+      reach: reachCells ? { cells: reachCells, rim: rimOf(reachCells, tiling), strength: typeof shown.reach.strength === 'number' ? shown.reach.strength : 1 } : null,
+      path: shown.path && shown.path.cells && shown.path.cells.length ? pathShape(shown.path, tiling) : null,
       targets: (shown.targets || []).map((target) => ({ x: target.x, y: target.y, colour: (TARGET_LOOKS[target.kind] || TARGET_LOOKS.target).colour, label: target.label })),
       templates: (shown.templates || []).map((template) => {
-        const cells = Kit.boardGeometry.templateCells(template, whole).filter(shows);
+        const cells = Kit.boardGeometry.templateCells(template, whole, tiling).filter(shows);
         return {
           id: template.id, shape: template.shape, colour: template.colour, origin: template.origin, direction: template.direction || 0,
-          length: template.size / whole.unitsPerCell, width: template.width === undefined ? 1 : template.width / whole.unitsPerCell, cells, rim: rimOf(cells),
+          length: template.size / whole.unitsPerCell, width: template.width === undefined ? 1 : template.width / whole.unitsPerCell, cells, rim: rimOf(cells, tiling),
         };
       }),
     };
@@ -621,13 +716,14 @@
    * ruler with waypoints.
    * @param {Point[]} points
    * @param {Object} [scale]   Kit.boardGeometry Scale
+   * @param {Object} [tiling]  the grid the distance is counted on (Kit.tiling.of(id)); default squares
    * @returns {{points: Point[], label: string, runs: Array<{at: Point, label: string}>}} runs: the middle of each
    *   run and its own distance; empty for a ruler of one run, whose label says it all
    * @complexity O(points)
    */
-  const rulerShape = (points, scale) => {
-    const total = Kit.boardGeometry.rulerDistance(points, scale);
-    const runs = points.length > 2 ? points.slice(1).map((point, index) => ({ at: { x: (points[index].x + point.x) / 2, y: (points[index].y + point.y) / 2 }, label: Kit.boardGeometry.rulerDistance([points[index], point], scale).label })) : [];
+  const rulerShape = (points, scale, tiling) => {
+    const total = Kit.boardGeometry.rulerDistance(points, scale, tiling);
+    const runs = points.length > 2 ? points.slice(1).map((point, index) => ({ at: { x: (points[index].x + point.x) / 2, y: (points[index].y + point.y) / 2 }, label: Kit.boardGeometry.rulerDistance([points[index], point], scale, tiling).label })) : [];
     return { points, label: total.label, runs };
   };
 
@@ -705,6 +801,7 @@
    * @param {string|null} [options.selected]             id of the chosen piece
    * @param {Object<string, PieceState>} [options.states]  default PIECE_STATES
    * @param {Object} [options.scale]                     Kit.boardGeometry Scale: converts an aura to cells
+   * @param {Object} [options.tiling]                    a Kit.tiling: where a cell's middle is; default squares
    * @param {{cellPixels?: number, isBlocked?: function(number, number): boolean, withFigures?: boolean, places?: Array<{id: string, x: number, y: number}>}|null} [options.names]  given: each name is placed
    *   where it covers no neighbour (Kit.boardGeometry.namePlaces; `withFigures`: the bar's figures and the height are on the label too); absent: each takes the place its slot names
    * @returns {Array<{id: string, piece: Object, x: number, y: number, span: number, namePlace: string, nameBox: ({x0: number, y0: number, x1: number, y1: number}|null), words: string[], stateIds: string[], vars: Object<string, string>, marks: string[],
@@ -713,11 +810,11 @@
    *   nameBox: the cells its name label is taken to cover (Kit.boardGeometry.nameBox), null when names are not placed or its own is held back
    * @complexity O(n log n), n = pieces
    */
-  const pieceRows = (pieces, { selected = null, states = PIECE_STATES, scale, names = null } = {}) => {
+  const pieceRows = (pieces, { selected = null, states = PIECE_STATES, scale, names = null, tiling } = {}) => {
     const whole = Kit.boardGeometry.scaleOf(scale);
     const knownStates = (piece) => (piece.states || []).filter((id) => states[id]);
     const isUnder = (piece) => knownStates(piece).some((id) => states[id].under === true);
-    const everyPlaced = Kit.boardGeometry.placedPieces(pieces, isUnder);
+    const everyPlaced = Kit.boardGeometry.placedPieces(pieces, isUnder, tiling);
     const wordsOf = (piece) => (piece.note ? [piece.note] : knownStates(piece).map((id) => states[id].words).filter(Boolean));
     // A label is as long as everything set on it: the name, the words of its states, and its figures where they show.
     const lettersOf = (piece) => [piece.name, ...wordsOf(piece), ...(names && names.withFigures ? [piece.barLabel, piece.elevation] : [])].filter(Boolean).join(' ').length;
@@ -779,7 +876,7 @@
   /**
    * Whether a point lies inside some outline loops: a ray from it to the right crosses their runs an odd number
    * of times. A hole is a loop of its own, so a point in a hole is outside.
-   * @param {Point[][]} loops  from Kit.boardGeometry.outline
+   * @param {Point[][]} loops  from Kit.boardGeometry.outline, on squares or hexagons
    * @param {Point} point
    * @returns {boolean}
    * @complexity O(c), c = corners of the loops
@@ -789,9 +886,11 @@
       (inside, loop) =>
         loop.reduce((flipped, corner, index) => {
           const next = loop[(index + 1) % loop.length];
-          // Only an upright run crosses a level ray; its lower end is counted and its upper end is not, so a ray through a corner is counted once.
-          const crosses = corner.x === next.x && (corner.y > point.y) !== (next.y > point.y) && corner.x > point.x;
-          return crosses ? !flipped : flipped;
+          // A run crosses a level ray when its ends lie either side of it; its lower end is counted and its upper end is not, so a ray through a corner is counted once.
+          // Where it crosses is how far along it the ray's height falls: for an upright run that is its own column.
+          const crossesLevel = corner.y > point.y !== next.y > point.y;
+          const crossingX = crossesLevel ? corner.x + ((point.y - corner.y) * (next.x - corner.x)) / (next.y - corner.y) : Infinity;
+          return crossesLevel && crossingX > point.x ? !flipped : flipped;
         }, inside),
       false
     );
@@ -862,12 +961,13 @@
    * @param {Region[]|null|undefined} regions   drawn in this order
    * @param {Object} [options]
    * @param {Object<string, RegionLook>} [options.looks]  rows laid over REGION_LOOKS
-   * @param {function(Cell[]): Point[][]} [options.outlineOf=Kit.boardGeometry.outline]  a caller that draws often hands one that remembers
+   * @param {function(Cell[]): Point[][]} [options.outlineOf]  a caller that draws often hands one that remembers; default: Kit.boardGeometry.outline over `tiling`
+   * @param {Object} [options.tiling]  a Kit.tiling the cells lie on; default squares
    * @returns {RegionRow[]}
    * @complexity O(total cells) for the outlines and the counts, plus O(c log c) to order each region's anchors, c = its outline's corners
    * @example Kit.boardPicture.regionRows([{ id: 'sees', cells: [{ x: 2, y: 3 }], label: 'Wren sees' }])[0].look.hatch // 'rising'
    */
-  const regionRows = (regions, { looks = {}, outlineOf = Kit.boardGeometry.outline } = {}) => {
+  const regionRows = (regions, { looks = {}, tiling, outlineOf = (cells) => Kit.boardGeometry.outline(cells, tiling) } = {}) => {
     const table = { ...REGION_LOOKS, ...looks }, byPlace = Object.keys(REGION_LOOKS);
     const drawn = (regions || []).map((region, order) => {
       const named = Kit.boardGeometry.isRow(table, region.look) ? table[region.look] : REGION_LOOKS[byPlace[order % byPlace.length]];
@@ -955,7 +1055,7 @@
    * decision. Art is passed through untouched: a picture is one file, so a server that must hide part of a
    * map sends a picture of its own for that viewer.
    * @param {Object} scene
-   * @param {{w: number, h: number, get: function(number, number): *, edges?: {rows: Array<Object>}|null}} scene.board
+   * @param {{w: number, h: number, tiling?: (string|Object), get: function(number, number): *, edges?: {rows: Array<Object>}|null}} scene.board
    * @param {ArrayLike<number>} scene.light             one brightness a cell
    * @param {Array<Object>} [scene.pieces]
    * @param {Object} [options]
@@ -963,7 +1063,7 @@
    * @param {number} [options.pieceLight]               the least brightness a piece is kept at, 0..1; default LIGHT.lit.
    *   LIGHT.dimmed keeps pieces on remembered ground too. Compared as 32-bit floats, so a light map held in a
    *   Float32Array (Kit.tabletop.lightLevels makes one) meets the value it was written from
-   * @returns {{board: {w: number, h: number, get: function(number, number): *, edges: Object|null}, light: number[], pieces: Array<Object>}}
+   * @returns {{board: {w: number, h: number, tiling?: (string|Object), get: function(number, number): *, edges: Object|null}, light: number[], pieces: Array<Object>}}
    *   plain data but for `board.get` and the Kit.edges set
    * @throws when the options are a function (the keeps function goes inside them)
    * @complexity O(cells + edge rows + pieces x size^2) time and space
@@ -979,9 +1079,12 @@
     const levels = kept.map((terrain, index) => (terrain ? lightAt(board, light, index % board.w, Math.floor(index / board.w)) : 0));
     const isKept = (x, y) => x >= 0 && y >= 0 && x < board.w && y < board.h && kept[y * board.w + x] !== null;
     const isInSight = (x, y) => isKept(x, y) && Math.fround(levels[y * board.w + x]) >= Math.fround(pieceLight);
-    const edgeRows = (board.edges ? board.edges.rows : []).filter((row) => isKept(row.x, row.y) || (row.side === 'north' ? isKept(row.x, row.y - 1) : isKept(row.x - 1, row.y)));
+    const tiling = Kit.boardCamera.tilingOf(board);
+    // The cell across an edge row's side: one step north or west on squares, the neighbour that side names on hexagons.
+    const acrossOf = (row) => (Kit.boardCamera.isSquareGrid(tiling) ? (row.side === 'north' ? { x: row.x, y: row.y - 1 } : { x: row.x - 1, y: row.y }) : Kit.edges.cellAcross(row, row.side, tiling.id));
+    const edgeRows = (board.edges ? board.edges.rows : []).filter((row) => isKept(row.x, row.y) || isKept(acrossOf(row).x, acrossOf(row).y));
     return {
-      board: { w: board.w, h: board.h, get: (x, y) => (isKept(x, y) ? kept[y * board.w + x] : null), edges: edgeRows.length ? Kit.edges(edgeRows) : null },
+      board: { w: board.w, h: board.h, ...(board.tiling === undefined ? {} : { tiling: board.tiling }), get: (x, y) => (isKept(x, y) ? kept[y * board.w + x] : null), edges: edgeRows.length ? Kit.edges(edgeRows, tiling.id) : null },
       light: levels,
       pieces: pieces.filter((piece) => keeps(piece) || Kit.boardGeometry.footprint(piece).some((foot) => isInSight(foot.x, foot.y))),
     };
@@ -1007,6 +1110,6 @@
 
   Kit.boardPicture = {
     LAYERS, LIGHT, TERRAIN_LOOKS, PIECE_STATES, PIECE_EFFECTS, PIECE_EFFECT, REGION_LOOKS, TARGET_LOOKS, FIGURES, DETAIL_BANDS, PING, TABLES, tablesFor,
-    lightAt, isSeen, lookOf, lookGlows, detailFor, ground, walls, fog, veil, rimOf, seenRuns, seenOverlays, overlayShapes, gridLines, rulerShape, pingRings, effectRows, pieceRows, regionRows, regionWords, edgePlaces, labelPlaces, isInside, cellLabel, seenRange, cut,
+    lightAt, isSeen, lookOf, lookGlows, detailFor, ground, walls, fog, veil, rimOf, seenRuns, seenOverlays, overlayShapes, gridLines, gridEdges, shadeTexels, rulerShape, pingRings, effectRows, pieceRows, regionRows, regionWords, edgePlaces, labelPlaces, isInside, cellLabel, seenRange, cut,
   };
 })();
