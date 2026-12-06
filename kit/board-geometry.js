@@ -121,7 +121,7 @@
    * The size of a name label, so that where it would lie can be worked out without drawing it. The component's
    * style sheet is written from the same numbers.
    *   reach      from a piece's middle to the near edge of its label, in spans of the piece
-   *   font       the label's type size in CSS pixels: `share` of a cell, never under `least` or over `most`
+   *   font       the label's type size in CSS pixels: `share` of a cell, never under `least` (12, the least pale text on a dark pill that reads on a phone) or over `most` (13, the type of the labels on the canvases)
    *   letter     width of an average letter, in type sizes
    *   padding    both ends of the pill together, in type sizes
    *   height     of the pill, in type sizes
@@ -130,7 +130,7 @@
    */
   /** The cell size names are placed for when none is given, CSS pixels: a board at an ordinary zoom. */
   const DEFAULT_CELL_PIXELS = 48;
-  const NAME_BOX = { reach: 0.52, font: { least: 10, share: 0.22, most: 13 }, letter: 0.58, padding: 1.3, height: 1.7, mostCells: 3.4, inset: 0.08 };
+  const NAME_BOX = { reach: 0.52, font: { least: 12, share: 0.22, most: 13 }, letter: 0.58, padding: 1.3, height: 1.7, mostCells: 3.4, inset: 0.08 };
   /**
    * Opening of a cone, in radians: a cone is as wide at any distance as it is long to there (the common tabletop
    * rule), so half its opening is the angle whose tangent is one half.

@@ -34,7 +34,7 @@
   const KIT_TABLES = { ...TABLES, objectPainters: PROPS };
 
   /** The props that are data (each may be a signal). The `on...` props are callbacks and are passed as they are. */
-  const DATA_PROPS = ['board', 'light', 'scale', 'art', 'showGrid', 'gridMajorEvery', 'pieces', 'selected', 'overlays', 'areas', 'areaLooks', 'veils', 'gridStrength', 'marks', 'rulers', 'pings', 'cursors', 'glows', 'effects', 'effectLooks', 'regions', 'regionLooks', 'ambient', 'palette', 'figures', 'fitTo', 'namePlaces', 'tool', 'can', 'viewer', 'camera', 'insets', 'label', 'terrainLooks', 'pieceStates', 'objectPainters', 'showFiguresFrom', 'layers', 'zoomLimits', 'pieceLeastPress', 'class'];
+  const DATA_PROPS = ['board', 'light', 'scale', 'art', 'showGrid', 'gridMajorEvery', 'pieces', 'selected', 'overlays', 'areas', 'areaLooks', 'veils', 'gridStrength', 'marks', 'rulers', 'pings', 'cursors', 'glows', 'effects', 'effectLooks', 'regions', 'regionLooks', 'ambient', 'palette', 'figures', 'fitTo', 'namePlaces', 'tool', 'can', 'viewer', 'camera', 'insets', 'label', 'terrainLooks', 'pieceStates', 'objectPainters', 'showFiguresFrom', 'namesShow', 'namesKey', 'layers', 'zoomLimits', 'pieceLeastPress', 'class'];
   /** The callback each intent of Kit.boardGestures is delivered to, beside `onIntent` which gets them all. */
   const INTENT_HANDLERS = {
     pieceMoved: 'onPieceMoved', pieceChosen: 'onPieceChosen', pieceHovered: 'onPieceHovered', cellChosen: 'onCellChosen', cellFocused: 'onCellFocused',
@@ -72,26 +72,6 @@
    */
   const NAME_OPENING_GRAIN = 0.05;
   /**
-   * What the default of props.showFiguresFrom guards against: crowding at small cells. A name's type stops
-   * shrinking at NAME_BOX.font.least (10 CSS pixels, below 45 pixels a cell), so as cells shrink a name with its
-   * figures grows against them. Figures show while a typical such name, at that least type, spans no more than
-   * `mostCells` cells: wider, it reaches past the next piece on either side and the names of a row of heroes
-   * cover each other or are held back. The old bar, 44 pixels, came out at two cells, which hid every hero's hit
-   * points at a desk's fitted zoom (about 33 pixels a cell on a 26 by 18 map at 1440 by 900, under the kit screen's panels).
-   */
-  const FIGURES_ROOM = {
-    /** Letters of a typical name with its figures: 'Isolde 22/22'. */
-    typicalLetters: 12,
-    /** The most cells such a name may span before names crowd. */
-    mostCells: 3,
-  };
-  /**
-   * From this many CSS pixels a cell a name has room for what stands beside it (the bar's figures, a height);
-   * below it they show only on the piece pointed at, chosen or focused. The default of props.showFiguresFrom:
-   * 28 with the tables as they are (a name of 12 letters at 10 pixels is about 83 pixels, three cells of 28).
-   */
-  const ROOMY_CELL_PIXELS = Math.ceil(((FIGURES_ROOM.typicalLetters * NAME_BOX.letter + NAME_BOX.padding) * NAME_BOX.font.least) / FIGURES_ROOM.mostCells);
-  /**
    * How a foe's barbs are outlined, so they read without colour (a page sets `--board-barb-edge`, or
    * `--piece-barb-edge` and `--piece-barb-edge-width` in a pieceStates row).
    *   edgePixels   width of the pale edge, CSS pixels: one and a half reads at a desk's fitted zoom and is a quarter
@@ -100,8 +80,17 @@
    *   shade        that line's colour
    */
   const BARB_LOOK = { edgePixels: 1.5, shadePixels: 1, shade: 'rgba(0, 0, 0, 0.9)' };
-  /** A piece's bar is drawn as running low below this share of it. */
-  const LOW_BAR_SHARE = 0.34;
+  /** How far past a piece's rim, in cells, a target's cell centre may be and the piece still count as aimed at: rounding only. */
+  const TARGET_ON_PIECE_SLACK = 1e-6;
+  /** The key that shows every name while it is held, when the page names none (`props.namesKey`): an event's `key`. */
+  const DEFAULT_NAMES_KEY = 'Alt';
+  /**
+   * How the part of a token's ring that health has lost, and the part it has kept, are drawn. The ring is the token's side colour; the lost part is
+   * darkened by laying this shade over it, and the kept part is lightened (only on a piece being attended to) by mixing this share of white into it.
+   *   lostShade       the colour laid over the lost part of the ring: near black, so it reads on a ring of any hue and without colour
+   *   keptWhiteShare  percent of white mixed into the ring's colour over the kept part: enough to read as lit beside the lost part, not so much that the side's hue is lost
+   */
+  const HEALTH_LOOK = { lostShade: 'rgba(8, 6, 5, 0.78)', keptWhiteShare: 42 };
   /** Times, in milliseconds. */
   const TIMING = {
     /** A move, a mark or an erasure the person just made is shown this long while the page has not yet answered; then it is taken to be refused. */
@@ -179,9 +168,15 @@
     .ui-board-piece-face svg { width: 72%; height: 72%; fill: color-mix(in srgb, var(--piece-colour) 24%, var(--board-ink)); filter: drop-shadow(0 calc(var(--piece-unit) * 0.025) calc(var(--piece-unit) * 0.02) rgba(0, 0, 0, 0.75)); }
     .ui-board-piece-glyph { font: 700 calc(var(--piece-unit) * 0.4) var(--display); line-height: 1; color: color-mix(in srgb, var(--piece-colour) 24%, var(--board-ink)); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); }
     .ui-board-piece-rings { position: absolute; inset: -22%; width: 144%; height: 144%; overflow: visible; pointer-events: none; fill: none; }
-    .ui-board-piece-bar-track { stroke: rgba(0, 0, 0, 0.62); stroke-width: 7; }
-    .ui-board-piece-bar { stroke: var(--board-bar); stroke-width: 4.4; stroke-linecap: round; }
-    .ui-board-piece-bar.is-low { stroke: var(--board-bar-low); }
+    /* Health is two arcs of the token's one ring: the same box and border width as the face's, masked to a sector from the top. The lost part is darkened (below full health, at rest too);
+       the kept part is lightened (only on a piece being attended to). --health-share is 0 to 1. */
+    .ui-board-piece-health { position: absolute; inset: 3%; border-radius: 50%; pointer-events: none; border: max(2px, calc(var(--piece-unit) * 0.05)) solid transparent; }
+    .ui-board-piece-health.is-lost { border-color: ${HEALTH_LOOK.lostShade};
+      -webkit-mask-image: conic-gradient(from calc(var(--health-share) * 360deg), #000 calc((1 - var(--health-share)) * 360deg), transparent 0);
+      mask-image: conic-gradient(from calc(var(--health-share) * 360deg), #000 calc((1 - var(--health-share)) * 360deg), transparent 0); }
+    .ui-board-piece-health.is-kept { border-color: color-mix(in srgb, var(--piece-colour) ${100 - HEALTH_LOOK.keptWhiteShare}%, white);
+      -webkit-mask-image: conic-gradient(#000 calc(var(--health-share) * 360deg), transparent 0);
+      mask-image: conic-gradient(#000 calc(var(--health-share) * 360deg), transparent 0); }
     .ui-board-piece-chosen { stroke: var(--board-accent); stroke-width: 3; stroke-dasharray: 10 7.3; stroke-linecap: round; transform-box: fill-box; transform-origin: center; animation: ui-board-turn 14s linear infinite; }
     @keyframes ui-board-turn { to { transform: rotate(360deg); } }
     .ui-board-piece.is-selected { --piece-lift: calc(var(--board-cell) * -0.05); z-index: 2; }
@@ -196,14 +191,20 @@
       font: 700 max(8px, calc(var(--board-cell) * 0.19)) var(--body); line-height: 1; color: var(--board-ink); background: var(--badge-colour, var(--board-label)); box-shadow: 0 0 0 1.5px var(--board-piece-rim), 0 1px 3px rgba(0, 0, 0, 0.6); }
     .ui-board-piece-name { position: absolute; left: 50%; top: calc(50% + var(--piece-unit) * ${NAME_BOX.reach}); transform: translateX(-50%); pointer-events: none; white-space: nowrap; max-width: calc(var(--board-cell) * ${NAME_BOX.mostCells}); overflow: hidden; text-overflow: ellipsis;
       padding: 0.12em 0.62em 0.2em; border-radius: 99px; font: 600 clamp(${NAME_BOX.font.least}px, calc(var(--board-cell) * ${NAME_BOX.font.share}), ${NAME_BOX.font.most}px) var(--body); letter-spacing: 0.01em; color: var(--board-ink);
-      background: color-mix(in srgb, var(--board-label) 93%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--piece-colour) 50%, transparent), 0 2px 6px rgba(0, 0, 0, 0.55); }
+      background: color-mix(in srgb, var(--board-label) 93%, transparent); box-shadow: 0 0 0 1px var(--piece-colour), 0 2px 6px rgba(0, 0, 0, 0.55); }
+    .ui-board-piece-who { font-weight: inherit; }
+    /* At rest a plate shows only the words a state gives (hidden, last seen); the name is on intent (is-named), and figures only on a board whose page asked for them (data-figures). */
+    .ui-board-piece:not(.is-named, .has-words) .ui-board-piece-name { display: none; }
+    .ui-board-piece:not(.is-named) .ui-board-piece-who { display: none; }
+    .ui-board-piece:not(.is-named) .ui-board-piece-name i { margin-left: 0; }
+    .ui-board:not([data-figures]) .ui-board-piece-name em { display: none; }
     .ui-board-piece-name em { font-style: normal; font-weight: 500; opacity: 0.7; margin-left: 0.45em; font-variant-numeric: tabular-nums; }
-    .ui-board:not([data-roomy]) .ui-board-piece:not(.is-selected, .is-hovered, :focus-visible) .ui-board-piece-name em { display: none; }
+    .ui-board:not([data-roomy]) .ui-board-piece:not(.is-selected, .is-hovered, .is-tapped, :focus-visible) .ui-board-piece-name em { display: none; }
     .ui-board-piece-name i { font-style: normal; font-weight: 500; opacity: 0.8; margin-left: 0.45em; }
     .ui-board-piece.is-name-above .ui-board-piece-name { top: auto; bottom: calc(50% + var(--piece-unit) * ${NAME_BOX.reach}); }
     .ui-board-piece.is-name-right .ui-board-piece-name { left: calc(50% + var(--piece-unit) * ${NAME_BOX.reach}); top: 50%; transform: translateY(-50%); }
     .ui-board-piece.is-name-left .ui-board-piece-name { left: auto; right: calc(50% + var(--piece-unit) * ${NAME_BOX.reach}); top: 50%; transform: translateY(-50%); }
-    .ui-board-piece.is-name-held:not(.is-selected, .is-hovered, :focus-visible) .ui-board-piece-name { display: none; }
+    .ui-board-piece.is-name-held:not(.is-selected, .is-hovered, .is-attended, :focus-visible) .ui-board-piece-name { display: none; }
     .ui-board-piece.is-selected .ui-board-piece-name { box-shadow: 0 0 0 1.5px var(--board-accent), 0 2px 6px rgba(0, 0, 0, 0.55); }
     .ui-board[data-detail="plain"] .ui-board-piece:not(.is-selected, .is-hovered, :focus-visible) .ui-board-piece-name,
     .ui-board[data-detail="flat"] .ui-board-piece-name, .ui-board[data-detail="flat"] .ui-board-piece-badges, .ui-board[data-detail="flat"] .ui-board-piece-rings, .ui-board[data-detail="flat"] .ui-board-piece-face > * { display: none; }
@@ -249,16 +250,24 @@
    */
   const RINGS = { box: '-72 -72 144 144', bar: 55.5, chosen: 67, whole: 100 };
   const pieceRings = (row) => {
-    const share = typeof row.piece.bar === 'number' ? Kit.math.clamp(row.piece.bar) : null;
-    if (share === null && !row.isSelected) return null;
-    const bar = share === null ? null : html`<circle class="ui-board-piece-bar-track" r=${RINGS.bar} />
-      <circle class=${classes('ui-board-piece-bar', share < LOW_BAR_SHARE && 'is-low')} r=${RINGS.bar} pathLength=${RINGS.whole} stroke-dasharray=${share * RINGS.whole + ' ' + RINGS.whole} transform="rotate(-90)" />`;
-    const chosen = row.isSelected ? html`<circle class="ui-board-piece-chosen" r=${RINGS.chosen} />` : null;
-    return html`<svg class="ui-board-piece-rings" viewBox=${RINGS.box} aria-hidden="true">${bar}${chosen}</svg>`;
+    if (!row.isSelected) return null;
+    return html`<svg class="ui-board-piece-rings" viewBox=${RINGS.box} aria-hidden="true"><circle class="ui-board-piece-chosen" r=${RINGS.chosen} /></svg>`;
+  };
+
+  /**
+   * The health of a piece as arcs of its one ring, from what the page handed (`piece.bar`, 0 to 1): the lost part darkened when below full, the kept
+   * part lightened when the piece is attended to (Kit.boardPicture.revealOf). A piece handed no bar gets none.
+   * @param {{piece: {bar?: number}}} row
+   * @param {{lost: boolean, kept: boolean}} reveal
+   */
+  const pieceHealth = (row, reveal) => {
+    if (typeof row.piece.bar !== 'number') return null;
+    const style = '--health-share: ' + Kit.math.clamp(row.piece.bar);
+    return html`${reveal.lost ? html`<span class="ui-board-piece-health is-lost" style=${style}></span>` : null}${reveal.kept ? html`<span class="ui-board-piece-health is-kept" style=${style}></span>` : null}`;
   };
 
   /** One piece: a button, so it takes focus and is named; everything on it is decoration. */
-  const Piece = ({ row, isDragging, isHovered, named, figures }) => {
+  const Piece = ({ row, isDragging, isHovered, isTapped, reveal, named, figures }) => {
     const piece = row.piece;
     // The ghost of a path (A9): the piece's own face at its end, faint, with nothing to press or read.
     if (row.isGhost) return html`<span class="ui-board-piece is-ghost" data-ghost=${row.id} aria-hidden="true" style=${pieceStyle(row, named)}><span class="ui-board-piece-disc"><span class="ui-board-piece-face">${pieceFace(piece, figures)}</span></span></span>`;
@@ -268,16 +277,17 @@
     // Words that say what state it is in (or the page's own note) always show; figures show where there is room.
     const words = row.words.map((text) => html`<i>${text}</i>`);
     const asides = [piece.barLabel, piece.elevation].filter(Boolean).map((aside) => html`<em>${aside}</em>`);
-    return html`<button type="button" class=${classes('ui-board-piece', 'is-name-' + row.namePlace, row.isSelected && 'is-selected', row.isUnder && 'is-under', isDragging && 'is-dragging', isHovered && 'is-hovered')}
+    return html`<button type="button" class=${classes('ui-board-piece', 'is-name-' + row.namePlace, row.isSelected && 'is-selected', row.isUnder && 'is-under', isDragging && 'is-dragging', isHovered && 'is-hovered', isTapped && 'is-tapped', reveal.attended && 'is-attended', reveal.name && 'is-named', row.words.length > 0 && 'has-words')}
       data-piece=${row.id} aria-label=${row.label} aria-pressed=${row.isSelected ? 'true' : 'false'} style=${pieceStyle(row, named)}>
       <span class="ui-board-piece-halo"></span>
       <span class="ui-board-piece-barbs"></span>
       <span class="ui-board-piece-disc"><span class="ui-board-piece-face">${pieceFace(piece, figures)}</span></span>
+      ${pieceHealth(row, reveal)}
       ${pieceRings(row)}
       ${facing}
       ${row.marks.map((mark) => html`<span class="ui-board-piece-mark" aria-hidden="true">${mark}</span>`)}
       ${badges}
-      <span class="ui-board-piece-name" aria-hidden="true">${piece.name}${words}${asides}</span>
+      <span class="ui-board-piece-name" aria-hidden="true"><b class="ui-board-piece-who">${piece.name}</b>${words}${asides}</span>
     </button>`;
   };
 
@@ -348,6 +358,10 @@
       isStill: false,
       isKeyboard: false,
       /** @type {string|null} */ hoverId: null,
+      /** The piece a touch pointer last tapped, until another piece or the ground is tapped: a phone has no hover and no held key. */
+      /** @type {string|null} */ tappedId: null,
+      /** Is the key that shows every name down (`props.namesKey`)? */
+      isNamesKeyDown: false,
       keys: { under: '', over: '' },
       stats: { underMs: 0, lightMs: 0, regionsMs: 0, overMs: 0, underPaints: 0, lightPaints: 0, regionsPaints: 0, overPaints: 0, paints: 0, panPaints: 0, underPanPixels: 0, lightPanPixels: 0, regionsPanPixels: 0 },
       /** @type {Array<function(): void>} */ disposers: [],
@@ -363,10 +377,34 @@
     const statesOf = () => tablesOf().pieceStates;
     /** Say on the element whether names carry their figures at this zoom: the style sheet shows or hides them by it. */
     const showFigures = () => {
-      if (local.root && local.camera) local.root.toggleAttribute('data-roomy', local.camera.zoom >= roomyFrom());
+      if (!local.root) return;
+      // data-figures: the page asked for figures on names at all; data-roomy: this zoom is one where they show on every name.
+      local.root.toggleAttribute('data-figures', Number.isFinite(roomyFrom()));
+      if (local.camera) local.root.toggleAttribute('data-roomy', local.camera.zoom >= roomyFrom());
     };
-    /** The cell size from which a name carries its figures: the page's, or the kit's default. */
-    const roomyFrom = () => (typeof local.props.showFiguresFrom === 'number' ? local.props.showFiguresFrom : ROOMY_CELL_PIXELS);
+    /** The cell size from which a name carries its figures: the page's; a page that names none has no figures on its names (Infinity). */
+    const roomyFrom = () => (typeof local.props.showFiguresFrom === 'number' ? local.props.showFiguresFrom : Infinity);
+    /** Which of the three ways names are shown the page chose: a value that is none of them is the default. */
+    const namesModeOf = () => (Kit.boardPicture.NAMES_SHOW.includes(local.props.namesShow) ? local.props.namesShow : Kit.boardPicture.DEFAULT_NAMES_SHOW);
+    /** Is the creature standing on this row's cell aimed at: is a target of the page's overlays on it? */
+    const isTargeted = (row) => {
+      const targets = (local.props.overlays && local.props.overlays.targets) || [];
+      const tiling = boardOf() ? tilingOf(boardOf()) : undefined;
+      return targets.some((target) => {
+        const centre = Kit.boardGeometry.centreOf({ x: target.x, y: target.y }, tiling);
+        return Math.hypot(centre.x - row.x, centre.y - row.y) <= row.span / 2 + TARGET_ON_PIECE_SLACK;
+      });
+    };
+    /** Is it this creature's turn: in a state of the page named 'turn', or the one the page's reach belongs to? */
+    const isActing = (row) => row.stateIds.includes('turn') || (!!local.props.overlays && !!local.props.overlays.reach && local.props.overlays.reach.pieceId === row.id);
+    /** What a piece shows on its ring and its plate, from how it is being attended to (Kit.boardPicture.revealOf). */
+    const revealOf = (row) => {
+      const share = typeof row.piece.bar === 'number' ? Kit.math.clamp(row.piece.bar) : null;
+      return Kit.boardPicture.revealOf({
+        mode: namesModeOf(), isHovered: row.id === local.hoverId, isTapped: row.id === local.tappedId, isChosen: row.isSelected,
+        isActing: isActing(row), isTargeted: isTargeted(row), isKeyHeld: local.isNamesKeyDown, share,
+      });
+    };
     const isUnder = (piece) => (piece.states || []).some((id) => statesOf()[id] && statesOf()[id].under === true);
     /** The cells "fit" shows: what this viewer has seen, worked out once for each board and light handed in; null (the whole board) when the page asks for that. */
     const seenOf = () => {
@@ -722,8 +760,23 @@
         if (effect) effect(intent);
         emit(intent);
       });
+      if (row.type === 'up' && row.pointerType === 'touch') noteTap(result.intents);
       afterStep();
       return result.intents;
+    };
+
+    /**
+     * A touch has no hover and no held key, so a tap is how a person on a phone asks a piece for its name and health: the piece a tap chose
+     * keeps them until a tap chooses another piece or the ground. A drag, a pinch and a tap that did something else leave it as it was.
+     * @param {Array<Object>} intents  what the tap gave
+     */
+    const noteTap = (intents) => {
+      const chosen = intents.find((intent) => intent.type === 'pieceChosen');
+      const onGround = intents.some((intent) => intent.type === 'cellChosen');
+      const next = chosen ? chosen.id : onGround ? null : local.tappedId;
+      if (next === local.tappedId) return;
+      local.tappedId = next;
+      rerender();
     };
 
     /** A pointer event as a gesture row. */
@@ -1192,6 +1245,30 @@
         root.addEventListener(type, listener, { passive: false });
         local.disposers.push(() => root.removeEventListener(type, listener));
       });
+      // The key that shows every name is the page's, not the board's: it counts while the window has focus, wherever it is in the page.
+      const namesKeyOf = () => (typeof local.props.namesKey === 'string' && local.props.namesKey ? local.props.namesKey : DEFAULT_NAMES_KEY);
+      const onKeyDown = (event) => {
+        if (event.key !== namesKeyOf() || local.isNamesKeyDown || namesModeOf() !== 'hover') return;
+        local.isNamesKeyDown = true;
+        rerender();
+      };
+      // Releasing Alt can focus the browser's menu bar: the release is taken when the names were on show for it.
+      const onKeyUp = (event) => {
+        if (event.key !== namesKeyOf() || !local.isNamesKeyDown) return;
+        local.isNamesKeyDown = false;
+        event.preventDefault();
+        rerender();
+      };
+      // A key released in another window is never heard here: names shown for the key go when the window loses focus.
+      const onBlur = () => {
+        if (!local.isNamesKeyDown) return;
+        local.isNamesKeyDown = false;
+        rerender();
+      };
+      window.addEventListener('keydown', onKeyDown);
+      window.addEventListener('keyup', onKeyUp);
+      window.addEventListener('blur', onBlur);
+      local.disposers.push(() => window.removeEventListener('keydown', onKeyDown), () => window.removeEventListener('keyup', onKeyUp), () => window.removeEventListener('blur', onBlur));
       const sizes = new ResizeObserver(measure);
       sizes.observe(root);
       // A theme is tokens set on the page's body or root: when either changes, the canvases' colours are read again.
@@ -1241,6 +1318,8 @@
       toolId: () => toolOf(contextOf()).id,
       dragId: () => (local.shown && local.shown.drag ? local.shown.drag.id : null),
       hoverId: () => local.hoverId,
+      revealOf,
+      tappedId: () => local.tappedId,
       canMove: (id) => mayMove(local.props.can, id),
     };
   };
@@ -1283,7 +1362,9 @@
    *   Every one of these tables, and props.regionLooks and props.objectPainters, is the kit's rows with the page's laid over them: handing one row of your own loses none of the kit's; a row of the same name replaces the kit's whole
    * @param {Object<string, function(CanvasRenderingContext2D, {palette: Object<string, string>}, number, number): void>} [props.objectPainters]  things that stand on a cell, by the id a terrain look's `prop` names:
    *   rows laid over Kit.boardDraw.PROPS. Each paints one cell at (x, y) on a context whose unit is one cell; `frame.palette` holds the board's tokens and the page's colours as colours a canvas takes
-   * @param {number} [props.showFiguresFrom=28]  the cell size, in CSS pixels, from which every name carries its piece's figures (`barLabel`, `elevation`); below it only the piece pointed at, chosen or focused shows them. The default is where a name of 12 letters with figures, at the least type, spans three cells: below that names crowd. A desk's fitted zoom (about 33) is above it.
+   * @param {'always'|'hover'|'never'} [props.namesShow='hover']  when a name shows beside its token: 'always'; 'hover': on the piece under the pointer, the chosen one, the one whose turn it is (state `turn`, or the piece the `overlays.reach` is for), the ones aimed at (`overlays.targets`), the one a touch last tapped, and on every piece while `namesKey` is held; 'never'. The words a state gives ("last seen") show whatever this says
+   * @param {string} [props.namesKey='Alt']  the `key` of the keyboard event that shows every name while it is held (with 'hover'); released, or when the window loses focus, they go. The release is taken (default prevented) when names were shown for it, so a browser does not open its menu bar
+   * @param {number} [props.showFiguresFrom]  the cell size, in CSS pixels, from which every name carries its piece's figures (`barLabel`, `elevation`); below it only the piece pointed at, chosen, tapped or focused shows them. A page that hands none has no figures on its names. 0 shows them always; a name with figures is longer, so fewer fit beside their pieces
    *   0 shows them always (a game master reading hit points at a glance on a board fitted small); names with figures are longer, so fewer fit beside their pieces
    * @param {number} [props.pieceLeastPress=44]  CSS pixels: the least size a piece can be pressed at. A tap (a pointer's, with
    *   a choosing tool, while no piece is chosen) off every piece's disc but within half of this of one or more piece
@@ -1328,7 +1409,7 @@
     useEffect(() => view.afterRender());
     const dragId = view.dragId(), hoverId = view.hoverId();
     const hover = hoverId && view.canMove(hoverId) && view.toolId() === 'select' ? 'movable' : hoverId ? 'piece' : undefined;
-    const pieces = plain.board ? view.rows().map((row) => html`<${Piece} key=${row.id} row=${row} isDragging=${row.id === dragId} isHovered=${row.id === hoverId} named=${plain.palette} figures=${view.tables().figures} />`) : null;
+    const pieces = plain.board ? view.rows().map((row) => html`<${Piece} key=${row.id} row=${row} isDragging=${row.id === dragId} isHovered=${row.id === hoverId} isTapped=${row.id === view.tappedId()} reveal=${view.revealOf(row)} named=${plain.palette} figures=${view.tables().figures} />`) : null;
     return html`<div ref=${element} class=${classes('ui-board', plain.class)} tabindex="0" role="application" aria-roledescription="game board" aria-label=${plain.label || 'Game board'} data-tool=${view.toolId()} data-hover=${hover} data-drawn=${drawn}>
       <canvas class="ui-board-canvas ui-board-under" aria-hidden="true"></canvas>
       <canvas class="ui-board-canvas ui-board-light" aria-hidden="true"></canvas>

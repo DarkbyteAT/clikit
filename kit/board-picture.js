@@ -820,6 +820,40 @@
     });
   };
 
+  /** The values of the `namesShow` prop: every name always, a name only on intent, or no name. */
+  const NAMES_SHOW = ['always', 'hover', 'never'];
+  /** The default of `namesShow`: at rest a board shows its tokens and not their names. */
+  const DEFAULT_NAMES_SHOW = 'hover';
+
+  /**
+   * What a piece shows besides its ring, from how it is being attended to. A person's intent is any of: the pointer over it, a finger
+   * tapped on it, it being chosen, it being the creature whose turn it is, it being aimed at. A held key shows every name and nothing else.
+   * Health is drawn from what the page handed (`hasBar`, `share`) and never worked out: a piece with no bar shows none in any state.
+   * @param {Object} attention
+   * @param {string} [attention.mode]   one of NAMES_SHOW; default DEFAULT_NAMES_SHOW
+   * @param {boolean} [attention.isHovered]
+   * @param {boolean} [attention.isTapped]    a touch pointer tapped it and nothing since has been tapped
+   * @param {boolean} [attention.isChosen]
+   * @param {boolean} [attention.isActing]    its turn
+   * @param {boolean} [attention.isTargeted]  something is aimed at the cell it stands on
+   * @param {boolean} [attention.isKeyHeld]   the key that shows every name is down
+   * @param {number|null} [attention.share]   its health from 0 to 1 as the page handed it, null when the page handed none
+   * @returns {{name: boolean, attended: boolean, lost: boolean, kept: boolean}} name: its plate shows the name; attended: any intent is on it (its plate is never held back for want of room); lost: the part of its ring that health has lost is darkened (below full health, always); kept: the part health has kept is brightened (on intent only)
+   * @complexity O(1)
+   * @example Kit.boardPicture.revealOf({ share: 0.5 }) // { name: false, attended: false, lost: true, kept: false }
+   */
+  const revealOf = ({ mode = DEFAULT_NAMES_SHOW, isHovered = false, isTapped = false, isChosen = false, isActing = false, isTargeted = false, isKeyHeld = false, share = null } = {}) => {
+    const isAttended = isHovered || isTapped || isChosen || isActing || isTargeted;
+    const hasBar = typeof share === 'number';
+    const shown = NAMES_SHOW.includes(mode) ? mode : DEFAULT_NAMES_SHOW;
+    return {
+      name: shown === 'always' || (shown === 'hover' && (isAttended || isKeyHeld)),
+      attended: isAttended,
+      lost: hasBar && share < 1,
+      kept: hasBar && isAttended,
+    };
+  };
+
   /**
    * The rows of the piece layer, in drawing order, each with the classes, custom properties and words its
    * states give it. The label is what a screen reader is told: the name, then each state's label, then each
@@ -1252,6 +1286,7 @@
   const tablesFor = (given = {}, kit = TABLES) => Object.fromEntries(Object.keys(kit).map((name) => [name, { ...kit[name], ...(given[name] || {}) }]));
 
   Kit.boardPicture = {
+    NAMES_SHOW, DEFAULT_NAMES_SHOW, revealOf,
     LAYERS, LIGHT, TERRAIN_LOOKS, PIECE_STATES, PIECE_EFFECTS, PIECE_EFFECT, REGION_LOOKS, AREA_LOOKS, AREA_TIERS, TARGET_LOOKS, FIGURES, DETAIL_BANDS, PING, TABLES, tablesFor,
     lightAt, isSeen, lookOf, lookGlows, detailFor, ground, walls, fog, veil, rimOf, seenRuns, seenOverlays, cellsShade, overlayShapes, gridLines, gridEdges, shadeTexels, rulerShape, pingRings, effectRows, pieceRows, regionRows, regionWords, areaRows, areasOfOverlays, areaRowsOfOverlays, edgePlaces, labelPlaces, isInside, cellLabel, seenRange, cut,
   };

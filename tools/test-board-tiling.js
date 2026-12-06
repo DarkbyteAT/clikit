@@ -902,6 +902,38 @@ test('the effects canvas is the same picture under a pan only when it holds the 
   assert.strictEqual(Kit.boardDraw.isFixedToScreen({ regions: [{ id: 'a' }] }, layers), true, 'a region with no chip draws nothing here');
 });
 
+/** What each way of attending to a piece does to its plate and its ring (Kit.boardPicture.revealOf). */
+const reveal = (attention) => boardPicture.revealOf(attention);
+const ATTENTIONS = ['isHovered', 'isTapped', 'isChosen', 'isActing', 'isTargeted'];
+
+test('a name shows on any intent, with the default, and on none at rest; a held key shows every name and no health', () => {
+  same(reveal({ share: 1 }), { name: false, attended: false, lost: false, kept: false }, 'at rest, full health: nothing');
+  ATTENTIONS.forEach((kind) => {
+    const shown = reveal({ [kind]: true, share: 1 });
+    assert.ok(shown.name && shown.attended && shown.kept && !shown.lost, kind + ': the name and the kept part of the ring, no lost part at full health');
+  });
+  same(reveal({ isKeyHeld: true, share: 1 }), { name: true, attended: false, lost: false, kept: false }, 'the key: the name only');
+});
+
+test('health is drawn from what the page handed: below full it darkens the lost part at rest, and a piece with no bar shows none in any state', () => {
+  same(reveal({ share: 0.4 }), { name: false, attended: false, lost: true, kept: false }, 'wounded at rest');
+  same(reveal({ share: 0 }), { name: false, attended: false, lost: true, kept: false }, 'down at rest');
+  ATTENTIONS.forEach((kind) => {
+    const shown = reveal({ [kind]: true, share: null });
+    assert.ok(!shown.lost && !shown.kept, kind + ': no bar, no health mark');
+  });
+  same(reveal({ isHovered: true, isKeyHeld: true, isActing: true }), { name: true, attended: true, lost: false, kept: false }, 'all of them at once, still no bar');
+});
+
+test("namesShow: 'always' shows every name, 'never' none, and a value that is neither is the default", () => {
+  same(reveal({ mode: 'always', share: 1 }).name, true, 'always, at rest');
+  ATTENTIONS.concat('isKeyHeld').forEach((kind) => same(reveal({ mode: 'never', [kind]: true, share: 1 }).name, false, 'never, ' + kind));
+  same(reveal({ mode: 'never', isHovered: true, share: 0.5 }).kept, true, 'never hides names and not health');
+  same(reveal({ mode: 'nonsense', isHovered: true }).name, true, 'unknown: the default, hover');
+  same(reveal({ mode: 'nonsense' }).name, false, 'unknown at rest: hidden');
+  same([boardPicture.DEFAULT_NAMES_SHOW, boardPicture.NAMES_SHOW], ['hover', ['always', 'hover', 'never']], 'the values and the default');
+});
+
 let failed = 0;
 tests.forEach(({ name, body }) => {
   try {

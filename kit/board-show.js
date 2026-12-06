@@ -76,6 +76,8 @@
   const LARGE_SWITCH = 'large';
   const REPORT_LINES = 7;
   const LARGE_SIDE = 128;
+  /** The cell size, CSS pixels, from which a name on this screen's board carries its piece's figures: below a desk's fitted zoom (about 33), so hit points show on the desk and not on a phone's whole-board view. */
+  const FIGURES_FROM_PIXELS = 28;
   /** The other people at the table, as the screen plays them: seconds between Di's pings, and how fast Cy's cursor circles (turns a second). */
   const COMPANY = { pingEverySeconds: 7, cursorTurnsPerSecond: 0.07, cursorCentre: { x: 11.2, y: 13.1 }, cursorReach: { x: 1.6, y: 0.8 }, movesPerSecond: 15 };
   /**
@@ -342,7 +344,7 @@
       return html`<${Board} label=${isLarge.value ? 'A board ' + LARGE_SIDE + ' cells a side' : table.value.name}
         board=${shown.board} light=${shown.light} scale=${shown.scale} art=${shown.art} pieces=${shown.pieces} marks=${shown.marks} glows=${shown.glows} ambient=${shown.ambient} palette=${PALETTE}
         selected=${selected.value} overlays=${overlays.value} areas=${covered.value} veils=${veils.value} pings=${pings.value} effects=${isLarge.value ? [] : effects.value} rulers=${isLarge.value ? [] : others.rulers} cursors=${isLarge.value ? [] : others.cursors}
-        regions=${regions.value} tool=${tool.value} can=${shown.can} viewer=${shown.viewer} insets=${insets.value}
+        regions=${regions.value} tool=${tool.value} can=${shown.can} viewer=${shown.viewer} insets=${insets.value} showFiguresFrom=${FIGURES_FROM_PIXELS}
         onIntent=${onIntent} onReady=${onReady} />`;
     };
 

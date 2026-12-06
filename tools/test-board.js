@@ -70,7 +70,7 @@ const BARBS = { zooms: { roomy: 72, fitted: 30, far: 14 }, share: { reach: 0.3, 
  * and its figures must not. `least` is how many heroes with figures the game master's sample board must show.
  * `zoomSlack`: how far, in pixels a cell, the view may end from `crowded` and still be the view the check is about.
  */
-const FIGURES = { oldDefault: 44, crowded: 24, least: 4, zoomSlack: 0.01 };
+const FIGURES = { oldDefault: 44, pageBar: 28, crowded: 24, least: 4, zoomSlack: 0.01 };
 /** Milliseconds a test waits to watch a reticle scale in: soon after it is shown (still moving), after it has settled (150 plus the board's few frames more), then once more to see nothing is repainted. */
 const RETICLE_WATCH = { early: 60, settled: 400, after: 300 };
 /**
@@ -442,7 +442,8 @@ const mountBare = ([box, bare, props]) => {
   Object.entries(bare.tokens).forEach(([name, value]) => host.style.setProperty(name, value));
   document.body.appendChild(host);
   const board = Kit.grid(bare.map[0].length, bare.map.length, { fill: (x, y) => Kit.boardSample.TERRAIN[bare.map[y][x]] });
-  const given = { board, pieces: bare.pieces, palette: bare.palette, can: { movePieces: 'all' }, selected: null, tool: { id: 'select' }, insets: {}, cursors: [], effects: [], zoomLimits: undefined, ...props };
+  // Every name shows unless a test asks for the default (on intent): the layout checks read where names are.
+  const given = { board, pieces: bare.pieces, palette: bare.palette, namesShow: 'always', can: { movePieces: 'all' }, selected: null, tool: { id: 'select' }, insets: {}, cursors: [], effects: [], zoomLimits: undefined, ...props };
   const signals = Object.fromEntries(Object.entries(given).map(([name, value]) => [name, signal(value)]));
   const intents = [];
   const kept = { signals, intents, handle: null, dispose: () => {} };
@@ -1524,8 +1525,8 @@ async function adoptionChecks({ page, settle, shot }) {
   });
   await shot('board-figures-desk');
   check("the game master's board fitted to a desk (under the old bar of 44 a cell) shows the figures of every piece that has them", desk.zoom < FIGURES.oldDefault && desk.withFigures >= FIGURES.least && desk.hidden.length === 0, desk);
-  // null, not undefined: a value that is not there is not carried to the page, and the prop would have no signal to set.
-  await page.evaluate(mountBare, [BARE.phone, BARE, { pieces, showFiguresFrom: null }]);
+  // The page's own bar (a page that hands none has no figures on its names: the token checks hold that). null, not undefined: a value that is not there is not carried to the page, and the prop would have no signal to set.
+  await page.evaluate(mountBare, [BARE.phone, BARE, { pieces, showFiguresFrom: FIGURES.pageBar }]);
   // The board hands over its handle once it has mounted.
   await settle();
   await bare((cellPixels) => window.bare.handle.centreOn({ x: 5, y: 4 }, cellPixels), FIGURES.crowded);
@@ -2289,6 +2290,210 @@ async function areaChecks({ page, settle }) {
 }
 
 /**
+ * The pieces of the token checks, on the bare board's map (12 by 8): six that differ in health and in what is happening to them, and one that is
+ * remembered. `aimed` stands where the page's overlay aims; `acting` is in the turn state.
+ */
+const TOKEN = {
+  pieces: [
+    { id: 'full', x: 2, y: 1, name: 'Fenwick', colour: '#4fd1c5', bar: 1 },
+    { id: 'hurt', x: 5, y: 1, name: 'Hester', colour: '#f6ad55', bar: 0.5 },
+    { id: 'nobar', x: 8, y: 1, name: 'Nimble', colour: '#7ddc8a' },
+    { id: 'acting', x: 2, y: 4, name: 'Acton', colour: '#b794f4', bar: 1, states: ['turn'] },
+    { id: 'aimed', x: 5, y: 4, name: 'Aimee', colour: '#e05252', bar: 1 },
+    { id: 'spare', x: 8, y: 4, name: 'Sparrow', colour: '#63b3ed', bar: 1 },
+    { id: 'gone', x: 10, y: 6, name: 'Cinder Wisp', colour: '#e05252', states: ['remembered'] },
+  ],
+  aim: { x: 5, y: 4 },
+  /** A cell of bare floor with no piece near it, where a tap lands on the ground. */
+  groundCell: { x: 0.5, y: 7.5 },
+  /** The brightest a name plate's background may be (a dark pill), the darkest its text may be (pale text), and the smallest text, CSS pixels. */
+  plate: { mostBackground: 0.25, leastInk: 0.7, leastFont: 12 },
+  /** The key a page may name in place of Alt. */
+  otherKey: 'Shift',
+  /** Pointer ids of the touch taps. */
+  finger: 7,
+};
+/** Runs in the page: what each piece of the bare board shows now. */
+const tokenStates = () =>
+  Object.fromEntries(
+    Array.from(document.querySelectorAll('#bare-board [data-piece]')).map((element) => {
+      const shown = (node) => !!node && getComputedStyle(node).display !== 'none';
+      const plate = element.querySelector('.ui-board-piece-name');
+      return [
+        element.dataset.piece,
+        {
+          plate: shown(plate),
+          name: shown(plate) && shown(element.querySelector('.ui-board-piece-who')),
+          figures: Array.from(element.querySelectorAll('.ui-board-piece-name em')).some(shown),
+          lost: !!element.querySelector('.ui-board-piece-health.is-lost'),
+          kept: !!element.querySelector('.ui-board-piece-health.is-kept'),
+          oldBar: element.querySelectorAll('.ui-board-piece-bar, .ui-board-piece-bar-track').length,
+          rings: element.querySelectorAll('.ui-board-piece-rings').length,
+        },
+      ];
+    })
+  );
+/** Runs in the page: the middle of a piece of the bare board in the window. */
+const tokenCentre = (id) => {
+  const box = document.querySelector('#bare-board [data-piece="' + id + '"]').getBoundingClientRect();
+  return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+};
+/** Runs in the page: a tap of a finger (pointer events of type touch) at a point of the window, as the board hears it. */
+const touchTap = ([point, finger]) => {
+  const target = document.elementFromPoint(point.x, point.y);
+  const row = (type) => new PointerEvent(type, { pointerId: finger, pointerType: 'touch', isPrimary: true, clientX: point.x, clientY: point.y, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true, cancelable: true });
+  target.dispatchEvent(row('pointerdown'));
+  target.dispatchEvent(row('pointerup'));
+};
+/** Runs in the page: the plate of a piece, in the terms the label style is held to. */
+const plateLook = (id) => {
+  const element = document.querySelector('#bare-board [data-piece="' + id + '"] .ui-board-piece-name'), style = getComputedStyle(element);
+  const luminance = (text) => {
+    const [red, green, blue] = (text.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
+    return (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255;
+  };
+  return { background: luminance(style.backgroundColor), ink: luminance(style.color), font: parseFloat(style.fontSize), edge: style.boxShadow };
+};
+
+/**
+ * What a token shows: one ring, health only where it tells something, names on intent (kit/ui/board.js, Kit.boardPicture.revealOf).
+ * @param {{page: Object, settle: function(): Promise<void>}} tools
+ */
+async function tokenChecks({ page, settle }) {
+  const mount = (props) => page.evaluate(mountBare, [BARE.desk, { ...BARE, pieces: TOKEN.pieces }, { overlays: { targets: [TOKEN.aim] }, namesShow: null, namesKey: null, showFiguresFrom: null, ...props }]);
+  const states = () => page.evaluate(tokenStates);
+  const names = (all) => Object.entries(all).filter(([, state]) => state.name).map(([id]) => id).sort();
+  await mount({});
+  await settle();
+  await page.mouse.move(1, 1);
+  await settle();
+  const rest = await states();
+  check('at rest, with the default, only the creature whose turn it is and the one aimed at show a name; the one a state gives words to ("last seen") shows its words and not its name', names(rest).join() === ['acting', 'aimed'].join() && rest.gone.plate && !rest.gone.name, { names: names(rest), gone: rest.gone });
+  check('at full health nothing is drawn of it, at rest: no darkened segment, no lightened one', !rest.full.lost && !rest.full.kept && !rest.spare.lost && !rest.spare.kept, { full: rest.full, spare: rest.spare });
+  check('below full health the lost part of the ring is darkened at rest, and the kept part is not lightened', rest.hurt.lost && !rest.hurt.kept, rest.hurt);
+  check('every token wears one ring: no second ring, no bar track, and the chosen ring only on the chosen one', Object.values(rest).every((state) => state.oldBar === 0 && state.rings === 0), rest);
+
+  const acting = (await states()).acting;
+  check('the creature whose turn it is shows its name and, at full health, the kept part of its ring', acting.name && acting.kept && !acting.lost, acting);
+  const aimed = (await states()).aimed;
+  check('a creature aimed at shows its name and its health', aimed.name && aimed.kept, aimed);
+
+  const over = await page.evaluate(tokenCentre, 'full');
+  await page.mouse.move(over.x, over.y);
+  await settle();
+  const hovered = await states();
+  check('the creature under the pointer shows its name and its health, at full health, and no other full creature does', hovered.full.name && hovered.full.kept && !hovered.spare.name && !hovered.spare.kept, { full: hovered.full, spare: hovered.spare });
+  await page.mouse.move(1, 1);
+  await settle();
+  check('the name and health go when the pointer leaves', !(await states()).full.name && !(await states()).full.kept);
+
+  await page.evaluate(setBare, { selected: 'spare' });
+  await settle();
+  const chosen = (await states()).spare;
+  check('the chosen creature shows its name and its health with the default, and wears the chosen ring', chosen.name && chosen.kept && chosen.rings === 1, chosen);
+  await page.evaluate(setBare, { selected: null });
+  await settle();
+
+  await page.evaluate(setBare, { selected: 'nobar', overlays: { targets: [{ x: 8, y: 1 }], reach: { pieceId: 'nobar', cells: [] } } });
+  await settle();
+  await page.mouse.move((await page.evaluate(tokenCentre, 'nobar')).x, (await page.evaluate(tokenCentre, 'nobar')).y);
+  await settle();
+  const handedNone = (await states()).nobar;
+  check('a piece the page handed no bar shows no health mark, whether it is hovered, chosen, acting or aimed at; its name shows', handedNone.name && !handedNone.lost && !handedNone.kept, handedNone);
+  await page.mouse.move(1, 1);
+  await page.evaluate(setBare, { selected: null, overlays: { targets: [TOKEN.aim] } });
+  await settle();
+
+  await page.keyboard.down('Alt');
+  await settle();
+  const held = await states();
+  check('holding Alt shows every name, and no health that was not already there', Object.keys(held).every((id) => held[id].name) && !held.full.kept && !held.spare.kept, held);
+  const released = await page.evaluate(() => {
+    const event = new KeyboardEvent('keyup', { key: 'Alt', cancelable: true, bubbles: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  await page.keyboard.up('Alt');
+  await settle();
+  check('releasing Alt hides them again, and the release is taken so the browser does not open its menu bar', released && !(await states()).spare.name, { released });
+  const unheld = await page.evaluate(() => {
+    const event = new KeyboardEvent('keyup', { key: 'Alt', cancelable: true, bubbles: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  check('a release of Alt when no names were shown for it is left to the browser', unheld === false, { unheld });
+  await page.keyboard.down('Alt');
+  await settle();
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await settle();
+  check('names shown for the key go when the window loses focus with the key down', !(await states()).spare.name);
+  await page.keyboard.up('Alt');
+
+  await page.evaluate(setBare, { namesKey: TOKEN.otherKey });
+  await page.keyboard.down('Alt');
+  await settle();
+  const wrongKey = (await states()).spare.name;
+  await page.keyboard.up('Alt');
+  await page.keyboard.down(TOKEN.otherKey);
+  await settle();
+  const rightKey = (await states()).spare.name;
+  await page.keyboard.up(TOKEN.otherKey);
+  check('the key that shows every name is the page\'s: namesKey replaces Alt', !wrongKey && rightKey, { wrongKey, rightKey });
+  await page.evaluate(setBare, { namesKey: null });
+
+  await page.evaluate(setBare, { namesShow: 'always' });
+  await settle();
+  check("namesShow 'always' shows every name at rest", Object.values(await states()).every((state) => state.name));
+  await page.evaluate(setBare, { namesShow: 'never' });
+  await settle();
+  const over2 = await page.evaluate(tokenCentre, 'full');
+  await page.mouse.move(over2.x, over2.y);
+  await page.keyboard.down('Alt');
+  await settle();
+  const never = await states();
+  await page.keyboard.up('Alt');
+  check("namesShow 'never' shows no name, hovered, acting, aimed at or with the key held; health still shows", names(never).length === 0 && never.full.kept && never.hurt.lost, { names: names(never) });
+  await page.mouse.move(1, 1);
+  await page.evaluate(setBare, { namesShow: null });
+  await settle();
+
+  // A phone has no hover and no held key: a tap is how a person asks for a name.
+  await page.evaluate(setBare, { selected: null });
+  const full = await page.evaluate(tokenCentre, 'full');
+  await page.evaluate(touchTap, [full, TOKEN.finger]);
+  await settle();
+  const tapped = await states();
+  const intents = await page.evaluate(() => window.bare.intents.filter((intent) => intent.type === 'pieceChosen').map((intent) => intent.id));
+  check('a tap of a finger on a creature shows its name and its health, and the tap still chooses it', tapped.full.name && tapped.full.kept && intents.includes('full'), { full: tapped.full, intents });
+  const spare = await page.evaluate(tokenCentre, 'spare');
+  await page.evaluate(touchTap, [spare, TOKEN.finger]);
+  await settle();
+  const tappedAnother = await states();
+  check('tapping another creature moves them to it', !tappedAnother.full.name && !tappedAnother.full.kept && tappedAnother.spare.name && tappedAnother.spare.kept, { full: tappedAnother.full, spare: tappedAnother.spare });
+  // A cell of bare floor, in the board's far corner.
+  const ground = await page.evaluate((cell) => window.bare.handle.toClient(cell), TOKEN.groundCell);
+  await page.evaluate(touchTap, [ground, TOKEN.finger]);
+  await settle();
+  const tappedGround = await states();
+  check('tapping the ground takes them away', !tappedGround.spare.name && !tappedGround.spare.kept, tappedGround.spare);
+
+  // Figures on a name are the page's choice: a page that hands showFiguresFrom has them, one that hands none has none, hovered or not.
+  await page.evaluate(setBare, { pieces: TOKEN.pieces.map((piece) => (piece.id === 'full' ? { ...piece, barLabel: '9/9' } : piece)), selected: 'full' });
+  await settle();
+  const without = (await states()).full.figures;
+  await page.evaluate(setBare, { showFiguresFrom: 0 });
+  await settle();
+  const withFigures = (await states()).full.figures;
+  check('a name carries its figures only where the page passes showFiguresFrom, however the creature is attended to', !without && withFigures, { without, withFigures });
+  await page.evaluate(setBare, { showFiguresFrom: null, selected: null });
+  await settle();
+
+  const look = await page.evaluate(plateLook, 'full');
+  check('a name plate is a dark pill with pale text from 12 pixels and a 1 pixel edge in the side\'s colour', look.background < TOKEN.plate.mostBackground && look.ink > TOKEN.plate.leastInk && look.font >= TOKEN.plate.leastFont && look.edge.includes('0px 0px 0px 1px') && look.edge.includes('rgb(79, 209, 197)'), look);
+  await page.evaluate(() => window.bare.dispose());
+}
+
+/**
  * The pan checks (kit/ui/board.js `repaint`, Kit.boardDraw.paintPanned). A board with the things that make a canvas hard to shift: raised
  * ground and props, fog with lights in it, areas, a veil and regions. `side`: cells a side; `zoom`: CSS pixels a cell, with the board
  * centred; `steps`: whole-pixel pans (CSS pixels at density 1, so whole device pixels); `fractions`: a pan that lands between pixels, which the
@@ -2453,20 +2658,13 @@ async function main() {
     shot: async (name) => shotsDir && page.screenshot({ path: path.join(shotsDir, name + '.png') }),
   };
   try {
-    await showChecks(tools);
-    await bareChecks(tools);
-    await hexChecks(tools);
-    await areaChecks(tools);
-    await panChecks(tools);
-    await pathChecks(tools);
-    await regionChecks(tools);
-    await adoptionChecks(tools);
-    await barbGreyChecks(tools);
-    await surfaceChecks(tools);
-    await railChecks(tools);
-    await openingChecks(tools);
-    await stillChecks(tools);
-    check('no page error and no console error', session.errors.length === 0, session.errors);
+    // `--only=token,pan` runs just those groups (the group's name without "Checks"), for working on one; with none, every group runs.
+    const only = (process.argv.find((argument) => argument.startsWith('--only=')) || '').slice('--only='.length).split(',').filter(Boolean);
+    const groups = { show: showChecks, bare: bareChecks, hex: hexChecks, area: areaChecks, pan: panChecks, token: tokenChecks, path: pathChecks, region: regionChecks, adoption: adoptionChecks, barbGrey: barbGreyChecks, surface: surfaceChecks, rail: railChecks, opening: openingChecks, still: stillChecks };
+    const unknown = only.filter((name) => !groups[name]);
+    if (unknown.length) throw new Error('test-board: no check group named ' + unknown.join(', ') + '. Groups: ' + Object.keys(groups).join(', '));
+    for (const [name, run] of Object.entries(groups)) if (!only.length || only.includes(name)) await run(tools);
+    if (!only.length) check('no page error and no console error', session.errors.length === 0, session.errors);
   } finally {
     await session.close();
   }

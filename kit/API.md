@@ -30,7 +30,8 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [net-claude.js](#net-claudejs) (8) - Kit net-claude: a Kit.net transport for a page published as a claude.ai Artifact.
 - [dice.js](#dicejs) (8) - Kit dice: dice notation in, a structured roll out.
 - [odds.js](#oddsjs) (17) - Kit odds: how likely each total of a dice roll is, as plain data.
-- [sight.js](#sightjs) (12) - Kit sight: what can be seen from a cell, and how far apart cells are, on a Kit.grid.
+- [tiling.js](#tilingjs) (8) - Kit tiling: square and hexagon grids behind one set of questions, so a rule written once (a walk, an area, a reach) works on either kind of 
+- [sight.js](#sightjs) (11) - Kit sight: what can be seen from a cell, and how far apart cells are, on a Kit.grid.
 - [tabletop.js](#tabletopjs) (51) - Kit tabletop: the rules of a shared tabletop, as plain data over Kit.net keys.
 - [input.js](#inputjs) (1) - Kit input: one pointer abstraction for touch, mouse and keyboard.
 - [fx.js](#fxjs) (1) - Kit fx: juice.
@@ -129,14 +130,13 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [paint-mesh.js](#paint-meshjs) (1) - Kit paint-mesh: a painted book as something a renderer can draw.
 - [stadium.js](#stadiumjs) (8) - Kit stadium: a sports ground dressed from data.
 - [ui/disclosure.js](#uidisclosurejs) (1) - Kit ui disclosure: one line that opens to show more beneath it, and shuts again.
-- [board-camera.js](#board-camerajs) (18) - Kit board camera: where a flat board sits on a screen, as plain data and the maths over it.
-- [board-geometry.js](#board-geometryjs) (37) - Kit board geometry: the questions a flat tabletop board is asked about points, cells, pieces and ink.
+- [board-camera.js](#board-camerajs) (22) - Kit board camera: where a flat board sits on a screen, as plain data and the maths over it.
+- [board-geometry.js](#board-geometryjs) (41) - Kit board geometry: the questions a flat tabletop board is asked about points, cells, pieces and ink.
 - [board-gestures.js](#board-gesturesjs) (9) - Kit board gestures: what a person's hand on a flat tabletop board means, as a pure state machine.
-- [tiling.js](#tilingjs) (8) - Kit tiling: square and hexagon grids behind one set of questions, so a rule written once (a walk, an area, a reach) works on either kind of 
 - [walk.js](#walkjs) (10) - Kit walk: a planned walk over a tiling, and what each step of it costs.
-- [board-picture.js](#board-picturejs) (39) - Kit board picture: what is drawn of a flat tabletop board, as plain data, before anything draws it.
-- [board-draw.js](#board-drawjs) (17) - Kit board draw: paints the picture of a board (kit/board-picture.js) on 2D canvas contexts, in colours read from theme tokens.
-- [board-sample.js](#board-samplejs) (21) - Kit board sample: one small scene that uses everything a 2D board can show, and the page-side sums a board leaves to its page.
+- [board-picture.js](#board-picturejs) (50) - Kit board picture: what is drawn of a flat tabletop board, as plain data, before anything draws it.
+- [board-draw.js](#board-drawjs) (25) - Kit board draw: paints the picture of a board (kit/board-picture.js) on 2D canvas contexts, in colours read from theme tokens.
+- [board-sample.js](#board-samplejs) (25) - Kit board sample: one small scene that uses everything a 2D board can show, and the page-side sums a board leaves to its page.
 - [ui/board.js](#uiboardjs) (1) - Kit ui board: a 2D tabletop board a page mounts.
 - [ui/board-tools.js](#uiboard-toolsjs) (3) - Kit ui board tools: a small rail for choosing what the hand does on a board.
 - [board-show.js](#board-showjs) (7) - Kit board show: the screen that shows the 2D board working, as a game master, as a player and on a phone.
@@ -3773,6 +3773,209 @@ Upper bounds on what one call may cost. Notation arrives from other players, so 
   - `others` *number* - dice showing any lower face, each equally likely
   - `weight` *number* - the chance (0..1) of this many of each
 
+## tiling.js
+
+> Kit tiling: square and hexagon grids behind one set of questions, so a rule written once (a walk, an area, a
+> reach) works on either kind of board.
+>
+> Owns:  Kit.tiling - `square()` and `hex()`, each a Tiling: where a cell's centre and corners are, which cell a
+>        point lies in, which cells are next to a cell, how many steps apart two cells are, and the grid corner
+>        nearest a point. `of(id)` gives a tiling by name, for a page that lets a person choose a grid (the kit's
+>        made map, Kit.mapMake, is squares only and stores no grid). `heavierLines` says which grid lines of a
+>        square board are the heavier ones, for every view that draws them.
+> Does not own: what a cell holds (Kit.grid), what a step costs (Kit.walk), area shapes (Kit.area) or drawing
+>        (Kit.ui.GridView). A tiling has no size: a board's width and height are the caller's.
+>
+> Units: lengths are in cells. One cell is the distance between the centres of two cells that share a side, on
+> every tiling, so "6 cells away" means the same walk on squares and on hexagons. A cell is { x, y }: a column
+> and a row, whole numbers. On a hexagon board these are offset coordinates, so a board is still a rectangle of
+> w columns and h rows that a Kit.grid holds: with points up, odd rows sit half a cell to the right; with flats
+> up, odd columns sit half a cell down. Cell (0, 0) touches the lines x = 0 and y = 0, as on a square board.
+>
+> @layer models
+> @needs core
+
+### `Kit.tiling.KINDS`
+
+The tilings by name, for a page that lets a person choose a grid. Add a row to add a grid.
+
+### `Kit.tiling.LABELS`
+
+What each row of KINDS is called, in words for a switch. A grid a game adds brings its own words.
+
+### `Kit.tiling.square({ diagonals = true } = {})`
+
+A grid of squares. Cell (3, 2) covers x from 3 to 4 and y from 2 to 3, as on Kit.ui.Board.
+
+- `[options]` *{diagonals?: boolean}* - diagonals: whether a step may go to a corner neighbour (default true: eight neighbours; false: four, for a game that moves by sides only)
+
+**Returns** *Tiling*
+
+**Complexity** every method is O(1) time and space, except cellsTouching (O(cells the box touches)) and sampleOffsets (O(perSide^2) the first time a size is asked for, O(1) after)
+
+```js
+const squares = Kit.tiling.square();
+squares.steps({ x: 0, y: 0 }, { x: 3, y: 2 })   // 3: three steps, two of them diagonal
+```
+
+#### `Kit.tiling.square().centre(cell)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.tiling.square().corners(cell)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.tiling.square().cellAt(point)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.tiling.square().neighbours(cell)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.tiling.square().beside(from, to)`
+
+A diagonal step passes between the two cells that share a side with both ends.
+
+#### `Kit.tiling.square().steps(from, to)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.tiling.square().cornerNear(point)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.tiling.square().extent(columns, rows)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.tiling.square().cellsTouching(box)`
+
+_Undocumented: add a JSDoc block in the source._
+
+### `Kit.tiling.hex({ top = 'pointy' } = {})`
+
+A grid of hexagons.
+
+- `[options]` *{top?: 'pointy'\|'flat'}* - which part of a hexagon is up (default 'pointy')
+
+**Returns** *Tiling*
+
+**Complexity** every method is O(1) time and space, except cellsTouching (O(cells the box touches)) and sampleOffsets (O(perSide^2) the first time a size is asked for, O(1) after)
+
+```js
+const hexes = Kit.tiling.hex({ top: 'flat' });
+hexes.neighbours({ x: 2, y: 2 }).length   // 6
+```
+
+#### `Kit.tiling.hex().centre(cell)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.tiling.hex().corners(cell)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.tiling.hex().cellAt(point)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.tiling.hex().neighbours(cell)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.tiling.hex().beside()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.tiling.hex().steps(from, to)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.tiling.hex().cornerNear(point)`
+
+Every point of a hexagon is nearer one of its own corners than any other cell's, so the cell's six are enough.
+
+#### `Kit.tiling.hex().cellsTouching(box)`
+
+The cells under the box's corners bound its columns and rows; one more all round takes in the half-cell shifts.
+
+### `Kit.tiling.of(id)`
+
+A tiling by name.
+
+- `id` *string* - a key of Kit.tiling.KINDS
+
+**Returns** *Tiling*
+
+```js
+Kit.tiling.of('hex-flat').neighbours({ x: 4, y: 4 })   // the six cells round it
+```
+
+### `Kit.tiling.keyOf(cell)`
+
+A text that names one cell, for a Set or a Map of cells.
+
+- `cell` *Cell*
+
+**Returns** *string*
+
+```js
+new Set(cells.map(Kit.tiling.keyOf)).has(Kit.tiling.keyOf({ x: 3, y: 2 }))
+```
+
+### `Kit.tiling.isCell(value)`
+
+Whether a value is a cell: a column and a row that are both whole numbers.
+
+- `value` *\**
+
+**Returns** *boolean*
+
+### `Kit.tiling.heavierLines(count, every)`
+
+Which boundaries along a row of square cells are drawn heavier when a page asks for a heavier grid line every
+so many cells: every "every"th boundary, counted from the first edge. The two edges are left out: an edge is
+the board's outline, not a line between cells. Every view that draws such lines asks this, so they agree.
+
+- `count` *number* - cells along the row (columns for upright lines, rows for level ones), a whole number, 0 or more
+- `every` *number* - cells between heavier lines, a whole number; 0 for none
+
+**Returns** *number[]* boundaries in order; boundary n has n cells before it
+
+**Complexity** O(count / every) time and space
+
+```js
+Kit.tiling.heavierLines(12, 5)   // [5, 10]
+```
+
+```js
+Kit.tiling.heavierLines(10, 5)   // [5]: boundary 10 is the far edge
+```
+
+### Types
+
+- **Point** - a column and a row, whole numbers
+- **Neighbour**
+  - `x` *number* - column of the cell next door
+  - `y` *number* - its row
+  - `isDiagonal` *boolean* - true for a square's corner neighbour; never true on hexagons
+- **Tiling** - one kind of grid, as questions about its cells
+  - `id` *string* - 'square', 'square-sides', 'hex-pointy' or 'hex-flat'
+  - `sides` *number* - sides of a cell: 4 or 6
+  - `cellArea` *number* - area of one cell, in square cells
+  - `centre` *function(Cell): Point* - the middle of a cell
+  - `corners` *function(Cell): Point[]* - a cell's corners in order round it, clockwise on a screen whose y grows downwards
+  - `cellAt` *function(Point): Cell* - the cell a point lies in
+  - `neighbours` *function(Cell): Neighbour[]* - the cells one step away, always in the same order
+  - `beside` *function(Cell, Cell): Cell[]* - for a diagonal step between two squares, the two cells it passes between; else none
+  - `steps` *function(Cell, Cell): number* - the fewest steps between two cells when nothing is in the way
+  - `cornerNear` *function(Point): Point* - the grid corner nearest a point
+  - `extent` *function(number, number): {width: number, height: number}* - the size of a board of this many columns and rows, in cells
+  - `cellsTouching` *function({x0: number, y0: number, x1: number, y1: number}): Cell[]* - every cell that may touch a box of the board (a few more than do)
+  - `sampleOffsets` *function(number): Point[]* - points spread evenly over one cell, as offsets from its centre, for measuring how much of a cell a shape covers
+
 ## sight.js
 
 > Kit sight: what can be seen from a cell, and how far apart cells are, on a Kit.grid. Pure: no DOM, no THREE.
@@ -3787,71 +3990,9 @@ Upper bounds on what one call may cost. Notation arrives from other players, so 
 >               things about a boundary (`blocksSight`, `blocksMove`), and nothing else is read from it.
 >
 > @layer models
-> @needs core
+> @needs core tiling
 
-### `Kit.edges(rows)`
-
-Index edge rows by the boundary they stand on, so sight and routes can ask about them in constant time each.
-The rows are plain data: a wall is `{ x, y, side, blocksSight: true, blocksMove: true }`, a window blocks only
-movement, a curtain only sight, and a door is a row whose two flags its owner turns off while it stands open.
-The same boundary named twice (from either side) keeps the later row. The rim of a board is a boundary like
-any other: the north side of a cell in row 0, or the east side of a cell in the last column.
-
-Two rules decide what an edge stops, and both read the same from either end, so sight stays symmetric:
-a line or a step that crosses a boundary is stopped by the edge on it; one that passes exactly through a grid
-corner is judged by the (up to four) edges that end on that corner. A line of sight through a corner is
-stopped only when edges lie on both sides of the line there (a straight wall's joint, or the corner of a
-room), so it passes the free end of a wall; a diagonal step is stopped by any edge touching the corner, so no
-piece squeezes past a wall end, as Kit.measure.route never cuts the corner of a solid cell.
-
-- `rows` *Edge[]*
-
-**Returns** *EdgeSet*
-
-**Complexity** O(rows + columns x rows of the rectangle from (0, 0) that holds them) time and space to index, one byte a cell. `at` and `stopsStep` are O(1); `stopsSight` reads one boundary for each grid line the line crosses, O(columns apart + rows apart), and returns at once when no row blocks sight.
-
-```js
-const walls = Kit.edges([{ x: 3, y: 2, side: 'east', blocksSight: true, blocksMove: true }]);
-Kit.sight.fov(grid, 1, 2, { radius: 8, blocks, edges: walls });
-Kit.measure.route(grid, from, to, { passable, edges: walls });
-```
-
-#### `Kit.edges().at(x, y, side)`
-
-The row standing on one side of one cell, whichever side of the boundary named it.
-
-- `x` *number* - column of the cell
-- `y` *number* - row of the cell
-- `side` *string* - 'north', 'east', 'south' or 'west'
-
-**Returns** *Edge\|undefined* the stored row; undefined when nothing stands there, or `side` is no side
-
-#### `Kit.edges().stopsSight(fromX, fromY, toX, toY)`
-
-Does an edge stop the straight line between the centres of two cells? The same answer from either end.
-
-- `fromX` *number* - column of one cell
-- `fromY` *number* - its row
-- `toX` *number* - column of the other
-- `toY` *number* - its row
-
-**Returns** *boolean*
-
-**Complexity** O(columns apart + rows apart) time, O(1) space; O(1) when no row blocks sight.
-
-#### `Kit.edges().stopsStep(fromX, fromY, toX, toY)`
-
-Does an edge stop a step between two neighbouring cells? A diagonal step is stopped by any blocker that
-ends on the corner it passes through.
-
-- `fromX` *number* - column of the cell stepped from
-- `fromY` *number* - its row
-- `toX` *number* - column of the neighbour stepped to (orthogonal or diagonal)
-- `toY` *number* - its row
-
-**Returns** *boolean*
-
-### `Kit.sight.fov(grid, originX, originY, { radius, blocks, into, edges })`
+### `Kit.sight.fov(grid, originX, originY, { radius, blocks, into, edges, tiling })`
 
 Cells visible from one cell. Opaque cells are visible themselves (you see the wall, not past it). Edges, when
 given, hide what lies behind them and nothing else: with none (or none that block sight) the result is the
@@ -3865,17 +4006,18 @@ same cells at the same cost.
 - `options.blocks` *CellTest* - true for cells that stop sight
 - `[options.into]` *Uint8Array* - an existing mask to add to, so several eyes share one mask
 - `[options.edges]` *EdgeSet* - from Kit.edges(): thin walls and shut doors on cell boundaries
+- `[options.tiling]` *string\|Object* - tiling name or Tiling instance (defaults to `grid.tiling` or 'square')
 
 **Returns** *Uint8Array* mask of grid.w * grid.h entries, 1 = visible; index = y * grid.w + x
 
-**Complexity** Without edges, O(radius^2) time (each cell inside the radius is visited at most once per quadrant, independent of the board's size) and O(board cells) space for the mask, or none when `into` is passed. A radius of 8 is about 200 cell visits, so recomputing for every token on every move is far inside a frame. With edges that block sight, each lit cell also walks its line to the eye: O(radius^3) time worst case, and one scratch mask of O(board cells) per call.
+**Complexity** Without edges, O(radius^2) on squares or O(radius^2 log radius) on hex tilings, and O(board cells) space for the mask, or none when `into` is passed. With edges that block sight, each lit cell also walks its line to the eye.
 
 ```js
 const mask = Kit.sight.fov(grid, 3, 4, { radius: 8, blocks: (cell) => cell === '#' });
 if (mask[y * grid.w + x]) drawLit(x, y);
 ```
 
-### `Kit.sight.los(grid, from, to, blocks, edges)`
+### `Kit.sight.los(grid, from, to, blocks, edges, tiling)`
 
 Is there a clear straight line between two cells? The end cells themselves never block (a token standing in a
 doorway can be seen), only the cells strictly between them, and any edge the line between the two centres crosses.
@@ -3885,21 +4027,24 @@ doorway can be seen), only the cells strictly between them, and any edge the lin
 - `to` *{x: number, y: number}*
 - `blocks` *CellTest*
 - `[edges]` *EdgeSet* - from Kit.edges(): thin walls and shut doors on cell boundaries
+- `[tiling]` *string\|Object* - tiling name or Tiling instance (defaults to `grid.tiling` or 'square')
 
 **Returns** *boolean*
 
-**Complexity** O(cells on the line) time and space.
+**Complexity** O(cells near the line) time and space.
 
-### `Kit.sight.cellsBetween(from, to)`
+### `Kit.sight.cellsBetween(from, to, tiling = 'square')`
 
-The cells a straight line passes through, from one cell centre to another (Bresenham), both ends included.
+The cells a straight line passes through, from one cell centre to another, both ends included. Uses Bresenham
+on squares and symmetric center-line interpolation on hexagons.
 
 - `from` *{x: number, y: number}*
 - `to` *{x: number, y: number}*
+- `[tiling='square']` *string\|Object*
 
 **Returns** *Array\<{x: number, y: number}\>*
 
-**Complexity** O(longer axis of the offset) time and space.
+**Complexity** O(steps between from and to) time and space.
 
 ### `Kit.measure.RULES`
 
@@ -3909,13 +4054,14 @@ How many cells a move counts as, by rule id. Each takes the number of orthogonal
 
 Area templates by id: which cells around a centre an effect of a given radius covers. Add a row to add a shape.
 
-### `Kit.measure.between(from, to, ruleId = 'alternating')`
+### `Kit.measure.between(from, to, ruleId = 'alternating', tiling = 'square')`
 
 Distance in cells between two cells under a rule (a ruler from A to B).
 
 - `from` *{x: number, y: number}*
 - `to` *{x: number, y: number}*
 - `[ruleId='alternating']` *string* - a key of Kit.measure.RULES
+- `[tiling='square']` *string\|Object* - tiling id or Tiling instance
 
 **Returns** *number* cells (may be fractional for 'euclidean')
 
@@ -3923,7 +4069,7 @@ Distance in cells between two cells under a rule (a ruler from A to B).
 Kit.measure.between({ x: 0, y: 0 }, { x: 3, y: 4 }, 'alternating') // 5: three diagonals (4 cells) and one straight
 ```
 
-### `Kit.measure.along(cells, ruleId = 'alternating', costOf = () => 1)`
+### `Kit.measure.along(cells, ruleId = 'alternating', costOf = () => 1, tiling = 'square')`
 
 Distance in cells along a path of adjacent cells (a walked route), under a rule. Diagonals are counted over the
 whole path, so under 'alternating' the 5-10-5 rhythm carries across corners. `costOf` multiplies the step into a
@@ -3932,6 +4078,7 @@ cell (2 for difficult terrain).
 - `cells` *Array\<{x: number, y: number}\>* - each next to the one before
 - `[ruleId='alternating']` *string*
 - `[costOf]` *function(number, number): number* - (x, y) -> multiplier for entering that cell; default 1
+- `[tiling='square']` *string\|Object* - tiling id or Tiling instance
 
 **Returns** *number* cells
 
@@ -3952,10 +4099,9 @@ Kit.measure.label(7) // "35 ft"
 
 ### `Kit.measure.route(grid, from, to, options)`
 
-Cheapest walk between two cells (Dijkstra over eight directions). A diagonal step is refused when either cell
-beside it is impassable, so routes never cut through wall corners; with edges, a step is also refused across
-one that blocks movement, and a diagonal step past the end of one. An orthogonal step costs one cell and a
-diagonal step what the distance rule counts for it (see `rule`), each multiplied by `costOf` the cell entered.
+Cheapest walk between two cells (Dijkstra over the tiling's neighbours). A diagonal step is refused when either
+cell beside it is impassable, so routes never cut through wall corners; with edges, a step is also refused across
+one that blocks movement, and a diagonal step past the end of one.
 
 - `grid` *Object* - a Kit.grid
 - `from` *{x: number, y: number}*
@@ -3963,23 +4109,22 @@ diagonal step what the distance rule counts for it (see `rule`), each multiplied
 - `options` *Object*
 - `options.passable` *CellTest* - true for cells that can be entered
 - `[options.costOf]` *CellTest* - multiplier for entering a cell (2 for difficult terrain); default 1
-- `[options.maxCost]` *number* - give up beyond this search cost, in cells of the rule in use (keeps previews cheap on big maps)
-- `[options.rule='alternating']` *string* - a key of Kit.measure.RULES: what a diagonal step costs. 'equal' 1, 'manhattan' 2, 'euclidean' 1.41, and 'alternating' 1.5, the average of 5-10-5
+- `[options.maxCost]` *number* - give up beyond this search cost, in cells of the rule in use
+- `[options.rule='alternating']` *string* - a key of Kit.measure.RULES
 - `[options.edges]` *EdgeSet* - from Kit.edges(): thin walls and shut doors on cell boundaries
+- `[options.tiling]` *string\|Object* - tiling id or Tiling instance (defaults to `grid.tiling` or 'square')
 
 **Returns** *Array\<{x: number, y: number}\>\|null* cells from `from` to `to` inclusive, or null when there is no way
 
-**Complexity** O(n log n) time and O(n) space, n = cells cheaper to reach than the destination (at most the board, or the disc that `maxCost` allows). A path preview on a 40 x 40 board is a few thousand heap operations; on a larger board pass `maxCost`, which bounds the search whatever the board's size. Edges add one constant-time question per step looked at, and nothing when there are none.
+**Complexity** O(n log n) time and O(n) space, n = cells cheaper to reach than the destination.
 
 ```js
 Kit.measure.route(grid, from, to, { passable: (cell) => cell !== '#', rule: 'equal', edges: Kit.edges(walls), maxCost: 12 });
 ```
 
-### `Kit.measure.reach(grid, from, { passable, budget, costOf, rule, edges })`
+### `Kit.measure.reach(grid, from, { passable, budget, costOf, rule, edges, tiling })`
 
-Every cell a walk from `from` can end on within a budget, each with what the cheapest walk to it costs: the
-cells a piece may move to this turn. The same walk as `route` (same steps refused, same price a step), so a
-cell is listed exactly when `route` finds a way to it with `maxCost` set to the budget.
+Every cell a walk from `from` can end on within a budget, each with what the cheapest walk to it costs.
 
 - `grid` *Object* - a Kit.grid
 - `from` *{x: number, y: number}* - where the walk starts; not listed
@@ -3987,18 +4132,19 @@ cell is listed exactly when `route` finds a way to it with `maxCost` set to the 
 - `options.passable` *CellTest* - true for cells that can be entered
 - `options.budget` *number* - how far the walk may go, in cells of the rule in use
 - `[options.costOf]` *CellTest* - multiplier for entering a cell (2 for difficult terrain); default 1
-- `[options.rule='alternating']` *string* - a key of Kit.measure.RULES: what a diagonal step costs, as for `route`
+- `[options.rule='alternating']` *string* - a key of Kit.measure.RULES
 - `[options.edges]` *EdgeSet* - from Kit.edges(): thin walls and shut doors on cell boundaries
+- `[options.tiling]` *string\|Object* - tiling id or Tiling instance (defaults to `grid.tiling` or 'square')
 
-**Returns** *Array\<{x: number, y: number, cost: number}\>* nearest first; `cost` in cells of the rule ('alternating' counts a diagonal as 1.5, so round a cost down for the 5-10-5 count of that walk)
+**Returns** *Array\<{x: number, y: number, cost: number}\>* nearest first
 
-**Complexity** O(n log n) time and O(n) space, n = cells within the budget, whatever the board's size: a turn's walk of 6 cells on open ground is about 110 cells and a few hundred heap operations
+**Complexity** O(n log n) time and O(n) space, n = cells within the budget
 
 ```js
 Kit.measure.reach(grid, { x: 4, y: 4 }, { passable: (cell) => cell !== '#', budget: 6, rule: 'equal' });
 ```
 
-### `Kit.measure.area(shapeId, centre, radius, ruleId = 'alternating')`
+### `Kit.measure.area(shapeId, centre, radius, ruleId = 'alternating', options = {})`
 
 The cells an area template covers. Cells are not clipped to any board; filter with grid.inside if needed.
 
@@ -4006,6 +4152,7 @@ The cells an area template covers. Cells are not clipped to any board; filter wi
 - `centre` *{x: number, y: number}* - cell the area is centred on
 - `radius` *number* - in cells
 - `[ruleId='alternating']` *string* - distance rule used by shapes that measure
+- `[options]` *string\|Object* - optional tiling id/instance, or `{ tiling?, direction?, width?, angle? }`
 
 **Returns** *Array\<{x: number, y: number}\>*
 
@@ -4020,22 +4167,22 @@ Kit.measure.area('circle', { x: 5, y: 5 }, 2).length // 21 under 5-10-5
 - **Edge** - a thin blocker on the boundary between two cells: a wall, a window, a curtain, a shut door
   - `x` *number* - column of a cell the edge is a side of
   - `y` *number* - row of that cell
-  - `side` *'north'\|'east'\|'south'\|'west'* - which side of that cell; north is towards row 0. The east side of (3, 2) and the west side of (4, 2) are the same boundary
+  - `side` *string* - which side of that cell: 'north'/'east'/'south'/'west' on squares, or one of the six hex sides returned by Kit.edges.sidesFor(tiling)
   - `[blocksSight]` *boolean* - a line of sight does not cross it
   - `[blocksMove]` *boolean* - a piece does not step across it
 - **EdgeSet** - edge rows indexed by the boundary they stand on, from Kit.edges()
-  - `rows` *Edge[]* - one row per boundary named, each stored as the north or the west side of a cell; every other field a row carried is kept
+  - `rows` *Edge[]* - one row per boundary named, stored on a canonical cell side; every other field is kept
   - `stopsAnySight` *boolean* - false when no row blocks sight, so a caller can skip asking
   - `stopsAnyStep` *boolean* - false when no row blocks movement
   - `at` *function(number, number, string): (Edge\|undefined)* - (x, y, side) -> the row on that side of that cell
   - `stopsSight` *function(number, number, number, number): boolean* - (fromX, fromY, toX, toY) -> does an edge stop the straight line between the centres of those two cells?
-  - `stopsStep` *function(number, number, number, number): boolean* - (fromX, fromY, toX, toY) -> does an edge stop a step between those two neighbouring cells (orthogonal or diagonal)?
+  - `stopsStep` *function(number, number, number, number): boolean* - (fromX, fromY, toX, toY) -> does an edge stop a step between those two neighbouring cells?
 - **DistanceRule**
   - `label` *string* - shown in a settings list
   - `between` *function(number, number): number* - distance in cells for a straight run of `straight` orthogonal and `diagonal` diagonal steps
 - **AreaShape**
   - `label` *string*
-  - `covers` *function(number, number, number, DistanceRule): boolean* - (offsetX, offsetY, radius in cells, rule) -> inside?
+  - `covers` *function(number, number, number, DistanceRule, Object=): boolean* - (offsetX, offsetY, radius in cells, rule, options?) -> inside?
 
 ## tabletop.js
 
@@ -4078,7 +4225,7 @@ Kit.measure.area('circle', { x: 5, y: 5 }, 2).length // 21 under 5-10-5
 > What grows with the board is the number of keys, and so the seconds a session's outbox takes to send them.
 >
 > @layer compositions
-> @needs core space net net-trust dice sight
+> @needs core space net net-trust dice sight tiling
 
 ### `Kit.tabletop.TERRAIN`
 
@@ -4245,9 +4392,9 @@ supplies any) and its open doors. Walls and doors on cell boundaries come with i
 - `sceneId` *string\|null*
 - `[limits]` *Object* - the LIMITS of the table asked, from configured(); default: a table 40 cells a side
 
-**Returns** *Object\|null* a Kit.grid whose cells are Terrain objects, with one more field, `edges`: a Kit.edges set whose rows carry the terrain on each boundary, or null when the scene has none. Null while that scene does not exist (or is larger than this table takes).
+**Returns** *Object\|null* a Kit.grid whose cells are Terrain objects, with `edges`: a Kit.edges set (or null), and `tiling` when the scene specifies a non-default tiling
 
-**Complexity** O(width x height + edge characters) time and space; rebuilt only when a map, terrain, edge, door or scene key changes. Measured (DECISIONS.md): 0.08 ms at 40 a side; at 128, 0.8 ms, or 1.8 ms with a wall on a tenth of its boundaries.
+**Complexity** O(width x height + edge characters) time and space
 
 ### `Kit.tabletop.tokensOf(net, sceneId, limits = LIMITS)`
 
@@ -4504,14 +4651,17 @@ A kind of terrain a scene supplies for itself (the value of a terrain/<sceneId>/
 
 **Returns** *Terrain\|null* a copy holding only the known fields (`isDoor` only when true), or null when a field is missing or out of bounds: the id must be 1 to LIMITS.TERRAIN_NAME_LENGTH characters, the label at most that, and the move cost from LIMITS.MOVE_COST_MIN to LIMITS.MOVE_COST_MAX
 
-### `Kit.tabletop.cleanEdgeRow(value, limits = LIMITS)`
+### `Kit.tabletop.cleanEdgeRow(value, limits = LIMITS, tiling = 'square')`
 
 _Undocumented: add a JSDoc block in the source._
 
 - `value` *\** - untrusted
 - `[limits]` *Object* - the LIMITS of the table asked, from configured(); default: a table 40 cells a side
+- `[tiling='square']` *string* - tiling id; hex edge rows carry whichever hex side strings are present
 
-**Returns** *EdgeRow\|null* a copy holding only the two strings, or null when either is missing or longer than a board side plus one (the one more is the east rim)
+**Returns** *Object\|null* a copy holding only valid side strings, or null when malformed
+
+**Complexity** O(sides) time and space (at most six strings), each checked in O(its length)
 
 ### `Kit.tabletop.walkRoute(board, from, to, { rule, maxCost } = {})`
 
@@ -4519,7 +4669,7 @@ The cheapest way for a piece to walk from one cell to another on a board: throug
 terrain's move cost, never across an edge that blocks movement (a wall or shut door on a cell boundary) and never
 diagonally past the end of one.
 
-- `board` *Object* - from boardOf(), or any Kit.grid of Terrain; its `edges`, if any, are honoured
+- `board` *Object* - from boardOf(), or any Kit.grid of Terrain; its `edges` and `tiling` are honoured
 - `from` *{x: number, y: number}*
 - `to` *{x: number, y: number}*
 - `[options]` *Object*
@@ -4620,13 +4770,14 @@ Kit.tabletop.cleanPresence for this table.
 
 **Returns** *Presence*
 
-#### `Kit.tabletop.configured().cleanEdgeRow(value)`
+#### `Kit.tabletop.configured().cleanEdgeRow(value, tiling)`
 
 Kit.tabletop.cleanEdgeRow for this table.
 
 - `value` *\** - untrusted
+- `[tiling]` *string*
 
-**Returns** *EdgeRow\|null*
+**Returns** *Object\|null*
 
 #### `Kit.tabletop.configured().boardOf(read, sceneId)`
 
@@ -4692,9 +4843,10 @@ Kit.tabletop.boardEntries for this table.
   - `unitsPerCell` *number* - for example 5
   - `unitName` *string* - for example "ft"
   - `entry` *{x: number, y: number}* - the cell a travelling party arrives at
+  - `[tiling]` *string* - optional key of Kit.tiling.KINDS ('square', 'square-sides', 'hex-pointy', 'hex-flat')
 - **EdgeRow** - the walls and doors on the cell boundaries of one board row
-  - `north` *string* - character x is the terrain on the north side of cell (x, row); a space is nothing
-  - `west` *string* - character x is the terrain on the west side of cell (x, row); a space is nothing
+  - `[north]` *string* - character x is the terrain on the north side of cell (x, row); a space is nothing
+  - `[west]` *string* - character x is the terrain on the west side of cell (x, row); a space is nothing On a hex tiling a row holds the strings of whichever of that tiling's side names (Kit.edges.sidesFor) it has instead.
 - **Token**
   - `scene` *string* - id of the scene it stands in
   - `name` *string*
@@ -17672,13 +17824,16 @@ html`<${Disclosure} variant="plain" summary="Earlier moves">...<//>`
 >        panel covers, and how many pixels a cell is drawn at), the two conversions between board points and
 >        screen pixels, and the moves a person makes: pan, zoom about a point, pinch, fit, centre on, keep in
 >        reach, bring a point into view, and the in-between cameras of a glide.
+>        Also which grid a board lies on (`tilingOf`): a board that names a `tiling` (a key of Kit.tiling.KINDS) is
+>        drawn on squares, or on hexagons with points up or flats up, and the camera's points are then the board's
+>        own: the pixel-like cell units of Kit.tiling, not column and row numbers.
 > Does not own: input (kit/board-gestures.js turns pointers and keys into calls here), drawing, or the board
 >        itself: every function takes sizes as arguments, so the same camera serves any flat map.
 >
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
 >
 > @layer models
-> @needs core
+> @needs core tiling
 
 ### `Kit.boardCamera.ZOOM_LIMITS`
 
@@ -17686,6 +17841,40 @@ How small and how large a cell may be drawn, in CSS pixels. At 6 the largest boa
 a side) fits a 768 pixel box and a piece is still a visible dot; at 160 one cell nearly fills the width of a
 small phone, which is as close as reading a token's art needs. "Fit" stops at 72: a piece is then a
 comfortable medallion, and a room of six cells does not fill a desktop screen with six paving stones.
+
+### `Kit.boardCamera.tilingOf(board)`
+
+The grid a board's cells lie on.
+
+- `board` *{tiling?: (string\|Object)}\|null\|undefined* - names its grid in `tiling`: a key of Kit.tiling.KINDS ('square', 'square-sides', 'hex-pointy', 'hex-flat'), or a Kit.tiling itself; absent: squares
+
+**Returns** *Object* a Kit.tiling
+
+**Complexity** O(1) after the first ask for each name
+
+```js
+Kit.boardCamera.tilingOf({ w: 8, h: 8, tiling: 'hex-flat' }).sides // 6
+```
+
+### `Kit.boardCamera.isSquareGrid(tiling)`
+
+Does this tiling lie on whole columns and rows of unit squares (a cell is the floor of a point)?
+
+- `tiling` *{sides: number}*
+
+**Returns** *boolean*
+
+### `Kit.boardCamera.boxOfRange(tiling, range)`
+
+The box of the board that a range of cells fills: on squares the range itself; on hexagons the box round the
+corners of the cells on the range's four edges, since every extreme of a block of hexagons lies on one of them.
+
+- `tiling` *Object* - a Kit.tiling
+- `range` *CellRange* - a range of at least one cell
+
+**Returns** *{x0: number, y0: number, x1: number, y1: number}* in cells
+
+**Complexity** O(columns + rows of the range)
 
 ### `Kit.boardCamera.limitsOf(limits)`
 
@@ -17813,7 +18002,7 @@ zoom follows how far apart they are.
 The camera that shows a whole board in the uncovered part of a viewport, centred, with a margin; or, given a
 range of cells, just those (the part of a board a player has seen, so a phone is not filled with fog).
 
-- `board` *{w: number, h: number}* - columns and rows
+- `board` *{w: number, h: number, tiling?: (string\|Object)}* - columns and rows, and the grid they lie on
 - `viewport` *Viewport*
 - `[limits]` *ZoomLimits*
 - `[range]` *CellRange\|null* - the cells to show; default (or an empty range): the whole board
@@ -17840,7 +18029,7 @@ A camera kept within reach of its board: its point never leaves the board, so a 
 its zoom stays inside the limits.
 
 - `camera` *Camera*
-- `board` *{w: number, h: number}*
+- `board` *{w: number, h: number, tiling?: (string\|Object)}*
 - `[limits]` *ZoomLimits*
 
 **Returns** *Camera*
@@ -17851,9 +18040,24 @@ The cells that are at least partly inside a viewport, for drawing only those.
 
 - `camera` *Camera*
 - `viewport` *Viewport*
-- `board` *{w: number, h: number}*
+- `board` *{w: number, h: number, tiling?: (string\|Object)}*
 
-**Returns** *CellRange* clipped to the board; x1 <= x0 or y1 <= y0 when none of the board is in view
+**Returns** *CellRange* clipped to the board (see cellsInRectangle)
+
+**Complexity** O(1)
+
+### `Kit.boardCamera.cellsInRectangle(camera, viewport, board, rectangle, grow = 0)`
+
+The cells that are at least partly inside a rectangle of the viewport, for drawing only those: the whole view, or
+a strip of it that a pan has uncovered.
+
+- `camera` *Camera*
+- `viewport` *Viewport*
+- `board` *{w: number, h: number, tiling?: (string\|Object)}*
+- `rectangle` *{x: number, y: number, width: number, height: number}* - in CSS pixels of the board's box
+- `[grow=0]` *number* - cells added on every side, for a painter that draws a little past its own cell
+
+**Returns** *CellRange* clipped to the board; x1 <= x0 or y1 <= y0 when none of the board is in the rectangle. On hexagons the range is wide enough to hold the half-cell shift of every second row or column, so no cell in view is left out
 
 **Complexity** O(1)
 
@@ -17923,6 +18127,9 @@ Are two cameras the same view?
 >        touches and which of them a person may erase; the door under a point; which pieces a person may move;
 >        the outline of any set of cells (closed loops along its outer edge and round its holes), a loop moved
 >        into its set, and where the label chips of several such sets go so that none covers another.
+>        On a board that names a `tiling` ('hex-pointy', 'hex-flat') the same questions are asked of hexagons: the
+>        functions that take a `tiling` last answer for it (a Kit.tiling, from `Kit.boardCamera.tilingOf(board)`), and
+>        with none they answer for squares, exactly as before.
 > Does not own: what is allowed in a game (a caller passes capabilities as plain data and decides what to do
 >        with an answer), sight and routes (kit/sight.js), the camera (kit/board-camera.js), input or drawing.
 >        Rulers are straight: nothing here bends round a wall, because a wall a viewer has not seen must not
@@ -17931,7 +18138,7 @@ Are two cameras the same view?
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
 >
 > @layer models
-> @needs core space sight
+> @needs core space sight board-camera
 
 ### `Kit.boardGeometry.DEFAULT_SCALE`
 
@@ -17943,7 +18150,7 @@ The cell size names are placed for when none is given, CSS pixels: a board at an
 
 ### `Kit.boardGeometry.SNAPS`
 
-How a point is pulled to the grid, by mode id.
+How a point is pulled to the grid, by mode id. Each takes the point and the board's tiling (none: squares).
 
 ### `Kit.boardGeometry.STACK_SLOTS`
 
@@ -17984,28 +18191,31 @@ key of every object and a row of none.
 
 **Returns** *boolean*
 
-### `Kit.boardGeometry.cellAt(point)`
+### `Kit.boardGeometry.cellAt(point, tiling)`
 
 The cell a point lies in.
 
 - `point` *Point*
+- `[tiling]` *Object* - a Kit.tiling; default squares
 
 **Returns** *Cell*
 
-### `Kit.boardGeometry.centreOf(cell)`
+### `Kit.boardGeometry.centreOf(cell, tiling)`
 
 The centre of a cell.
 
 - `cell` *Cell*
+- `[tiling]` *Object* - a Kit.tiling; default squares
 
 **Returns** *Point*
 
-### `Kit.boardGeometry.snap(point, mode = 'centre')`
+### `Kit.boardGeometry.snap(point, mode = 'centre', tiling)`
 
 A point pulled to the grid.
 
 - `point` *Point*
 - `[mode='centre']` *string* - a key of SNAPS: 'centre' (of the cell it lies in), 'corner' (the nearest grid corner), 'none'
+- `[tiling]` *Object* - a Kit.tiling; default squares
 
 **Returns** *Point*
 
@@ -18027,6 +18237,20 @@ The cells a piece stands on.
 
 **Complexity** O(size^2)
 
+### `Kit.boardGeometry.pieceCentre(piece, tiling)`
+
+The middle of a piece's drawing before it shares a cell: the middle of its footprint, or where the page says
+(`centre`, set on a piece the hand is dragging, which follows the hand and not the grid). On hexagons a
+footprint is the block of `size` columns and rows of cells from the piece's cell, and its middle is the
+middle of those cells' centres.
+
+- `piece` *PieceLike & {centre?: Point}*
+- `[tiling]` *Object* - a Kit.tiling; default squares
+
+**Returns** *Point*
+
+**Complexity** O(size^2) on hexagons, O(1) on squares
+
 ### `Kit.boardGeometry.stackSlots(count)`
 
 Where each of several pieces sharing one cell is drawn.
@@ -18035,13 +18259,14 @@ Where each of several pieces sharing one cell is drawn.
 
 **Returns** *Array\<{dx: number, dy: number, scale: number, name: string}\>* one slot per piece (the pieces past the fourth take the fourth slot): the offset of its centre from the cell's centre in cells, the share of the cell it spans, and where its name goes
 
-### `Kit.boardGeometry.placedPieces(pieces, isUnder = () => false)`
+### `Kit.boardGeometry.placedPieces(pieces, isUnder = () => false, tiling)`
 
 Where every piece is drawn, in drawing order: pieces lying down first, then by row so a nearer piece overlaps
 a further one. Single-cell pieces on the same cell share it by STACK_SLOTS; a large piece is never shrunk.
 
 - `pieces` *PieceLike[]*
 - `[isUnder]` *function(PieceLike): boolean* - true for a piece drawn beneath the others (fallen); default: none
+- `[tiling]` *Object* - a Kit.tiling: where a cell's middle is; default squares
 
 **Returns** *PlacedPiece[]*
 
@@ -18096,19 +18321,20 @@ person to pick a creature, when a press on a name counts as a press on its piece
 
 **Complexity** O(names)
 
-### `Kit.boardGeometry.pieceAt(pieces, point, isUnder)`
+### `Kit.boardGeometry.pieceAt(pieces, point, isUnder, tiling)`
 
 The piece under a point: the last drawn of those whose disc holds it, so what is on top is what is picked.
 
 - `pieces` *PieceLike[]*
 - `point` *Point*
 - `[isUnder]` *function(PieceLike): boolean* - as for placedPieces
+- `[tiling]` *Object* - as for placedPieces
 
 **Returns** *PieceLike\|null*
 
 **Complexity** O(n log n), n = pieces (it places them first)
 
-### `Kit.boardGeometry.pieceNear(pieces, point, isUnder, reach = 0)`
+### `Kit.boardGeometry.pieceNear(pieces, point, isUnder, reach = 0, tiling)`
 
 The piece a press means: the one whose disc holds it (pieceAt), else, within reach, the piece whose centre is
 nearest, so a piece drawn smaller than a fingertip can still be pressed beside its disc without the disc
@@ -18119,6 +18345,7 @@ one fixed answer.
 - `point` *Point*
 - `[isUnder]` *function(PieceLike): boolean* - as for placedPieces
 - `[reach=0]` *number* - cells from a piece's centre within which a press off every disc is still that piece's; 0: discs only
+- `[tiling]` *Object* - as for placedPieces
 
 **Returns** *PieceLike\|null*
 
@@ -18145,13 +18372,14 @@ A scale with every field present.
 
 **Returns** *{unitsPerCell: number, unitName: string, rule: string\|function(Cell, Cell): number}*
 
-### `Kit.boardGeometry.rulerDistance(points, scale)`
+### `Kit.boardGeometry.rulerDistance(points, scale, tiling)`
 
 Length of a ruler: straight runs between its points, each counted by the scale's rule and added up. It
 never routes round anything.
 
 - `points` *Point[]* - the ruler's ends and any waypoints between; fewer than two measure nothing
 - `[scale]` *Scale*
+- `[tiling]` *Object* - a Kit.tiling; on hexagons a run is the steps between the cells its ends lie in (a named rule has no diagonals to count)
 
 **Returns** *Distance*
 
@@ -18161,19 +18389,20 @@ never routes round anything.
 Kit.boardGeometry.rulerDistance([{ x: 0.5, y: 0.5 }, { x: 3.5, y: 4.5 }]).label // "25 ft": three diagonals and a straight under 5-10-5
 ```
 
-### `Kit.boardGeometry.pathDistance(cells, scale)`
+### `Kit.boardGeometry.pathDistance(cells, scale, tiling)`
 
 Length of a walked path of neighbouring cells, counted over the whole path so a 5-10-5 rhythm carries round
 corners (Kit.measure.along).
 
 - `cells` *Cell[]* - each next to the one before; fewer than two measure nothing
 - `[scale]` *Scale*
+- `[tiling]` *Object* - a Kit.tiling; on hexagons every step costs one cell, whatever the named rule
 
 **Returns** *Distance*
 
 **Complexity** O(cells)
 
-### `Kit.boardGeometry.pathExtended(path, cell)`
+### `Kit.boardGeometry.pathExtended(path, cell, tiling)`
 
 A drag's path grown to a new cell: the straight run of cells from where the path ends to the new cell is
 added, and a step back onto the cell before the last one takes the last step off again, so a hand that
@@ -18181,18 +18410,20 @@ retraces its way shortens the path instead of doubling it.
 
 - `path` *Cell[]* - at least one cell
 - `cell` *Cell* - where the hand is now
+- `[tiling]` *Object* - a Kit.tiling: the run of cells is the one of that grid (Kit.sight.cellsBetween)
 
 **Returns** *Cell[]* a new list
 
 **Complexity** O(path + cells added)
 
-### `Kit.boardGeometry.templateCells(template, scale)`
+### `Kit.boardGeometry.templateCells(template, scale, tiling)`
 
 The cells an area template covers: those whose centre lies inside the shape. Cells are not clipped to any
 board; filter with a grid's inside() if needed.
 
 - `template` *TemplateLike*
 - `[scale]` *Scale* - converts the template's size and width from units to cells
+- `[tiling]` *Object* - a Kit.tiling: the cells are those of that grid, and a cell is covered when its centre is inside the shape
 
 **Returns** *Cell[]* row by row
 
@@ -18248,13 +18479,14 @@ Does this door stand open? A door is open when it stops neither a step nor a lin
 ### `Kit.boardGeometry.doorAt(board, point, tolerance)`
 
 The door under a point: a door that fills the cell the point lies in, or else a door on the boundary of
-that cell nearest the point, when that boundary is within the tolerance.
+that cell nearest the point, when that boundary is within the tolerance. On hexagons the boundary is one of
+the cell's six sides (Kit.edges.sidesFor), and its distance is that to the side itself.
 
-- `board` *{get: function(number, number): \*, edges?: {at: function(number, number, string): \*}\|null}*
+- `board` *{get: function(number, number): \*, tiling?: (string\|Object), edges?: {at: function(number, number, string): \*}\|null}*
 - `point` *Point*
 - `tolerance` *number* - cells from a boundary within which its door is pressed
 
-**Returns** *{x: number, y: number, side: 'north'\|'west'\|null, isOpen: boolean}\|null* the door as the board stores it (an edge is the north or west side of a cell; side null is a door filling a cell); null when none
+**Returns** *{x: number, y: number, side: (string\|null), isOpen: boolean}\|null* the door as the board stores it (on squares an edge is the north or west side of a cell, on hexagons one of the sides Kit.edges stores by; side null is a door filling a cell); null when none
 
 **Complexity** O(1)
 
@@ -18264,7 +18496,7 @@ The cells within a brush of a point (a fog brush, a wide eraser), clipped to a b
 
 - `point` *Point*
 - `radius` *number* - cells; 0 is the one cell under the point
-- `board` *{w: number, h: number}*
+- `board` *{w: number, h: number, tiling?: (string\|Object)}* - on hexagons the brush is a hexagon of cells: those at most as many steps from the cell under the point as the radius rounds to (a radius of 1 is seven cells)
 
 **Returns** *Cell[]*
 
@@ -18278,7 +18510,7 @@ A distance in a table's units as it is shown: to the nearest tenth, so a 2.5 uni
 
 **Returns** *number*
 
-### `Kit.boardGeometry.outline(cells)`
+### `Kit.boardGeometry.outline(cells, tiling)`
 
 The outline of a set of cells: closed loops along its outer edge and round each hole in it, with no line
 between two cells of the set. Any set will do (what a creature sees, a hazard, claimed ground): it need not
@@ -18291,6 +18523,7 @@ that touch only at a corner share one loop that passes through the corner twice.
 topmost corner, the leftmost of those; loops come in the order the cells were given.
 
 - `cells` *Cell[]* - whole-numbered cells in any order; a cell given twice counts once
+- `[tiling]` *Object* - a Kit.tiling; on hexagons the loops run along the cells' slanted sides, each corner a turn, and the same rules hold (the set on the right, holes the other way round, loops start at their topmost corner)
 
 **Returns** *Point[][]* one array of corners a loop; the last corner joins the first
 
@@ -18299,6 +18532,48 @@ topmost corner, the leftmost of those; loops come in the order the cells were gi
 ```js
 Kit.boardGeometry.outline([{ x: 2, y: 3 }]) // [[{ x: 2, y: 3 }, { x: 3, y: 3 }, { x: 3, y: 4 }, { x: 2, y: 4 }]]
 ```
+
+### `Kit.boardGeometry.bandOutlines(inner, own, tiling)`
+
+The two outlines of a band: an area that lies round another (an area of kind and tier of its own with `within` naming the inner one).
+The band is filled only on the cells the inner set does not hold, and its line runs round the two sets together, so the inner area's
+own line is the line between them and no side is drawn twice.
+
+- `inner` *Cell[]* - the cells of the area the band lies round
+- `own` *Cell[]* - the band's own cells (those the inner set holds are not filled twice)
+- `[tiling]` *Object* - a Kit.tiling; squares when left out
+
+**Returns** *{fill: Point[][], edge: Point[][]}* the outline of the band's cells less the inner set, and of the two sets together
+
+**Complexity** O(n) time and space, n = the cells of both sets: two outlines
+
+```js
+Kit.boardGeometry.bandOutlines([{ x: 1, y: 1 }], [{ x: 2, y: 1 }]).edge.length // 1: one loop round both cells
+```
+
+### `Kit.boardGeometry.rimSegments(cells, tiling)`
+
+The sides of a set of cells that face outside it, as segments: what a reach, an area or a fog brush is rimmed with.
+
+- `cells` *Cell[]*
+- `tiling` *Object* - a Kit.tiling
+
+**Returns** *Array\<{x0: number, y0: number, x1: number, y1: number}\>*
+
+**Complexity** O(n) time and space, n = cells
+
+### `Kit.boardGeometry.sideSegment(cell, side, tiling)`
+
+The segment two neighbouring cells share: the corners their outlines have in common, as the side of the first
+that faces the second. The cell across may lie off any board.
+
+- `cell` *Cell*
+- `side` *string* - one of Kit.edges.sidesFor(tiling)
+- `tiling` *Object* - a Kit.tiling made by Kit.tiling.of(id), so its sides are known by that id
+
+**Returns** *{x0: number, y0: number, x1: number, y1: number}*
+
+**Complexity** O(1)
 
 ### `Kit.boardGeometry.inset(loop, distance)`
 
@@ -18309,7 +18584,7 @@ and both lines are seen.
 - `loop` *Point[]* - one loop of outline(): corners only, the set on the right of the way it runs
 - `distance` *number* - in cells; under half a cell, or a passage one cell wide closes on itself
 
-**Returns** *Point[]* as many corners, in the same order
+**Returns** *Point[]* as many corners, in the same order. Each corner moves along the bisector of the two edges that meet at it (a mitre), so every edge keeps its direction and ends up exactly `distance` from where it was, on squares and hexagons alike
 
 **Complexity** O(corners)
 
@@ -18379,6 +18654,7 @@ Kit.boardGeometry.chipPlaces([{ id: 'a', anchors: [{ x: 50, y: 20 }], width: 40,
 - **TemplateShape**
   - `label` *string*
   - `covers` *function(number, number, {length: number, width: number, direction: number}): boolean* - (offsetX, offsetY, measures) -> is a point this far from the origin, in cells, inside the shape?
+- **BoundaryEdge** - one side of a cell, as the run from one corner to the next going clockwise round its cell; `between` names the side whichever cell it is reached from
 
 ## board-gestures.js
 
@@ -18445,7 +18721,7 @@ What the hand is doing right now, for the view to draw: nothing here has been as
 - `state` *Object* - from `step`
 - `context` *GestureContext*
 
-**Returns** *{drag: ({id: string, x: number, y: number, to: Cell, path: Cell[], label: string, isOutOfReach: boolean}\|null), ruler: ({points: Point[], isOpen: boolean}\|null), stroke: (Object\|null), erasedIds: string[], template: (Object\|null), fog: ({cells: Cell[], reveal: boolean}\|null), cursor: (Cell\|null), hover: (string\|null), isPanning: boolean}* drag: the piece held, where its top left is (in cells, following the hand), the cell it would land on, the cells crossed and the words for the distance; ruler: its points with the hand's end; stroke: the mark being drawn; erasedIds: marks the eraser has taken; template: the template being aimed; fog: cells under the brush
+**Returns** *{drag: ({id: string, x: number, y: number, centre?: Point, to: Cell, path: Cell[], label: string, isOutOfReach: boolean}\|null), ruler: ({points: Point[], isOpen: boolean}\|null), stroke: (Object\|null), erasedIds: string[], template: (Object\|null), fog: ({cells: Cell[], reveal: boolean}\|null), cursor: (Cell\|null), hover: (string\|null), isPanning: boolean}* drag: the piece held, where its top left is (in cells, following the hand; on hexagons the cell it is over, with `centre`, the drawn middle that follows the hand), the cell it would land on, the cells crossed and the words for the distance; ruler: its points with the hand's end; stroke: the mark being drawn; erasedIds: marks the eraser has taken; template: the template being aimed; fog: cells under the brush
 
 **Complexity** O(what the gesture holds)
 
@@ -18514,209 +18790,6 @@ The tool in hand with its defaults filled in, or `select` when the person may no
   - `[seen]` *{x0: number, y0: number, x1: number, y1: number}* - the cells "fit" shows; default: the whole board
   - `[pieceLeastPress]` *number* - CSS pixels; default TUNING.pieceLeastPress: a tap off a piece's disc within half of this of its centre chooses it, while no piece is chosen; 0: never
 - **Intent** - one thing the person asked for; see kit/ui/board.js for each shape
-
-## tiling.js
-
-> Kit tiling: square and hexagon grids behind one set of questions, so a rule written once (a walk, an area, a
-> reach) works on either kind of board.
->
-> Owns:  Kit.tiling - `square()` and `hex()`, each a Tiling: where a cell's centre and corners are, which cell a
->        point lies in, which cells are next to a cell, how many steps apart two cells are, and the grid corner
->        nearest a point. `of(id)` gives a tiling by name, for a page that lets a person choose a grid (the kit's
->        made map, Kit.mapMake, is squares only and stores no grid). `heavierLines` says which grid lines of a
->        square board are the heavier ones, for every view that draws them.
-> Does not own: what a cell holds (Kit.grid), what a step costs (Kit.walk), area shapes (Kit.area) or drawing
->        (Kit.ui.GridView). A tiling has no size: a board's width and height are the caller's.
->
-> Units: lengths are in cells. One cell is the distance between the centres of two cells that share a side, on
-> every tiling, so "6 cells away" means the same walk on squares and on hexagons. A cell is { x, y }: a column
-> and a row, whole numbers. On a hexagon board these are offset coordinates, so a board is still a rectangle of
-> w columns and h rows that a Kit.grid holds: with points up, odd rows sit half a cell to the right; with flats
-> up, odd columns sit half a cell down. Cell (0, 0) touches the lines x = 0 and y = 0, as on a square board.
->
-> @layer models
-> @needs core
-
-### `Kit.tiling.KINDS`
-
-The tilings by name, for a page that lets a person choose a grid. Add a row to add a grid.
-
-### `Kit.tiling.LABELS`
-
-What each row of KINDS is called, in words for a switch. A grid a game adds brings its own words.
-
-### `Kit.tiling.square({ diagonals = true } = {})`
-
-A grid of squares. Cell (3, 2) covers x from 3 to 4 and y from 2 to 3, as on Kit.ui.Board.
-
-- `[options]` *{diagonals?: boolean}* - diagonals: whether a step may go to a corner neighbour (default true: eight neighbours; false: four, for a game that moves by sides only)
-
-**Returns** *Tiling*
-
-**Complexity** every method is O(1) time and space, except cellsTouching (O(cells the box touches)) and sampleOffsets (O(perSide^2) the first time a size is asked for, O(1) after)
-
-```js
-const squares = Kit.tiling.square();
-squares.steps({ x: 0, y: 0 }, { x: 3, y: 2 })   // 3: three steps, two of them diagonal
-```
-
-#### `Kit.tiling.square().centre(cell)`
-
-_Undocumented: add a JSDoc block in the source._
-
-#### `Kit.tiling.square().corners(cell)`
-
-_Undocumented: add a JSDoc block in the source._
-
-#### `Kit.tiling.square().cellAt(point)`
-
-_Undocumented: add a JSDoc block in the source._
-
-#### `Kit.tiling.square().neighbours(cell)`
-
-_Undocumented: add a JSDoc block in the source._
-
-#### `Kit.tiling.square().beside(from, to)`
-
-A diagonal step passes between the two cells that share a side with both ends.
-
-#### `Kit.tiling.square().steps(from, to)`
-
-_Undocumented: add a JSDoc block in the source._
-
-#### `Kit.tiling.square().cornerNear(point)`
-
-_Undocumented: add a JSDoc block in the source._
-
-#### `Kit.tiling.square().extent(columns, rows)`
-
-_Undocumented: add a JSDoc block in the source._
-
-#### `Kit.tiling.square().cellsTouching(box)`
-
-_Undocumented: add a JSDoc block in the source._
-
-### `Kit.tiling.hex({ top = 'pointy' } = {})`
-
-A grid of hexagons.
-
-- `[options]` *{top?: 'pointy'\|'flat'}* - which part of a hexagon is up (default 'pointy')
-
-**Returns** *Tiling*
-
-**Complexity** every method is O(1) time and space, except cellsTouching (O(cells the box touches)) and sampleOffsets (O(perSide^2) the first time a size is asked for, O(1) after)
-
-```js
-const hexes = Kit.tiling.hex({ top: 'flat' });
-hexes.neighbours({ x: 2, y: 2 }).length   // 6
-```
-
-#### `Kit.tiling.hex().centre(cell)`
-
-_Undocumented: add a JSDoc block in the source._
-
-#### `Kit.tiling.hex().corners(cell)`
-
-_Undocumented: add a JSDoc block in the source._
-
-#### `Kit.tiling.hex().cellAt(point)`
-
-_Undocumented: add a JSDoc block in the source._
-
-#### `Kit.tiling.hex().neighbours(cell)`
-
-_Undocumented: add a JSDoc block in the source._
-
-#### `Kit.tiling.hex().beside()`
-
-_Undocumented: add a JSDoc block in the source._
-
-#### `Kit.tiling.hex().steps(from, to)`
-
-_Undocumented: add a JSDoc block in the source._
-
-#### `Kit.tiling.hex().cornerNear(point)`
-
-Every point of a hexagon is nearer one of its own corners than any other cell's, so the cell's six are enough.
-
-#### `Kit.tiling.hex().cellsTouching(box)`
-
-The cells under the box's corners bound its columns and rows; one more all round takes in the half-cell shifts.
-
-### `Kit.tiling.of(id)`
-
-A tiling by name.
-
-- `id` *string* - a key of Kit.tiling.KINDS
-
-**Returns** *Tiling*
-
-```js
-Kit.tiling.of('hex-flat').neighbours({ x: 4, y: 4 })   // the six cells round it
-```
-
-### `Kit.tiling.keyOf(cell)`
-
-A text that names one cell, for a Set or a Map of cells.
-
-- `cell` *Cell*
-
-**Returns** *string*
-
-```js
-new Set(cells.map(Kit.tiling.keyOf)).has(Kit.tiling.keyOf({ x: 3, y: 2 }))
-```
-
-### `Kit.tiling.isCell(value)`
-
-Whether a value is a cell: a column and a row that are both whole numbers.
-
-- `value` *\**
-
-**Returns** *boolean*
-
-### `Kit.tiling.heavierLines(count, every)`
-
-Which boundaries along a row of square cells are drawn heavier when a page asks for a heavier grid line every
-so many cells: every "every"th boundary, counted from the first edge. The two edges are left out: an edge is
-the board's outline, not a line between cells. Every view that draws such lines asks this, so they agree.
-
-- `count` *number* - cells along the row (columns for upright lines, rows for level ones), a whole number, 0 or more
-- `every` *number* - cells between heavier lines, a whole number; 0 for none
-
-**Returns** *number[]* boundaries in order; boundary n has n cells before it
-
-**Complexity** O(count / every) time and space
-
-```js
-Kit.tiling.heavierLines(12, 5)   // [5, 10]
-```
-
-```js
-Kit.tiling.heavierLines(10, 5)   // [5]: boundary 10 is the far edge
-```
-
-### Types
-
-- **Point** - a column and a row, whole numbers
-- **Neighbour**
-  - `x` *number* - column of the cell next door
-  - `y` *number* - its row
-  - `isDiagonal` *boolean* - true for a square's corner neighbour; never true on hexagons
-- **Tiling** - one kind of grid, as questions about its cells
-  - `id` *string* - 'square', 'square-sides', 'hex-pointy' or 'hex-flat'
-  - `sides` *number* - sides of a cell: 4 or 6
-  - `cellArea` *number* - area of one cell, in square cells
-  - `centre` *function(Cell): Point* - the middle of a cell
-  - `corners` *function(Cell): Point[]* - a cell's corners in order round it, clockwise on a screen whose y grows downwards
-  - `cellAt` *function(Point): Cell* - the cell a point lies in
-  - `neighbours` *function(Cell): Neighbour[]* - the cells one step away, always in the same order
-  - `beside` *function(Cell, Cell): Cell[]* - for a diagonal step between two squares, the two cells it passes between; else none
-  - `steps` *function(Cell, Cell): number* - the fewest steps between two cells when nothing is in the way
-  - `cornerNear` *function(Point): Point* - the grid corner nearest a point
-  - `extent` *function(number, number): {width: number, height: number}* - the size of a board of this many columns and rows, in cells
-  - `cellsTouching` *function({x0: number, y0: number, x1: number, y1: number}): Cell[]* - every cell that may touch a box of the board (a few more than do)
-  - `sampleOffsets` *function(number): Point[]* - points spread evenly over one cell, as offsets from its centre, for measuring how much of a cell a shape covers
 
 ## walk.js
 
@@ -18972,7 +19045,39 @@ _Undocumented: add a JSDoc block in the source._
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
 >
 > @layer models
-> @needs core sight board-geometry tiling walk
+> @needs core sight board-camera board-geometry tiling walk
+
+### `Kit.boardPicture.NAMES_SHOW`
+
+The values of the `namesShow` prop: every name always, a name only on intent, or no name.
+
+### `Kit.boardPicture.DEFAULT_NAMES_SHOW`
+
+The default of `namesShow`: at rest a board shows its tokens and not their names.
+
+### `Kit.boardPicture.revealOf({ mode = DEFAULT_NAMES_SHOW, isHovered = false, isTapped = false, isChosen = false, isActing = false, isTargeted = false, isKeyHeld = false, share = null } = {})`
+
+What a piece shows besides its ring, from how it is being attended to. A person's intent is any of: the pointer over it, a finger
+tapped on it, it being chosen, it being the creature whose turn it is, it being aimed at. A held key shows every name and nothing else.
+Health is drawn from what the page handed (`hasBar`, `share`) and never worked out: a piece with no bar shows none in any state.
+
+- `attention` *Object*
+- `[attention.mode]` *string* - one of NAMES_SHOW; default DEFAULT_NAMES_SHOW
+- `[attention.isHovered]` *boolean*
+- `[attention.isTapped]` *boolean* - a touch pointer tapped it and nothing since has been tapped
+- `[attention.isChosen]` *boolean*
+- `[attention.isActing]` *boolean* - its turn
+- `[attention.isTargeted]` *boolean* - something is aimed at the cell it stands on
+- `[attention.isKeyHeld]` *boolean* - the key that shows every name is down
+- `[attention.share]` *number\|null* - its health from 0 to 1 as the page handed it, null when the page handed none
+
+**Returns** *{name: boolean, attended: boolean, lost: boolean, kept: boolean}* name: its plate shows the name; attended: any intent is on it (its plate is never held back for want of room); lost: the part of its ring that health has lost is darkened (below full health, always); kept: the part health has kept is brightened (on intent only)
+
+**Complexity** O(1)
+
+```js
+Kit.boardPicture.revealOf({ share: 0.5 }) // { name: false, attended: false, lost: true, kept: false }
+```
 
 ### `Kit.boardPicture.LAYERS`
 
@@ -19023,6 +19128,18 @@ apart for the common kinds of colour blindness); any two of them that come close
 both line and hatching here, which tools/test-kit.js holds. `fifth` and `sixth` have no hatching: for a set
 that holds others (a whole party's sight under each character's). A product adds or replaces rows by
 handing `regionLooks`, which is laid over this table.
+
+### `Kit.boardPicture.AREA_LOOKS`
+
+How an area is hued, by kind. A row names a colour: a token of the board (kit/board-draw.js BOARD_TOKEN_DEFAULTS), a key of the page's
+palette, or any CSS colour. Three kinds, one for each meaning (rule 4 of kit/BOARD.md): the area you may move over, the ground
+you may affect, the ground that harms. A page adds rows by handing `areaLooks`, laid over this table as the other looks are.
+
+### `Kit.boardPicture.AREA_TIERS`
+
+How real an area is, by tier: what share of its hue it is filled with (0 to 1) and how its outline runs when its area says nothing
+of its own. The three strengths of rule 4: 8 percent for ground you could add, 12 for what you have now, 25 for what is about to
+happen. Only what is not yet real is dashed (rule 3).
 
 ### `Kit.boardPicture.TARGET_LOOKS`
 
@@ -19105,7 +19222,7 @@ both a step and a line of sight is drawn as wall, something slow to cross as rou
 The lights that the ground itself gives: one pool for each seen cell whose look has a `glow` (a brazier,
 a torch, a campfire). A board draws them beside the glows it is handed.
 
-- `board` *{w: number, h: number, get: function(number, number): \*}*
+- `board` *{w: number, h: number, get: function(number, number): \*, tiling?: (string\|Object)}*
 - `light` *ArrayLike\<number\>\|null\|undefined*
 - `[looks]` *Object\<string, TerrainLook\>*
 
@@ -19138,9 +19255,9 @@ that are not seen are in no run.
 ### `Kit.boardPicture.walls(board, light, range = wholeRange(board))`
 
 The walls and doors on cell boundaries, as segments. A boundary is drawn only when a cell beside it is
-seen, so a wall deep in the dark is in no list.
+seen, so a wall deep in the dark is in no list. On hexagons a segment is a side of a hexagon, so it may slant.
 
-- `board` *{w: number, h: number, get: function(number, number): \*, edges?: {rows: Array\<Object\>}\|null}*
+- `board` *{w: number, h: number, get: function(number, number): \*, tiling?: (string\|Object), edges?: {rows: Array\<Object\>}\|null}*
 - `light` *ArrayLike\<number\>\|null\|undefined*
 - `[range]` *CellRange* - default: the whole board; a boundary on the rim of the range is included
 
@@ -19176,11 +19293,12 @@ It is laid over drawings, which the dark between lights does not dim but unseen 
 
 **Complexity** O(cells of the range) time and space
 
-### `Kit.boardPicture.rimOf(cells)`
+### `Kit.boardPicture.rimOf(cells, tiling)`
 
 The rim of a set of cells: each side of a cell that faces a cell outside the set, as a segment.
 
 - `cells` *Cell[]*
+- `[tiling]` *Object* - a Kit.tiling; on hexagons each side is a slanted segment
 
 **Returns** *Array\<{x0: number, y0: number, x1: number, y1: number}\>*
 
@@ -19214,6 +19332,19 @@ is a shape its page lays, and its cells are cut where they are worked out (`over
 **Returns** *Object* overlays of the same shape; the ones handed in are not changed
 
 **Complexity** O(reach cells + path cells + path labels + targets)
+
+### `Kit.boardPicture.cellsShade(cells, range, strength)`
+
+The darkness map of a set of cells: every cell of the set at one strength and every other cell clear. Drawn scaled up with smoothing
+(as the fog is), its edge is soft; it has no outline. What a game master's veil is made of.
+
+- `cells` *Cell[]*
+- `range` *CellRange* - the cells in view
+- `strength` *number* - 0 to 1: how dark the veiled cells are
+
+**Returns** *DarknessMap*
+
+**Complexity** O(cells of the range) time and space, once the set has been seen; the first time for an array also O(cells of the set). Never change `cells` in place: a changed set is a new array
 
 ### `Kit.boardPicture.overlayShapes(overlays = {}, scale, ground = null)`
 
@@ -19249,13 +19380,47 @@ every other view of a grid.
 Kit.boardPicture.gridLines({ x0: 0, y0: 0, x1: 10, y1: 4 }, 5, { w: 10, h: 4 }).major // { xs: [5], ys: [] }
 ```
 
-### `Kit.boardPicture.rulerShape(points, scale)`
+### `Kit.boardPicture.gridEdges(range, tiling)`
+
+The grid's lines over the hexagons in view: every side of every cell in the range, each shared side once, as
+segments. Hexagons have no rows and columns of straight lines to draw instead, and no heavier line every so
+many cells (that is a way of counting squares).
+
+- `range` *CellRange* - the cells in view
+- `tiling` *Object* - a Kit.tiling
+
+**Returns** *Array\<{x0: number, y0: number, x1: number, y1: number}\>*
+
+**Complexity** O(cells of the range) time and space
+
+```js
+Kit.boardPicture.gridEdges({ x0: 0, y0: 0, x1: 2, y1: 1 }, Kit.tiling.of('hex-pointy')).length // 11: two hexagons share one side
+```
+
+### `Kit.boardPicture.shadeTexels(map, tiling, texelsPerCell, mostTexels)`
+
+A darkness map re-sampled for hexagons: a grid of texels laid over the map's whole box in board units, each
+taking the darkness of the hexagon its middle lies in. Drawn scaled up with smoothing, the texels' steps become
+soft edges that follow the hexagons' sides. Hexagons do not lie in rows of whole cells, so the one-pixel-a-cell
+map of squares cannot be drawn directly.
+
+- `map` *{x0: number, y0: number, columns: number, rows: number, darkness: Uint8ClampedArray}* - from fog or veil
+- `tiling` *Object* - a Kit.tiling with six sides
+- `texelsPerCell` *number* - texels along one cell's length; fewer when the whole would pass mostTexels
+- `mostTexels` *number* - the most texels in all: bounds the memory and the time of one frame
+
+**Returns** *{x0: number, y0: number, width: number, height: number, columns: number, rows: number, darkness: Uint8ClampedArray}* the box in board units, the texel grid, and one darkness (0 to 255) a texel, row by row
+
+**Complexity** O(texels), at most mostTexels
+
+### `Kit.boardPicture.rulerShape(points, scale, tiling)`
 
 A ruler as what is drawn: its points, the distance at its far end, and the distance of each run for a
 ruler with waypoints.
 
 - `points` *Point[]*
 - `[scale]` *Object* - Kit.boardGeometry Scale
+- `[tiling]` *Object* - the grid the distance is counted on (Kit.tiling.of(id)); default squares
 
 **Returns** *{points: Point[], label: string, runs: Array\<{at: Point, label: string}\>}* runs: the middle of each run and its own distance; empty for a ruler of one run, whose label says it all
 
@@ -19296,25 +19461,26 @@ life and no ring moves.
 Kit.boardPicture.effectRows([{ id: 'e1', pieceId: 'wren', kind: 'hit', text: '-7', at: 1000 }], rows, 1200)[0].text // '-7'
 ```
 
-### `Kit.boardPicture.pieceRows(pieces, { selected = null, states = PIECE_STATES, scale, names = null } = {})`
+### `Kit.boardPicture.pieceRows(allPieces, { selected = null, states = PIECE_STATES, scale, names = null, tiling } = {})`
 
 The rows of the piece layer, in drawing order, each with the classes, custom properties and words its
 states give it. The label is what a screen reader is told: the name, then each state's label, then each
 badge's label, then its height, then its note. `words` are set beside the name on the board: the piece's
 own `note`, else the words of each state it is in.
 
-- `pieces` *Array\<Object\>* - Piece rows as kit/ui/board.js documents them
+- `allPieces` *Array\<Object\>* - Piece rows as kit/ui/board.js documents them (those in a ghost state are set apart)
 - `[options]` *Object*
 - `[options.selected]` *string\|null* - id of the chosen piece
 - `[options.states]` *Object\<string, PieceState\>* - default PIECE_STATES
 - `[options.scale]` *Object* - Kit.boardGeometry Scale: converts an aura to cells
+- `[options.tiling]` *Object* - a Kit.tiling: where a cell's middle is; default squares
 - `[options.names]` *{cellPixels?: number, isBlocked?: function(number, number): boolean, withFigures?: boolean, places?: Array\<{id: string, x: number, y: number}\>}\|null* - given: each name is placed where it covers no neighbour (Kit.boardGeometry.namePlaces; `withFigures`: the bar's figures and the height are on the label too); absent: each takes the place its slot names
 
-**Returns** *Array\<{id: string, piece: Object, x: number, y: number, span: number, namePlace: string, nameBox: ({x0: number, y0: number, x1: number, y1: number}\|null), words: string[], stateIds: string[], vars: Object\<string, string\>, marks: string[], isSelected: boolean, isUnder: boolean, label: string, auraCells: number, auraColour: (string\|undefined)}\>* x, y: the centre of its drawing in cells; span: cells across; auraCells: radius from its centre, 0 for none; nameBox: the cells its name label is taken to cover (Kit.boardGeometry.nameBox), null when names are not placed or its own is held back
+**Returns** *Array\<{id: string, piece: Object, x: number, y: number, span: number, namePlace: string, nameBox: ({x0: number, y0: number, x1: number, y1: number}\|null), words: string[], stateIds: string[], vars: Object\<string, string\>, marks: string[], isSelected: boolean, isUnder: boolean, isGhost: boolean, label: string, auraCells: number, auraColour: (string\|undefined)}\>* x, y: the centre of its drawing in cells; span: cells across; a piece in a ghost state (a `ghost: true` row) has no name, words, figures or label and comes after the others; auraCells: radius from its centre, 0 for none; nameBox: the cells its name label is taken to cover (Kit.boardGeometry.nameBox), null when names are not placed or its own is held back
 
 **Complexity** O(n log n), n = pieces
 
-### `Kit.boardPicture.regionRows(regions, { looks = {}, outlineOf = Kit.boardGeometry.outline } = {})`
+### `Kit.boardPicture.regionRows(regions, { looks = {}, tiling, outlineOf = (cells) => Kit.boardGeometry.outline(cells, tiling) } = {})`
 
 The rows of the region layer: each region with the look in force, its outline and where its label may ride.
 A region is drawn on every cell it names, whether or not the viewer's light shows that cell: nothing here
@@ -19331,7 +19497,8 @@ way there. A region with no hatching (one that holds others) thins nobody's line
 - `regions` *Region[]\|null\|undefined* - drawn in this order
 - `[options]` *Object*
 - `[options.looks]` *Object\<string, RegionLook\>* - rows laid over REGION_LOOKS
-- `[options.outlineOf=Kit.boardGeometry.outline]` *function(Cell[]): Point[][]* - a caller that draws often hands one that remembers
+- `[options.outlineOf]` *function(Cell[]): Point[][]* - a caller that draws often hands one that remembers; default: Kit.boardGeometry.outline over `tiling`
+- `[options.tiling]` *Object* - a Kit.tiling the cells lie on; default squares
 
 **Returns** *RegionRow[]*
 
@@ -19352,6 +19519,49 @@ the way someone who does not see the board tells the regions apart.
 **Returns** *string* for example " In: Wren sees, The party sees." or '' when the cell is in no labelled region
 
 **Complexity** O(total cells of the regions)
+
+### `Kit.boardPicture.areaRows(areas = [], options = {})`
+
+The rows of the areas a page handed in: each checked against the looks in force and given its outline. The outline is worked
+out here, once, and kept by the caller for as long as the page keeps the area's cells: a pan or a zoom draws from it and never
+walks a cell again. An area is never changed in place (a changed set is a new array), which is what lets a caller key on it.
+
+- `[areas]` *Array\<{id: string, cells: Cell[], kind: string, tier?: string, strength?: number, edge?: string, within?: string, shape?: Object, colour?: string}\>* - `within` names an earlier area of the list this one lies round; `shape` is drawn instead of the cells; `colour` replaces the look's
+- `[options]` *Object*
+- `[options.looks]` *Object\<string, AreaLook\>* - the looks in force: the kit's AREA_LOOKS with a page's laid over them
+- `[options.tiling]` *Object* - a Kit.tiling; squares when left out
+- `[options.outlineOf]` *function(Cell[]): Point[][]* - how a set of cells is outlined, where a caller keeps what it worked out
+- `[options.bandOf]` *function(Cell[], Cell[]): {fill: Point[][], edge: Point[][]}* - the same for a band: from the inner cells and its own
+
+**Returns** *AreaRow[]*
+
+**Complexity** O(cells) time and space for an outline not yet worked out, O(areas) when the caller has kept it
+
+```js
+Kit.boardPicture.areaRows([{ id: 'walk', cells: [{ x: 1, y: 1 }], kind: 'move' }])[0].loops.length // 1
+```
+
+### `Kit.boardPicture.areasOfOverlays(shapes)`
+
+The area definitions of the overlays, before they are made into rows: so a page's own areas can lie round the reach (`within: 'reach'`).
+
+- `shapes` *{reach: ?{cells: Cell[], strength: number}, templates?: Object[]}* - what overlayShapes gives
+
+**Returns** *Array\<Object\>* areas as areaRows takes them
+
+**Complexity** O(templates)
+
+### `Kit.boardPicture.areaRowsOfOverlays(shapes, options = {})`
+
+The areas the overlays a page already hands in are drawn as: the reach of the piece whose turn it is, as an area of kind move, and
+each area template, as an area of kind harm in the template's true shape. So the page of today needs no change.
+
+- `shapes` *{reach: ?{cells: Cell[], strength: number}}* - what overlayShapes gives
+- `[options]` *Object* - as areaRows
+
+**Returns** *AreaRow[]*
+
+**Complexity** as areaRows
 
 ### `Kit.boardPicture.edgePlaces(loops, within = { x0: -Infinity, y0: -Infinity, x1: Infinity, y1: Infinity })`
 
@@ -19393,7 +19603,7 @@ Kit.boardPicture.labelPlaces([[{ x: 0, y: 0 }, { x: 9, y: 0 }, { x: 9, y: 9 }, {
 Whether a point lies inside some outline loops: a ray from it to the right crosses their runs an odd number
 of times. A hole is a loop of its own, so a point in a hole is outside.
 
-- `loops` *Point[][]* - from Kit.boardGeometry.outline
+- `loops` *Point[][]* - from Kit.boardGeometry.outline, on squares or hexagons
 - `point` *Point*
 
 **Returns** *boolean*
@@ -19439,14 +19649,14 @@ decision. Art is passed through untouched: a picture is one file, so a server th
 map sends a picture of its own for that viewer.
 
 - `scene` *Object*
-- `scene.board` *{w: number, h: number, get: function(number, number): \*, edges?: {rows: Array\<Object\>}\|null}*
+- `scene.board` *{w: number, h: number, tiling?: (string\|Object), get: function(number, number): \*, edges?: {rows: Array\<Object\>}\|null}*
 - `scene.light` *ArrayLike\<number\>* - one brightness a cell
 - `[scene.pieces]` *Array\<Object\>*
 - `[options]` *Object*
 - `[options.keeps]` *function(Object): boolean* - a piece kept whatever the light; default: none
 - `[options.pieceLight]` *number* - the least brightness a piece is kept at, 0..1; default LIGHT.lit. LIGHT.dimmed keeps pieces on remembered ground too. Compared as 32-bit floats, so a light map held in a Float32Array (Kit.tabletop.lightLevels makes one) meets the value it was written from
 
-**Returns** *{board: {w: number, h: number, get: function(number, number): \*, edges: Object\|null}, light: number[], pieces: Array\<Object\>}* plain data but for `board.get` and the Kit.edges set
+**Returns** *{board: {w: number, h: number, tiling?: (string\|Object), get: function(number, number): \*, edges: Object\|null}, light: number[], pieces: Array\<Object\>}* plain data but for `board.get` and the Kit.edges set
 
 **Complexity** O(cells + edge rows + pieces x size^2) time and space
 
@@ -19466,6 +19676,7 @@ map sends a picture of its own for that viewer.
   - `[vars]` *Object\<string, string\>* - CSS custom properties set on the piece (see kit/ui/board.js for the ones it reads)
   - `[mark]` *string* - a character drawn across the piece
   - `[under]` *boolean* - drawn beneath standing pieces (a fallen creature)
+  - `[isGhost]` *boolean* - a piece in this state is a ghost: no name, press, figures or label, drawn faint and last (where a piece will stand at the end of a path)
   - `[words]` *string* - short words set beside the piece's name while it is in this state ("last seen"); a piece's own `note` is shown instead when it has one
 - **PieceEffectLook** - how one kind of passing effect on a piece is drawn
   - `colour` *string* - a --board-* token name or a CSS colour
@@ -19479,6 +19690,8 @@ map sends a picture of its own for that viewer.
   - `hatch` *'none'\|'rising'\|'falling'\|'level'\|'upright'* - thin lines across the region, in `stroke`: rising to the right, falling to the right, lying level, standing upright, or none. Where several hatched regions lie on a cell each keeps one line in that many, so the ground under three is covered as under one
   - `[hatchGap]` *number* - CSS pixels between the hatching's lines where the region lies alone, 4 to 40; default Kit.boardDraw.REGION.hatchGap (9)
   - `[hatchOpacity]` *number* - 0 to 1: how strongly the hatching's lines are drawn; default Kit.boardDraw.REGION.hatchAlpha (0.6)
+- **AreaLook** - how one kind of area is hued: a token of the board, a key of the page's palette, or any CSS colour
+- **AreaTier** - how real an area is: its fill share (0 to 1) and how its outline runs
 - **Region** - a named set of cells drawn over the board: who sees what, a hazard, claimed ground, a zone
   - `id` *string*
   - `cells` *Cell[]* - any cells, in any order: the set need not be one piece or a shape with a name
@@ -19514,6 +19727,17 @@ map sends a picture of its own for that viewer.
   - `rows` *number*
   - `darkness` *Uint8ClampedArray* - a byte a cell, row by row: 0 clear, 255 black
   - `isClear` *boolean* - true when no byte holds any darkness
+- **AreaRow** - One area ready to draw: what kit/board-draw.js paints with one fill, one outline and a feather inside it, for the cells of the area as the outline of their union.
+  - `id` *string*
+  - `kind` *string* - a row of the areaLooks in force
+  - `colour` *string* - the look's colour: a token, a key of the page's palette, or a CSS colour
+  - `tier` *string* - a row of AREA_TIERS
+  - `fill` *number* - the tier's fill share, 0 to 1
+  - `strength` *number* - 0 to 1: what the whole area (fill, feather and outline) is scaled by
+  - `edge` *string* - 'solid' or 'dashed'
+  - `loops` *Point[][]* - the outline of the area's cells, where its line runs: closed loops of corners, the set on the right (Kit.boardGeometry.outline); none for an area with a shape. For a band, the outline of both sets together
+  - `fillLoops` *Point[][]* - the outline of what is filled: the same as loops, but for a band, the outline of its own cells less the inner area's
+  - `shape` *?Object* - a template's true shape (shape, origin, length, direction, width), drawn instead of the cells' union, or null
 
 ## board-draw.js
 
@@ -19526,6 +19750,9 @@ map sends a picture of its own for that viewer.
 >        marks, light, regions (named sets of cells: a tint, hatching, an outline just inside the set's edge and a
 >        label chip) and effects (rulers, pings, cursors, the preview of the tool in hand, the keyboard cursor, the
 >        vignette).
+>        On a board of hexagons (`board.tiling` 'hex-pointy' or 'hex-flat', `frame.tiling`) every cell is a hexagon path, the fog is a
+>        soft image sampled by hexagon, and what is laid over the ground (reach, an area, a target, the fog brush, the keyboard
+>        cursor) is a soft tint with at most one line; HEX_LOOK holds every number of that look in one table.
 > Does not own: what is in the picture (kit/board-picture.js decides, and leaves unseen cells out), the pieces
 >        (kit/ui/board.js draws them as elements), the camera or input. A painter reads its frame and never
 >        changes it.
@@ -19535,7 +19762,72 @@ map sends a picture of its own for that viewer.
 > fog is one small image, a pixel a cell, scaled up with smoothing, which is also what makes its edge soft.
 >
 > @layer presentation
-> @needs core board-camera board-geometry board-picture
+> @needs core sight board-camera board-geometry board-picture
+
+### `Kit.boardDraw.PAN`
+
+How a pan is painted: the pixels already on a canvas move with the board, and only the strips the move uncovered are painted.
+  growCells   a strip is painted for the cells that touch it and this many more on every side, because a cell draws a little past
+              its own edge (the shadow a raised cell throws, 0.3 of a cell; a prop that overhangs) and what is drawn in the strip
+              must not depend on where the strip's cells end. Any more and, on a phone, a strip of a few pixels is most of the view
+
+### `Kit.boardDraw.paintedRange(camera, viewport, board)`
+
+The cells a whole view is painted for: the cells that touch it, and PAN.growCells more on every side. A cell just outside the view
+lays its shadow and the rim of its props on the view's edge, so painting only the cells in view leaves the edge differently lit
+from the same ground a pan has moved in from the middle of the screen.
+
+- `camera` *Object*
+- `viewport` *Object*
+- `board` *Object*
+
+**Returns** *{x0: number, y0: number, x1: number, y1: number}* cells, clipped to the board
+
+**Complexity** O(1)
+
+### `Kit.boardDraw.exposedStrips(width, height, shift)`
+
+The parts of a canvas a shift leaves without pixels: a band along the edge the board moved away from, and one along the other axis
+(the band along the first axis is not repeated in the corner). A shift of a whole canvas or more leaves all of it.
+
+- `width` *number* - canvas pixels
+- `height` *number* - canvas pixels
+- `shift` *{dx: number, dy: number}* - device pixels the board moved: right and down are positive
+
+**Returns** *Array\<{x: number, y: number, width: number, height: number}\>* canvas pixels; none when there is no shift
+
+```js
+exposedStrips(100, 80, { dx: 3, dy: 0 }) // [{ x: 0, y: 0, width: 3, height: 80 }]
+```
+
+### `Kit.boardDraw.paintPanned(context, frame, layerNames, shift)`
+
+Paint a pan: the canvas is copied onto itself shifted by whole device pixels, and each strip the shift uncovered is painted as
+the layers paint it, clipped to the strip and over only the cells that touch it. What is on the canvas afterwards is what a
+whole paint at `frame.camera` would have made, because the shift is exactly the move of the board from the camera the
+canvas was painted at to `frame.camera` (the caller chooses `frame.camera` for that).
+
+- `context` *CanvasRenderingContext2D* - holds the picture of the layers before the pan
+- `frame` *Object* - as for paint; its camera is the one the pan ends at
+- `layerNames` *string[]* - the layers the canvas holds, as for paint
+- `shift` *{dx: number, dy: number}* - whole device pixels the board moved
+
+**Returns** *number* the device pixels painted anew
+
+**Complexity** O(pixels copied) for the copy, then as paint over the strips: O(cells touching the strips + things drawn in them)
+
+### `Kit.boardDraw.isFixedToScreen(frame, layerNames)`
+
+Is the effects canvas (the one above the pieces) the same picture however the board is panned? It is when it holds only the
+vignette, which belongs to the screen; any other thing it draws (a ruler, a ping, a cursor, a label, a region's chip, a page's own
+layer) is placed by the camera and must be painted again.
+
+- `frame` *Object* - as kit/ui/board.js builds it
+- `layerNames` *string[]* - the layers that canvas holds
+
+**Returns** *boolean*
+
+**Complexity** O(things the canvas could draw)
 
 ### `Kit.boardDraw.BOARD_TOKEN_DEFAULTS`
 
@@ -19561,15 +19853,42 @@ The ground, in cells and shares of opacity. One table, so the floor is tuned in 
 
 ### `Kit.boardDraw.EDGE`
 
-Walls and doors on cell boundaries, in cells.
+Walls and doors on cell boundaries, in cells. A door is a gap in the wall with a leaf in it: square-ended posts stand either side, the leaf (doorLength of the side, set
+between them) has a dark outline and two iron bands across it at doorBandAt, so it reads as planks and not as a bar.
 
 ### `Kit.boardDraw.OVERLAY`
 
-Overlays, in cells and opacity. How strongly a reach is drawn is reachFill (the tint), reachRim (the line
-round it) and reachDotAlpha (the dot in each cell), each times the reach's own `strength` (1 unless a page
-hands another); its colour is the token --board-accent. A path's part past its budget is dashed by
-pathPastDash (cells drawn, cells left); a step's label is stepText of a cell high with a dark edge of
-stepTextEdge, and its foot is stepTextRise of a cell above the step's dot so the two do not touch.
+Overlays, in cells and opacity: an aura's tint and rim, and the dash of the outline a drawn aura or region may take. A reach is an area (AREA below); a path and a target have their own rows (PATH, TARGET).
+
+### `Kit.boardDraw.PATH`
+
+A path a piece would walk (rule 6 and rule 7 of kit/BOARD.md): one ribbon through the cell centres, one ring where it ends, the page's
+words for the whole walk on one label above the ring, and the piece itself at 40 percent in the ring (a piece in the ghost state,
+placed by kit/ui/board.js). Part of it past what can be spent is red from the step where the budget runs out, as a solid ribbon.
+Lengths in CSS pixels unless they say cells.
+  ribbonPixels        the ribbon's width: a body, wider than the 2 pixel line round an area
+  ribbonAlpha         its opacity, so the cobbles show through it
+  ringPixels          the ring's line: 2
+  ringCells           the ring's radius, in cells: a piece's own disc fits inside it
+  chevronsOverCells   a path of more steps than this carries chevrons: on a long path the ribbon alone no longer says which end is the walker's;
+                      a short one is plain enough, and a chevron on it only crowds the ghost
+  chevronEverySteps   one chevron on every this many steps, so they thin out as the path grows
+  chevronPixels       half the length of a chevron, which is a small solid triangle in the label's ink
+
+### `Kit.boardDraw.TARGET`
+
+A chosen target (rule 6): one still reticle on the creature, a ring and four short ticks, in the target's hue. It appears at 1.15 times its
+size and settles to 1 over scaleMs, once, when it is first shown; under reduced motion it does not move at all. It tints no cell and has
+no corners. Radii are in cells from the middle of the cell.
+  ringPixels      the ring's and the ticks' line: 2
+  ringCells       the ring's radius: outside a piece's disc (0.42 of a cell) and the root of a foe's barbs, so the piece is not hidden by its own mark
+  tickFromCells, tickToCells   each tick runs from the first radius to the second, outside the ring, on the diagonals: a foe's barbs stand on the compass points
+  scaleFrom, scaleMs   the size it appears at, and how long it takes to settle, in milliseconds
+
+### `Kit.boardDraw.VEIL`
+
+A game master's veil: how dark the veiled cells are (0 to 1) and its usual hue, a token. Soft at its edge by being an image scaled up
+with smoothing, as the fog is; it has no outline and no hatching.
 
 ### `Kit.boardDraw.INK`
 
@@ -19818,6 +20137,51 @@ cell they have not seen is in it, and null when the piece is not theirs to move 
 
 **Complexity** viewFor, then reachFor
 
+### `Kit.boardSample.pathFor(scene, viewerId, pieceId)`
+
+A walk for one person's chosen piece, as a page hands it to the board: the way to the farthest cell a Dash reaches, one cell a step, each cell
+saying whether it is past what a plain walk spends, and the words for the whole walk ("30 ft, 5 ft left", or how far past it runs). Found by going
+back from that cell, a step at a time, to the cheapest neighbour in the reach that is no dearer, by a side before a corner, so it stays on ground the reach holds.
+
+- `scene` *SampleScene*
+- `viewerId` *string*
+- `pieceId` *string\|null*
+
+**Returns** *{piece: string, cells: Array\<{x: number, y: number, isOverBudget: boolean}\>, label: string}\|null* null for a piece that is not theirs to move
+
+**Complexity** reachOf, then O(steps)
+
+### `Kit.boardSample.areasFor(scene, viewerId, pieceId)`
+
+The ground one piece covers, as the areas a board draws, for one person: the band of ground a Dash
+adds to the walk (kind move, a tier of could, round the walk, which a board already draws from the reach its overlays hold: `within: 'reach'`), and a bow's plain range (kind reach) with the long range round it (could).
+Worked out on the board that person is shown, so no cell they have not seen is in any area. Nothing for a piece that is not theirs to move.
+
+- `scene` *SampleScene*
+- `viewerId` *string*
+- `pieceId` *string\|null*
+
+**Returns** *Array\<{id: string, cells: Array\<{x: number, y: number}\>, kind: string, tier?: string, within?: string}\>*
+
+**Complexity** two reaches and one pass over the board: O(cells of the board)
+
+### `Kit.boardSample.veilsFor(scene, viewerId, shown = [])`
+
+The veils a person's board is handed: for a game master with the players' switch on, the ground the players are not shown, laid in the
+game master's hue. Anyone else gets none: a board draws every cell of a veil it is handed, so who may have one is decided here.
+
+- `scene` *SampleScene*
+- `viewerId` *string*
+- `[shown]` *string[]* - ids of sightSwitches that are on
+
+**Returns** *Array\<{id: string, cells: Array\<{x: number, y: number}\>}\>*
+
+**Complexity** O(cells of the board)
+
+### `Kit.boardSample.RANGE_CELLS`
+
+How far the sample's bow reaches: a plain shot and a long one, in cells.
+
 ### `Kit.boardSample.allows(scene, viewerId, intent)`
 
 May this person ask this of the table? See ASKS.
@@ -19954,12 +20318,16 @@ A 2D tabletop board. Hand it the scene as plain data; it draws only that, and re
 Every prop, type and event is listed with its shape in the typed declarations a bundle writes; in short:
 
 - `props` *Object*
-- `props.board` *Object* - the ground: { w, h, get(x, y) -> Terrain | null, edges? } (a Kit.grid from Kit.tabletop.boardOf fits)
+- `props.board` *Object* - the ground: { w, h, get(x, y) -> Terrain | null, edges?, tiling? } (a Kit.grid from Kit.tabletop.boardOf fits). `tiling` is a key of Kit.tiling.KINDS: 'hex-pointy' or 'hex-flat' draw the board on hexagons (a piece's x and y are then its column and row, odd rows or columns lying half a cell over), and absent means squares
 - `[props.light]` *ArrayLike\<number\>* - brightness 0..1 a cell, at y * w + x; a cell at 0 is drawn as fog and nothing else
 - `[props.scale]` *Object* - { unitsPerCell = 5, unitName = 'ft', rule = 'alternating' }
 - `[props.pieces]` *Array\<Object\>* - { id, x, y, size, name, picture | glyph | figure, colour, states, badges, bar, barLabel, note, aura, facing, elevation }
 - `[props.selected]` *string\|null* - id of the chosen piece
-- `[props.overlays]` *Object* - { reach, path, targets, templates }
+- `[props.overlays]` *Object* - { reach, path, targets, templates }: the reach and each template are drawn as areas (below), so a page that hands them needs nothing more. A path is `{ cells, label?, colour?, piece?, labels? }`: one ribbon through the cells, one ring at its end, the piece that walks it (`piece`, else the one `reach.pieceId` names, else the chosen one) as a ghost in the ring, and `label`, the page's words for the whole walk, once above the ring (the board has no words of its own); `labels` (Kit.walk.labels) only say where the budget runs out, from which the ribbon is red. A target `{ x, y, kind?, colour? }` is one still reticle on its cell, scaling in once when first shown
+- `[props.areas]` *Array\<{id: string, cells: Array\<{x: number, y: number}\>, kind: string, tier?: 'could'\|'now'\|'about', strength?: number, edge?: 'solid'\|'dashed', within?: string, shape?: Object, colour?: string}\>* - ground that is covered by something: where a creature may move, may affect, is harmed. One soft fill of the union of the cells, a glow inside its edge and one rounded 2 pixel line; never a mark in a cell. `kind` is a row of `areaLooks`; `tier` is how real it is (fill 8, 12 or 25 percent; 'could' is dashed); `strength` (0 to 1) scales all of it; `within` names an earlier area this one lies round (a band: filled outside it, lined round both); `shape` is a template's true shape drawn instead of the cells. Drawn on the ground canvas inside the cells the viewer has seen. Never change `cells` in place: a changed set is a new array, its outline is kept for as long as the page keeps the array. Cost: a repaint draws from the kept outline, O(corners of the outline) with no cell visited; a new array of cells costs one outline, O(cells)
+- `[props.areaLooks]` *Object\<string, {colour: string}\>* - rows laid over Kit.boardPicture.AREA_LOOKS (move, reach, harm): the colour of each kind, a --board-* token, a key of props.palette or a CSS colour
+- `[props.veils]` *Array\<{id: string, cells: Array\<{x: number, y: number}\>, colour?: string}\>* - cells darkened in the game master's hue (`--board-veil`, or `colour`), soft at the edge, with no outline: what the players cannot see, shown to a game master who can. The board draws every cell it is handed, seen by this viewer or not, so hand a veil only to a viewer who may know those cells
+- `[props.gridStrength]` *number* - how strongly the grid lines are drawn, 0 to 1 (kept inside); 0.13 when left out
 - `[props.ambient]` *number* - 0..1, default 1: how bright ground is that no pool of props.glows reaches (a scene lit by its own torches)
 - `[props.marks]` *Array\<Object\>* - drawings; also props.rulers (other people's), props.pings, props.cursors, props.glows, props.art
 - `[props.effects]` *Array\<Object\>* - passing effects on pieces: { id, pieceId, kind?, text?, colour?, at? }; kind is a row of props.effectLooks (default Kit.boardPicture.PIECE_EFFECTS: hit, miss, heal, note); at absent: the moment the board first saw the id
@@ -19969,11 +20337,13 @@ Every prop, type and event is listed with its shape in the typed declarations a 
 - `[props.namePlaces]` *Array\<{id: string, x: number, y: number}\>* - where a piece's name may sit, in the order tried: rows of Kit.boardGeometry.NAME_PLACES ('below', 'above', 'right', 'left'), all four by default. A name takes the first place where it covers no other piece, object or name
 - `[props.palette]` *Object\<string, string\>* - the page's colours by key: every colour the board is handed (a piece's ring, a mark, a ruler, a ping, a cursor, a template, a glow, the tool's) may be a CSS colour or a key of this; an event carries back exactly what the tool carried
 - `[props.figures]` *Object\<string, string\|{picture: string}\>* - what a piece is drawn as by its `figure`: rows laid over Kit.boardPicture.FIGURES
-- `[props.pieceStates]` *Object\<string, Object\>* - drawn states of a piece, by id: rows laid over Kit.boardPicture.PIECE_STATES (turn, targeted, hidden, foe, down, dead, remembered)
+- `[props.pieceStates]` *Object\<string, Object\>* - drawn states of a piece, by id: rows laid over Kit.boardPicture.PIECE_STATES (turn, hidden, foe, down, dead, remembered, ghost)
 - `[props.terrainLooks]` *Object\<string, Object\>* - how each kind of terrain is drawn, by terrain id: rows laid over Kit.boardPicture.TERRAIN_LOOKS
 - `[props.effectLooks]` *Object\<string, {colour: string, ring?: boolean, text?: string}\>* - passing effects by kind: rows laid over Kit.boardPicture.PIECE_EFFECTS. Every one of these tables, and props.regionLooks and props.objectPainters, is the kit's rows with the page's laid over them: handing one row of your own loses none of the kit's; a row of the same name replaces the kit's whole
 - `[props.objectPainters]` *Object\<string, function(CanvasRenderingContext2D, {palette: Object\<string, string\>}, number, number): void\>* - things that stand on a cell, by the id a terrain look's `prop` names: rows laid over Kit.boardDraw.PROPS. Each paints one cell at (x, y) on a context whose unit is one cell; `frame.palette` holds the board's tokens and the page's colours as colours a canvas takes
-- `[props.showFiguresFrom=28]` *number* - the cell size, in CSS pixels, from which every name carries its piece's figures (`barLabel`, `elevation`); below it only the piece pointed at, chosen or focused shows them. The default is where a name of 12 letters with figures, at the least type, spans three cells: below that names crowd. A desk's fitted zoom (about 33) is above it. 0 shows them always (a game master reading hit points at a glance on a board fitted small); names with figures are longer, so fewer fit beside their pieces
+- `[props.namesShow='hover']` *'always'\|'hover'\|'never'* - when a name shows beside its token: 'always'; 'hover': on the piece under the pointer, the chosen one, the one whose turn it is (state `turn`, or the piece the `overlays.reach` is for), the ones aimed at (`overlays.targets`), the one a touch last tapped, and on every piece while `namesKey` is held; 'never'. The words a state gives ("last seen") show whatever this says
+- `[props.namesKey='Alt']` *string* - the `key` of the keyboard event that shows every name while it is held (with 'hover'); released, or when the window loses focus, they go. The release is taken (default prevented) when names were shown for it, so a browser does not open its menu bar
+- `[props.showFiguresFrom]` *number* - the cell size, in CSS pixels, from which every name carries its piece's figures (`barLabel`, `elevation`); below it only the piece pointed at, chosen, tapped or focused shows them. A page that hands none has no figures on its names. 0 shows them always; a name with figures is longer, so fewer fit beside their pieces 0 shows them always (a game master reading hit points at a glance on a board fitted small); names with figures are longer, so fewer fit beside their pieces
 - `[props.pieceLeastPress=44]` *number* - CSS pixels: the least size a piece can be pressed at. A tap (a pointer's, with a choosing tool, while no piece is chosen) off every piece's disc but within half of this of one or more piece centres chooses the nearest of them; the drawn piece does not grow. Discs, names and doors are asked first, and drags, hover, long presses and the keyboard are as they were. 0 switches the wider area off, for a screen where a press beside a piece means its cell (painting ground beside a lamp). Default Kit.boardGestures.TUNING.pieceLeastPress
 - `[props.zoomLimits]` *{min?: number, max?: number, fitMax?: number}* - pixels a cell: the least, the most, and the most "fit" may choose (default 6, 160, 72)
 - `[props.tool]` *Object* - { id: 'select' | 'pan' | 'ruler' | 'ping' | 'draw' | 'erase' | 'template' | 'fog', ...options }. `picksNames: true` (with 'select') says the page is asking for a creature: a press on a name label then chooses its piece; otherwise a label is ground and the press goes to the cell beneath it
@@ -20087,7 +20457,7 @@ Kit.boardShow.set({ seat: 'ann' })
 
 Change what the screen shows.
 
-- `_options` *{seat?: string, large?: boolean, tool?: Object, selected?: string\|null, sight?: string[]}* - a seat ('gm', 'ann', 'watcher'), the largest board, the tool in hand, the chosen piece, the sight switches that are on (a hero's piece id, 'players'; 'large' on the largest board): only a game master's seat is handed their regions
+- `_options` *{seat?: string, large?: boolean, tool?: Object, selected?: string\|null, sight?: string[], ranges?: boolean}* - a seat ('gm', 'ann', 'watcher'), the largest board, the tool in hand, the chosen piece, the sight switches that are on (a hero's piece id, 'players'; 'large' on the largest board): only a game master's seat is handed their regions; `ranges`: show the chosen piece's Dash band and ranges (off at rest)
 
 ### `Kit.boardShow.ping(_personId, _point, _pullsView)`
 
@@ -20326,6 +20696,7 @@ Kit.area.edge({ shape: 'cone', origin: { x: 4, y: 4 }, size: 3, direction: Math.
   - `acts` *Object\<string, DoorAct\>*
   - `allows` *AllowsRule\|null*
   - `words` *Object\<string, string\>* - the words of a refusal (WORDS, or a game's own)
+  - `[tiling]` *string* - tiling id (default 'square')
 
 ## light.js
 
@@ -20345,7 +20716,7 @@ Kit.area.edge({ shape: 'cone', origin: { x: 4, y: 4 }, size: 3, direction: Math.
 >        levels this file returns), or drawing. Squares only, as Kit.sight is.
 >
 > @layer models
-> @needs core sight doors
+> @needs core sight doors tiling
 
 ### Types
 
@@ -20486,10 +20857,16 @@ Kit.area.edge({ shape: 'cone', origin: { x: 4, y: 4 }, size: 3, direction: Math.
 >   chooses when a picture may show what it covers, such as `art: { cellsOf: (art) => the cells of its rectangle,
 >   shown: (art, viewer, isCellSeen) => true when every one of them is seen, fields: ['id', 'src', 'x', 'y', 'w',
 >   'h', 'opacity'] }`.
-> - Squares. Three of the kit's rows hold a square grid: pieces (a size is a square of cells, size by size from the
->   piece's top-left cell), doors and walls (a side is north, east, south or west, and the cell across it is one step
->   that way). A game on hexagons replaces each one's cellsOf: `{ ...Kit.viewerView.RULES.pieces, cellsOf: (piece,
->   board) => the cells it covers, cut to the board }`, and likewise for its doors and walls with its own sides.
+> - Tilings. The scene's board may name its grid with `tiling` (a key of Kit.tiling.KINDS: 'square', 'hex-pointy' or
+>   'hex-flat'; absent is squares), and the view's board carries it. The kit's rows then read it: a piece's size is a
+>   block of cells, size by size in offset columns and rows from the piece's top-left cell, on any grid; a door or wall
+>   stands on a side of its cell, named as Kit.edges.sidesFor names the sides of that grid (north, east, south, west on
+>   squares; northeast, east, southeast, southwest, west, northwest on pointy hexagons; north, northeast, southeast,
+>   south, southwest, northwest on flat ones), and the cell across it is Kit.edges.cellAcross. A wall has no id field
+>   and is named by its cell and side: on squares the same boundary named from either side has one name; on hexagons
+>   the name is that of the side it is given on, so hand each wall once (Kit.mapMake rows already are). A game on
+>   another shape of cell replaces a row's cellsOf: `{ ...Kit.viewerView.RULES.pieces, cellsOf: (piece, board) => the
+>   cells it covers, cut to the board }`, and likewise for its doors and walls with its own sides.
 >   Marks take the tiling: the kit's row finds a point's cell on squares, and `Kit.viewerView.marksRule(tiling)` gives
 >   the row over another (Kit.tiling.hex()). Notes have no place; lights stand on a cell and regions list their
 >   cells, so both hold on any tiling.
@@ -20518,7 +20895,7 @@ Kit.area.edge({ shape: 'cone', origin: { x: 4, y: 4 }, size: 3, direction: Math.
 > Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-viewer-view.js.
 >
 > @layer models
-> @needs core seeded doors tiling
+> @needs core seeded doors sight tiling
 
 ### `Kit.viewerView.RULES`
 
@@ -20719,6 +21096,7 @@ Kit.viewerView.hiddenFrom(scene, { id: 'ref', seesAll: true }) // { things: {}, 
 - **BoardSize** - the board's size, handed to a rule's cellsOf and check; 0 by 0 for a scene with no board
   - `w` *number*
   - `h` *number*
+  - `[tiling]` *string* - the board's grid, a key of Kit.tiling.KINDS; absent: squares
 - **ShownRule** - when a thing of the kind is sent.
 - **FieldNames** - the names of the fields sent: a fixed list, or a function asked (thing, viewer) for one thing, so that one kind can send different fields in different states (a card's face while it lies face up, its back while it lies face down)
 - **KindRule** - how one kind of thing is shown: a row
@@ -20736,6 +21114,7 @@ Kit.viewerView.hiddenFrom(scene, { id: 'ref', seesAll: true }) // { things: {}, 
   - `w` *number*
   - `h` *number*
   - `tiles` *Array\<string\|null\>* - the tile of each cell seen now or remembered; null for the rest
+  - `[tiling]` *string* - the board's grid, as the scene named it; absent for squares
   - `seen` *number[]* - 1 for each cell seen now, 0 for the rest
   - `light` *Array\<number\|null\>\|null* - the brightness of each cell seen now, null for the rest; null when the scene has no light map
 - **View** - what one viewer is sent: plain data
@@ -20789,7 +21168,7 @@ Kit.viewerView.hiddenFrom(scene, { id: 'ref', seesAll: true }) // { things: {}, 
 >        a tile costs to cross or what a wall stops are rows the caller can replace. Squares only.
 >
 > @layer compositions
-> @needs core space sight doors light walk viewer-view
+> @needs core space sight doors light walk viewer-view tiling
 
 ### Types
 
@@ -20812,6 +21191,7 @@ Kit.viewerView.hiddenFrom(scene, { id: 'ref', seesAll: true }) // { things: {}, 
   - `w` *number*
   - `h` *number*
   - `[opacity]` *number* - 0 to 1
+  - `[allowOverflow]` *boolean* - true when calibrated art extends outside [0, w] x [0, h] while overlapping the map
 - **MapData** - a whole map.
   - `w` *number* - columns
   - `h` *number* - rows
@@ -20821,6 +21201,7 @@ Kit.viewerView.hiddenFrom(scene, { id: 'ref', seesAll: true }) // { things: {}, 
   - `lights` *Object[]* - LightRow (Kit.light)
   - `regions` *RegionRow[]*
   - `art` *ArtRow[]*
+  - `[tiling]` *string* - optional key of Kit.tiling.KINDS (default 'square')
 - **TileKind** - what one kind of ground does
   - `id` *string*
   - `label` *string*
@@ -20840,6 +21221,8 @@ Kit.viewerView.hiddenFrom(scene, { id: 'ref', seesAll: true }) // { things: {}, 
   - `wallKinds` *Object\<string, WallKind\>*
   - `doors` *Object* - a set of Kit.doors functions
   - `light` *Object* - a set of Kit.light functions: the light levels a light's ranges may give
+  - `[limits]` *Object* - active LIMITS overrides
+  - `[tiling]` *string* - default tiling id ('square' when omitted)
 - **PartRule** - how one list of a saved map is read
   - `part` *string* - its field in the map
   - `most` *number* - the most rows it may hold
@@ -21897,13 +22280,19 @@ html`<${Kit.ui.TilePalette} label="Paint with" groups=${groups} value=${chosen} 
 >        finds out it is locked by trying it. A door only remembered offers no act: what was last seen is said.
 >        Viewers start where the made-up map puts them, or, where that is not ground a piece can stand on (a pasted
 >        map), on the first such ground free for them; a map with none is refused for Play in words.
+>        Make also holds the grid's shape (squares, or hexagons with a point or a flat side up: the walls and doors a map
+>        has on cell sides are taken away when the shape changes, since a side means another boundary on another grid,
+>        and one Undo brings them back) and a background picture: placed from an address or a small sample, then
+>        aligned to the grid by three pairs of taps (a point of the picture, then the cell it belongs on), which
+>        Kit.mapMake.calibrateGrid turns into the picture's place and size. The maker sees the picture in Play; a
+>        viewer is sent none (the kit's view has no row for pictures, so they are not sent).
 > Does not own: the map and its edits (kit/map-make.js), doors (kit/doors.js), light and sight (kit/light.js), what a
 >        viewer is sent (kit/viewer-view.js), the
 >        board (kit/ui/board.js) or the palette (kit/ui/tile-palette.js). Play changes nothing that was made:
 >        going back to Make shows the map as it was left.
 >
 > @layer screens
-> @needs core space sight map-make viewer-view ui/core ui/board ui/tile-palette ui/button ui/field ui/disclosure ui/scroll
+> @needs core space sight tiling map-make viewer-view ui/core ui/board ui/tile-palette ui/button ui/field ui/disclosure ui/scroll
 
 ### `Kit.mapMakeShow`
 
