@@ -23,7 +23,9 @@ for (const run of plan) {
     for (const step of run.steps) {
       if (step.wait) await page.waitForTimeout(step.wait);
       if (step.key) await page.keyboard.press(step.key);
-      if (step.click) await (step.within ? page.locator(step.within) : page).getByText(step.click, { exact: true }).first().click({ timeout: 4000 }).catch((error) => notes.push('click ' + step.click + ': ' + error.message.split('\n')[0]));
+      if (step.fill) await page.locator(step.fill[0]).fill(step.fill[1]);
+      // A click names a button by its whole text; a text starting with "^" is a pattern, for labels that carry a number.
+      if (step.click) await (step.within ? page.locator(step.within) : page).getByText(step.click.startsWith('^') ? new RegExp(step.click) : step.click, { exact: !step.click.startsWith('^') }).first().click({ timeout: 4000 }).catch((error) => notes.push('click ' + step.click + ': ' + error.message.split('\n')[0]));
       // Drag a piece by id to a cell, or tap a cell, at the screen places the game reports (Kit.currentGame.debugState).
       const cellAt = (x, y) => page.evaluate(([cellX, cellY]) => Kit.currentGame.debugState().cellScreen(cellX, cellY), [x, y]);
       if (step.dragPiece) {
