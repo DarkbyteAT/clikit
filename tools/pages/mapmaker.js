@@ -23,7 +23,9 @@
  *        is not moved onto ground they do not see, told the same words whatever is there; a pasted map smaller than
  *        the viewers' start cells is played, a map with no ground is refused for Play in words and stays in Make;
  *        a door whose key is named like a viewer's id is sent to that viewer as shut; every button is a finger wide;
- *        nothing is wider than the window.
+ *        nothing is wider than the window; the grid is switched to hexagons of either kind and the board, the side palette and
+ *        a brush follow it, a sample picture is laid and aligned to the grid by three pairs of taps, and the
+ *        grid and picture controls are a finger wide.
  * Does not own: the browser, the window sizes or the counting (tools/test-pages.js), the palette's sums
  *        (tools/test-palette.js) or the models' promises (tools/test-map.js).
  *
@@ -633,6 +635,102 @@ const checkPastedMaps = async ({ page, check, shot, settle }) => {
   check('a door whose key is named like the Guard is sent to the Guard as shut', keyed.mode === 'play' && guardSees !== undefined && guardSees.state === 'shut', [keyed.mode, guardSees]);
 };
 
+/** A map of open floor on a grid, as the screen's text form: the made map with its grid named. */
+const floorMapOn = (page, side, tilingId) =>
+  page.evaluate(({ w, h, tiling }) => JSON.stringify(Kit.mapMake.blank({ w, h, ground: 'floor', tiling })), { w: side.w, h: side.h, tiling: tilingId });
+
+/** The size of the blank maps the grid and picture checks work on, in cells (columns, rows). */
+const HEX_MAP = { w: 8, h: 6 };
+/** The cells a brush is tried on, and the three cells an alignment pairs with spots of the picture: not in a line. */
+const HEX_CELLS = { painted: { x: 2, y: 2 }, anchors: [{ x: 1, y: 1 }, { x: 6, y: 1 }, { x: 3, y: 4 }] };
+/** How many sides a hexagon has, and the words the grid's palette gives each grid. */
+const HEXAGON_SIDES = 6;
+const GRID_WORDS = { summary: 'Grid shape and background picture', pointy: 'Hexagons, point up', flat: 'Hexagons, flat side up', squares: 'Squares', lay: 'Lay a sample picture', align: 'Align it to the grid', take: 'Take the picture away' };
+/** How far, in columns, the alignment test pairs each spot of the picture with a cell to the right of the one it lies on: the picture must move by this much. */
+const SHIFT_COLUMNS = 1;
+/** How far the aligned picture's place may differ from the shift asked for, in cells. */
+const ALIGNED_SLACK = 0.05;
+
+/**
+ * Hexagons and a picture, pressed as a person would: the grid is switched to hexagons and the board follows, a wall
+ * may stand on any of six sides, a brush paints the hexagon it is tapped on, a sample picture is laid and aligned to
+ * the grid by three pairs of taps, and the buttons that does it are a finger wide on whatever size the window is.
+ */
+const checkHexAndPicture = async ({ page, check, shot, settle }) => {
+  await press(page, settle, 'Make');
+  const textBox = await openMapText(page, settle);
+  await textBox.fill(await floorMapOn(page, HEX_MAP, 'square'));
+  await press(page, settle, 'Use this text');
+  const summary = page.getByText(GRID_WORDS.summary, { exact: true });
+  if (!(await page.locator('[role="radiogroup"][aria-label="Grid shape"]').isVisible())) await summary.click();
+  await settle();
+  const squareState = await readState(page);
+  check('a map starts on squares, and the grid palette says so', squareState.grid === 'square' && (await checkedLabels(page, 'Grid shape'))[0] === GRID_WORDS.squares, [squareState.grid, await checkedLabels(page, 'Grid shape')]);
+
+  await choose(page, settle, 'Grid shape', GRID_WORDS.pointy);
+  const pointy = await readState(page);
+  const pointyHanded = await readHanded(page);
+  await shot('hex-pointy-make');
+  check('choosing hexagons with a point up changes the map and the board to that grid, in words', pointy.grid === 'hex-pointy' && pointyHanded.tiling === 'hex-pointy' && /hexagons/i.test(pointy.said), [pointy.grid, pointyHanded.tiling, pointy.said]);
+
+  await choose(page, settle, PALETTES.make, WORDS.wall);
+  const sideRows = await page.evaluate(() => [...document.querySelectorAll('[role="radiogroup"][aria-label="Which side"] .ui-palette-label')].map((label) => label.textContent));
+  const expected = await page.evaluate(() => Kit.edges.sidesFor('hex-pointy').length);
+  check('with a wall to lay on hexagons the side palette offers the six sides of a hexagon, not four', sideRows.length === HEXAGON_SIDES && expected === HEXAGON_SIDES, sideRows);
+  const foreign = ['North', 'South'].filter((side) => sideRows.includes(side));
+  check('the sides offered are the grid\'s own: a hexagon with a point up has no north side', foreign.length === 0, sideRows);
+
+  await choose(page, settle, PALETTES.make, WORDS.water);
+  await choose(page, settle, PALETTES.lay, WORDS.brush);
+  const paintedAt = await page.evaluate((cell) => Kit.tiling.of('hex-pointy').centre(cell), HEX_CELLS.painted);
+  const before = await readState(page);
+  await tapAt(page, settle, paintedAt);
+  const after = await readState(page);
+  const changed = changedCells(before, after);
+  check('tapping a hexagon with the brush paints that hexagon alone', changed.length === 1 && changed[0] === HEX_CELLS.painted.y * after.made.w + HEX_CELLS.painted.x, changed);
+  await press(page, settle, 'Undo');
+
+  await press(page, settle, GRID_WORDS.lay);
+  const laid = await readState(page);
+  await shot('hex-pointy-picture');
+  check('a sample picture is laid on the map under the grid', laid.made.art.length === 1, laid.made.art);
+
+  await press(page, settle, GRID_WORDS.align);
+  const started = await readState(page);
+  check('aligning begins at point 1 with nothing taken, in words', started.calibration !== null && started.calibration.pairs === 0 && /Point 1 of 3/.test(started.said), [started.calibration, started.said]);
+  // Each spot is a point of the picture where a cell's middle lies; it is paired with the cell one column to the right, so the picture must move one column right.
+  for (const cell of HEX_CELLS.anchors) {
+    const [spot, target] = await page.evaluate(({ at, shift }) => [Kit.tiling.of('hex-pointy').centre(at), Kit.tiling.of('hex-pointy').centre({ x: at.x + shift, y: at.y })], { at: cell, shift: SHIFT_COLUMNS });
+    await tapAt(page, settle, spot);
+    await tapAt(page, settle, target);
+  }
+  const aligned = await readState(page);
+  await shot('hex-pointy-aligned');
+  check('three pairs of taps align the picture: the alignment ends and the maker is told', aligned.calibration === null && /aligned to the grid/.test(aligned.said), [aligned.calibration, aligned.said]);
+  const art = aligned.made.art[0];
+  check('the aligned picture has a finite place and size on the map', art !== undefined && [art.x, art.y, art.w, art.h].every(Number.isFinite) && art.w > 0 && art.h > 0, art);
+  const laidArt = laid.made.art[0];
+  check('the picture moved one column right and no more, and kept its size: it is where the three pairs say', art !== undefined && Math.abs(art.x - laidArt.x - SHIFT_COLUMNS) < ALIGNED_SLACK && Math.abs(art.y - laidArt.y) < ALIGNED_SLACK && Math.abs(art.w - laidArt.w) < ALIGNED_SLACK && Math.abs(art.h - laidArt.h) < ALIGNED_SLACK, [laidArt, art].map((row) => row && [row.x, row.y, row.w, row.h]));
+  check('and it is the picture that was laid, not another', art !== undefined && art.id === laidArt.id && art.src === laidArt.src, art && art.id);
+
+  await choose(page, settle, 'Grid shape', GRID_WORDS.flat);
+  const flat = await readState(page);
+  await shot('hex-flat-make');
+  check('choosing hexagons with a flat side changes the grid again, and the picture is kept', flat.grid === 'hex-flat' && flat.made.art.length === 1, [flat.grid, flat.made.art.length]);
+  const flatSides = await page.evaluate(() => Kit.edges.sidesFor('hex-flat'));
+  check('the flat grid\'s sides are not the pointy grid\'s', flatSides.includes('north') && !flatSides.includes('east'), flatSides);
+
+  const sizes = await readSizes(page);
+  check('with the grid and picture panel open every button and palette row is a finger wide, and nothing is wider than the window', sizes.small.length === 0 && sizes.outside.length === 0, { small: sizes.small, outside: sizes.outside.slice(0, NAMED_IN_A_FAILURE) });
+
+  await press(page, settle, GRID_WORDS.take);
+  const taken = await readState(page);
+  check('taking the picture away leaves the map with none', taken.made.art.length === 0, taken.made.art);
+  await choose(page, settle, 'Grid shape', GRID_WORDS.squares);
+  const back = await readState(page);
+  check('switching back to squares returns the board to squares', back.grid === 'square' && (await readHanded(page)).tiling === 'square', back.grid);
+};
+
 module.exports = {
   screen: 'mapmaker',
   checks: async (context) => {
@@ -646,5 +744,6 @@ module.exports = {
     check('every button and palette row is a finger wide', sizes.small.length === 0, sizes.small);
     check('nothing is wider than the window', sizes.outside.length === 0 && sizes.pageWidth <= sizes.windowWidth, { outside: sizes.outside.slice(0, NAMED_IN_A_FAILURE), pageWidth: sizes.pageWidth, windowWidth: sizes.windowWidth });
     await checkPastedMaps(context);
+    await checkHexAndPicture(context);
   },
 };

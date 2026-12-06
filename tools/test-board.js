@@ -439,6 +439,80 @@ const mountBare = ([box, bare, props]) => {
   };
   window.bare = kept;
 };
+/**
+ * A board on hexagons (or squares), mounted like the bare board: `grid` names the tiling, `edges` are rows on cell
+ * sides, `art` is handed to the board as it is. Keeps what mountBare keeps on `window.bare`.
+ */
+const mountOnGrid = ([box, bare, grid]) => {
+  const { html, mount, signal, Board } = Kit.ui;
+  if (window.bare) window.bare.dispose();
+  const host = document.createElement('div');
+  host.id = 'bare-board';
+  host.style.cssText = 'position: fixed; z-index: 50; left: ' + box.left + 'px; top: ' + box.top + 'px; width: ' + box.width + 'px; height: ' + box.height + 'px;';
+  Object.entries(bare.tokens).forEach(([name, value]) => host.style.setProperty(name, value));
+  document.body.appendChild(host);
+  const board = Kit.grid(grid.map[0].length, grid.map.length, { fill: (x, y) => Kit.boardSample.TERRAIN[grid.map[y][x]] });
+  board.tiling = grid.tiling;
+  board.edges = grid.edges.length ? Kit.edges(grid.edges, grid.tiling) : null;
+  const given = { board, pieces: grid.pieces, palette: bare.palette, can: { movePieces: 'all', toggleDoors: true }, selected: null, tool: { id: 'select' }, insets: {}, cursors: [], effects: [], light: grid.light, art: grid.art, zoomLimits: undefined };
+  const signals = Object.fromEntries(Object.entries(given).map(([name, value]) => [name, signal(value)]));
+  const intents = [];
+  const kept = { signals, intents, handle: null, dispose: () => {} };
+  const mounted = mount(html`<${Board} ...${signals} onIntent=${(intent) => intents.push(intent)} onReady=${(handle) => (kept.handle = handle)} />`, host);
+  kept.dispose = () => {
+    mounted.dispose();
+    host.remove();
+  };
+  window.bare = kept;
+};
+/**
+ * Runs in the page: the pixels of the bare board's ground canvas a little outside its rim, points past the middle of
+ * each outer side of the board's cells at each of several distances, as red, green, blue and alpha. These lie where the fog thins towards board, so
+ * art that is not clipped to the board shows there.
+ */
+const rimPixelsOutside = ([tilingId, columns, rows, outwardSteps]) => {
+  const tiling = Kit.tiling.of(tilingId);
+  const cells = Array.from({ length: columns * rows }, (_unused, index) => ({ x: index % columns, y: Math.floor(index / columns) }));
+  const canvas = document.querySelector('#bare-board .ui-board-under'), box = canvas.getBoundingClientRect(), ratio = canvas.width / box.width;
+  return Kit.boardGeometry.rimSegments(cells, tiling).flatMap((segment) => outwardSteps.flatMap((outwardCells) => {
+    const middle = { x: (segment.x0 + segment.x1) / 2, y: (segment.y0 + segment.y1) / 2 };
+    // The segment's two normals; the one that leads off the board is outward.
+    const run = { x: segment.x1 - segment.x0, y: segment.y1 - segment.y0 }, length = Math.hypot(run.x, run.y);
+    const normal = { x: -run.y / length, y: run.x / length };
+    const isOnBoard = (point) => {
+      const cell = tiling.cellAt(point);
+      return cell.x >= 0 && cell.y >= 0 && cell.x < columns && cell.y < rows;
+    };
+    const probe = 0.05;
+    const outward = isOnBoard({ x: middle.x + normal.x * probe, y: middle.y + normal.y * probe }) ? { x: -normal.x, y: -normal.y } : normal;
+    const at = window.bare.handle.toClient({ x: middle.x + outward.x * outwardCells, y: middle.y + outward.y * outwardCells });
+    if (at.x < box.left || at.x >= box.right || at.y < box.top || at.y >= box.bottom) return [];
+    return [Array.from(canvas.getContext('2d').getImageData(Math.round((at.x - box.left) * ratio), Math.round((at.y - box.top) * ratio), 1, 1).data)];
+  }));
+};
+/** Runs in the page: where a piece of the bare board has its middle, in the window. */
+const bareMiddleOf = (id) => {
+  const box = document.querySelector('#bare-board [data-piece="' + id + '"]').getBoundingClientRect();
+  return { x: box.left + box.width / 2, y: box.top + box.height / 2, cell: parseFloat(document.querySelector('#bare-board .ui-board').style.getPropertyValue('--board-cell')) };
+};
+/** Runs in the page: a point of the board as a point of the window, CSS pixels. */
+const clientOfBoardPoint = (point) => window.bare.handle.toClient(point);
+/** Runs in the page: the red, green, blue and alpha, 0 to 255, of a pixel of one of the bare board's canvases under a point of the board. */
+const pixelAtBoardPoint = ([canvasName, point]) => {
+  const canvas = document.querySelector('#bare-board .ui-board-' + canvasName), box = canvas.getBoundingClientRect(), ratio = canvas.width / box.width;
+  const at = window.bare.handle.toClient(point);
+  return Array.from(canvas.getContext('2d').getImageData(Math.round((at.x - box.left) * ratio), Math.round((at.y - box.top) * ratio), 1, 1).data);
+};
+/** Runs in the page: a small picture as a data address, one colour all over, for a layer of art. */
+const flatPicture = ([colour, side]) => {
+  const canvas = document.createElement('canvas');
+  canvas.width = side;
+  canvas.height = side;
+  const context = canvas.getContext('2d');
+  context.fillStyle = colour;
+  context.fillRect(0, 0, side, side);
+  return canvas.toDataURL('image/png');
+};
 /** Runs in the page: hands the bare board new values for some props. */
 const setBare = (props) => Object.entries(props).forEach(([name, value]) => (window.bare.signals[name].value = value));
 /** Runs in the page: where things of the bare board are in the window: each piece's disc and name label, with the class that says where the name sits. */
@@ -1903,6 +1977,151 @@ async function openingChecks({ page, settle, shot }) {
   await settle();
 }
 
+/** The boards on hexagons: a map of open floor, where things are, and how far a cell's centre may sit from where a press lands. */
+const HEX_BOARD = {
+  box: { left: 300, top: 120, width: 800, height: 600 },
+  map: ['..........', '..........', '..........', '..........', '..........', '..........'],
+  /** The cell a piece starts on, the cell it is dragged to, and a cell tapped with nothing on it. */
+  piece: { id: 'wren', x: 2, y: 2, name: 'Wren', colour: '#4fd1c5' },
+  dragTo: { x: 5, y: 3 },
+  tapped: { x: 7, y: 4 },
+  /** A door on this side of this cell (by the grid's own names), pressed a little inside its side. */
+  door: { x: 4, y: 1, sides: { 'hex-pointy': 'northeast', 'hex-flat': 'north' } },
+  /** Pixels a press is moved in from a door's side, toward the cell's middle: a mouse's reach is under a pixel or two at this zoom. */
+  doorInsetPx: 3,
+  /** Steps the hand takes on a drag; and how far (CSS pixels) the piece's middle may sit from the hand when held. */
+  dragSteps: 6,
+  heldSlack: 2,
+  /** Milliseconds left after each step of the hand for the board to draw it (a few frames), and the step from which the piece is held: the first only passes the slop. */
+  frameWaitMs: 80,
+  /** How far a held piece is lifted above the hand, as a share of a cell (the board's own --piece-lift while dragging: -0.12 cells). */
+  heldLiftShare: 0.12,
+  firstHeldStep: 2,
+  /** The seen cell and unseen cell of the fog check, and how much brighter (sum of red, green and blue, 0 to 765) the seen cell's ground must read than the fog. */
+  seen: { x: 1, y: 1 },
+  unseen: { x: 8, y: 4 },
+  fogBrighterBy: 60,
+  /** The art: a square picture laid with its corner off the board (a calibrated map's margin), and where inside and beyond the board to read it. */
+  art: { x: -1.5, y: -1.5, w: 14, h: 10, colour: '#ff00ff', side: 8 },
+  artInside: { x: 1, y: 1 },
+  /** How much more red and blue than green a pixel of the magenta picture carries, 0 to 255, however the ground tints it. */
+  artShowsBy: 40,
+  /** How far past the board's rim the pixels are read, in cells (several, since the fog thins over a short way); the most a channel may differ with the picture there (0 to 255); the fewest points that make the reading mean something. */
+  rimOutwardCells: [0.03, 0.06, 0.09, 0.12],
+  pixelDifference: 6,
+  leastRimPoints: 20,
+};
+
+/**
+ * A board on each grid of hexagons, pressed and dragged the way a person would: a tap names the hexagon under
+ * it, a held piece's middle follows the hand and lands on the hexagon it ends over, a door is worked from its
+ * side, the fog is dark over hexagons it does not light, art placed past the board's edge shows only on the board,
+ * and the arrow keys walk the cursor.
+ * @param {{page: Object, settle: function(): Promise<void>, shot: function(string): Promise<*>}} tools
+ */
+async function hexChecks({ page, settle, shot }) {
+  const lit = (grid, seen) => Array.from({ length: grid.map.length * grid.map[0].length }, (_unused, index) => (seen.some((cell) => cell.y * grid.map[0].length + cell.x === index) ? 1 : 0));
+  for (const tilingId of ['hex-pointy', 'hex-flat']) {
+    const side = HEX_BOARD.door.sides[tilingId];
+    const grid = { tiling: tilingId, map: HEX_BOARD.map, pieces: [HEX_BOARD.piece], edges: [{ x: HEX_BOARD.door.x, y: HEX_BOARD.door.y, side, isDoor: true, blocksSight: true, blocksMove: true }], light: null, art: [] };
+    await page.evaluate(mountOnGrid, [HEX_BOARD.box, BARE, grid]);
+    await settle();
+    const centreOf = (cell) => page.evaluate(([tiling, at]) => window.bare.handle.toClient(Kit.tiling.of(tiling).centre(at)), [tilingId, cell]);
+    await shot('board-' + tilingId + '-plain');
+
+    // A tap on an empty hexagon names it.
+    const tapAt = await centreOf(HEX_BOARD.tapped);
+    await page.mouse.click(tapAt.x, tapAt.y);
+    await settle();
+    const taps = await page.evaluate(() => window.bare.intents.filter((intent) => intent.type === 'cellChosen'));
+    check(tilingId + ': a tap on a hexagon chooses that hexagon', taps.length === 1 && taps[0].x === HEX_BOARD.tapped.x && taps[0].y === HEX_BOARD.tapped.y, taps);
+
+    // A held piece follows the hand and lands on the hexagon the hand ends over.
+    const from = await centreOf(HEX_BOARD.piece), to = await centreOf(HEX_BOARD.dragTo);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    let heldOff = 0;
+    for (let step = 1; step <= HEX_BOARD.dragSteps; step++) {
+      const hand = { x: from.x + ((to.x - from.x) * step) / HEX_BOARD.dragSteps, y: from.y + ((to.y - from.y) * step) / HEX_BOARD.dragSteps };
+      await page.mouse.move(hand.x, hand.y);
+      await page.waitForTimeout(HEX_BOARD.frameWaitMs);
+      if (step < HEX_BOARD.firstHeldStep) continue;
+      const middle = await page.evaluate(bareMiddleOf, HEX_BOARD.piece.id);
+      const lift = HEX_BOARD.heldLiftShare * middle.cell;
+      heldOff = Math.max(heldOff, Math.hypot(middle.x - hand.x, middle.y + lift - hand.y));
+    }
+    await page.mouse.up();
+    await settle();
+    const moves = await page.evaluate(() => window.bare.intents.filter((intent) => intent.type === 'pieceMoved'));
+    check(tilingId + ': a held piece\'s middle follows the hand (lifted a little above it), within ' + HEX_BOARD.heldSlack + ' px', heldOff <= HEX_BOARD.heldSlack, heldOff);
+    check(tilingId + ': a piece dropped over a hexagon is moved onto it', moves.length === 1 && moves[0].to.x === HEX_BOARD.dragTo.x && moves[0].to.y === HEX_BOARD.dragTo.y, moves);
+
+    // A door on a side is worked from a press a little inside the side, and a press at the cell's middle is no door.
+    await page.evaluate(() => (window.bare.intents.length = 0));
+    const doorSide = await page.evaluate(([tiling, cell, doorSideName]) => {
+      const tilingOf = Kit.tiling.of(tiling), segment = Kit.boardGeometry.sideSegment(cell, doorSideName, tilingOf);
+      return { middle: { x: (segment.x0 + segment.x1) / 2, y: (segment.y0 + segment.y1) / 2 }, centre: tilingOf.centre(cell) };
+    }, [tilingId, HEX_BOARD.door, side]);
+    const zoom = await page.evaluate(() => window.bare.handle.camera().zoom);
+    const inward = { x: doorSide.centre.x - doorSide.middle.x, y: doorSide.centre.y - doorSide.middle.y }, inwardLength = Math.hypot(inward.x, inward.y);
+    const pressedAt = await page.evaluate(clientOfBoardPoint, { x: doorSide.middle.x + (inward.x / inwardLength) * (HEX_BOARD.doorInsetPx / zoom), y: doorSide.middle.y + (inward.y / inwardLength) * (HEX_BOARD.doorInsetPx / zoom) });
+    await page.mouse.click(pressedAt.x, pressedAt.y);
+    await settle();
+    const doors = await page.evaluate(() => window.bare.intents.filter((intent) => intent.type === 'doorToggled'));
+    check(tilingId + ': a press just inside the side a door stands on works that door', doors.length === 1, doors);
+    const inMiddle = await page.evaluate(clientOfBoardPoint, doorSide.centre);
+    await page.evaluate(() => (window.bare.intents.length = 0));
+    await page.mouse.click(inMiddle.x, inMiddle.y);
+    await settle();
+    const none = await page.evaluate(() => window.bare.intents.filter((intent) => intent.type === 'doorToggled'));
+    check(tilingId + ': a press at the middle of that cell works no door', none.length === 0, none);
+
+    // The fog: dark over hexagons the light does not reach, clear over the one it does.
+    await page.evaluate(setBare, { light: lit(grid, [HEX_BOARD.seen]) });
+    await settle();
+    await settle();
+    const brightness = ([red, green, blue]) => red + green + blue;
+    const centreIn = ([tiling, cell]) => Kit.tiling.of(tiling).centre(cell);
+    const clear = await page.evaluate(pixelAtBoardPoint, ['under', await page.evaluate(centreIn, [tilingId, HEX_BOARD.seen])]);
+    const dark = await page.evaluate(pixelAtBoardPoint, ['under', await page.evaluate(centreIn, [tilingId, HEX_BOARD.unseen])]);
+    await shot('board-' + tilingId + '-fog');
+    check(tilingId + ': the hexagon the light reaches reads brighter than one it does not (' + brightness(clear) + ' against ' + brightness(dark) + ')', brightness(clear) >= brightness(dark) + HEX_BOARD.fogBrighterBy, { clear, dark });
+    await page.evaluate(setBare, { light: null });
+
+    // Art with its corner past the board's edge shows on the board and not beyond it.
+    const address = await page.evaluate(flatPicture, [HEX_BOARD.art.colour, HEX_BOARD.art.side]);
+    await page.evaluate(setBare, { art: [{ id: 'picture', src: address, x: HEX_BOARD.art.x, y: HEX_BOARD.art.y, w: HEX_BOARD.art.w, h: HEX_BOARD.art.h }] });
+    await settle();
+    await settle();
+    // The art lies under the ground, so what is read is the art canvas's neighbour: the whole under canvas, where the picture was painted, then the ground over it, so the test hides the ground by asking for a board of no ground at the edge.
+    const inside = await page.evaluate(pixelAtBoardPoint, ['under', await page.evaluate(([tiling, cell]) => Kit.tiling.of(tiling).centre(cell), [tilingId, HEX_BOARD.artInside])]);
+    // The picture is one colour, magenta: green is the least of the three where it shows, so green well under red and blue says the art is drawn.
+    check(tilingId + ': art laid under the board shows on a hexagon of the board (the picture is read: ' + inside.slice(0, 3).join(', ') + ')', inside[0] - inside[1] >= HEX_BOARD.artShowsBy && inside[2] - inside[1] >= HEX_BOARD.artShowsBy, inside);
+    // Just outside the board's rim the fog is thin: art that is not clipped to the board would show there, so the same points are read with and without the picture.
+    const rimWith = await page.evaluate(rimPixelsOutside, [tilingId, HEX_BOARD.map[0].length, HEX_BOARD.map.length, HEX_BOARD.rimOutwardCells]);
+    await page.evaluate(setBare, { art: [] });
+    await settle();
+    await settle();
+    const rimWithout = await page.evaluate(rimPixelsOutside, [tilingId, HEX_BOARD.map[0].length, HEX_BOARD.map.length, HEX_BOARD.rimOutwardCells]);
+    const changedByArt = rimWith.filter((pixel, index) => pixel.some((channel, at) => Math.abs(channel - rimWithout[index][at]) > HEX_BOARD.pixelDifference));
+    check(tilingId + ': art laid past the board\'s edge paints nothing outside the board: ' + rimWith.length + ' points just past its rim read the same with and without the picture', rimWith.length >= HEX_BOARD.leastRimPoints && changedByArt.length === 0, { points: rimWith.length, changed: changedByArt.slice(0, 3) });
+
+    // The arrow keys walk the cursor: each press of one key moves it, on every row and column.
+    await page.evaluate(() => (window.bare.intents.length = 0));
+    await page.focus('#bare-board .ui-board');
+    const steps = [];
+    for (let press = 0; press < 3; press++) {
+      await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('Enter');
+      await settle();
+      steps.push(await page.evaluate(() => window.bare.intents.filter((intent) => intent.type === 'cellChosen').map((intent) => intent.y)));
+    }
+    const rows = steps[steps.length - 1];
+    check(tilingId + ': three presses of the down arrow take the cursor down three rows', rows.length >= 3 && rows[rows.length - 1] - rows[rows.length - 3] === 2, steps);
+    await page.evaluate(() => window.bare.dispose());
+  }
+}
+
 async function main() {
   const session = await openArcade({ size: WINDOW });
   const { page } = session;
@@ -1915,6 +2134,7 @@ async function main() {
   try {
     await showChecks(tools);
     await bareChecks(tools);
+    await hexChecks(tools);
     await regionChecks(tools);
     await adoptionChecks(tools);
     await barbGreyChecks(tools);

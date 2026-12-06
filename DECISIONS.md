@@ -2752,3 +2752,25 @@ puts the focus where the page's `returnFocus` says, once the page has redrawn: t
 Cancel happened, and only the page knows where the person came from. **Rejected:** the panel guessing a
 place to focus (it is gone by then, and cannot know the page), and every page writing its own timer.
 **Not claims, so not checked:** how many lines the demo's log keeps, and the demo's own words after Cancel.
+
+## The board draws one grid at a time and takes its grid from the board; hexagon marks are areas, not dots
+
+**Decision.** `Kit.ui.Board` reads `board.tiling` ('square' by default, 'hex-pointy', 'hex-flat') and every board
+module follows it: the camera fits a board to the box its cells fill, a press names the hexagon under it, a
+wall or door is a segment between two shared corners, the fog is a small image sampled by hexagon and scaled up
+with smoothing, a picture is clipped to the union of the cells, and a piece is placed by its middle (a large
+piece by the mean of its cells' middles). Distance on hexagons is steps; a fog brush covers the cells within
+`floor(radius + 0.5)` steps. Squares keep their own short sums, so a board that names no grid is drawn and pressed
+exactly as before (`tools/test-board-tiling.js` compares the two). On hexagons the reach, a template, a brush
+and the selection are soft filled areas with one outline weight, never a mark on each cell, and every colour,
+alpha and width of them is a row of `HEX_LOOK` in `kit/board-draw.js`, so the restyle planned in the visual audit
+is a table edit. A finger works a door within half of `TUNING.doorLeastPress` (44 px) of its side and paints
+with a brush at least `TUNING.brushLeastPress` (44 px) wide at any zoom; a mouse keeps the tool's own reach.
+**Why.** The hexagon engine (sight, light, doors, the map maker's model) already existed but the board and the map
+maker screen drew and pressed squares only, so a hexagon map could not be made or played. **Rejected:** a
+second board component for hexagons (every prop and test would be written twice), and drawing hexagon reach
+with the square board's dots (the owner calls the dots an eyesore; the audit asks for one soft area).
+**Not claims, so not checked:** that the hexagon fog's soft edge reads well at every zoom (looked at in
+pictures only), and that a viewer is sent the map's picture (the viewer-view has no art row, as before).
+**Limit.** A wall on a hexagon is named by the side it is given on, not by a name shared by the two cells, so a map
+that lays the same boundary twice from both cells has two walls that look as one.

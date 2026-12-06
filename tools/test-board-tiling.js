@@ -1,0 +1,399 @@
+#!/usr/bin/env node
+/**
+ * Tests for the board's camera, geometry, picture and gestures on every grid: squares, hexagons with a point up
+ * and hexagons with a flat side up (kit/board-camera.js, kit/board-geometry.js, kit/board-picture.js,
+ * kit/board-gestures.js). A board names its grid with `tiling`; one that names none is squares, and the square
+ * answers are the ones tools/test-kit.js holds.
+ *
+ * Run: node tools/test-board-tiling.js
+ *
+ * Each answer on hexagons is held against a witness worked out another way: where a cell is drawn against the
+ * cell a point inside it names, an outline against the sides of its cells, a door's reach against its distance to a
+ * side, a touch's reach against the fingertip's width.
+ *
+ * The kit is loaded as a selection (the files named and what they declare they need), so a missing @needs fails here.
+ */
+'use strict';
+
+const assert = require('assert');
+const { load } = require('./dev/modules');
+
+const Kit = load(['board-gestures', 'board-picture', 'viewer-view', 'map-make']);
+const { boardCamera, boardGeometry, boardPicture, boardGestures, tiling: tilings } = Kit;
+
+/** The two grids of hexagons, by Kit.tiling id. */
+const HEX_GRIDS = ['hex-pointy', 'hex-flat'];
+/** A board's size in cells, and the box a viewer sees it through, CSS pixels. */
+const COLUMNS = 6;
+const ROWS = 5;
+const VIEWPORT = { width: 600, height: 480 };
+/** Largest difference allowed between two lengths that should be equal: room for float rounding only. */
+const TOLERANCE = 1e-6;
+/** Where a point is placed away from a cell's middle, as a share of the cell's own radius, to be inside it with room to spare. */
+const WELL_INSIDE = 0.6;
+/** The cell the door and drag checks use: an odd row and odd column, where a hex grid shifts. */
+const HERE = { x: 3, y: 1 };
+/** A tall board's size in cells, for a cell far from the corner where rows and columns differ from the grid's units. */
+const FAR_COLUMNS = 12;
+const FAR_ROWS = 20;
+/** A cell with room round it on every side, for a brush two steps wide. */
+const MIDDLE_OF_BOARD = { x: 3, y: 2 };
+/** CSS pixels a cell is drawn across in the gesture checks: small, as on a phone's whole-board view. */
+const SMALL_ZOOM = 30;
+/** How far from a door's side a finger presses, CSS pixels: past a mouse's reach, within half a fingertip (22). */
+const FINGER_GAP_PX = 18;
+/** A fingertip's width, CSS pixels (Kit.boardGestures.TUNING.pieceLeastPress), and a zoom at which it is more than two cells across. */
+const FINGERTIP_PX = 44;
+const FAR_OUT_ZOOM = 18;
+
+const tests = [];
+const test = (name, body) => tests.push({ name, body });
+const same = (actual, expected, what) => assert.deepStrictEqual(actual, expected, what);
+const near = (actual, expected, what) => assert.ok(Math.abs(actual - expected) < TOLERANCE, what + ' (' + actual + ' against ' + expected + ')');
+
+const FLOOR = { id: 'floor' };
+const DOOR_TERRAIN = { isDoor: true, blocksSight: true, blocksMove: true };
+/** A board of open floor on a grid, with edge rows laid on its cells' sides. */
+const boardOn = (tilingId, edges = [], columns = COLUMNS, rows = ROWS) => {
+  const board = Kit.grid(columns, rows, { fill: () => FLOOR });
+  board.tiling = tilingId;
+  board.edges = edges.length ? Kit.edges(edges, tilingId) : null;
+  return board;
+};
+const everyCell = (columns = COLUMNS, rows = ROWS) => Array.from({ length: columns * rows }, (_unused, index) => ({ x: index % columns, y: Math.floor(index / columns) }));
+
+// ---- the camera ----------------------------------------------------------------------------------------------------
+
+test('the camera fits a board of hexagons by the box they fill, not by columns and rows', () => {
+  HEX_GRIDS.forEach((id) => {
+    const grid = tilings.of(id), extent = grid.extent(COLUMNS, ROWS);
+    const camera = boardCamera.fit(boardOn(id), VIEWPORT);
+    near(camera.x, extent.width / 2, id + ': centred across');
+    near(camera.y, extent.height / 2, id + ': centred down');
+    // The zoom is the one that fits the extent, which is not the one that fits columns by rows.
+    const byExtent = boardCamera.ZOOM_LIMITS.fitMax;
+    assert.ok(camera.zoom <= byExtent, id + ': never past the fit limit');
+    const squares = boardCamera.fit(boardOn('square'), VIEWPORT);
+    assert.notStrictEqual(camera.y, squares.y, id + ': the board is not as tall as squares of the same rows');
+  });
+  same(boardCamera.fit(boardOn('square'), VIEWPORT), boardCamera.fit(Kit.grid(COLUMNS, ROWS, { fill: () => FLOOR }), VIEWPORT), 'a board that names squares fits as one that names nothing');
+});
+
+test('the camera is held inside the box a board of hexagons fills', () => {
+  HEX_GRIDS.forEach((id) => {
+    const extent = tilings.of(id).extent(COLUMNS, ROWS);
+    const held = boardCamera.held({ x: 1000, y: -1000, zoom: 40 }, boardOn(id));
+    near(held.x, extent.width, id + ': stopped at the far side of the box, not at the column count');
+    near(held.y, 0, id + ': stopped at the top');
+  });
+});
+
+test('the cells in view of a board of hexagons include the cells a half-cell shift puts into the view', () => {
+  HEX_GRIDS.forEach((id) => {
+    const board = boardOn(id), grid = tilings.of(id);
+    const whole = boardCamera.cellsInView(boardCamera.fit(board, VIEWPORT), VIEWPORT, board);
+    same([whole.x0, whole.y0, whole.x1, whole.y1], [0, 0, COLUMNS, ROWS], id + ': the whole board in view is every cell');
+    // A view just round the middle of one cell holds that cell, whichever way the grid shifts it.
+    const middle = grid.centre(HERE), tight = { x: middle.x, y: middle.y, zoom: 100 };
+    const range = boardCamera.cellsInView(tight, { width: 40, height: 40 }, board);
+    assert.ok(range.x0 <= HERE.x && HERE.x < range.x1 && range.y0 <= HERE.y && HERE.y < range.y1, id + ': the cell at the middle of the view is in the range');
+    // On a tall board the rows are closer than a unit apart, so a far cell is a long way from the row its y would name on squares.
+    const tall = boardOn(id, [], FAR_COLUMNS, FAR_ROWS), farCell = { x: FAR_COLUMNS - 2, y: FAR_ROWS - 3 }, farMiddle = grid.centre(farCell);
+    const farRange = boardCamera.cellsInView({ x: farMiddle.x, y: farMiddle.y, zoom: 100 }, { width: 40, height: 40 }, tall);
+    assert.ok(farRange.x0 <= farCell.x && farCell.x < farRange.x1 && farRange.y0 <= farCell.y && farCell.y < farRange.y1, id + ': a far cell at the middle of the view is in the range, ' + JSON.stringify(farRange));
+  });
+});
+
+// ---- the geometry --------------------------------------------------------------------------------------------------
+
+test('a point inside a hexagon names that hexagon, and its middle is where the grid puts it', () => {
+  HEX_GRIDS.forEach((id) => {
+    const grid = tilings.of(id);
+    everyCell().forEach((cell) => {
+      const middle = boardGeometry.centreOf(cell, grid);
+      same(JSON.parse(JSON.stringify(middle)), JSON.parse(JSON.stringify(grid.centre(cell))), id + ': the middle of ' + JSON.stringify(cell));
+      same(JSON.parse(JSON.stringify(boardGeometry.cellAt(middle, grid))), cell, id + ': a middle names its cell');
+      const corner = grid.corners(cell)[0];
+      const inside = { x: middle.x + (corner.x - middle.x) * WELL_INSIDE, y: middle.y + (corner.y - middle.y) * WELL_INSIDE };
+      // JSON, since a hexagon grid may name column 0 or row 0 as -0, which is the same cell.
+      same(JSON.parse(JSON.stringify(boardGeometry.cellAt(inside, grid))), cell, id + ': a point toward a corner, well inside, names it');
+    });
+  });
+  same(boardGeometry.cellAt({ x: 2.7, y: 3.2 }), { x: 2, y: 3 }, 'control: with no grid, squares');
+  same(boardGeometry.snap({ x: 2.7, y: 3.2 }, 'centre', tilings.of('hex-pointy')), tilings.of('hex-pointy').centre(tilings.of('hex-pointy').cellAt({ x: 2.7, y: 3.2 })), 'snapping to a cell\'s middle on hexagons is the hexagon\'s middle');
+});
+
+test('the outline of hexagons is the sides that face no cell of the set', () => {
+  HEX_GRIDS.forEach((id) => {
+    const grid = tilings.of(id);
+    const one = boardGeometry.outline([HERE], grid);
+    assert.strictEqual(one.length, 1, id + ': one loop');
+    assert.strictEqual(one[0].length, 6, id + ': one hexagon has six corners');
+    const neighbour = grid.neighbours(HERE)[0];
+    const two = boardGeometry.outline([HERE, neighbour], grid);
+    assert.strictEqual(two.length, 1, id + ': two cells that share a side are one loop');
+    assert.strictEqual(two[0].length, 10, id + ': round two hexagons that share a side, ten corners: six and six less the two they share');
+    // The ring of a cell and its six neighbours has no hole; the six alone have one.
+    const ring = grid.neighbours(HERE);
+    assert.strictEqual(boardGeometry.outline([HERE, ...ring], grid).length, 1, id + ': a cell and its ring: one loop');
+    assert.strictEqual(boardGeometry.outline(ring, grid).length, 2, id + ': the ring alone: an outer loop and the loop round the hole');
+    // Every rim segment is a side of a cell in the set: it joins two corners of one of them.
+    const segments = boardGeometry.rimSegments([HERE, neighbour], grid);
+    assert.strictEqual(segments.length, 10, id + ': two hexagons have ten sides that face outward');
+  });
+  same(boardGeometry.outline([{ x: 1, y: 1 }]), [[{ x: 1, y: 1 }, { x: 2, y: 1 }, { x: 2, y: 2 }, { x: 1, y: 2 }]], 'control: a square cell with no grid keeps its four corners');
+});
+
+test('a door on the side of a hexagon is found from either cell and from near the side, not from far', () => {
+  HEX_GRIDS.forEach((id) => {
+    const grid = tilings.of(id), sides = Kit.edges.sidesFor(id);
+    sides.forEach((side) => {
+      const across = Kit.edges.cellAcross(HERE, side, id);
+      const board = boardOn(id, [{ x: HERE.x, y: HERE.y, side, blocksSight: true, blocksMove: true, isDoor: true }]);
+      const segment = boardGeometry.sideSegment(HERE, side, grid);
+      const middle = { x: (segment.x0 + segment.x1) / 2, y: (segment.y0 + segment.y1) / 2 };
+      // The kit keeps a boundary on one of its two cells, so the door found may be named from the cell across: it is the same side drawn.
+      const sameSide = (door) => {
+        if (!door) return false;
+        const found = boardGeometry.sideSegment(door, door.side, grid), key = (point) => point.x.toFixed(6) + ',' + point.y.toFixed(6);
+        const ends = (part) => [key({ x: part.x0, y: part.y0 }), key({ x: part.x1, y: part.y1 })].sort().join('|');
+        return ends(found) === ends(segment);
+      };
+      assert.ok(sameSide(boardGeometry.doorAt(board, middle, 0.1)), id + ': the door on side ' + side + ' is found at the middle of its side');
+      // Pressed a hair into the cell across, or a hair into this cell, the same boundary is the door.
+      const outward = { x: middle.x - grid.centre(HERE).x, y: middle.y - grid.centre(HERE).y };
+      assert.ok(sameSide(boardGeometry.doorAt(board, { x: middle.x + outward.x * 0.05, y: middle.y + outward.y * 0.05 }, 0.1)), id + ': and from a hair past it, in ' + JSON.stringify(across));
+      assert.ok(sameSide(boardGeometry.doorAt(board, { x: middle.x - outward.x * 0.05, y: middle.y - outward.y * 0.05 }, 0.1)), id + ': and from a hair inside this cell');
+      assert.strictEqual(boardGeometry.doorAt(board, grid.centre(HERE), 0.1), null, id + ': the middle of the cell is far from every side');
+    });
+  });
+});
+
+test('a brush on hexagons covers the cells within so many steps, never a square of them', () => {
+  HEX_GRIDS.forEach((id) => {
+    const board = boardOn(id), grid = tilings.of(id);
+    const middle = grid.centre(MIDDLE_OF_BOARD);
+    same(boardGeometry.brushCells(middle, 0, board), [MIDDLE_OF_BOARD], id + ': radius 0 is the cell');
+    const radiusOne = boardGeometry.brushCells(middle, 1, board);
+    assert.strictEqual(radiusOne.length, 7, id + ': radius 1 is a cell and its six neighbours');
+    radiusOne.forEach((cell) => assert.ok(grid.steps(MIDDLE_OF_BOARD, cell) <= 1, id + ': every cell is within one step'));
+    assert.strictEqual(boardGeometry.brushCells(middle, 2, board).length, 19, id + ': radius 2 is nineteen cells');
+  });
+});
+
+test('a piece is chosen by a press on its hexagon\'s disc, and one that is two cells wide stands between its cells', () => {
+  HEX_GRIDS.forEach((id) => {
+    const grid = tilings.of(id);
+    const pieces = [{ id: 'a', x: HERE.x, y: HERE.y }, { id: 'big', x: 0, y: 0, size: 2 }];
+    assert.strictEqual(boardGeometry.pieceAt(pieces, grid.centre(HERE), undefined, grid).id, 'a', id + ': a press on the middle of its cell chooses it');
+    assert.strictEqual(boardGeometry.pieceAt(pieces, { x: grid.centre(HERE).x + 2, y: grid.centre(HERE).y }, undefined, grid), null, id + ': a press two cells away is nothing');
+    const middle = boardGeometry.pieceCentre(pieces[1], grid);
+    const cells = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 1 }, { x: 1, y: 1 }].map((cell) => grid.centre(cell));
+    near(middle.x, cells.reduce((sum, centre) => sum + centre.x, 0) / 4, id + ': the big piece\'s middle is the mean of its four cells\' middles, x');
+    near(middle.y, cells.reduce((sum, centre) => sum + centre.y, 0) / 4, id + ': and y');
+    assert.strictEqual(boardGeometry.pieceAt(pieces, middle, undefined, grid).id, 'big', id + ': a press at that middle chooses it');
+  });
+});
+
+test('a distance on hexagons is counted in steps: no diagonal is shorter', () => {
+  HEX_GRIDS.forEach((id) => {
+    const grid = tilings.of(id);
+    const from = { x: 1, y: 1 }, to = { x: 4, y: 3 };
+    const steps = grid.steps(from, to);
+    const walked = boardGeometry.pathDistance([from, to], { unitsPerCell: 5, unitName: 'ft' }, grid);
+    assert.strictEqual(walked.distance, steps * 5, id + ': the walk costs five feet a step');
+    const ruled = boardGeometry.rulerDistance([grid.centre(from), grid.centre(to)], { unitsPerCell: 5, unitName: 'ft' }, grid);
+    assert.strictEqual(ruled.label, steps * 5 + ' ft', id + ': the ruler says the same');
+  });
+});
+
+// ---- the picture ---------------------------------------------------------------------------------------------------
+
+test('a wall on a side of a hexagon is drawn along that side, and shows when either cell beside it is seen', () => {
+  HEX_GRIDS.forEach((id) => {
+    const grid = tilings.of(id), side = Kit.edges.sidesFor(id)[1], across = Kit.edges.cellAcross(HERE, side, id);
+    const board = boardOn(id, [{ x: HERE.x, y: HERE.y, side, blocksSight: true, blocksMove: true }]);
+    const light = Array.from({ length: COLUMNS * ROWS }, () => 0);
+    same(boardPicture.walls(board, light), [], id + ': seen from nowhere, nothing is drawn');
+    light[across.y * COLUMNS + across.x] = 1;
+    const drawn = boardPicture.walls(board, light);
+    assert.strictEqual(drawn.length, 1, id + ': seen from the cell across, it is drawn');
+    const wanted = boardGeometry.sideSegment(HERE, side, grid);
+    const ends = (part) => [[part.x0, part.y0], [part.x1, part.y1]].sort((first, second) => first[0] - second[0] || first[1] - second[1]);
+    same(ends(drawn[0]), ends(wanted), id + ': along the side it stands on');
+    assert.ok(Math.abs(drawn[0].x1 - drawn[0].x0) > 0 || Math.abs(drawn[0].y1 - drawn[0].y0) > 0, id + ': a segment of some length');
+  });
+});
+
+test('the grid of hexagons draws each shared side once', () => {
+  HEX_GRIDS.forEach((id) => {
+    const grid = tilings.of(id);
+    const edges = boardPicture.gridEdges({ x0: 0, y0: 0, x1: 2, y1: 1 }, grid);
+    assert.strictEqual(edges.length, 11, id + ': two hexagons in a row have eleven sides, the shared one counted once');
+    const wholeBoard = boardPicture.gridEdges({ x0: 0, y0: 0, x1: COLUMNS, y1: ROWS }, grid);
+    const keys = new Set(wholeBoard.map((edge) => [edge.x0 + ',' + edge.y0, edge.x1 + ',' + edge.y1].sort().join('|')));
+    assert.strictEqual(keys.size, wholeBoard.length, id + ': no side is listed twice');
+  });
+});
+
+test('the fog of hexagons is sampled by hexagon: a texel takes the darkness of the cell its middle lies in', () => {
+  HEX_GRIDS.forEach((id) => {
+    const grid = tilings.of(id), board = boardOn(id);
+    // Only cell HERE is lit.
+    const light = Array.from({ length: COLUMNS * ROWS }, (_unused, index) => (index === HERE.y * COLUMNS + HERE.x ? 1 : 0));
+    const map = boardPicture.fog(board, light);
+    const texels = boardPicture.shadeTexels(map, grid, 4, 100000);
+    const at = (point) => {
+      const column = Math.floor(((point.x - texels.x0) / texels.width) * texels.columns), row = Math.floor(((point.y - texels.y0) / texels.height) * texels.rows);
+      return texels.darkness[row * texels.columns + column];
+    };
+    const middle = grid.centre(HERE);
+    assert.strictEqual(at(middle), 0, id + ': the middle of the lit cell is clear');
+    const farCell = { x: 0, y: ROWS - 1 };
+    assert.strictEqual(at(grid.centre(farCell)), 255, id + ': the middle of a cell that is not lit is dark');
+    assert.ok(texels.columns * texels.rows <= 100000, id + ': within the most texels asked');
+    const capped = boardPicture.shadeTexels(map, grid, 64, 500);
+    assert.ok(capped.columns * capped.rows <= 500 * 1.5, id + ': a small allowance caps the texels (' + capped.columns * capped.rows + ')');
+  });
+});
+
+test('a point in a loop of corners is found for slanted sides as for upright ones', () => {
+  HEX_GRIDS.forEach((id) => {
+    const grid = tilings.of(id), loops = boardGeometry.outline([HERE], grid);
+    assert.ok(boardPicture.isInside(loops, grid.centre(HERE)), id + ': the middle is inside');
+    assert.ok(!boardPicture.isInside(loops, grid.centre({ x: HERE.x + 2, y: HERE.y })), id + ': a cell two away is outside');
+    // Just inside and just outside each corner's side, along the middle of every side.
+    Kit.edges.sidesFor(id).forEach((side) => {
+      const segment = boardGeometry.sideSegment(HERE, side, grid), middle = grid.centre(HERE);
+      const edgeMiddle = { x: (segment.x0 + segment.x1) / 2, y: (segment.y0 + segment.y1) / 2 };
+      const inside = { x: middle.x + (edgeMiddle.x - middle.x) * 0.9, y: middle.y + (edgeMiddle.y - middle.y) * 0.9 };
+      const outside = { x: middle.x + (edgeMiddle.x - middle.x) * 1.1, y: middle.y + (edgeMiddle.y - middle.y) * 1.1 };
+      assert.ok(boardPicture.isInside(loops, inside) && !boardPicture.isInside(loops, outside), id + ': ' + side + ': the side is the line between in and out');
+    });
+  });
+});
+
+// ---- the gestures --------------------------------------------------------------------------------------------------
+
+/** A gesture context on a board of hexagons, seen at SMALL_ZOOM from its middle. */
+const contextOn = (tilingId, edges = [], extra = {}) => {
+  const board = boardOn(tilingId, edges), grid = tilings.of(tilingId), extent = grid.extent(COLUMNS, ROWS);
+  const viewport = { width: 400, height: 320 };
+  return { camera: { x: extent.width / 2, y: extent.height / 2, zoom: SMALL_ZOOM }, viewport, board, pieces: [{ id: 'wren', x: HERE.x, y: HERE.y, name: 'Wren' }], can: { movePieces: ['wren'], toggleDoors: true, paintFog: true }, viewer: 'me', ...extra };
+};
+const screenOf = (context, point) => boardCamera.toScreen(context.camera, context.viewport, point);
+const play = (rows, context) => rows.reduce((so, row) => { const next = boardGestures.step(so.state, row, context); return { state: next.state, intents: so.intents.concat(next.intents) }; }, { state: boardGestures.initial(), intents: [] });
+const press = (context, point, extra = {}) => ({ type: 'down', pointerId: 1, button: 0, pointerType: 'mouse', time: 0, ...screenOf(context, point), ...extra });
+const moveTo = (context, point, time = 100) => ({ type: 'move', pointerId: 1, time, ...screenOf(context, point) });
+const lift = (context, point, time = 200) => ({ type: 'up', pointerId: 1, time, ...screenOf(context, point) });
+
+test('a tap on a hexagon chooses that cell, and a drag of a piece lands on the hexagon the hand ends over', () => {
+  HEX_GRIDS.forEach((id) => {
+    const context = contextOn(id), grid = tilings.of(id);
+    const target = { x: 1, y: 3 };
+    same(play([press(context, grid.centre(target)), lift(context, grid.centre(target))], context).intents, [{ type: 'cellChosen', x: 1, y: 3 }], id + ': a tap names the hexagon under it');
+    const moved = play([press(context, grid.centre(HERE)), moveTo(context, grid.centre({ x: 2, y: 1 })), moveTo(context, grid.centre(target)), lift(context, grid.centre(target))], context).intents;
+    assert.strictEqual(moved.length, 1, id + ': one report');
+    same([moved[0].type, moved[0].id, moved[0].from, moved[0].to], ['pieceMoved', 'wren', HERE, target], id + ': the piece is moved from its cell to the cell it ends over');
+    assert.ok(moved[0].distance > 0 && moved[0].distance % 5 === 0, id + ': the distance is whole steps of five feet (' + moved[0].distance + ')');
+    // While held, the piece follows the hand: its preview carries the point it is drawn at.
+    const held = play([press(context, grid.centre(HERE)), moveTo(context, { x: grid.centre(HERE).x + 0.3, y: grid.centre(HERE).y + 0.2 })], context);
+    const preview = boardGestures.preview(held.state, context);
+    assert.ok(preview.drag && preview.drag.centre, id + ': the preview of a held piece carries the point to draw its middle at');
+    near(preview.drag.centre.x, grid.centre(HERE).x + 0.3, id + ': it follows the hand across');
+    near(preview.drag.centre.y, grid.centre(HERE).y + 0.2, id + ': and down');
+  });
+});
+
+test('a finger works a door from within half a fingertip of its side at any zoom; a mouse from the kit\'s reach alone', () => {
+  HEX_GRIDS.forEach((id) => {
+    const grid = tilings.of(id), side = Kit.edges.sidesFor(id)[2];
+    // The only piece stands far from the door, so a press by it is not a press near a piece.
+    const context = contextOn(id, [{ x: HERE.x, y: HERE.y, side, blocksSight: true, blocksMove: true, isDoor: true }], { pieces: [{ id: 'wren', x: 0, y: ROWS - 1, name: 'Wren' }] });
+    const segment = boardGeometry.sideSegment(HERE, side, grid);
+    const middle = { x: (segment.x0 + segment.x1) / 2, y: (segment.y0 + segment.y1) / 2 };
+    const outward = { x: middle.x - grid.centre(HERE).x, y: middle.y - grid.centre(HERE).y }, length = Math.hypot(outward.x, outward.y);
+    // A point FINGER_GAP_PX away from the side, toward the cell's middle: inside the hexagon, so the cell is the door's own.
+    const gapCells = FINGER_GAP_PX / SMALL_ZOOM;
+    const pressed = { x: middle.x - (outward.x / length) * gapCells, y: middle.y - (outward.y / length) * gapCells };
+    const byTouch = play([press(context, pressed, { pointerType: 'touch' }), lift(context, pressed)], context).intents;
+    assert.strictEqual(byTouch.length, 1, id + ': a finger ' + FINGER_GAP_PX + ' px from the side does something');
+    assert.strictEqual(byTouch[0].type, 'doorToggled', id + ': it works the door');
+    const byMouse = play([press(context, pressed), lift(context, pressed)], context).intents;
+    assert.ok(byMouse.every((intent) => intent.type !== 'doorToggled'), id + ': a mouse the same distance away does not: it is a tap on the cell');
+    assert.ok(boardGestures.TUNING.doorLeastPress >= FINGERTIP_PX, id + ': the least press is a fingertip');
+  });
+});
+
+test('a finger paints the fog with a brush at least a fingertip wide, and a mouse with the tool\'s size', () => {
+  HEX_GRIDS.forEach((id) => {
+    const grid = tilings.of(id), context = contextOn(id, [], { tool: { id: 'fog', size: 0, reveal: true } });
+    // Zoomed far out, as on a phone's whole-board view: a fingertip is more than two cells across.
+    context.camera = { ...context.camera, zoom: FAR_OUT_ZOOM };
+    const at = grid.centre(HERE);
+    const cellsOf = (pointerType) => play([press(context, at, { pointerType }), lift(context, at)], context).intents.flatMap((intent) => (intent.type === 'fogPainted' ? intent.cells : []));
+    const byMouse = cellsOf('mouse'), byTouch = cellsOf('touch');
+    assert.strictEqual(byMouse.length, 1, id + ': a mouse paints the one cell');
+    assert.ok(byTouch.length > byMouse.length, id + ': a finger, with cells ' + FAR_OUT_ZOOM + ' px across, paints more than one (' + byTouch.length + ')');
+  });
+});
+
+test('the arrow keys step the cursor over hexagons without sticking, on every row and column', () => {
+  HEX_GRIDS.forEach((id) => {
+    const context = contextOn(id);
+    ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp'].forEach((key) => {
+      const first = play([{ type: 'key', key }], context).state;
+      const second = boardGestures.step(first, { type: 'key', key }, context).state;
+      assert.notDeepStrictEqual(second.cursor, first.cursor, id + ': ' + key + ' moves again');
+    });
+  });
+});
+
+// ---- squares are as they were --------------------------------------------------------------------------------------
+
+test('squares: a board that names squares, and one that names nothing, are drawn and pressed alike', () => {
+  const named = boardOn('square', [{ x: 2, y: 2, side: 'north', blocksSight: true, blocksMove: true }]);
+  const plain = Kit.grid(COLUMNS, ROWS, { fill: () => FLOOR });
+  plain.edges = Kit.edges([{ x: 2, y: 2, side: 'north', blocksSight: true, blocksMove: true }]);
+  const light = Array.from({ length: COLUMNS * ROWS }, () => 1);
+  same(boardPicture.walls(named, light), boardPicture.walls(plain, light), 'the walls');
+  same(boardPicture.ground(named, light), boardPicture.ground(plain, light), 'the ground runs');
+  same(boardPicture.fog(named, light), boardPicture.fog(plain, light), 'the fog');
+  same(boardGeometry.brushCells({ x: 2.5, y: 2.5 }, 1, named), boardGeometry.brushCells({ x: 2.5, y: 2.5 }, 1, plain), 'the brush');
+  same(boardCamera.cellsInView({ x: 3, y: 2.5, zoom: 40 }, VIEWPORT, named), boardCamera.cellsInView({ x: 3, y: 2.5, zoom: 40 }, VIEWPORT, plain), 'the cells in view');
+});
+
+// ---- the viewer's view and the map, joined to the hexagons -----------------------------------------------------------
+
+test('a scene on hexagons is sent with its grid, its doors and walls on the grid\'s sides, and goes back to a map unchanged', () => {
+  HEX_GRIDS.forEach((id) => {
+    const sides = Kit.edges.sidesFor(id);
+    let map = Kit.mapMake.blank({ w: 5, h: 4, tiling: id, tile: 'floor' });
+    map = Kit.mapMake.wallSet(map, { x: 1, y: 1, side: sides[1] }, 'wall');
+    map = Kit.mapMake.doorAdded(map, { id: 'gate', x: 2, y: 2, side: sides[2], state: 'shut' });
+    const view = Kit.viewerView.of(Kit.mapMake.sceneOf(map), { id: 'gm', seesAll: true });
+    assert.strictEqual(view.board.tiling, id, id + ': the view\'s board names its grid');
+    assert.strictEqual(view.things.walls.length, 1, id + ': the wall is sent');
+    assert.strictEqual(view.things.doors[0].side, sides[2], id + ': the door keeps its side');
+    const back = Kit.mapMake.mapOfView(view);
+    assert.strictEqual(back.tiling, id, id + ': the map read back lies on the same grid');
+    same(back.walls, map.walls, id + ': with the same walls');
+    // A door on a side the grid has not (north on pointy hexagons, east on flat ones) is refused, not guessed at.
+    const strange = id === 'hex-pointy' ? 'north' : 'east';
+    assert.throws(() => Kit.viewerView.of({ ...Kit.mapMake.sceneOf(map), things: { doors: [{ id: 'odd', x: 1, y: 1, side: strange, state: 'shut' }] } }, { id: 'gm', seesAll: true }), /has side/, id + ': a side the grid has not is refused');
+  });
+  assert.throws(() => Kit.viewerView.of({ board: { w: 2, h: 2, tiles: ['floor', 'floor', 'floor', 'floor'], tiling: 'triangles' }, things: {} }, { id: 'gm', seesAll: true }), /tiling/, 'a grid that is not a tiling is refused in words');
+});
+
+let failed = 0;
+tests.forEach(({ name, body }) => {
+  try {
+    body();
+    console.log('ok    ' + name);
+  } catch (error) {
+    failed++;
+    console.log('FAIL  ' + name + '\n      ' + error.message);
+  }
+});
+console.log('test-board-tiling: ' + (tests.length - failed) + ' passed, ' + failed + ' failed');
+process.exit(failed ? 1 : 0);

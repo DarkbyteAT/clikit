@@ -103,6 +103,24 @@ test('a view goes back onto the board: known cells have ground, unknown cells ha
   assert.strictEqual(wholeBoard.get(FAR.x, FAR.y).id, 'floor', 'the referee\'s board has the far cell');
 });
 
+test('a map on hexagons goes through the viewer view and onto the board with its walls on the hexagons\' sides', () => {
+  ['hex-pointy', 'hex-flat'].forEach((tilingId) => {
+    const side = Kit.edges.sidesFor(tilingId)[1];
+    const made = mapMake.wallSet(mapMake.blank({ w: WIDTH, h: HEIGHT, tiling: tilingId, tile: 'floor' }), { x: 1, y: 1, side }, 'wall');
+    const view = viewerView.of(mapMake.sceneOf(made), REFEREE);
+    assert.strictEqual(view.board.tiling, tilingId, tilingId + ': the view says which grid the board lies on');
+    const board = mapMake.boardOf(mapMake.mapOfView(view));
+    assert.strictEqual(board.tiling, tilingId, tilingId + ': and the board read back lies on it');
+    const light = view.board.seen;
+    const segments = boardPicture.walls(board, light);
+    assert.strictEqual(segments.length, 1, tilingId + ': the wall is drawn once');
+    const isSlanted = segments[0].x0 !== segments[0].x1 && segments[0].y0 !== segments[0].y1;
+    // Pointy hexagons have two upright sides (east, west) and flat ones two level sides (north, south); the other four slant.
+    const unslantedSides = tilingId === 'hex-pointy' ? ['east', 'west'] : ['north', 'south'];
+    assert.strictEqual(isSlanted, !unslantedSides.includes(side), tilingId + ': side ' + side + ' is drawn ' + (isSlanted ? 'slanted' : 'upright or level'));
+  });
+});
+
 test('a game\'s own door state is sent as its own row says, through the same join', () => {
   const maker = mapMake.configured({ doors: { states: { ajar: { label: 'Ajar', blocksMove: false, blocksSight: false } } } });
   const ownDoors = maker.doors;

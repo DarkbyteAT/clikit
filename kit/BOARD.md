@@ -67,9 +67,13 @@ type BoardGround = {
   w: number;                                   // columns
   h: number;                                   // rows
   get(x: number, y: number): Terrain | null | undefined;   // null, undefined, or any cell whose light is 0: drawn as fog only
-  edges?: EdgeSet | null;                      // Kit.edges(rows): rows are { x, y, side: 'north' | 'west', ...Terrain }
+  edges?: EdgeSet | null;                      // Kit.edges(rows, tiling): rows are { x, y, side, ...Terrain }; side is 'north' | 'west' on squares, and any side of the grid on hexagons
+  tiling?: 'square' | 'hex-pointy' | 'hex-flat';   // the grid the cells lie on (a key of Kit.tiling.KINDS); absent: squares. On hexagons a cell is { x, y } in offset columns and rows (Kit.tiling), the camera and fog and walls and doors and the reach of a press follow the hexagons, and the board is as wide and tall as Kit.tiling.of(id).extent(w, h) says, not w by h cells
 };
-type EdgeSet = { rows: Array<Cell & { side: 'north' | 'west' } & Partial<Terrain>>; at(x: number, y: number, side: string): object | undefined };
+type EdgeSet = { rows: Array<Cell & { side: string } & Partial<Terrain>>; at(x: number, y: number, side: string): object | undefined };
+
+/** A grid of cells: the object Kit.tiling.of(id) gives, id one of Kit.tiling.KINDS ('square', 'square-sides', 'hex-pointy', 'hex-flat'). */
+type Tiling = object;
 
 /** How far a cell is, what the unit is called, and how diagonals count: Kit.measure's vocabulary. */
 type Scale = {
@@ -78,7 +82,12 @@ type Scale = {
   rule?: 'alternating' | 'equal' | 'manhattan' | 'euclidean' | ((from: Cell, to: Cell) => number);   // default 'alternating'; a function returns cells
 };
 
-/** A map picture placed in cells, drawn under the grid. The picture is never drawn over a cell whose light is 0. */
+/**
+ * A map picture placed in cells, drawn under the grid. The picture is never drawn over a cell whose light is 0. On a
+ * board of hexagons x, y, w and h are in the grid's own units (Kit.tiling.of(id).extent), so a map made by
+ * Kit.mapMake.calibrateGrid, whose picture may reach past the board, is placed as it was solved; what lies past the
+ * board's cells is not drawn.
+ */
 type ArtLayer = { id: string; src: string; x: number; y: number; w: number; h: number; opacity?: number };
 
 /** One brightness per cell, 0 to 1, the cell (x, y) at y * board.w + x. Absent: every cell lit. */
@@ -368,10 +377,10 @@ switched off by a rule of the same weight that comes later, and every moving thi
 ## Pure functions (import without a browser)
 
 ```ts
-Kit.boardGeometry.cellAt(point: Point): Cell
-Kit.boardGeometry.snap(point: Point, mode: 'centre' | 'corner' | 'none'): Point
-Kit.boardGeometry.pieceAt(pieces: Piece[], point: Point): Piece | null            // the topmost piece under a point; stacks and large pieces counted
-Kit.boardGeometry.pieceNear(pieces: Piece[], point: Point, isUnder?, reach?: number): Piece | null   // pieceAt, else the nearest piece whose centre is within reach (cells); a tie: the one drawn on top
+Kit.boardGeometry.cellAt(point: Point, tiling?: Tiling): Cell                    // the cell a point lies in; squares when no grid is given
+Kit.boardGeometry.snap(point: Point, mode: 'centre' | 'corner' | 'none', tiling?: Tiling): Point
+Kit.boardGeometry.pieceAt(pieces: Piece[], point: Point, isUnder?, tiling?: Tiling): Piece | null            // the topmost piece under a point; stacks and large pieces counted
+Kit.boardGeometry.pieceNear(pieces: Piece[], point: Point, isUnder?, reach?: number, tiling?: Tiling): Piece | null   // pieceAt, else the nearest piece whose centre is within reach (cells); a tie: the one drawn on top
 Kit.boardGeometry.footprint(piece: Piece): Cell[]
 Kit.boardGeometry.stackSlots(count: number): Array<{ dx: number; dy: number; scale: number; name: 'below' | 'above' | 'held' }>   // where several pieces on one cell are drawn, and where each one's name starts
 Kit.boardGeometry.rulerDistance(points: Point[], scale?: Scale): { cells: number; distance: number; label: string }
@@ -379,14 +388,20 @@ Kit.boardGeometry.pathDistance(cells: Cell[], scale?: Scale): { cells: number; d
 Kit.boardGeometry.templateCells(template: Pick<Template, 'shape' | 'origin' | 'direction' | 'size' | 'width'>, scale?: Scale): Cell[]
 Kit.boardGeometry.marksAt(marks: Mark[], point: Point, tolerance: number): Mark[]  // marks whose ink passes within tolerance cells
 Kit.boardGeometry.erasable(marks: Mark[], can: Capabilities, viewer: string | null): Mark[]
-Kit.boardGeometry.doorAt(board: BoardGround, point: Point, tolerance: number): { x: number; y: number; side: 'north' | 'west' | null; isOpen: boolean } | null
+Kit.boardGeometry.doorAt(board: BoardGround, point: Point, tolerance: number): { x: number; y: number; side: string | null; isOpen: boolean } | null   // on hexagons the side is any of the grid's, the door found as the board holds it (a boundary is kept on one of its two cells)
+Kit.boardGeometry.sideSegment(cell: Cell, side: string, tiling?: Tiling): { x0; y0; x1; y1 }   // the straight run a side of a cell lies along, between two corners of the grid
+Kit.boardGeometry.rimSegments(cells: Cell[], tiling?: Tiling): Array<{ x0; y0; x1; y1 }>        // the sides of the cells that face no cell of the set, each once
+Kit.boardGeometry.pieceCentre(piece: Piece, tiling?: Tiling): Point               // the middle of a piece: the middle of its cell, or for a large piece the mean of its cells' middles
 Kit.boardCamera.toBoard(camera: Camera, viewport: Viewport, pixel: { x: number; y: number }): Point
 Kit.boardCamera.toScreen(camera: Camera, viewport: Viewport, point: Point): { x: number; y: number }
-Kit.boardCamera.fit(board: { w: number; h: number }, viewport: Viewport, limits?: ZoomLimits): Camera
+Kit.boardCamera.fit(board: { w: number; h: number; tiling?: string }, viewport: Viewport, limits?: ZoomLimits, range?): Camera   // to the box the board's cells fill: on hexagons the grid's extent, not columns by rows
+Kit.boardCamera.tilingOf(board): Tiling                                          // the grid a board names; squares when it names none. Cached by id
+Kit.boardCamera.isSquareGrid(tiling: Tiling): boolean                            // the fast path: squares keep their single-pass draw and hit tests
+Kit.boardCamera.boxOfRange(tiling: Tiling, range): { x0; y0; x1; y1 }            // the box of the plane the cells of a range fill
 Kit.boardCamera.panned(camera, deltaX, deltaY): Camera      // pixels
 Kit.boardCamera.zoomedAt(camera, viewport, pixel, factor, limits?): Camera
 Kit.boardCamera.cellsInView(camera, viewport, board): { x0, y0, x1, y1 }
-Kit.boardGeometry.outline(cells: Cell[]): Point[][]                               // the closed loops round a set of cells: turn corners only, clockwise outside, anticlockwise round a hole; O(cells)
+Kit.boardGeometry.outline(cells: Cell[], tiling?: Tiling): Point[][]                               // the closed loops round a set of cells: turn corners only, clockwise outside, anticlockwise round a hole; O(cells)
 Kit.boardGeometry.inset(loop: Point[], distance: number): Point[]                 // a loop of outline moved into its set
 Kit.boardGeometry.chipPlaces(chips, { blocked?, opening?, margin? }): Array<{ id: string; x: number; y: number; isClear: boolean }>   // where label chips go: clear of boxes and of each other, inside an opening
 Kit.boardPicture.regionRows(regions: Region[], { looks?, outlineOf? }?): Array<{ id; label; look: RegionLook; order: number; loops: Point[][]; anchors: Point[]; hatchParts: RegionPart[]; tintParts: RegionPart[] }>
@@ -423,9 +438,9 @@ module exports a name this table does not hold, or the table holds one that is n
 
 | Module | A page may rely on | The kit's own |
 |---|---|---|
-| `Kit.boardGeometry` | `DEFAULT_SCALE` `DEFAULT_CELL_PIXELS` `PIECE_FILL` `NAME_PLACES` `cellAt` `snap` `footprint` `stackSlots` `pieceAt` `pieceNear` `rulerDistance` `pathDistance` `templateCells` `marksAt` `erasable` `doorAt` `outline` `inset` `chipPlaces` | `SNAPS` `STACK_SLOTS` `NAME_BOX` `CONE_OPENING` `TEMPLATE_SHAPES` `isRow` `centreOf` `sizeOf` `placedPieces` `nameBox` `namePlaces` `nameAt` `mayMove` `scaleOf` `pathExtended` `markDistance` `isOpenDoor` `brushCells` `rounded` |
-| `Kit.boardCamera` | `ZOOM_LIMITS` `limitsOf` `toScreen` `toBoard` `panned` `zoomedAt` `fit` `cellsInView` `insetsClearOf` | `opening` `keptInOpening` `focusOf` `pinched` `centredOn` `held` `revealed` `between` `isSame` |
-| `Kit.boardPicture` | `LAYERS` `LIGHT` `TERRAIN_LOOKS` `PIECE_STATES` `PIECE_EFFECTS` `REGION_LOOKS` `TARGET_LOOKS` `FIGURES` `TABLES` `tablesFor` `regionRows` `regionWords` `edgePlaces` `labelPlaces` `cut` | `PIECE_EFFECT` `DETAIL_BANDS` `PING` `lightAt` `isSeen` `lookOf` `lookGlows` `detailFor` `ground` `walls` `fog` `veil` `rimOf` `seenRuns` `seenOverlays` `overlayShapes` `gridLines` `rulerShape` `pingRings` `effectRows` `pieceRows` `cellLabel` `seenRange` `isInside` |
+| `Kit.boardGeometry` | `DEFAULT_SCALE` `DEFAULT_CELL_PIXELS` `PIECE_FILL` `NAME_PLACES` `cellAt` `snap` `footprint` `stackSlots` `pieceAt` `pieceNear` `rulerDistance` `pathDistance` `templateCells` `marksAt` `erasable` `doorAt` `outline` `inset` `chipPlaces` `pieceCentre` `rimSegments` `sideSegment` | `SNAPS` `STACK_SLOTS` `NAME_BOX` `CONE_OPENING` `TEMPLATE_SHAPES` `isRow` `centreOf` `sizeOf` `placedPieces` `nameBox` `namePlaces` `nameAt` `mayMove` `scaleOf` `pathExtended` `markDistance` `isOpenDoor` `brushCells` `rounded` |
+| `Kit.boardCamera` | `ZOOM_LIMITS` `limitsOf` `toScreen` `toBoard` `panned` `zoomedAt` `fit` `cellsInView` `insetsClearOf` `tilingOf` `isSquareGrid` `boxOfRange` | `opening` `keptInOpening` `focusOf` `pinched` `centredOn` `held` `revealed` `between` `isSame` |
+| `Kit.boardPicture` | `LAYERS` `LIGHT` `TERRAIN_LOOKS` `PIECE_STATES` `PIECE_EFFECTS` `REGION_LOOKS` `TARGET_LOOKS` `FIGURES` `TABLES` `tablesFor` `regionRows` `regionWords` `edgePlaces` `labelPlaces` `cut` | `gridEdges` `shadeTexels` `PIECE_EFFECT` `DETAIL_BANDS` `PING` `lightAt` `isSeen` `lookOf` `lookGlows` `detailFor` `ground` `walls` `fog` `veil` `rimOf` `seenRuns` `seenOverlays` `overlayShapes` `gridLines` `rulerShape` `pingRings` `effectRows` `pieceRows` `cellLabel` `seenRange` `isInside` |
 | `Kit.boardGestures` | none: the tools and what a hand does are typed above, as the tool prop and the events | `TUNING` `TOOLS` `KEYS` `initial` `step` `preview` `isPressing` `holds` `toolOf` |
 | `Kit.boardDraw` | `BOARD_TOKEN_DEFAULTS` `PROPS` `palette` | `TEXTURES` `GROUND` `EDGE` `OVERLAY` `INK` `EFFECT` `POOL` `REGION` `HATCHES` `PAINTERS` `paint` `regionChips` `channelsOf` `cellNoise` |
 

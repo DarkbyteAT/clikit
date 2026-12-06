@@ -26,13 +26,19 @@
  *        finds out it is locked by trying it. A door only remembered offers no act: what was last seen is said.
  *        Viewers start where the made-up map puts them, or, where that is not ground a piece can stand on (a pasted
  *        map), on the first such ground free for them; a map with none is refused for Play in words.
+ *        Make also holds the grid's shape (squares, or hexagons with a point or a flat side up: the walls and doors a map
+ *        has on cell sides are taken away when the shape changes, since a side means another boundary on another grid,
+ *        and one Undo brings them back) and a background picture: placed from an address or a small sample, then
+ *        aligned to the grid by three pairs of taps (a point of the picture, then the cell it belongs on), which
+ *        Kit.mapMake.calibrateGrid turns into the picture's place and size. The maker sees the picture in Play; a
+ *        viewer is sent none (the kit's view has no row for pictures, so they are not sent).
  * Does not own: the map and its edits (kit/map-make.js), doors (kit/doors.js), light and sight (kit/light.js), what a
  *        viewer is sent (kit/viewer-view.js), the
  *        board (kit/ui/board.js) or the palette (kit/ui/tile-palette.js). Play changes nothing that was made:
  *        going back to Make shows the map as it was left.
  *
  * @layer screens
- * @needs core space sight map-make viewer-view ui/core ui/board ui/tile-palette ui/button ui/field ui/disclosure ui/scroll
+ * @needs core space sight tiling map-make viewer-view ui/core ui/board ui/tile-palette ui/button ui/field ui/disclosure ui/scroll
  */
 (() => {
   if (!Kit.ui.html) return;
@@ -145,6 +151,28 @@
     { id: 'south', label: 'South', glyph: '↓' },
     { id: 'west', label: 'West', glyph: '←' },
   ];
+  /** The arrow of each side a cell can have, on squares and on hexagons. */
+  const SIDE_GLYPHS = { north: '↑', northeast: '↗', east: '→', southeast: '↘', south: '↓', southwest: '↙', west: '←', northwest: '↖' };
+  /** The grids a map can lie on, by Kit.tiling id: the choice Make offers. */
+  const GRID_ROWS = [
+    { id: 'square', label: 'Squares', glyph: '▦', hint: 'Cells in rows and columns' },
+    { id: 'hex-pointy', label: 'Hexagons, point up', glyph: '⬢', hint: 'A point at the top of each cell' },
+    { id: 'hex-flat', label: 'Hexagons, flat side up', glyph: '⬣', hint: 'A flat side at the top of each cell' },
+  ];
+  /** The grid a map lies on: squares unless it names another. */
+  const tilingIdOf = (map) => map.tiling || 'square';
+  /** The sides a wall or a door can stand on, as rows of the palette, on the grid a map lies on. */
+  const sideRowsOf = (map) => {
+    const tilingId = tilingIdOf(map);
+    if (tilingId === 'square') return SIDE_ROWS;
+    return Kit.edges.sidesFor(tilingId).map((side) => ({ id: side, label: capitalisedSide(side), glyph: SIDE_GLYPHS[side] }));
+  };
+  const capitalisedSide = (side) => side.charAt(0).toUpperCase() + side.slice(1);
+  /** The side names of a map's grid, in words: "north, east, south or west". */
+  const sideWords = (map) => {
+    const names = sideRowsOf(map).map((row) => row.id);
+    return names.slice(0, -1).join(', ') + ' or ' + names[names.length - 1];
+  };
   /** The extra place a door can take: filling its cell. */
   const DOOR_FILLS_CELL = { id: 'cell', label: 'Fills the cell', glyph: '■' };
   /** How a kind of ground is laid cell by cell under the brush. */
@@ -381,17 +409,19 @@
 
   /** A wall set on one side of a cell, or taken away when one stands there. @returns {MakeResult} */
   const placedWall = (map, cell, options) => {
-    if (options.side === DOOR_FILLS_CELL.id) return refused(map, 'A wall stands on a side of a cell: choose north, east, south or west');
-    const boundary = { x: cell.x, y: cell.y, side: options.side };
-    const isThere = Kit.edges(map.walls).at(cell.x, cell.y, options.side) !== undefined;
-    const sideWords = ' on the ' + options.side + ' side of ' + cellWords(cell);
-    if (isThere) return { map: maker.wallSet(map, boundary, null), words: 'Took the wall away' + sideWords };
-    return { map: maker.wallSet(map, boundary, options.wallKind), words: 'Put a ' + maker.WALL_KINDS[options.wallKind].label.toLowerCase() + sideWords };
+    if (options.side === DOOR_FILLS_CELL.id) return refused(map, 'A wall stands on a side of a cell: choose ' + sideWords(map));
+    // A side chosen on another grid (the shape was changed since) is not a side of this one: the first side of this grid is used.
+    const side = sideRowsOf(map).some((row) => row.id === options.side) ? options.side : sideRowsOf(map)[0].id;
+    const boundary = { x: cell.x, y: cell.y, side };
+    const isThere = Kit.edges(map.walls, tilingIdOf(map)).at(cell.x, cell.y, side) !== undefined;
+    const where = ' on the ' + side + ' side of ' + cellWords(cell);
+    if (isThere) return { map: maker.wallSet(map, boundary, null), words: 'Took the wall away' + where };
+    return { map: maker.wallSet(map, boundary, options.wallKind), words: 'Put a ' + maker.WALL_KINDS[options.wallKind].label.toLowerCase() + where };
   };
 
   /** A shut door put on a side of a cell (or filling it), or taken away when one stands there. @returns {MakeResult} */
   const placedDoor = (map, cell, options) => {
-    const side = options.side === DOOR_FILLS_CELL.id ? null : options.side;
+    const side = options.side === DOOR_FILLS_CELL.id ? null : sideRowsOf(map).some((row) => row.id === options.side) ? options.side : sideRowsOf(map)[0].id;
     const standing = maker.doors.at(map.doors, cell.x, cell.y, side);
     if (standing) return { map: maker.doorRemoved(map, standing.id), words: 'Took away ' + doorName(standing) };
     const id = freeId(map.doors, 'door');
@@ -425,16 +455,151 @@
 
   /** Everything placed on a cell taken away: its lights, its doors, the walls on its sides and the names over it. @returns {MakeResult} */
   const erased = (map, cell) => {
-    const doorsHere = [null, ...maker.doors.SIDES].map((side) => maker.doors.at(map.doors, cell.x, cell.y, side)).filter(Boolean);
+    const sides = sideRowsOf(map).map((row) => row.id);
+    const doorsHere = [null, ...sides].map((side) => maker.doors.at(map.doors, cell.x, cell.y, side)).filter(Boolean);
     const namesHere = map.regions.filter((region) => region.cells.some((inside) => inside.x === cell.x && inside.y === cell.y));
     const lightsHere = lightsAt(map, cell);
     const withoutLights = lightsHere.reduce((after, light) => maker.lightRemoved(after, light.id), map);
     const withoutDoors = [...new Set(doorsHere)].reduce((after, door) => maker.doorRemoved(after, door.id), withoutLights);
-    const withoutWalls = maker.doors.SIDES.reduce((after, side) => maker.wallSet(after, { x: cell.x, y: cell.y, side }, null), withoutDoors);
+    const withoutWalls = sides.reduce((after, side) => maker.wallSet(after, { x: cell.x, y: cell.y, side }, null), withoutDoors);
     const after = namesHere.reduce((rest, region) => maker.regionRemoved(rest, region.id), withoutWalls);
     const wallCount = map.walls.length - withoutWalls.walls.length;
     const parts = [lightsHere.length ? countWords(lightsHere.length, 'light') : null, doorsHere.length ? countWords(new Set(doorsHere).size, 'door') : null, wallCount ? countWords(wallCount, 'wall') : null, namesHere.length ? countWords(namesHere.length, 'name') : null].filter(Boolean);
     return parts.length ? { map: after, words: 'Took away ' + parts.join(', ') + ' at ' + cellWords(cell) } : refused(map, 'Nothing is placed at ' + cellWords(cell) + ' to take away');
+  };
+
+  /**
+   * The map on another grid. The walls and the doors on cell sides are taken away, for a side names another boundary
+   * on another grid (the east side of a square is not the east side of a hexagon); ground, rooms' names, lights, doors
+   * that fill a cell and the picture stay. One Undo brings the sides back.
+   * @param {Object} map
+   * @param {string} shapeId   a row of GRID_ROWS
+   * @returns {MakeResult}
+   * @complexity O(cells + walls + doors)
+   */
+  const gridSwitched = (map, shapeId) => {
+    const row = GRID_ROWS.find((candidate) => candidate.id === shapeId);
+    if (!row) return refused(map, 'There is no grid called ' + shapeId);
+    if (tilingIdOf(map) === shapeId) return refused(map, 'The grid is ' + row.label.toLowerCase() + ' already');
+    const { tiling: _previous, ...withoutTiling } = map;
+    const isOnSide = (door) => door.side !== null && door.side !== undefined;
+    const lost = map.walls.length + map.doors.filter(isOnSide).length;
+    const next = { ...withoutTiling, ...(shapeId === 'square' ? {} : { tiling: shapeId }), walls: [], doors: map.doors.filter((door) => !isOnSide(door)) };
+    const lostWords = lost === 0 ? '' : lost === 1 ? ' A wall or door on a cell side was taken away: Undo brings it back.' : ' ' + lost + ' walls and doors on cell sides were taken away: Undo brings them back.';
+    return { map: next, words: 'The grid is now ' + row.label.toLowerCase() + '.' + lostWords };
+  };
+
+  // ---- the background picture and its alignment ----------------------------------------------------------------
+
+  /** The id of the one picture Make lays. */
+  const PICTURE_ID = 'picture';
+  /** The residual of an alignment is told to one decimal place: rounded to a tenth of a pixel. */
+  const RESIDUAL_ROUNDING = 10;
+  /** How many pairs of taps align a picture: the least Kit.mapMake.calibrateGrid takes, three that are not in a line. */
+  const CALIBRATION_PAIRS = 3;
+  /** The sizes, in pixels, a sample picture is tried at, largest first: the first whose address fits Kit.mapMake.LIMITS.SOURCE_LENGTH is used. */
+  const SAMPLE_SIZES = [{ width: 64, height: 48 }, { width: 48, height: 36 }, { width: 32, height: 24 }];
+  /** The flagstones of a sample picture: how many across and down, the two tones, and the colour of the three landmarks. */
+  const SAMPLE_LOOK = { stonesAcross: 8, stonesDown: 6, tones: ['#6f6a5e', '#7d776a'], grout: '#2c2924', landmark: '#d9a441' };
+  /** The picture's pixel offsets, in stones, of its three landmarks: far apart and not in a line, so they align it. */
+  const SAMPLE_LANDMARKS = [{ x: 1, y: 1 }, { x: 6, y: 1 }, { x: 1, y: 4 }];
+
+  /**
+   * A small picture of flagstones with three bright landmarks, as a data address: a way to try a picture without having
+   * one. It is kept small, since a map holds a picture's address in its own text (Kit.mapMake.LIMITS.SOURCE_LENGTH).
+   * @returns {string|null} an address Kit.mapMake accepts, or null when no size fits
+   * @complexity O(pixels of the largest size)
+   */
+  const samplePictureAddress = () => {
+    for (const size of SAMPLE_SIZES) {
+      const canvas = document.createElement('canvas');
+      canvas.width = size.width;
+      canvas.height = size.height;
+      const context = canvas.getContext('2d');
+      const stoneWidth = size.width / SAMPLE_LOOK.stonesAcross, stoneHeight = size.height / SAMPLE_LOOK.stonesDown;
+      context.fillStyle = SAMPLE_LOOK.grout;
+      context.fillRect(0, 0, size.width, size.height);
+      for (let down = 0; down < SAMPLE_LOOK.stonesDown; down++) {
+        for (let across = 0; across < SAMPLE_LOOK.stonesAcross; across++) {
+          context.fillStyle = SAMPLE_LOOK.tones[(across + down) % SAMPLE_LOOK.tones.length];
+          context.fillRect(across * stoneWidth + 1, down * stoneHeight + 1, stoneWidth - 1, stoneHeight - 1);
+        }
+      }
+      context.fillStyle = SAMPLE_LOOK.landmark;
+      SAMPLE_LANDMARKS.forEach((stone) => context.fillRect(stone.x * stoneWidth + 1, stone.y * stoneHeight + 1, stoneWidth - 1, stoneHeight - 1));
+      const address = canvas.toDataURL('image/png');
+      if (address.length <= maker.LIMITS.SOURCE_LENGTH) return address;
+    }
+    return null;
+  };
+
+  /**
+   * Where a picture goes before it is aligned: as wide as the grid and as tall as its own shape makes it, from the top left.
+   * It overhangs the board where it is taller or wider than the grid, which a picture row says with allowOverflow.
+   * @param {Object} map
+   * @param {{width: number, height: number}} imageSize   pixels
+   * @returns {{x: number, y: number, w: number, h: number, allowOverflow?: boolean}} in the board's units
+   */
+  const pictureFit = (map, imageSize) => {
+    const extent = Kit.tiling.of(tilingIdOf(map)).extent(map.w, map.h);
+    const width = extent.width, height = (extent.width * imageSize.height) / imageSize.width;
+    const isOverhanging = width > map.w || height > map.h;
+    return { x: 0, y: 0, w: width, h: height, ...(isOverhanging ? { allowOverflow: true } : {}) };
+  };
+
+  /** A picture's natural size in pixels, read from its address. @returns {Promise<{width: number, height: number}>} */
+  const imageSizeOf = (src) =>
+    new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve({ width: image.naturalWidth, height: image.naturalHeight });
+      image.onerror = () => reject(new Error('the picture could not be read'));
+      image.src = src;
+    });
+
+  /**
+   * The pixel of a picture that lies under a point of the board, for a picture at its present place.
+   * @param {{x: number, y: number, w: number, h: number}} art
+   * @param {{width: number, height: number}} imageSize
+   * @param {{x: number, y: number}} point   in the board's units
+   * @returns {{imageX: number, imageY: number}}
+   */
+  const imagePointUnder = (art, imageSize, point) => ({ imageX: ((point.x - art.x) / art.w) * imageSize.width, imageY: ((point.y - art.y) / art.h) * imageSize.height });
+
+  /**
+   * The map with its picture moved and sized so each tapped spot of the picture lies on the middle of the cell it was
+   * paired with. A pair is a pixel of the picture and the middle of a cell; Kit.mapMake.calibrateGrid fits the place and size.
+   * @param {Object} map
+   * @param {{width: number, height: number}} imageSize
+   * @param {Array<{imageX: number, imageY: number, gridX: number, gridY: number}>} pairs
+   * @returns {{map: Object, words: string}|{map: null, words: string}} map null, and why in words, when the pairs do not fit
+   */
+  const pictureAligned = (map, imageSize, pairs) => {
+    const extent = Kit.tiling.of(tilingIdOf(map)).extent(map.w, map.h);
+    const fit = maker.calibrateGrid(pairs, { imageWidth: imageSize.width, imageHeight: imageSize.height, mapWidth: extent.width, mapHeight: extent.height });
+    if (!fit.ok) return { map: null, words: 'The picture could not be aligned: ' + fit.why + '. ' + fit.fix + '.' };
+    const art = map.art.find((row) => row.id === PICTURE_ID);
+    const aligned = maker.artPlaced(map, { ...art, x: fit.artRect.x, y: fit.artRect.y, w: fit.artRect.w, h: fit.artRect.h, allowOverflow: true });
+    const off = Math.round(fit.maxResidualPx * RESIDUAL_ROUNDING) / RESIDUAL_ROUNDING;
+    return { map: aligned, words: 'The picture is aligned to the grid. Its three spots lie within ' + off + ' pixels of the cells they were paired with.' };
+  };
+
+  /** The colour of the pieces that mark the spots of an alignment. */
+  const MARKER_COLOUR = '#e8b04a';
+  /**
+   * The pieces that show an alignment under way: a numbered piece on the cell of each pair taken, and a ring on the cell
+   * of the spot of the picture waiting for its cell.
+   * @param {{pairs: Array<{cell: {x: number, y: number}}>, pending: ({cell: {x: number, y: number}}|null)}} state
+   * @returns {Object[]}
+   */
+  const calibrationMarkers = (state) => [
+    ...state.pairs.map((pair, index) => ({ id: 'anchor:' + (index + 1), x: pair.cell.x, y: pair.cell.y, name: 'Spot ' + (index + 1), glyph: String(index + 1), colour: MARKER_COLOUR })),
+    ...(state.pending ? [{ id: 'anchor:pending', x: state.pending.cell.x, y: state.pending.cell.y, name: 'The spot you tapped', glyph: '◎', colour: MARKER_COLOUR }] : []),
+  ];
+  /** What to do next in an alignment, in words. @param {{pairs: Array, pending: (Object|null)}} state @returns {string} */
+  const calibrationWords = (state) => {
+    const point = 'Point ' + (state.pairs.length + 1) + ' of ' + CALIBRATION_PAIRS + ': ';
+    if (state.pending) return point + 'now tap the cell that spot belongs on. The spot is moved to the middle of that cell.';
+    return point + 'tap a spot you can recognise on the picture, such as the corner of a room or a door.';
   };
 
   /** What each thing to place does with the cells of a stroke, by palette id. */
@@ -642,12 +807,14 @@
    * What the board is handed in Make: the whole map, every cell lit, with the lights as pieces to drag.
    * @param {Object} map
    * @param {boolean} isBrush   the chosen row paints with the board's brush
+   * @param {Array<Object>|null} [markers]   pieces that mark the spots of an alignment under way (see calibrationMarkers); null when none is under way
    * @returns {BoardView}
    * @complexity O(cells + lights + regions)
    */
-  const makeView = (map, isBrush) => {
-    const pieces = lightPieces(map.lights);
-    const can = { paintFog: isBrush, movePieces: pieces.map((piece) => piece.id) };
+  const makeView = (map, isBrush, markers = null) => {
+    const pieces = [...lightPieces(map.lights), ...(markers || [])];
+    // While an alignment is under way the board is handed taps as pings, which carry the exact point tapped.
+    const can = { paintFog: isBrush, movePieces: lightPieces(map.lights).map((piece) => piece.id), ...(markers === null ? {} : { ping: true }) };
     return { board: maker.boardOf(map), light: null, pieces, glows: maker.light.glows(map.lights), regions: regionsOf(map), can };
   };
 
@@ -740,6 +907,14 @@
     const looker = signal(MAKER.id);
     const doorId = signal(null);
     const isPhone = signal(window.innerWidth < PHONE_WIDTH);
+    /** Is the panel of the grid and the picture open? */
+    const gridPanelOpen = signal(false);
+    const pictureAddress = signal('');
+    /**
+     * The alignment of the picture under way, or null: the pairs taken so far, the spot of the picture tapped and
+     * waiting for its cell, and the picture's size in pixels.
+     * @type {Object} */
+    const calibration = signal(null);
     /** @type {{current: Object|null}} */ const boardHandle = { current: null };
 
     const say = (words) => {
@@ -895,6 +1070,8 @@
     const MAKE_ANSWERS = {
       fogPainted: (intent) => strokeMade(intent.cells),
       cellChosen: (intent) => strokeMade([{ x: intent.x, y: intent.y }]),
+      // While a picture is being aligned the board is handed pings: the exact point tapped.
+      pinged: (intent) => calibrationTapped({ x: intent.x, y: intent.y }),
       // A tap on a light is a tap on its cell: the light and eraser rows take it away, the others work on the cell.
       pieceChosen: (intent) => {
         const light = intent.id ? lightOfPiece(made.value, intent.id) : null;
@@ -975,6 +1152,7 @@
         play.value = started.play;
       }
       doorId.value = null;
+      calibration.value = null;
       setOptions({ corner: null });
       mode.value = next;
       if (next === 'play') say('Play: what you made, seen by ' + lookerWords() + '. Press a door to work it; put out or move a light. Nothing here changes what you made.' + movedStartWords(play.value.at));
@@ -991,13 +1169,92 @@
       setOptions({ corner: null });
     };
 
+    // ---- the grid and the picture ----------------------------------------------------------------------------
+
+    /** Keep a change that is one step of the history, and say what it did. */
+    const stepMade = (result) => {
+      if (result.map !== made.value) {
+        history.push(result.map);
+        historyStep.value += 1;
+        keepMade(result.map);
+      }
+      say(result.words);
+    };
+    /** Change the grid's shape, leaving any alignment under way. */
+    const chooseGrid = (shapeId) => {
+      calibration.value = null;
+      stepMade(gridSwitched(made.value, shapeId));
+    };
+    /** Lay a picture from an address, fitted to the grid; it can be aligned after. */
+    const placePicture = async (src) => {
+      try {
+        const size = await imageSizeOf(src);
+        const placed = maker.artPlaced(made.value, { id: PICTURE_ID, src, ...pictureFit(made.value, size) });
+        calibration.value = null;
+        stepMade({ map: placed, words: 'Laid the picture across the map. Press "Align it to the grid" to fit it to the cells.' });
+      } catch (error) {
+        say('The picture was not placed: ' + error.message + '. Give a path or an https address of a picture, or use the sample.');
+      }
+    };
+    const placeSample = () => {
+      const src = samplePictureAddress();
+      if (src === null) return say('No sample picture fits in a map\'s text here: give a path or an https address instead.');
+      placePicture(src);
+    };
+    const removePicture = () => {
+      calibration.value = null;
+      stepMade({ map: maker.artRemoved(made.value, PICTURE_ID), words: 'Took the picture away' });
+    };
+    /** Begin aligning the picture: three spots of it, each paired with the cell it belongs on. */
+    const startCalibration = async () => {
+      const art = made.value.art.find((row) => row.id === PICTURE_ID);
+      if (!art) return say('Lay a picture first, then align it.');
+      try {
+        const size = await imageSizeOf(art.src);
+        calibration.value = { pairs: [], pending: null, size };
+        say(calibrationWords(calibration.value));
+      } catch (error) {
+        say('The picture was not aligned: ' + error.message);
+      }
+    };
+    const cancelCalibration = () => {
+      calibration.value = null;
+      say('Left the alignment: the picture stays where it was');
+    };
+    /** One tap of the alignment: first a spot of the picture, then the cell it belongs on. */
+    const calibrationTapped = (point) => {
+      const state = calibration.value;
+      const tiling = Kit.tiling.of(tilingIdOf(made.value));
+      const cell = tiling.cellAt(point);
+      const art = made.value.art.find((row) => row.id === PICTURE_ID);
+      if (!state || !art) return;
+      if (cell.x < 0 || cell.y < 0 || cell.x >= made.value.w || cell.y >= made.value.h) return say('Tap on the board, inside the cells. ' + calibrationWords(state));
+      if (!state.pending) {
+        calibration.value = { ...state, pending: { ...imagePointUnder(art, state.size, point), cell } };
+        return say(calibrationWords(calibration.value));
+      }
+      const middle = tiling.centre(cell);
+      const pairs = [...state.pairs, { cell, imageX: state.pending.imageX, imageY: state.pending.imageY, gridX: middle.x, gridY: middle.y }];
+      if (pairs.length < CALIBRATION_PAIRS) {
+        calibration.value = { ...state, pairs, pending: null };
+        return say(calibrationWords(calibration.value));
+      }
+      const result = pictureAligned(made.value, state.size, pairs.map(({ imageX, imageY, gridX, gridY }) => ({ imageX, imageY, gridX, gridY })));
+      calibration.value = result.map ? null : { ...state, pairs: [], pending: null };
+      if (result.map) stepMade(result);
+      else say(result.words + ' Start again with point 1.');
+    };
+
     /** What the board is handed now. */
     const boardView = computed(() => {
-      if (mode.value === 'make') return makeView(made.value, usesBrush(chosen.value));
+      if (mode.value === 'make') return makeView(made.value, usesBrush(chosen.value) && calibration.value === null, calibration.value ? calibrationMarkers(calibration.value) : null);
       return playView(viewNow(), looker.value);
     });
     /** The tool in the board's hand: the brush for ground and rooms, else plain taps. */
-    const tool = computed(() => (mode.value === 'make' && usesBrush(chosen.value) ? { id: 'fog', size: 0, reveal: true } : { id: 'select' }));
+    const tool = computed(() => {
+      if (mode.value === 'make' && calibration.value !== null) return { id: 'ping' };
+      return mode.value === 'make' && usesBrush(chosen.value) ? { id: 'fog', size: 0, reveal: true } : { id: 'select' };
+    });
 
     // ---- the parts of the page -------------------------------------------------------------------------------
 
@@ -1006,7 +1263,7 @@
       const shown = boardView.value;
       const name = mode.value === 'make' ? 'The map being made' : lookerRow().name + "'s view of the map";
       return html`<div class="mapmaker-stage-column"><div class="mapmaker-stage">
-        <${Board} key=${mode.value + '-' + looker.value} label=${name} board=${shown.board} light=${shown.light} pieces=${shown.pieces} glows=${shown.glows} regions=${shown.regions}
+        <${Board} key=${mode.value + '-' + looker.value + '-' + tilingIdOf(made.value)} label=${name} board=${shown.board} light=${shown.light} pieces=${shown.pieces} glows=${shown.glows} regions=${shown.regions} art=${mode.value === 'make' || looker.value === MAKER.id ? made.value.art : []}
           terrainLooks=${TERRAIN_LOOKS} pieceStates=${PIECE_STATES} tool=${tool.value} can=${shown.can} fitTo=${mode.value === 'make' || looker.value === MAKER.id ? 'board' : 'seen'}
           onIntent=${onIntent} onReady=${(ready) => (boardHandle.current = ready)} />
       </div>${mode.value === 'play' ? html`<${Facts} />` : null}</div>`;
@@ -1034,15 +1291,46 @@
       const now = options.value, rowId = chosen.value, lying = true;
       if (tileOfRow(rowId) !== null)
         return html`<${TilePalette} label="Lay it by" groups=${optionGroup('lay', 'Lay it by', layRows(maker.FILL_REACHES))} value=${now.layBy} onChoose=${(id) => setOptions({ layBy: id })} lying=${lying} />`;
+      const sideRows = sideRowsOf(made.value);
+      const sideNow = sideRows.some((row) => row.id === now.side) ? now.side : sideRows[0].id;
       if (rowId === 'wall')
-        return html`<${TilePalette} label="Which side" groups=${optionGroup('side', 'Which side', SIDE_ROWS)} value=${now.side === DOOR_FILLS_CELL.id ? SIDE_ROWS[1].id : now.side} onChoose=${(id) => setOptions({ side: id })} lying=${lying} />
+        return html`<${TilePalette} label="Which side" groups=${optionGroup('side', 'Which side', sideRows)} value=${sideNow} onChoose=${(id) => setOptions({ side: id })} lying=${lying} />
           <${TilePalette} label="What kind" groups=${optionGroup('kind', 'What kind', wallKindRows(maker.WALL_KINDS))} value=${now.wallKind} onChoose=${(id) => setOptions({ wallKind: id })} lying=${lying} />`;
       if (rowId === 'door')
-        return html`<${TilePalette} label="Where the door stands" groups=${optionGroup('side', 'Side', [...SIDE_ROWS, DOOR_FILLS_CELL])} value=${now.side} onChoose=${(id) => setOptions({ side: id })} lying=${lying} />`;
+        return html`<${TilePalette} label="Where the door stands" groups=${optionGroup('side', 'Side', [...sideRows, DOOR_FILLS_CELL])} value=${now.side === DOOR_FILLS_CELL.id ? now.side : sideNow} onChoose=${(id) => setOptions({ side: id })} lying=${lying} />`;
       if (rowId === 'name')
         return html`<${TextField} label="The room's name" value=${now.name} maxLength=${maker.LIMITS.LABEL_LENGTH} onInput=${(text) => setOptions({ name: text })} hint="Then tap the floor of a room" />`;
       const thing = THING_ROWS.find((row) => row.id === rowId);
       return html`<p class="mapmaker-note">${thing.hint}.</p>`;
+    };
+
+    /** What an alignment under way asks for, and a way out of it. */
+    const CalibrationPanel = () => html`<section class="mapmaker-panel" aria-label="Aligning the picture">
+      <h3>Align the picture</h3>
+      <p class="mapmaker-note">${calibrationWords(calibration.value)}</p>
+      <div class="mapmaker-group"><${Button} onClick=${cancelCalibration}>Leave the alignment<//></div>
+    </section>`;
+
+    /** The grid's shape and the background picture, in one panel that is shut until wanted so the palette keeps the room. */
+    const GridAndPicture = () => {
+      const art = made.value.art.find((row) => row.id === PICTURE_ID);
+      return html`<${Disclosure} summary="Grid shape and background picture" open=${gridPanelOpen}>
+        <div class="mapmaker-inner">
+          <${TilePalette} label="Grid shape" groups=${optionGroup('grid', 'Grid shape', GRID_ROWS)} value=${tilingIdOf(made.value)} onChoose=${chooseGrid} lying=${true} />
+          <${TextField} label="Picture address" value=${pictureAddress} onInput=${(text) => (pictureAddress.value = text)} hint="A path or an https address of a picture" />
+          <div class="mapmaker-group">
+            <${Button} disabled=${pictureAddress.value.trim() === ''} onClick=${() => placePicture(pictureAddress.value.trim())}>Lay the picture<//>
+            <${Button} onClick=${placeSample}>Lay a sample picture<//>
+          </div>
+          ${art
+            ? html`<div class="mapmaker-group">
+                <${Button} variant="primary" onClick=${startCalibration}>Align it to the grid<//>
+                <${Button} variant="quiet" onClick=${removePicture}>Take the picture away<//>
+              </div>`
+            : null}
+          <p class="mapmaker-note">Aligning takes three pairs of taps: a spot you can recognise on the picture, then the cell it belongs on. The viewers in Play are sent no picture.</p>
+        </div>
+      <//>`;
     };
 
     const MapText = () => html`<${Disclosure} summary="The map as text">
@@ -1061,9 +1349,8 @@
 
     /** Make's controls. On a phone the palette comes first under the board, so both of its groups show without a scroll. */
     const MakeControls = () => html`<div class="mapmaker-inner">
-      ${isPhone.value
-        ? html`<${Palette} /><${MakeOptions} /><${MapText} />`
-        : html`<${Palette} /><${MakeOptions} /><${MapText} />`}
+      ${calibration.value ? html`<${CalibrationPanel} />` : null}
+      <${Palette} /><${MakeOptions} /><${GridAndPicture} /><${MapText} />
     </div>`;
 
     /**
@@ -1174,6 +1461,8 @@
         remembered: Object.fromEntries(VIEWERS.map((viewer) => [viewer.id, knownOf(play.value.sent[viewer.id].view)])),
         bytes: Object.fromEntries(Object.keys(play.value.sent).map((id) => [id, play.value.sent[id].bytes.length])),
         door: doorId.value,
+        grid: tilingIdOf(made.value),
+        calibration: calibration.value ? { pairs: calibration.value.pairs.length, hasPending: calibration.value.pending !== null } : null,
       }),
       handed: () => {
         const shown = boardView.value;
@@ -1182,7 +1471,7 @@
           return terrain ? terrain.id : null;
         });
         const edges = shown.board.edges ? shown.board.edges.rows.map((row) => ({ x: row.x, y: row.y, side: row.side, blocksMove: row.blocksMove === true, blocksSight: row.blocksSight === true })) : [];
-        return { w: shown.board.w, h: shown.board.h, cells, edges, light: shown.light ? Array.from(shown.light) : null, pieces: shown.pieces.map((piece) => piece.id), glows: shown.glows.map((glow) => glow.id), regions: shown.regions.map((region) => ({ id: region.id, cells: region.cells.length })) };
+        return { w: shown.board.w, h: shown.board.h, tiling: shown.board.tiling || 'square', cells, edges, light: shown.light ? Array.from(shown.light) : null, pieces: shown.pieces.map((piece) => piece.id), glows: shown.glows.map((glow) => glow.id), regions: shown.regions.map((region) => ({ id: region.id, cells: region.cells.length })) };
       },
       clientOf: (point) => (boardHandle.current ? boardHandle.current.toClient(point) : null),
       sentBytes: (lookerId) => (play.value.sent[lookerId] ? Array.from(play.value.sent[lookerId].bytes) : null),
