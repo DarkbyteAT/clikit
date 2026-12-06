@@ -197,7 +197,7 @@
     .ui-board-piece:not(.is-named, .has-words) .ui-board-piece-name { display: none; }
     .ui-board-piece:not(.is-named) .ui-board-piece-who { display: none; }
     .ui-board-piece:not(.is-named) .ui-board-piece-name i { margin-left: 0; }
-    .ui-board:not([data-figures]) .ui-board-piece-name em { display: none; }
+    .ui-board:not([data-figures]) .ui-board-piece-name em, .ui-board-piece:not(.is-named) .ui-board-piece-name em { display: none; }
     .ui-board-piece-name em { font-style: normal; font-weight: 500; opacity: 0.7; margin-left: 0.45em; font-variant-numeric: tabular-nums; }
     .ui-board:not([data-roomy]) .ui-board-piece:not(.is-selected, .is-hovered, .is-tapped, :focus-visible) .ui-board-piece-name em { display: none; }
     .ui-board-piece-name i { font-style: normal; font-weight: 500; opacity: 0.8; margin-left: 0.45em; }

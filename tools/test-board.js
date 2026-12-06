@@ -2301,7 +2301,7 @@ const TOKEN = {
     { id: 'acting', x: 2, y: 4, name: 'Acton', colour: '#b794f4', bar: 1, states: ['turn'] },
     { id: 'aimed', x: 5, y: 4, name: 'Aimee', colour: '#e05252', bar: 1 },
     { id: 'spare', x: 8, y: 4, name: 'Sparrow', colour: '#63b3ed', bar: 1 },
-    { id: 'gone', x: 10, y: 6, name: 'Cinder Wisp', colour: '#e05252', states: ['remembered'] },
+    { id: 'gone', x: 10, y: 6, name: 'Cinder Wisp', colour: '#e05252', states: ['remembered'], barLabel: '3/3' },
   ],
   aim: { x: 5, y: 4 },
   /** A cell of bare floor with no piece near it, where a tap lands on the ground. */
@@ -2483,8 +2483,10 @@ async function tokenChecks({ page, settle }) {
   const without = (await states()).full.figures;
   await page.evaluate(setBare, { showFiguresFrom: 0 });
   await settle();
-  const withFigures = (await states()).full.figures;
+  const afterBar = await states();
+  const withFigures = afterBar.full.figures;
   check('a name carries its figures only where the page passes showFiguresFrom, however the creature is attended to', !without && withFigures, { without, withFigures });
+  check('a plate that shows only a state\'s words ("last seen") carries no figures, though the page asks for them', afterBar.gone.plate && !afterBar.gone.name && !afterBar.gone.figures, afterBar.gone);
   await page.evaluate(setBare, { showFiguresFrom: null, selected: null });
   await settle();
 
