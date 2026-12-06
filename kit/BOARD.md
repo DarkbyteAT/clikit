@@ -445,10 +445,10 @@ module exports a name this table does not hold, or the table holds one that is n
 | Module | A page may rely on | The kit's own |
 |---|---|---|
 | `Kit.boardGeometry` | `DEFAULT_SCALE` `DEFAULT_CELL_PIXELS` `PIECE_FILL` `NAME_PLACES` `cellAt` `snap` `footprint` `stackSlots` `pieceAt` `pieceNear` `rulerDistance` `pathDistance` `templateCells` `marksAt` `erasable` `doorAt` `outline` `bandOutlines` `inset` `chipPlaces` `pieceCentre` `rimSegments` `sideSegment` | `SNAPS` `STACK_SLOTS` `NAME_BOX` `CONE_OPENING` `TEMPLATE_SHAPES` `isRow` `centreOf` `sizeOf` `placedPieces` `nameBox` `namePlaces` `nameAt` `mayMove` `scaleOf` `pathExtended` `markDistance` `isOpenDoor` `brushCells` `rounded` |
-| `Kit.boardCamera` | `ZOOM_LIMITS` `limitsOf` `toScreen` `toBoard` `panned` `zoomedAt` `fit` `cellsInView` `insetsClearOf` `tilingOf` `isSquareGrid` `boxOfRange` | `opening` `keptInOpening` `focusOf` `pinched` `centredOn` `held` `revealed` `between` `isSame` |
+| `Kit.boardCamera` | `ZOOM_LIMITS` `limitsOf` `toScreen` `toBoard` `panned` `zoomedAt` `fit` `cellsInView` `insetsClearOf` `tilingOf` `isSquareGrid` `boxOfRange` | `cellsInRectangle` `opening` `keptInOpening` `focusOf` `pinched` `centredOn` `held` `revealed` `between` `isSame` |
 | `Kit.boardPicture` | `LAYERS` `LIGHT` `TERRAIN_LOOKS` `PIECE_STATES` `PIECE_EFFECTS` `REGION_LOOKS` `AREA_LOOKS` `AREA_TIERS` `TARGET_LOOKS` `FIGURES` `TABLES` `tablesFor` `regionRows` `areaRows` `regionWords` `edgePlaces` `labelPlaces` `cut` | `gridEdges` `shadeTexels` `PIECE_EFFECT` `DETAIL_BANDS` `PING` `areaRowsOfOverlays` `lightAt` `isSeen` `lookOf` `lookGlows` `detailFor` `ground` `walls` `fog` `veil` `rimOf` `seenRuns` `seenOverlays` `overlayShapes` `cellsShade` `areasOfOverlays` `gridLines` `rulerShape` `pingRings` `effectRows` `pieceRows` `cellLabel` `seenRange` `isInside` |
 | `Kit.boardGestures` | none: the tools and what a hand does are typed above, as the tool prop and the events | `TUNING` `TOOLS` `KEYS` `initial` `step` `preview` `isPressing` `holds` `toolOf` |
-| `Kit.boardDraw` | `BOARD_TOKEN_DEFAULTS` `PROPS` `palette` | `TEXTURES` `GROUND` `EDGE` `OVERLAY` `PATH` `TARGET` `AREA` `VEIL` `INK` `EFFECT` `POOL` `REGION` `HATCHES` `PAINTERS` `paint` `regionChips` `channelsOf` `cellNoise` |
+| `Kit.boardDraw` | `BOARD_TOKEN_DEFAULTS` `PROPS` `palette` | `PAN` `paintedRange` `exposedStrips` `paintPanned` `isFixedToScreen` `TEXTURES` `GROUND` `EDGE` `OVERLAY` `PATH` `TARGET` `AREA` `VEIL` `INK` `EFFECT` `POOL` `REGION` `HATCHES` `PAINTERS` `paint` `regionChips` `channelsOf` `cellNoise` |
 
 
 ## The visual language
@@ -553,7 +553,7 @@ raster.
 ## What a pan paints
 
 A pan is not a repaint. Moving the view by whole device pixels shifts what the ground, light and regions canvases already hold and paints only the
-strips the move uncovered, over the cells that touch those strips (`Kit.boardDraw.paintPanned`, `exposedStrips`). The strip is painted at the camera
+strips the move uncovered, over the cells that touch those strips (the painter's `paintPanned` and `exposedStrips`). The strip is painted at the camera
 the shift made, so what it adds sits exactly beside what was kept. A move that is not a whole number of device pixels is shifted by the nearest whole
 ones, and 120 ms after the last such frame (`TIMING.panSettleMs`) the canvases are painted whole at the camera's own place; a view at rest is exact.
 A frame of a pan can differ from a whole paint at that camera at the very edge of the strip (a cast shade or the rim of a prop from a cell just past
