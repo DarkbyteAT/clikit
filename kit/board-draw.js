@@ -64,8 +64,6 @@
     '--board-glow': '#ffb060', // a pool of torchlight
     '--board-ink': '#f5ecdc', // text of labels on the board
     '--board-label': '#120f0d', // the plate behind that text
-    '--board-readout': '#efe2c0', // the vellum a distance is read out on
-    '--board-readout-ink': '#2c2013',
     '--board-piece': '#17110d', // the face of a piece with no picture
     '--board-piece-rim': '#0b0806', // the dark rim a piece sits in
     '--board-piece-ring': '#d6c8b0', // the ring of a piece with no colour of its own
@@ -82,6 +80,8 @@
 
   /** A full turn, in radians. */
   const FULL_TURN = Math.PI * 2;
+  /** A target's reticle has a tick at each point of the compass. */
+  const TARGET_TICKS = 4;
   const HALF = 0.5;
   const QUARTER_TURN = Math.PI / 2;
   /** A pixel of canvas image data is four bytes: red, green, blue, opacity. A colour is the first three. */
@@ -109,21 +109,47 @@
   };
   /** Cobbles: rows of uneven stones. Sizes in cells; a stone's tone strays this far from the floor's colour. */
   const COBBLES = { tileCells: 3, rowsPerCell: 3, leastWidth: 0.3, mostWidth: 0.56, gap: 0.05, roundness: 0.1, toneSwing: 0.2, seed: 7 };
-  /** Walls and doors on cell boundaries, in cells. */
-  const EDGE = { footWidth: 0.22, topWidth: 0.11, doorLength: 0.72, doorWidth: 0.16, doorOutline: 0.06, postLength: 0.14, lowWidth: 0.07, lowAlpha: 0.7, veilDash: [0.12, 0.1] };
+  /**
+   * Walls and doors on cell boundaries, in cells. A door is a gap in the wall with a leaf in it: square-ended posts stand either side, the leaf (doorLength of the side, set
+   * between them) has a dark outline and two iron bands across it at doorBandAt, so it reads as planks and not as a bar.
+   */
+  const EDGE = { footWidth: 0.22, topWidth: 0.11, doorLength: 0.72, doorWidth: 0.16, doorOutline: 0.06, doorBandAt: [0.2, 0.8], doorBandWidth: 0.05, postLength: 0.14, lowWidth: 0.07, lowAlpha: 0.7, veilDash: [0.12, 0.1] };
   /** A door filling a cell, in cells: its leaf's length and thickness, its dark outline, the iron bands across it, and how far an open leaf stands off the jamb. */
   const DOOR = { length: 0.96, thickness: 0.3, outline: 0.03, band: 0.05, bandAt: [0.22, 0.78], openThickness: 0.14, jambGap: 0.02 };
+  /** Overlays, in cells and opacity: an aura's tint and rim, and the dash of the outline a drawn aura or region may take. A reach is an area (AREA below); a path and a target have their own rows (PATH, TARGET). */
+  const OVERLAY = { auraFill: 0.07, auraRim: 0.45, outlinePixels: 1.5, outlineDash: [0.14, 0.1] };
   /**
-   * Overlays, in cells and opacity. A reach is an area (AREA below), not a row here. A path's part past its budget is dashed by
-   * pathPastDash (cells drawn, cells left); a step's label is stepText of a cell high with a dark edge of
-   * stepTextEdge, and its foot is stepTextRise of a cell above the step's dot so the two do not touch.
+   * A path a piece would walk (rule 6 and rule 7 of kit/BOARD.md): one ribbon through the cell centres, one ring where it ends, the page's
+   * words for the whole walk on one label above the ring, and the piece itself at 40 percent in the ring (a piece in the ghost state,
+   * placed by kit/ui/board.js). Part of it past what can be spent is red from the step where the budget runs out, as a solid ribbon.
+   * Lengths in CSS pixels unless they say cells.
+   *   ribbonPixels        the ribbon's width: a body, wider than the 2 pixel line round an area
+   *   ribbonAlpha         its opacity, so the cobbles show through it
+   *   ringPixels          the ring's line: 2
+   *   ringCells           the ring's radius, in cells: a piece's own disc fits inside it
+   *   chevronsOverCells   a path of more steps than this carries chevrons: on a long path the ribbon alone no longer says which end is the walker's;
+   *                       a short one is plain enough, and a chevron on it only crowds the ghost
+   *   chevronEverySteps   one chevron on every this many steps, so they thin out as the path grows
+   *   chevronPixels       half the length of a chevron, which is a small solid triangle in the label's ink
+   * @type {Object<string, number>}
    */
-  const OVERLAY = { pathWidth: 0.1, pathDot: 0.09, pathPastDash: [0.16, 0.14], stepText: 0.3, stepTextEdge: 0.08, stepTextRise: 0.16, targetCorner: 0.26, targetWidth: 0.06, targetInset: 0.06, targetFill: 0.12, auraFill: 0.07, auraRim: 0.45, outlinePixels: 1.5, outlineDash: [0.14, 0.1] };
+  const PATH = { ribbonPixels: 4, ribbonAlpha: 0.9, ringPixels: 2, ringCells: 0.4, chevronsOverCells: 9, chevronEverySteps: 2, chevronPixels: 5 };
+  /**
+   * A chosen target (rule 6): one still reticle on the creature, a ring and four short ticks, in the target's hue. It appears at 1.15 times its
+   * size and settles to 1 over scaleMs, once, when it is first shown; under reduced motion it does not move at all. It tints no cell and has
+   * no corners. Radii are in cells from the middle of the cell.
+   *   ringPixels      the ring's and the ticks' line: 2
+   *   ringCells       the ring's radius: outside a piece's disc (0.42 of a cell) and the root of a foe's barbs, so the piece is not hidden by its own mark
+   *   tickFromCells, tickToCells   each tick runs from the first radius to the second, outside the ring, on the diagonals: a foe's barbs stand on the compass points
+   *   scaleFrom, scaleMs   the size it appears at, and how long it takes to settle, in milliseconds
+   * @type {Object<string, number>}
+   */
+  const TARGET = { ringPixels: 2, ringCells: 0.56, tickFromCells: 0.64, tickToCells: 0.82, scaleFrom: 1.15, scaleMs: 150 };
   /** Marks: default width in cells, text height in cells, dash of a private mark in cells, how much of a closed shape is filled. */
   const INK = { width: 0.08, edge: 0.05, edgeAlpha: 0.55, textHeight: 0.42, textEdge: 0.09, dash: [0.18, 0.14], boxFill: 0.07 };
   /** Rulers, pings, what lands on a piece, cursors and labels. Lengths in CSS pixels; the words of an effect are a share of a cell within a least and a most, and their dark edge a share of their size. */
   const EFFECT = {
-    rulerWidth: 3, rulerEdge: 3, rulerDash: [9, 6], rulerDot: 5, labelFont: 13, labelPadX: 9, labelPadY: 4, labelGap: 15, labelAlpha: 0.94, labelMargin: 4,
+    rulerWidth: 3, rulerEdge: 3, rulerDot: 5, labelFont: 13, labelPadX: 9, labelPadY: 4, labelGap: 15, labelAlpha: 0.94, labelMargin: 4,
     pingWidth: 3, pingDot: 5, effectFont: { least: 18, share: 0.44, most: 38 }, effectEdge: 0.22, effectRing: 3, cursorSize: 14, cursorCellWidth: 3, cursorCellInset: 2, cursorCellRadius: 8, vignetteFrom: 0.6, vignetteAlpha: 0.55,
   };
   /** A pool of light: how strong, where its hot middle ends, and how it breathes (share of its radius, times a second). */
@@ -132,14 +158,12 @@
    * How the board looks on hexagons: one table, so a restyle is an edit to a row. What lies over the ground is a soft
    * tint with at most one line, never a dot in each cell and never an outline round each cell. Opacities are 0 to 1; lengths in
    * cells unless they say CSS pixels.
-   *   targetFill, targetRim, targetRimWidth, targetInset   a target: the tint, and one line a little inside its cell
    *   raisedOutlineWidth                     the dark line between raised ground (a wall cell) and open ground
    *   propScale                              a thing standing on a cell is drawn for a square; on a hexagon it is drawn at this share of its size, so it stands inside the hexagon
    *   cursorWidth, cursorInset               the keyboard cursor's one line, in CSS pixels, and how far inside the cell's rim it runs
    *   fogTexelsPerCell, fogMostTexels        the fog is an image sampled a few times a cell (more are softer-edged and costlier), and never more texels than fogMostTexels in all
    */
   const HEX_LOOK = {
-    targetFill: 0.2, targetRim: 0.8, targetRimWidth: 0.05, targetInset: 0.08,
     raisedOutlineWidth: 0.05,
     propScale: 0.82,
     cursorWidth: 3, cursorInset: 3,
@@ -920,6 +944,18 @@
     return { x0: hinge.x0, y0: hinge.y0, x1: hinge.x0 - alongY * EDGE.doorLength, y1: hinge.y0 + alongX * EDGE.doorLength };
   };
 
+  /** The iron bands across some door leaves: a short line across each leaf, as wide as the leaf is thick, at each of EDGE.doorBandAt along it. */
+  const doorBands = (leaves) =>
+    leaves.flatMap((leaf) => {
+      const alongX = leaf.x1 - leaf.x0, alongY = leaf.y1 - leaf.y0, length = Math.hypot(alongX, alongY);
+      if (!(length > 0)) return [];
+      const across = { x: ((-alongY / length) * EDGE.doorWidth) * HALF, y: ((alongX / length) * EDGE.doorWidth) * HALF };
+      return EDGE.doorBandAt.map((share) => {
+        const at = { x: leaf.x0 + alongX * share, y: leaf.y0 + alongY * share };
+        return { x0: at.x - across.x, y0: at.y - across.y, x1: at.x + across.x, y1: at.y + across.y };
+      });
+    });
+
   /** Walls and doors on cell boundaries: a dark foot under a lit top, doors as a leaf between two posts. */
   const paintWalls = (context, frame) => {
     const segments = Kit.boardPicture.walls(frame.board, frame.light, frame.range);
@@ -928,14 +964,16 @@
     const ofKind = (kind) => segments.filter((segment) => segment.kind === kind);
     const doors = [...ofKind('door'), ...ofKind('door-open')];
     const posts = doors.flatMap((segment) => [partOf(segment, 0, EDGE.postLength), partOf(segment, 1 - EDGE.postLength, 1)]);
-    const solid = [...ofKind('wall'), ...posts];
-    context.lineCap = 'round';
-    context.strokeStyle = frame.palette['--board-edge-shade'];
-    context.lineWidth = EDGE.footWidth;
-    strokeSegments(context, solid);
-    context.strokeStyle = frame.palette['--board-edge'];
-    context.lineWidth = EDGE.topWidth;
-    strokeSegments(context, solid);
+    // A wall ends in a round cap; a door's post ends square, so the opening is cut clean and the leaf sits in it.
+    [['round', ofKind('wall')], ['butt', posts]].forEach(([cap, solid]) => {
+      context.lineCap = cap;
+      context.strokeStyle = frame.palette['--board-edge-shade'];
+      context.lineWidth = EDGE.footWidth;
+      strokeSegments(context, solid);
+      context.strokeStyle = frame.palette['--board-edge'];
+      context.lineWidth = EDGE.topWidth;
+      strokeSegments(context, solid);
+    });
     context.lineCap = 'butt';
     const shut = ofKind('door').map((segment) => partOf(segment, (1 - EDGE.doorLength) * HALF, (1 + EDGE.doorLength) * HALF));
     const leaves = [...shut, ...ofKind('door-open').map(swungOpen)];
@@ -945,6 +983,9 @@
     context.strokeStyle = frame.palette['--board-door-leaf'];
     context.lineWidth = EDGE.doorWidth;
     strokeSegments(context, leaves);
+    context.strokeStyle = frame.palette['--board-edge-shade'];
+    context.lineWidth = EDGE.doorBandWidth;
+    strokeSegments(context, doorBands(leaves));
     context.lineWidth = EDGE.lowWidth;
     context.strokeStyle = frame.palette['--board-edge'];
     context.globalAlpha = EDGE.lowAlpha;
@@ -974,98 +1015,88 @@
     },
   };
 
-  /** A path through points: a line with a dot at each cell it crosses and a larger one where it ends. */
-  const paintPath = (context, points, colour) => {
+  /** The ribbon of a path: one soft line through the points (the bends are rounded through the middle of each side), round at the joins and the ends, 4 screen pixels wide. */
+  const paintRibbon = (context, frame, points, colour) => {
     if (points.length < 2) return;
     context.strokeStyle = colour;
-    context.fillStyle = colour;
-    context.lineWidth = OVERLAY.pathWidth;
+    context.lineWidth = PATH.ribbonPixels / frame.camera.zoom;
     context.lineJoin = 'round';
     context.lineCap = 'round';
+    context.globalAlpha = PATH.ribbonAlpha;
     context.beginPath();
-    points.forEach((point, index) => (index ? context.lineTo(point.x, point.y) : context.moveTo(point.x, point.y)));
+    MARK_PATHS.stroke(context, points);
     context.stroke();
-    points.forEach((point, index) => dot(context, point.x, point.y, index === points.length - 1 ? OVERLAY.pathDot * 2 : OVERLAY.pathDot));
+    context.globalAlpha = 1;
   };
 
-  /** The part of a path past what the walker can spend: a dashed line in the danger colour, so it is told from the rest by its line as well as its colour. */
-  const paintPastPath = (context, points, colour) => {
-    if (points.length < 2) return;
+  /** The ring where a path ends: one circle in the path's colour, 2 screen pixels, round the piece that will stand there. */
+  const paintPathRing = (context, frame, end, colour) => {
     context.strokeStyle = colour;
-    context.fillStyle = colour;
-    context.lineWidth = OVERLAY.pathWidth;
-    context.lineCap = 'butt';
-    context.setLineDash(OVERLAY.pathPastDash);
+    context.lineWidth = PATH.ringPixels / frame.camera.zoom;
     context.beginPath();
-    points.forEach((point, index) => (index ? context.lineTo(point.x, point.y) : context.moveTo(point.x, point.y)));
+    context.arc(end.x, end.y, PATH.ringCells, 0, FULL_TURN);
     context.stroke();
-    context.setLineDash([]);
-    const end = points[points.length - 1];
-    dot(context, end.x, end.y, OVERLAY.pathDot * 2);
   };
 
-  /** A step's label: its text just above the step's dot, with a dark edge so it reads on any ground. Sizes are shares of a cell. */
-  const paintStepLabel = (context, frame, label) => {
-    context.font = '700 ' + OVERLAY.stepText + 'px ' + frame.fontFamily;
-    context.textAlign = 'center';
-    context.textBaseline = 'bottom';
-    context.lineJoin = 'round';
-    context.lineWidth = OVERLAY.stepTextEdge;
-    context.strokeStyle = frame.palette['--board-label'];
-    context.strokeText(label.text, label.x, label.y - OVERLAY.stepTextRise);
-    context.fillStyle = label.isOverBudget ? frame.palette['--board-danger'] : frame.palette['--board-ink'];
-    context.fillText(label.text, label.x, label.y - OVERLAY.stepTextRise);
-    context.textAlign = 'start';
-  };
-
-  /** The path a page hands in: as far as the walker can afford in the path's colour, the rest as past it, then a label on each step that has one. */
-  const paintStepPath = (context, frame, path) => {
-    const affordable = path.pastFrom === null ? path.points : path.points.slice(0, path.pastFrom);
-    paintPath(context, affordable, colourOf(frame, path.colour, '--board-accent'));
-    // The dashed part starts at the last cell the walker can afford, so the two parts join.
-    if (path.pastFrom !== null) paintPastPath(context, path.points.slice(Math.max(0, path.pastFrom - 1)), frame.palette['--board-danger']);
-    path.labels.forEach((label) => paintStepLabel(context, frame, label));
-  };
-
-  /** A target on a hexagon: the cell tinted, and one line just inside its rim: a bracket at each corner would be six, and heavier than the cell it marks. */
-  const paintHexagonTarget = (context, frame, target, colour) => {
-    const cell = { x: Math.floor(target.x), y: Math.floor(target.y) };
-    context.fillStyle = colour;
-    context.strokeStyle = colour;
-    context.lineWidth = HEX_LOOK.targetRimWidth;
-    context.lineJoin = 'round';
-    context.globalAlpha = HEX_LOOK.targetFill;
+  /** A chevron: a small solid triangle at a point of the path, its tip along the way the walker goes. */
+  const paintChevron = (context, frame, from, to) => {
+    const reach = PATH.chevronPixels / frame.camera.zoom, length = Math.hypot(to.x - from.x, to.y - from.y);
+    if (!(length > 0)) return;
+    const along = { x: (to.x - from.x) / length, y: (to.y - from.y) / length }, middle = { x: (from.x + to.x) * HALF, y: (from.y + to.y) * HALF };
     context.beginPath();
-    addHexagon(context, cell, tilingOfFrame(frame));
+    context.moveTo(middle.x + along.x * reach, middle.y + along.y * reach);
+    context.lineTo(middle.x - along.x * reach - along.y * reach, middle.y - along.y * reach + along.x * reach);
+    context.lineTo(middle.x - along.x * reach + along.y * reach, middle.y - along.y * reach - along.x * reach);
+    context.closePath();
     context.fill();
-    context.globalAlpha = HEX_LOOK.targetRim;
-    context.beginPath();
-    addHexagon(context, cell, tilingOfFrame(frame), -HEX_LOOK.targetInset);
-    context.stroke();
-    context.globalAlpha = 1;
   };
 
-  /** A target: the cell tinted, and a bracket at each of its corners. */
+  /**
+   * The path a page hands in: one ribbon in the path's colour as far as the walker can afford, red from where the budget runs out (solid:
+   * what cannot be walked is not a preview), one ring at the end and, on a long path only, a chevron every few steps. No cell has a mark
+   * or a number; the page's words for the walk are the label of the effects layer.
+   */
+  const paintStepPath = (context, frame, path) => {
+    const colour = colourOf(frame, path.colour, '--board-accent'), danger = frame.palette['--board-danger'];
+    const affordable = path.pastFrom === null ? path.points : path.points.slice(0, path.pastFrom);
+    paintRibbon(context, frame, affordable, colour);
+    // The red part starts at the last cell the walker can afford, so the two parts join.
+    if (path.pastFrom !== null) paintRibbon(context, frame, path.points.slice(Math.max(0, path.pastFrom - 1)), danger);
+    const end = path.points[path.points.length - 1];
+    paintPathRing(context, frame, end, path.pastFrom === null ? colour : danger);
+    if (path.points.length - 1 <= PATH.chevronsOverCells) return;
+    context.fillStyle = frame.palette['--board-ink'];
+    for (let step = 1; step < path.points.length; step += PATH.chevronEverySteps) paintChevron(context, frame, path.points[step - 1], path.points[step]);
+  };
+
+  /** How much bigger than its settled size a target's reticle is, a time after it was first shown (milliseconds; none known: settled). */
+  const targetScale = (age, isStill) => {
+    if (isStill || typeof age !== 'number' || age >= TARGET.scaleMs) return 1;
+    const left = 1 - Math.max(0, age) / TARGET.scaleMs;
+    // Ease out: it lands fast and rests slowly.
+    return 1 + (TARGET.scaleFrom - 1) * left * left;
+  };
+
+  /**
+   * A target: one still reticle on the creature, a ring and four short ticks in the target's hue. It tints no cell and has no corner marks, on any grid.
+   * It scales in once as it first appears (targetScale) and does not move after, or at all under reduced motion.
+   */
   const paintTarget = (context, frame, target) => {
-    const colour = colourOf(frame, target.colour, '--board-danger'), corner = OVERLAY.targetCorner, inset = OVERLAY.targetInset;
-    if (!isSquareFrame(frame)) {
-      paintHexagonTarget(context, frame, target, colour);
-      return;
-    }
-    context.fillStyle = colour;
-    context.globalAlpha = OVERLAY.targetFill;
-    context.fillRect(target.x, target.y, 1, 1);
-    context.globalAlpha = 1;
+    const colour = colourOf(frame, target.colour, '--board-danger');
+    const middle = Kit.boardGeometry.centreOf(target, tilingOfFrame(frame));
+    const scale = targetScale(frame.targetAges && frame.targetAges.get(target.x + ',' + target.y), frame.isStill);
     context.strokeStyle = colour;
-    context.lineWidth = OVERLAY.targetWidth;
+    context.lineWidth = TARGET.ringPixels / frame.camera.zoom;
     context.lineCap = 'round';
     context.beginPath();
-    [[0, 0, 1, 1], [1, 0, -1, 1], [0, 1, 1, -1], [1, 1, -1, -1]].forEach(([cornerX, cornerY, signX, signY]) => {
-      const x = target.x + cornerX + signX * inset, y = target.y + cornerY + signY * inset;
-      context.moveTo(x + signX * corner, y);
-      context.lineTo(x, y);
-      context.lineTo(x, y + signY * corner);
-    });
+    context.arc(middle.x, middle.y, TARGET.ringCells * scale, 0, FULL_TURN);
+    context.stroke();
+    context.beginPath();
+    for (let tick = 0; tick < TARGET_TICKS; tick++) {
+      const turn = ((tick + HALF) * FULL_TURN) / TARGET_TICKS, along = { x: Math.cos(turn), y: Math.sin(turn) };
+      context.moveTo(middle.x + along.x * TARGET.tickFromCells * scale, middle.y + along.y * TARGET.tickFromCells * scale);
+      context.lineTo(middle.x + along.x * TARGET.tickToCells * scale, middle.y + along.y * TARGET.tickToCells * scale);
+    }
     context.stroke();
   };
 
@@ -1197,7 +1228,7 @@
     if (preview.template) placing.push({ id: 'placing', cells: preview.template.cells, kind: 'harm', tier: 'about', shape: preview.template, colour: preview.template.colour });
     if (preview.fog) placing.push({ id: 'brush', cells: preview.fog.cells, kind: 'move', tier: 'now', colour: preview.fog.reveal ? '--board-good' : '--board-danger' });
     Kit.boardPicture.areaRows(placing, { tiling: tilingOfFrame(frame), looks: frame.areaLooks }).forEach((row) => paintArea(context, frame, row));
-    if (preview.drag) paintPath(context, preview.drag.path.map((cell) => Kit.boardGeometry.centreOf(cell, tilingOfFrame(frame))), preview.drag.isOutOfReach ? frame.palette['--board-danger'] : accent);
+    if (preview.drag) paintRibbon(context, frame, preview.drag.path.map((cell) => Kit.boardGeometry.centreOf(cell, tilingOfFrame(frame))), preview.drag.isOutOfReach ? frame.palette['--board-danger'] : accent);
   };
 
   /** How each kind of mark lays its path. Text is painted, not stroked, so it has no row here. */
@@ -1407,7 +1438,7 @@
     lineWidth: 2.5, casing: 2, casingAlpha: 0.6, depthStep: 4.5, depths: 4, mostDepth: 0.32,
     dashes: { solid: [], dashed: [8, 6.5], dotted: [0.1, 6], 'dash-dot': [10, 6, 0.1, 6] },
     hatchGap: 9, hatchGaps: [4, 40], hatchWidth: 1.3, hatchAlpha: 0.6, hatchShift: 0.34,
-    chipFont: 11, chipPadX: 7, chipPadY: 4, chipSwatch: 11, chipGap: 5, chipMargin: 6, chipAlpha: 0.94, chipSwatchAlpha: 0.3,
+    chipFont: 12, chipPadX: 7, chipPadY: 4, chipSwatch: 11, chipGap: 5, chipMargin: 6, chipAlpha: 0.94, chipSwatchAlpha: 0.3,
     pieceClear: 4, pieceFade: 6,
   };
   /**
@@ -1617,7 +1648,7 @@
       context.fill();
       context.globalAlpha = 1;
       context.strokeStyle = stroke;
-      context.lineWidth = 1.5;
+      context.lineWidth = 1;
       context.stroke();
       const swatchX = place.x + REGION.chipPadX, swatchY = place.y + (height - REGION.chipSwatch) * HALF;
       context.beginPath();
@@ -1681,12 +1712,12 @@
     context.globalCompositeOperation = 'source-over';
   };
 
-  /** The looks of a plate of text: a name on dark with a coloured edge, a distance on vellum. */
-  const PLATES = {
-    name: (frame, colour) => ({ fill: frame.palette['--board-label'], ink: frame.palette['--board-ink'], edge: colour }),
-    readout: (frame) => ({ fill: frame.palette['--board-readout'], ink: frame.palette['--board-readout-ink'], edge: frame.palette['--board-piece-rim'] }),
-  };
-  /** A plate of text centred on a pixel and kept inside the part of the board's box no panel covers: the label of a ruler, a ping, a cursor, a drag. */
+  /**
+   * The one look of every label on the canvases (rule 7 of kit/BOARD.md): a dark pill, pale text and a 1 pixel edge in the hue of what it
+   * labels. A path's words, a ruler's distance, a ping's owner, a cursor's name, a drag's cost and a region's chip are all this.
+   */
+  const plateOf = (frame, colour) => ({ fill: frame.palette['--board-label'], ink: frame.palette['--board-ink'], edge: colour });
+  /** A plate of text centred on a pixel and kept inside the part of the board's box no panel covers: the label of a path, a ruler, a ping, a cursor, a drag. */
   const paintLabel = (context, frame, pixel, text, plate) => {
     context.font = '700 ' + EFFECT.labelFont + 'px ' + frame.fontFamily;
     const width = context.measureText(text).width + 2 * EFFECT.labelPadX, height = EFFECT.labelFont + 2 * EFFECT.labelPadY;
@@ -1707,7 +1738,23 @@
     context.fillText(text, x + EFFECT.labelPadX, y + height * HALF + 1);
   };
 
-  /** One ruler: a dashed line with a dark edge, a dot at each point, each run's distance, and the whole on vellum at the middle of its last run. */
+  /** A tick across a ruler's line, at each cell of its length: the ruler is counted off as a tape measure is. A tick is this many CSS pixels long, half on each side of the line. */
+  const RULER_TICK_PIXELS = 10;
+
+  /** The ticks of one run of a ruler, between interior cell counts, as one path: a short line across the run at each whole cell it measures, but not at its ends, where its dots are. */
+  const traceRulerTicks = (context, frame, from, to) => {
+    const cells = Kit.boardGeometry.rulerDistance([from, to], frame.scale, tilingOfFrame(frame)).cells;
+    const start = screenOf(frame, from), end = screenOf(frame, to), length = Math.hypot(end.x - start.x, end.y - start.y);
+    if (!(length > 0)) return;
+    const across = { x: (-(end.y - start.y) / length) * RULER_TICK_PIXELS * HALF, y: ((end.x - start.x) / length) * RULER_TICK_PIXELS * HALF };
+    for (let cell = 1; cell < cells; cell++) {
+      const at = { x: start.x + ((end.x - start.x) * cell) / cells, y: start.y + ((end.y - start.y) * cell) / cells };
+      context.moveTo(at.x - across.x, at.y - across.y);
+      context.lineTo(at.x + across.x, at.y + across.y);
+    }
+  };
+
+  /** One ruler: a solid line with a dark edge, a tick at each cell and a dot at each point, each run's distance, and the whole at the middle of its last run, all on the one label. */
   const paintRuler = (context, frame, ruler) => {
     if (ruler.points.length < 1) return;
     const colour = colourOf(frame, ruler.colour, '--board-accent');
@@ -1722,23 +1769,34 @@
     context.strokeStyle = frame.palette['--board-label'];
     context.lineWidth = EFFECT.rulerWidth + EFFECT.rulerEdge;
     context.stroke();
-    context.setLineDash(EFFECT.rulerDash);
     trace();
     context.strokeStyle = colour;
     context.lineWidth = EFFECT.rulerWidth;
     context.stroke();
-    context.setLineDash([]);
+    context.beginPath();
+    ruler.points.slice(1).forEach((point, index) => traceRulerTicks(context, frame, ruler.points[index], point));
+    context.lineWidth = 2;
+    context.stroke();
     context.fillStyle = colour;
     pixels.forEach((pixel) => dot(context, pixel.x, pixel.y, EFFECT.rulerDot));
     if (pixels.length < 2) return;
     const shape = Kit.boardPicture.rulerShape(ruler.points, frame.scale, tilingOfFrame(frame));
-    shape.runs.forEach((run) => paintLabel(context, frame, screenOf(frame, run.at), run.label, PLATES.name(frame, colour)));
+    shape.runs.forEach((run) => paintLabel(context, frame, screenOf(frame, run.at), run.label, plateOf(frame, colour)));
     const end = pixels[pixels.length - 1], before = pixels[pixels.length - 2];
     const middle = { x: (end.x + before.x) * HALF, y: (end.y + before.y) * HALF };
     // The distance rides the middle of the last run: clear of the hand at one end and of what is measured to at the other.
     // Someone else's ruler says whose it is on the same plate, so one ruler is one label.
     const distance = ruler.label || shape.label;
-    paintLabel(context, frame, middle, ruler.name ? ruler.name + ' · ' + distance : distance, PLATES.readout(frame));
+    paintLabel(context, frame, middle, ruler.name ? ruler.name + ' · ' + distance : distance, plateOf(frame, colour));
+  };
+
+  /** The page's words for a walk, once, on the one label above the ring where the path ends (rule 7): red-edged when the walk runs past what can be spent. Nothing when the page gives none: the kit has no words of its own. */
+  const paintPathLabel = (context, frame) => {
+    const path = frame.overlay && frame.overlay.path;
+    if (!path || !path.label || !path.points.length) return;
+    const end = screenOf(frame, path.points[path.points.length - 1]);
+    const colour = path.pastFrom === null ? colourOf(frame, path.colour, '--board-accent') : frame.palette['--board-danger'];
+    paintLabel(context, frame, { x: end.x, y: end.y - frame.camera.zoom * (PATH.ringCells + HALF * HALF) - EFFECT.labelGap * HALF }, path.label, plateOf(frame, colour));
   };
 
   /** Pings: rings that widen and fade about a dot, with whose it is. */
@@ -1756,7 +1814,7 @@
       });
       context.globalAlpha = ping.alpha;
       dot(context, centre.x, centre.y, EFFECT.pingDot);
-      if (ping.name) paintLabel(context, frame, { x: centre.x, y: centre.y - EFFECT.labelGap * 1.6 }, ping.name, PLATES.name(frame, colour));
+      if (ping.name) paintLabel(context, frame, { x: centre.x, y: centre.y - EFFECT.labelGap * 1.6 }, ping.name, plateOf(frame, colour));
       context.globalAlpha = 1;
     });
   };
@@ -1807,7 +1865,7 @@
       context.closePath();
       context.fill();
       context.stroke();
-      if (cursor.name) paintLabel(context, frame, { x: tip.x + size + EFFECT.labelGap, y: tip.y + size + EFFECT.labelGap * HALF }, cursor.name, PLATES.name(frame, colour));
+      if (cursor.name) paintLabel(context, frame, { x: tip.x + size + EFFECT.labelGap, y: tip.y + size + EFFECT.labelGap * HALF }, cursor.name, plateOf(frame, colour));
     });
   };
 
@@ -1846,13 +1904,14 @@
     (frame.rulers || []).forEach((ruler) => paintRuler(context, frame, ruler));
     if (frame.preview.ruler) paintRuler(context, frame, { points: frame.preview.ruler.points });
     paintPings(context, frame);
+    paintPathLabel(context, frame);
     paintPieceEffects(context, frame);
     paintCursors(context, frame);
     const drag = frame.preview.drag;
     if (drag) {
       // On hexagons the held piece's drawn middle follows the hand, and the label rides half a cell over its top.
       const top = frame.dragCentre ? screenOf(frame, { x: frame.dragCentre.x, y: frame.dragCentre.y - (frame.dragSize || 1) * HALF }) : screenOf(frame, { x: drag.x + (frame.dragSize || 1) * HALF, y: drag.y });
-      paintLabel(context, frame, { x: top.x, y: top.y - EFFECT.labelGap * 1.4 }, drag.label, drag.isOutOfReach ? PLATES.name(frame, frame.palette['--board-danger']) : PLATES.readout(frame));
+      paintLabel(context, frame, { x: top.x, y: top.y - EFFECT.labelGap * 1.4 }, drag.label, plateOf(frame, drag.isOutOfReach ? frame.palette['--board-danger'] : frame.palette['--board-accent']));
     }
   };
 
@@ -1892,5 +1951,5 @@
     });
   };
 
-  Kit.boardDraw = { BOARD_TOKEN_DEFAULTS, TEXTURES, PROPS, GROUND, EDGE, OVERLAY, AREA, VEIL, INK, EFFECT, POOL, REGION, HATCHES, PAINTERS, palette, paint, regionChips, channelsOf, cellNoise };
+  Kit.boardDraw = { BOARD_TOKEN_DEFAULTS, TEXTURES, PROPS, GROUND, EDGE, OVERLAY, PATH, TARGET, AREA, VEIL, INK, EFFECT, POOL, REGION, HATCHES, PAINTERS, palette, paint, regionChips, channelsOf, cellNoise };
 })();

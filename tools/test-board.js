@@ -71,6 +71,8 @@ const BARBS = { zooms: { roomy: 72, fitted: 30, far: 14 }, share: { reach: 0.3, 
  * `zoomSlack`: how far, in pixels a cell, the view may end from `crowded` and still be the view the check is about.
  */
 const FIGURES = { oldDefault: 44, crowded: 24, least: 4, zoomSlack: 0.01 };
+/** Milliseconds a test waits to watch a reticle scale in: soon after it is shown (still moving), after it has settled (150 plus the board's few frames more), then once more to see nothing is repainted. */
+const RETICLE_WATCH = { early: 60, settled: 400, after: 300 };
 /**
  * A foe's barbs read without colour (kit/ui/board.js, .ui-board-piece-barbs): read in grey off two screenshots,
  * as drawn and with the barbs hidden. Across each barb, halfway along it, the spread of grey (0 to 255) as drawn,
@@ -1835,8 +1837,85 @@ async function railChecks({ page, settle, shot }) {
 }
 
 /**
+ * A path a piece would walk, on a board a test mounts itself: the piece that walks it stands at the path's end as a ghost (its own face at
+ * 40 percent, no name, not a button, not read aloud, nothing to press), and takes no room from the others; a target's reticle scales in for a
+ * moment when it is first shown and the board then stops repainting for it.
+ * @param {{page: Object, settle: function(): Promise<void>}} tools
+ */
+async function pathChecks({ page, settle }) {
+  const bare = (expression, argument) => page.evaluate(expression, argument);
+  const pieces = [
+    { id: 'wren', x: 2, y: 5, name: 'Wren', colour: '#4fd1c5' },
+    { id: 'bram', x: 6, y: 5, name: 'Bram', colour: '#f6ad55' },
+  ];
+  const walk = [{ x: 2, y: 5 }, { x: 3, y: 5 }, { x: 4, y: 5 }];
+  /** Runs in the page: what stands in the board's ghost's place, and what every piece button says. */
+  const ghostFacts = () => {
+    const root = document.querySelector('#bare-board .ui-board');
+    const ghosts = [...root.querySelectorAll('[data-ghost]')];
+    const wren = root.querySelector('[data-piece="wren"]').getBoundingClientRect();
+    const bram = root.querySelector('[data-piece="bram"]').getBoundingClientRect();
+    const cell = (bram.left - wren.left) / 4;
+    const ghost = ghosts[0];
+    const box = ghost ? ghost.getBoundingClientRect() : null;
+    return {
+      count: ghosts.length,
+      id: ghost ? ghost.dataset.ghost : null,
+      isButton: ghost ? ghost.tagName === 'BUTTON' : null,
+      isHidden: ghost ? ghost.getAttribute('aria-hidden') === 'true' : null,
+      opacity: ghost ? getComputedStyle(ghost).opacity : null,
+      takesPress: ghost ? getComputedStyle(ghost).pointerEvents !== 'none' : null,
+      hasName: ghost ? !!ghost.querySelector('.ui-board-piece-name') : null,
+      cellsRight: box ? Math.round(((box.left + box.width / 2 - (wren.left + wren.width / 2)) / cell) * 100) / 100 : null,
+      pieceButtons: root.querySelectorAll('button[data-piece]').length,
+      names: [...root.querySelectorAll('.ui-board-piece-name')].length,
+    };
+  };
+  await page.evaluate(mountBare, [BARE.desk, BARE, { pieces, selected: 'wren', overlays: { path: { cells: walk, label: '10 ft, 20 left' } } }]);
+  await settle();
+  const walking = await bare(ghostFacts);
+  check('a path puts the chosen piece at its end as one ghost: its own face, 40 percent, two cells on from where it stands', walking.count === 1 && walking.id === 'ghost:wren' && walking.opacity === '0.4' && walking.cellsRight === 2, walking);
+  check('the ghost has no name, is no button, is hidden from a screen reader and takes no press; no other piece gained a name or a button', walking.hasName === false && walking.isButton === false && walking.isHidden === true && walking.takesPress === false && walking.pieceButtons === 2 && walking.names === 2, walking);
+  await bare((cells) => (window.bare.signals.overlays.value = { path: { cells, piece: 'bram' } }), walk);
+  await settle();
+  check("the path's own piece is the one that walks it, whoever is chosen", (await bare(ghostFacts)).id === 'ghost:bram', await bare(ghostFacts));
+  await bare((cells) => (window.bare.signals.overlays.value = { reach: { pieceId: 'bram', cells }, path: { cells } }), walk);
+  await settle();
+  check('with no piece named, the piece the reach is of walks the path, not the chosen one (a person aiming has the target chosen)', (await bare(ghostFacts)).id === 'ghost:bram', await bare(ghostFacts));
+  await bare((cells) => (window.bare.signals.overlays.value = { path: { cells } }), walk.slice(0, 1));
+  await settle();
+  check('a path of no step has no ghost', (await bare(ghostFacts)).count === 0, await bare(ghostFacts));
+  await bare(() => (window.bare.signals.overlays.value = {}));
+  await settle();
+  check('with no path there is no ghost', (await bare(ghostFacts)).count === 0, await bare(ghostFacts));
+  // A target's reticle scales in over 150 ms once and the board then paints nothing more for it; under reduced motion it never moves.
+  const painted = () => bare(() => window.bare.handle.stats().paints);
+  await bare(() => (window.bare.signals.overlays.value = {}));
+  await settle();
+  const before = await painted();
+  await bare(() => (window.bare.signals.overlays.value = { targets: [{ x: 6, y: 5, kind: 'danger' }] }));
+  await page.waitForTimeout(RETICLE_WATCH.early);
+  const early = await painted();
+  await page.waitForTimeout(RETICLE_WATCH.settled);
+  const settled = await painted();
+  await page.waitForTimeout(RETICLE_WATCH.after);
+  const after = await painted();
+  check('a target scales in over a few frames when first shown, and the board stops painting for it once it has settled', early - before >= 2 && after === settled, { before, early, settled, after });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await bare(() => (window.bare.signals.overlays.value = {}));
+  await settle();
+  const still = await painted();
+  await bare(() => (window.bare.signals.overlays.value = { targets: [{ x: 6, y: 5, kind: 'danger' }] }));
+  await page.waitForTimeout(RETICLE_WATCH.early + RETICLE_WATCH.settled);
+  const stillAfter = await painted();
+  check('under reduced motion a target is drawn once, in its place, with no scale-in', stillAfter - still <= 2, { still, stillAfter });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await bare(() => window.bare.dispose());
+}
+
+/**
  * A foe told from a friend without colour: in grey, its barbs stand out from what lies under them in every state
- * a foe is drawn in (targeted, under a halo of its own hue; acting; chosen; far out, where its disc is small), and
+ * a foe is drawn in (under a halo of its own hue, a row the page adds; acting; chosen; far out, where its disc is small), and
  * a friend in the same states has nothing there.
  * @param {{page: Object, settle: function(): Promise<void>, shot: function(string): Promise<*>}} tools
  */
@@ -1844,10 +1923,10 @@ async function barbGreyChecks({ page, settle, shot }) {
   const bare = (expression, argument) => page.evaluate(expression, argument);
   const RED = '#e05252';
   const pieces = [
-    { id: 'targeted-foe', x: 2, y: 2, name: 'Bone Warden', colour: RED, states: ['foe', 'targeted'] },
+    { id: 'ringed-foe', x: 2, y: 2, name: 'Bone Warden', colour: RED, states: ['foe', 'ringed'] },
     { id: 'acting-foe', x: 6, y: 2, name: 'Gnawer', colour: RED, states: ['foe', 'turn'] },
     { id: 'chosen-foe', x: 10, y: 2, name: 'Acolyte', colour: RED, states: ['foe'] },
-    { id: 'targeted-friend', x: 2, y: 6, name: 'Bram', colour: RED, states: ['targeted'] },
+    { id: 'ringed-friend', x: 2, y: 6, name: 'Bram', colour: RED, states: ['ringed'] },
     { id: 'acting-friend', x: 6, y: 6, name: 'Wren', colour: RED, states: ['turn'] },
   ];
   const foes = pieces.filter((piece) => piece.states.includes('foe')).map((piece) => piece.id);
@@ -1855,7 +1934,7 @@ async function barbGreyChecks({ page, settle, shot }) {
   // Plain floor and no grid: the only thing under a barb is then the halo, and a cobble's own spread of grey
   // neither hides a barb nor fakes one where a friend has none.
   const plainFloor = { floor: { fill: '--board-floor', detail: 'plain' } };
-  await page.evaluate(mountBare, [BARE.desk, BARE, { pieces, selected: 'chosen-foe', terrainLooks: plainFloor, showGrid: false }]);
+  await page.evaluate(mountBare, [BARE.desk, BARE, { pieces, selected: 'chosen-foe', terrainLooks: plainFloor, showGrid: false, pieceStates: { ringed: { label: 'ringed', vars: { '--piece-halo': 'var(--board-danger, #ff5d73)' } } } }]);
   // A beating halo grows and fades: held still, the foe and the friend under it are read alike.
   await page.emulateMedia({ reducedMotion: 'reduce' });
   // The board hands over its handle once it has mounted.
@@ -1878,7 +1957,7 @@ async function barbGreyChecks({ page, settle, shot }) {
   await shot('board-foe-barbs-grey-far');
   const readAt = (zoom) => foes.every((id) => seen[zoom][id].least >= BARB_GREY.contrast);
   const noneAt = (zoom) => friends.every((id) => seen[zoom][id].most < BARB_GREY.contrast);
-  check("in grey, every barb of a foe stands out from what lies under it, targeted (a halo of its own hue), acting and chosen, at a desk's fitted zoom and far out", readAt('fitted') && readAt('far'), seen);
+  check("in grey, every barb of a foe stands out from what lies under it, ringed (a halo of its own hue), acting and chosen, at a desk's fitted zoom and far out", readAt('fitted') && readAt('far'), seen);
   check('in grey, a friend in the same states and colour has nothing standing out where a barb would be', noneAt('fitted') && noneAt('far'), seen);
   // The readings, passed or not: the margin over the bar is a number to watch, not only a verdict.
   console.log('       barb grey readings (least on each foe, most on each friend; bar ' + BARB_GREY.contrast + '): ' + JSON.stringify(seen));
@@ -2223,6 +2302,7 @@ async function main() {
     await bareChecks(tools);
     await hexChecks(tools);
     await areaChecks(tools);
+    await pathChecks(tools);
     await regionChecks(tools);
     await adoptionChecks(tools);
     await barbGreyChecks(tools);

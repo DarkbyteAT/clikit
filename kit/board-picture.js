@@ -38,6 +38,7 @@
    * @property {Object<string, string>} [vars]  CSS custom properties set on the piece (see kit/ui/board.js for the ones it reads)
    * @property {string} [mark]      a character drawn across the piece
    * @property {boolean} [under]    drawn beneath standing pieces (a fallen creature)
+   * @property {boolean} [isGhost]  a piece in this state is a ghost: no name, press, figures or label, drawn faint and last (where a piece will stand at the end of a path)
    * @property {string} [words]     short words set beside the piece's name while it is in this state ("last seen"); a piece's own `note` is shown instead when it has one
    */
   /**
@@ -153,7 +154,6 @@
    */
   const PIECE_STATES = {
     turn: { label: 'their turn', vars: { '--piece-halo': 'var(--board-turn, #ffd77a)', '--piece-halo-beat': 'running' } },
-    targeted: { label: 'targeted', vars: { '--piece-halo': 'var(--board-danger, #ff5d73)' } },
     hidden: { label: 'hidden from players', vars: { '--piece-opacity': '0.5', '--piece-ring-style': 'dashed' } },
     // Told from a friend by shape, not by the colour of its ring alone: four barbs stand out from its disc.
     foe: { label: 'foe', vars: { '--piece-barbs': 'block' } },
@@ -161,6 +161,8 @@
     dead: { label: 'dead', under: true, mark: '†', vars: { '--piece-filter': 'grayscale(1) brightness(0.5)', '--piece-scale': '0.8', '--piece-lift': '0px', '--piece-opacity': '0.75' } },
     // Where a creature was when it was last seen, by someone who does not see it now: faded, its ring broken, and said in words.
     remembered: { label: 'last seen here, not in sight now', words: 'last seen', vars: { '--piece-opacity': '0.62', '--piece-ring-style': 'dashed', '--piece-filter': 'grayscale(0.75) brightness(0.85)' } },
+    // Where a piece will stand if it walks the path in view: the piece's own picture at 40 percent. It has no name, cannot be pressed and is not read aloud; the board places it (kit/ui/board.js).
+    ghost: { label: 'ghost', isGhost: true, vars: { '--piece-opacity': '0.4' } },
   };
 
   /**
@@ -675,11 +677,13 @@
   /**
    * A path as the overlay layer draws it: a point at each cell's centre, each step label at the centre of its
    * cell, and where the path passes its budget.
-   * @param {{cells: Array<{x: number, y: number, isOverBudget?: boolean}>, colour?: string, labels?: Array<{x: number, y: number, text: string, isOverBudget?: boolean}>}} path
+   * @param {{cells: Array<{x: number, y: number, isOverBudget?: boolean}>, colour?: string, label?: string, piece?: string, labels?: Array<{x: number, y: number, text: string, isOverBudget?: boolean}>}} path
    *   cells: bare cells, or a plan's steps (Kit.walk.plan(...).steps), each of which says whether it is past the budget;
    *   labels: what Kit.walk.labels gives; a label on a cell that is not in the path is left out
    * @param {Object} [tiling]  a Kit.tiling: where a cell's middle is; default squares
-   * @returns {{points: Point[], colour: (string|undefined), labels: Array<{x: number, y: number, text: string, isOverBudget: boolean}>, pastFrom: (number|null)}}
+   * @returns {{points: Point[], colour: (string|undefined), label: (string|null), piece: (string|null), labels: Array<{x: number, y: number, text: string, isOverBudget: boolean}>, pastFrom: (number|null)}}
+   *   label: the page's words for the whole walk, drawn once at the path's end (null when the page gives none); piece: the id of the piece that walks it (null: the chosen one);
+   *   labels: only decide where the budget runs out, none is drawn;
    *   pastFrom: the place in points of the first cell past the budget, said by the cell or by its label (Kit.walk.pastFrom); null when none is
    * @complexity O(cells + labels)
    */
@@ -688,6 +692,8 @@
     return {
       points: path.cells.map((cell) => Kit.boardGeometry.centreOf(cell, tiling)),
       colour: path.colour,
+      label: typeof path.label === 'string' && path.label ? path.label : null,
+      piece: typeof path.piece === 'string' ? path.piece : null,
       labels: placed.map((entry) => ({ ...Kit.boardGeometry.centreOf(path.cells[entry.place], tiling), text: String(entry.label.text), isOverBudget: entry.label.isOverBudget === true })),
       pastFrom: Kit.walk.pastFrom(path.cells, path.labels),
     };
@@ -812,7 +818,7 @@
    * states give it. The label is what a screen reader is told: the name, then each state's label, then each
    * badge's label, then its height, then its note. `words` are set beside the name on the board: the piece's
    * own `note`, else the words of each state it is in.
-   * @param {Array<Object>} pieces                       Piece rows as kit/ui/board.js documents them
+   * @param {Array<Object>} allPieces                    Piece rows as kit/ui/board.js documents them (those in a ghost state are set apart)
    * @param {Object} [options]
    * @param {string|null} [options.selected]             id of the chosen piece
    * @param {Object<string, PieceState>} [options.states]  default PIECE_STATES
@@ -821,14 +827,17 @@
    * @param {{cellPixels?: number, isBlocked?: function(number, number): boolean, withFigures?: boolean, places?: Array<{id: string, x: number, y: number}>}|null} [options.names]  given: each name is placed
    *   where it covers no neighbour (Kit.boardGeometry.namePlaces; `withFigures`: the bar's figures and the height are on the label too); absent: each takes the place its slot names
    * @returns {Array<{id: string, piece: Object, x: number, y: number, span: number, namePlace: string, nameBox: ({x0: number, y0: number, x1: number, y1: number}|null), words: string[], stateIds: string[], vars: Object<string, string>, marks: string[],
-   *   isSelected: boolean, isUnder: boolean, label: string, auraCells: number, auraColour: (string|undefined)}>}
-   *   x, y: the centre of its drawing in cells; span: cells across; auraCells: radius from its centre, 0 for none;
+   *   isSelected: boolean, isUnder: boolean, isGhost: boolean, label: string, auraCells: number, auraColour: (string|undefined)}>}
+   *   x, y: the centre of its drawing in cells; span: cells across; a piece in a ghost state (a `ghost: true` row) has no name, words, figures or label and comes after the others; auraCells: radius from its centre, 0 for none;
    *   nameBox: the cells its name label is taken to cover (Kit.boardGeometry.nameBox), null when names are not placed or its own is held back
    * @complexity O(n log n), n = pieces
    */
-  const pieceRows = (pieces, { selected = null, states = PIECE_STATES, scale, names = null, tiling } = {}) => {
+  const pieceRows = (allPieces, { selected = null, states = PIECE_STATES, scale, names = null, tiling } = {}) => {
     const whole = Kit.boardGeometry.scaleOf(scale);
     const knownStates = (piece) => (piece.states || []).filter((id) => states[id]);
+    // A ghost is no creature on the board: it takes no name, no press and no room from the others, and is drawn last.
+    const isGhost = (piece) => knownStates(piece).some((id) => states[id].isGhost === true);
+    const pieces = allPieces.filter((piece) => !isGhost(piece));
     const isUnder = (piece) => knownStates(piece).some((id) => states[id].under === true);
     const everyPlaced = Kit.boardGeometry.placedPieces(pieces, isUnder, tiling);
     const wordsOf = (piece) => (piece.note ? [piece.note] : knownStates(piece).map((id) => states[id].words).filter(Boolean));
@@ -841,6 +850,13 @@
       const place = places ? placeRows.find((row) => row.id === places.get(placed.piece.id)) : null;
       return place ? Kit.boardGeometry.nameBox(placed, place, lettersOf(placed.piece), names.cellPixels || Kit.boardGeometry.DEFAULT_CELL_PIXELS) : null;
     };
+    const ghostRows = Kit.boardGeometry.placedPieces(allPieces.filter(isGhost), () => false, tiling).map((placed) => {
+      const piece = /** @type {Object} */ (placed.piece), stateIds = knownStates(piece);
+      return {
+        id: piece.id, piece, x: placed.x, y: placed.y, span: placed.span, namePlace: placed.name, stateIds, words: [], nameBox: null, vars: Object.assign({}, ...stateIds.map((id) => states[id].vars || {})), marks: [],
+        isSelected: false, isUnder: false, isGhost: true, label: '', auraCells: 0, auraColour: undefined,
+      };
+    });
     return everyPlaced.map((placed) => {
       const piece = /** @type {Object} */ (placed.piece), stateIds = knownStates(piece);
       const aura = typeof piece.aura === 'number' ? { radius: piece.aura } : piece.aura;
@@ -852,13 +868,13 @@
         nameBox: boxOf(placed),
         vars: Object.assign({}, ...stateIds.map((id) => states[id].vars || {})),
         marks: stateIds.map((id) => states[id].mark).filter(Boolean),
-        isSelected: piece.id === selected, isUnder: isUnder(piece),
+        isSelected: piece.id === selected, isUnder: isUnder(piece), isGhost: false,
         label: spoken.filter(Boolean).join(', '),
         // An aura is measured from the piece's edge, so half its own size is added to reach from its centre.
         auraCells: aura && aura.radius > 0 ? aura.radius / whole.unitsPerCell + Kit.boardGeometry.sizeOf(piece) / 2 : 0,
         auraColour: aura ? aura.colour : undefined,
       };
-    });
+    }).concat(ghostRows);
   };
 
   /** Where more regions than this lie on one cell, each is drawn as thinly as if this many did: lines further apart are no longer a pattern. */

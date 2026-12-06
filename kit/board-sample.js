@@ -114,7 +114,7 @@
     { id: 'bram', owner: 'bob', side: 'hero', x: 12, y: 10, name: 'Bram', figure: 'shield', colour: '#f6ad55', bar: 0.32, barLabel: '12/38', badges: [{ id: 'poison', icon: '☠', label: 'poisoned', colour: '#3f7d3a' }] },
     { id: 'isolde', owner: 'cy', side: 'hero', x: 9, y: 11, name: 'Isolde', figure: 'staff', colour: '#b794f4', bar: 1, barLabel: '22/22', aura: { radius: 10, colour: '#b794f4' } },
     { id: 'tamsin', owner: 'di', side: 'hero', x: 13, y: 12, name: 'Tamsin', figure: 'bow', colour: '#7ddc8a', bar: 0.7, barLabel: '19/27' },
-    { id: 'warden', owner: 'gm', side: 'foe', x: 11, y: 4, size: 2, name: 'Bone Warden', figure: 'skull', colour: FOE_COLOUR, bar: 0.8, states: ['foe', 'targeted'] },
+    { id: 'warden', owner: 'gm', side: 'foe', x: 11, y: 4, size: 2, name: 'Bone Warden', figure: 'skull', colour: FOE_COLOUR, bar: 0.8, states: ['foe'] },
     { id: 'rat-a', owner: 'gm', side: 'foe', x: 13, y: 7, name: 'Gnawer', figure: 'beast', colour: FOE_COLOUR, bar: 1, states: ['foe'] },
     { id: 'rat-b', owner: 'gm', side: 'foe', x: 13, y: 7, name: 'Gnawer', figure: 'beast', colour: FOE_COLOUR, bar: 0.3, states: ['foe'] },
     { id: 'bat', owner: 'gm', side: 'foe', x: 8, y: 8, name: 'Gloom Bat', figure: 'wing', colour: FOE_COLOUR, bar: 1, elevation: '+15', states: ['foe'] },
@@ -382,6 +382,45 @@
     return piece && Kit.boardGeometry.mayMove(shown.can, piece.id) ? reachFor(shown.board, piece, shown.scale, budget) : null;
   };
 
+  /** The most steps a sample walk is followed back for: more than any reach holds, so a walk that cannot be found ends. */
+  const MOST_PATH_STEPS = 64;
+
+  /**
+   * A walk for one person's chosen piece, as a page hands it to the board: the way to the farthest cell a Dash reaches, one cell a step, each cell
+   * saying whether it is past what a plain walk spends, and the words for the whole walk ("30 ft, 5 ft left", or how far past it runs). Found by going
+   * back from that cell, a step at a time, to the cheapest neighbour in the reach that is no dearer, by a side before a corner, so it stays on ground the reach holds.
+   * @param {SampleScene} scene
+   * @param {string} viewerId
+   * @param {string|null} pieceId
+   * @returns {{piece: string, cells: Array<{x: number, y: number, isOverBudget: boolean}>, label: string}|null}  null for a piece that is not theirs to move
+   * @complexity reachOf, then O(steps)
+   */
+  const pathFor = (scene, viewerId, pieceId) => {
+    const far = reachOf(scene, viewerId, pieceId, WALK_UNITS * DASH_WALKS);
+    if (!far || !far.cells.length) return null;
+    const piece = viewFor(scene, viewerId).pieces.find((candidate) => candidate.id === pieceId);
+    const costs = new Map(far.cells.map((cell) => [cell.x + ',' + cell.y, cell.cost]));
+    const farthest = far.cells.reduce((best, cell) => (cell.cost > best.cost ? cell : best), far.cells[0]);
+    const start = { x: piece.x, y: piece.y };
+    const sides = [[1, 0], [-1, 0], [0, 1], [0, -1]], corners = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+    const way = [{ x: farthest.x, y: farthest.y }];
+    const seen = new Set([farthest.x + ',' + farthest.y]);
+    while (way.length <= MOST_PATH_STEPS && (way[way.length - 1].x !== start.x || way[way.length - 1].y !== start.y)) {
+      const here = way[way.length - 1], hereCost = costs.get(here.x + ',' + here.y);
+      const next = [...sides, ...corners].map(([dx, dy]) => ({ x: here.x + dx, y: here.y + dy })).find((cell) => {
+        const cost = costs.get(cell.x + ',' + cell.y);
+        return cost !== undefined && cost <= hereCost && !seen.has(cell.x + ',' + cell.y) && (cost < hereCost || (cell.x === start.x && cell.y === start.y));
+      });
+      if (!next) break;
+      seen.add(next.x + ',' + next.y);
+      way.push(next);
+    }
+    if (way[way.length - 1].x !== start.x || way[way.length - 1].y !== start.y) way.push(start);
+    const cells = way.reverse().map((cell) => ({ x: cell.x, y: cell.y, isOverBudget: (costs.get(cell.x + ',' + cell.y) || 0) > WALK_UNITS }));
+    const over = farthest.cost - WALK_UNITS;
+    return { piece: piece.id, cells, label: farthest.cost + ' ft, ' + (over > 0 ? over + ' ft too far' : -over + ' ft left') };
+  };
+
   /** How far the sample's bow reaches: a plain shot and a long one, in cells. */
   const RANGE_CELLS = { plain: 4, long: 8 };
   /** How many walks a Dash gives: a Dash band is the ground a piece reaches by spending its action to walk as far again. */
@@ -589,5 +628,5 @@
     return { board, pieces, light, glows, scale: { unitsPerCell: 5, unitName: 'ft', rule: 'alternating' }, regions };
   };
 
-  Kit.boardSample = { TERRAIN, PEOPLE, VEIL, WALK_UNITS, ASKS, scene, boardOf, lightFor, capabilitiesFor, viewFor, regionsFor, sightSwitches, reachFor, reachOf, areasFor, veilsFor, RANGE_CELLS, allows, personOf, moved, doorToggled, marked, erased, veiled, large };
+  Kit.boardSample = { TERRAIN, PEOPLE, VEIL, WALK_UNITS, ASKS, scene, boardOf, lightFor, capabilitiesFor, viewFor, regionsFor, sightSwitches, reachFor, reachOf, pathFor, areasFor, veilsFor, RANGE_CELLS, allows, personOf, moved, doorToggled, marked, erased, veiled, large };
 })();

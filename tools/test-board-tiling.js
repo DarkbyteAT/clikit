@@ -410,17 +410,19 @@ const blockOf = ({ x, y, columns, rows } = BLOCK) => Array.from({ length: column
  */
 const recordingContext = () => {
   const calls = [];
-  const state = { lineWidth: 1, globalAlpha: 1, lineDash: [], fillStyle: '', strokeStyle: '' };
+  const state = { lineWidth: 1, globalAlpha: 1, lineDash: [], fillStyle: '', strokeStyle: '', lineJoin: 'miter', lineCap: 'butt' };
   const saved = [];
   const context = new Proxy({}, {
     get: (_target, name) => {
       if (name in state) return state[name];
       if (name === 'canvas') return { width: VIEWPORT.width, height: VIEWPORT.height };
+      if (name === 'measureText') return (text) => ({ width: String(text).length * 7 });
+      if (name === 'createRadialGradient' || name === 'createLinearGradient') return () => ({ addColorStop: () => {} });
       return (...args) => {
         if (name === 'save') saved.push({ ...state });
         if (name === 'restore') Object.assign(state, saved.pop());
         if (name === 'setLineDash') state.lineDash = args[0];
-        calls.push({ op: name, args, lineWidth: state.lineWidth, globalAlpha: state.globalAlpha, dash: state.lineDash.slice(), fillStyle: state.fillStyle, strokeStyle: state.strokeStyle });
+        calls.push({ op: name, args, lineWidth: state.lineWidth, globalAlpha: state.globalAlpha, dash: state.lineDash.slice(), fillStyle: state.fillStyle, strokeStyle: state.strokeStyle, lineJoin: state.lineJoin, lineCap: state.lineCap });
       };
     },
     set: (_target, name, value) => {
@@ -708,6 +710,169 @@ test('the grid is drawn at the strength the page asks for, kept between 0 and 1,
     near(alphaOf(0.42), 0.42, id + ': 0.42 asked for, 0.42');
     near(alphaOf(3), 1, id + ': more than 1 is kept at 1');
     near(alphaOf(-1), 0, id + ': less than 0 is kept at 0');
+  });
+});
+
+// ---- a path, a target, a label and a ruler ---------------------------------------------------------------------------
+
+/** The width of a path's ribbon, CSS pixels: a body, not an edge (rule 2 of kit/BOARD.md). */
+const RIBBON_PIXELS = 4;
+/** The cells of a walk along a row, from this cell: as many as it is asked. */
+const walkOf = (cells, from = { x: 2, y: 5 }) => Array.from({ length: cells }, (_unused, index) => ({ x: from.x + index, y: from.y }));
+/** A path longer than this many cells carries chevrons (Kit.boardDraw.PATH.chevronsOverCells): a short one is plain enough. */
+const LONG_PATH_CELLS = 9;
+const PATH_WORDS = '15 ft, 15 left';
+
+/** The calls the effects layer (rulers, pings, the path's label) made for a frame. */
+const paintedEffects = (frame) => {
+  const recorded = recordingContext();
+  Kit.boardDraw.PAINTERS.effects(recorded.context, { pings: [], rulers: [], pieceEffects: [], cursors: [], time: 0, isStill: false, targetAges: new Map(), ...frame });
+  return recorded.calls;
+};
+const withPath = (id, path, extra = {}) => ({ ...overlayFrame(id, { zoom: DESK_ZOOM, overlays: { path } }), targetAges: new Map(), ...extra });
+
+test('a path is one 4 pixel ribbon with round joins, one ring at its end and no mark in any cell, on every grid', () => {
+  EVERY_GRID.forEach((id) => {
+    const calls = paintedOverlays(withPath(id, { cells: walkOf(6), label: PATH_WORDS })).slice();
+    const afterClip = calls.slice(calls.findIndex((call) => call.op === 'clip') + 1);
+    const ribbons = afterClip.filter((call) => call.op === 'stroke' && Math.abs(call.lineWidth * DESK_ZOOM - RIBBON_PIXELS) < TOLERANCE);
+    assert.strictEqual(ribbons.length, 1, id + ': one ribbon, ' + RIBBON_PIXELS + ' pixels wide');
+    same([ribbons[0].lineJoin, ribbons[0].lineCap], ['round', 'round'], id + ': round joins and ends');
+    assert.strictEqual(countOf(afterClip, 'arc'), 1, id + ': one arc in all, the ring at the end, and no dot in any cell');
+    const rings = afterClip.filter((call) => call.op === 'stroke' && Math.abs(call.lineWidth * DESK_ZOOM - EDGE_PIXELS) < TOLERANCE);
+    assert.strictEqual(rings.length, 1, id + ': the ring is a ' + EDGE_PIXELS + ' pixel line');
+    assert.strictEqual(countOf(afterClip, 'fillText') + countOf(afterClip, 'strokeText'), 0, id + ': no number or word on the floor');
+  });
+});
+
+test('a path carries one label, the page\'s words, and none when the page gives none', () => {
+  EVERY_GRID.forEach((id) => {
+    const words = (path) => paintedEffects(withPath(id, path)).filter((call) => call.op === 'fillText').map((call) => call.args[0]);
+    same(words({ cells: walkOf(6), label: PATH_WORDS }), [PATH_WORDS], id + ': one label, as handed');
+    same(words({ cells: walkOf(6) }), [], id + ': no words of the kit\'s own');
+    same(words({ cells: walkOf(6), labels: [{ x: 3, y: 5, text: '5 ft' }, { x: 4, y: 5, text: '10 ft' }] }), [], id + ': a step\'s own number is not drawn');
+  });
+});
+
+test('the part of a path past what can be afforded is red from the step where the budget runs out', () => {
+  EVERY_GRID.forEach((id) => {
+    const cells = walkOf(8).map((cell, index) => (index >= 5 ? { ...cell, isOverBudget: true } : cell));
+    const calls = paintedOverlays(withPath(id, { cells }));
+    const ribbons = calls.filter((call) => call.op === 'stroke' && Math.abs(call.lineWidth * DESK_ZOOM - RIBBON_PIXELS) < TOLERANCE);
+    same(ribbons.map((call) => call.strokeStyle), [PALETTE['--board-accent'], PALETTE['--board-danger']], id + ': the ribbon in the accent, then in danger');
+    assert.strictEqual(ribbons[1].dash.length, 0, id + ': red is a solid line: what cannot be walked is not a preview');
+  });
+});
+
+test('chevrons ride a long path and a short one has none', () => {
+  EVERY_GRID.forEach((id) => {
+    const chevrons = (length) => paintedOverlays(withPath(id, { cells: walkOf(length, { x: 0, y: 5 }) })).filter((call) => call.op === 'fill').length;
+    assert.strictEqual(chevrons(LONG_PATH_CELLS - 4), 0, id + ': none on a short walk');
+    assert.ok(chevrons(LONG_PATH_CELLS + 3) > 0, id + ': some on a long one');
+  });
+});
+
+/** The reticle's four ticks: short lines out from the ring along the compass. */
+const TICKS = 4;
+test('a target is one still reticle: a 2 pixel ring and four ticks, no tint of the cell and no corner brackets', () => {
+  EVERY_GRID.forEach((id) => {
+    const frame = { ...overlayFrame(id, { zoom: DESK_ZOOM, overlays: { targets: [{ x: 6, y: 5, kind: 'danger' }] } }), targetAges: new Map() };
+    const calls = paintedOverlays(frame);
+    const afterClip = calls.slice(calls.findIndex((call) => call.op === 'clip') + 1);
+    ['fill', 'fillRect', 'rect'].forEach((op) => assert.strictEqual(countOf(afterClip, op), 0, id + ': no ' + op + ': the floor is not tinted'));
+    assert.strictEqual(countOf(afterClip, 'arc'), 1, id + ': one ring');
+    const strokes = afterClip.filter((call) => call.op === 'stroke');
+    assert.ok(strokes.every((call) => Math.abs(call.lineWidth * DESK_ZOOM - EDGE_PIXELS) < TOLERANCE), id + ': every line is ' + EDGE_PIXELS + ' pixels');
+    assert.strictEqual(countOf(afterClip, 'lineTo'), TICKS, id + ': four ticks, and no bracket (a bracket is two lines at a corner)');
+  });
+});
+
+test('a target and a path are solid lines even after a dashed area has been drawn: the dash of one painter does not leak into the next', () => {
+  EVERY_GRID.forEach((id) => {
+    const dashed = [{ id: 'maybe', cells: blockOf({ x: 7, y: 2, columns: 3, rows: 3 }), kind: 'move', tier: 'could' }];
+    const frame = { ...overlayFrame(id, { zoom: DESK_ZOOM, areas: dashed, overlays: { targets: [{ x: 6, y: 5, kind: 'danger' }], path: { cells: walkOf(5) } } }), targetAges: new Map() };
+    const calls = paintedOverlays(frame);
+    assert.ok(calls.some((call) => call.op === 'stroke' && call.dash.length > 0), id + ': control: the area is dashed');
+    const reticle = calls.findIndex((call) => call.op === 'arc');
+    const lines = calls.slice(reticle).filter((call) => call.op === 'stroke');
+    assert.ok(lines.length > 0 && lines.every((call) => call.dash.length === 0), id + ': the reticle and the path are solid');
+    const ribbons = calls.filter((call) => call.op === 'stroke' && Math.abs(call.lineWidth * DESK_ZOOM - RIBBON_PIXELS) < TOLERANCE);
+    assert.ok(ribbons.length > 0 && ribbons.every((call) => call.dash.length === 0), id + ': the ribbon is solid');
+  });
+});
+
+test('a target scales in from 1.15 to 1 over 150 ms the first time it is shown, holds still after, and does not move under reduced motion', () => {
+  EVERY_GRID.forEach((id) => {
+    const radiusAt = (age, isStill) => {
+      const frame = { ...overlayFrame(id, { zoom: DESK_ZOOM, overlays: { targets: [{ x: 6, y: 5, kind: 'danger' }] } }), isStill, targetAges: new Map([['6,5', age]]) };
+      return paintedOverlays(frame).find((call) => call.op === 'arc').args[2];
+    };
+    const held = radiusAt(10000, false);
+    near(radiusAt(0, false) / held, 1.15, id + ': 1.15 as it appears');
+    assert.ok(radiusAt(75, false) < radiusAt(0, false) && radiusAt(75, false) > held, id + ': between, half way');
+    near(radiusAt(150, false), held, id + ': settled at 150 ms');
+    near(radiusAt(0, true), held, id + ': no motion under reduced motion');
+  });
+});
+
+test('every label on the canvases is one style: a dark pill, pale text from 12 pixels, a 1 pixel edge in the hue of what it labels', () => {
+  assert.ok(Kit.boardDraw.EFFECT.labelFont >= 12 && Kit.boardDraw.REGION.chipFont >= 12, 'text is 12 pixels or more everywhere');
+  EVERY_GRID.forEach((id) => {
+    const ruler = { points: [{ x: 2.5, y: 5.5 }, { x: 6.5, y: 5.5 }], colour: '--board-good' };
+    const calls = paintedEffects({ ...overlayFrame(id, { zoom: DESK_ZOOM }), scale: undefined, rulers: [ruler], viewport: VIEWPORT });
+    const plates = calls.filter((call) => call.op === 'fill' && call.fillStyle !== PALETTE['--board-good']);
+    assert.ok(plates.length > 0 && plates.every((call) => call.fillStyle === PALETTE['--board-label']), id + ': a ruler\'s distance is on the dark pill, and nothing else is filled');
+    const edges = calls.filter((call) => call.op === 'stroke' && call.lineWidth === 1);
+    assert.ok(edges.some((call) => call.strokeStyle === PALETTE['--board-good']), id + ': the pill\'s 1 pixel edge is the ruler\'s hue');
+  });
+});
+
+test('a ruler is a solid line with a tick at each whole cell it measures between its ends', () => {
+  EVERY_GRID.forEach((id) => {
+    const ruler = { points: [{ x: 1.5, y: 5.5 }, { x: 8.5, y: 5.5 }] };
+    const frame = { ...overlayFrame(id, { zoom: DESK_ZOOM }), rulers: [ruler], viewport: VIEWPORT };
+    const calls = paintedEffects(frame);
+    assert.strictEqual(calls.filter((call) => call.op === 'stroke' && call.dash.length > 0).length, 0, id + ': nothing dashed: a ruler is real');
+    const cells = boardGeometry.rulerDistance(ruler.points, undefined, boardCamera.tilingOf(frame.board)).cells;
+    const ticks = Math.ceil(cells) - 1;
+    assert.ok(ticks >= 3, id + ': the ruler is long enough to tell ticks from no ticks (' + ticks + ')');
+    // Its line is one lineTo, and each tick is a moveTo and a lineTo.
+    assert.strictEqual(countOf(calls, 'lineTo') - 2 * 1, ticks + 0, id + ': one tick at each whole cell between the ends (its line is drawn twice, edge and body)');
+  });
+});
+
+test('a piece in the ghost state is a ghost: faint, with no name, no press and nothing for a screen reader; and the targeted halo is gone', () => {
+  assert.ok(boardPicture.PIECE_STATES.ghost && boardPicture.PIECE_STATES.ghost.vars['--piece-opacity'] === '0.4', 'the ghost is drawn at 40 percent');
+  assert.strictEqual(boardPicture.PIECE_STATES.targeted, undefined, 'the reticle replaces the targeted halo');
+  const rows = boardPicture.pieceRows([{ id: 'a', x: 2, y: 2, name: 'Wren', states: ['ghost'] }, { id: 'b', x: 4, y: 2, name: 'Bram', states: [] }]);
+  same(rows.map((row) => [row.id, row.isGhost, row.label]), [['b', false, 'Bram'], ['a', true, '']], 'only the piece in the ghost state is one, it has no spoken label, and it comes after the others');
+  assert.strictEqual(rows.find((row) => row.id === 'b').nameBox, null, 'control: no names are placed when none are asked for');
+});
+
+// ---- doors -----------------------------------------------------------------------------------------------------------
+
+/** The calls the wall layer made for a board with one shut door, on a grid. */
+const paintedDoor = (tilingId) => {
+  const side = Kit.edges.sidesFor(tilingId)[1];
+  const board = boardOn(tilingId, [{ x: 4, y: 4, side, isDoor: true, blocksSight: true, blocksMove: true }]);
+  const camera = { ...boardCamera.fit(board, VIEWPORT), zoom: DESK_ZOOM };
+  const frame = { camera, viewport: VIEWPORT, pixelRatio: 1, range: boardCamera.cellsInView(camera, VIEWPORT, board), board, tiling: boardCamera.tilingOf(board), light: null, palette: PALETTE, fontFamily: 'sans-serif' };
+  const recorded = recordingContext();
+  Kit.boardDraw.PAINTERS.walls(recorded.context, frame);
+  return recorded.calls;
+};
+
+test('a door is a gap in the wall with a leaf in it: square-ended posts either side, and two iron bands across the leaf', () => {
+  EVERY_GRID.forEach((id) => {
+    const calls = paintedDoor(id);
+    const strokes = calls.filter((call) => call.op === 'stroke');
+    const postStrokes = strokes.filter((call) => call.lineCap === 'butt' && Math.abs(call.lineWidth - Kit.boardDraw.EDGE.footWidth) < TOLERANCE);
+    assert.ok(postStrokes.length >= 1, id + ': the posts are cut square, so the opening has clean sides');
+    const bands = strokes.filter((call) => Math.abs(call.lineWidth - Kit.boardDraw.EDGE.doorBandWidth) < TOLERANCE);
+    assert.strictEqual(bands.length, 1, id + ': the bands are one stroke');
+    // A band is a move and a line across the leaf: two of them for one door.
+    const afterLeaf = calls.slice(calls.indexOf(strokes.find((call) => Math.abs(call.lineWidth - Kit.boardDraw.EDGE.doorWidth) < TOLERANCE)));
+    assert.strictEqual(countOf(afterLeaf.slice(0, afterLeaf.indexOf(bands[0]) + 1).filter((call) => call.op === 'lineTo'), 'lineTo'), 2, id + ': two bands across the leaf');
   });
 });
 

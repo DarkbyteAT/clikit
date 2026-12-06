@@ -53,7 +53,7 @@
    * @type {Object<string, string[]>}
    */
   const PROP_CANVASES = {
-    board: EVERY_CANVAS, light: EVERY_CANVAS, layers: EVERY_CANVAS, palette: EVERY_CANVAS, terrainLooks: ['under', 'light'], objectPainters: ['under'], art: ['under'], showGrid: ['under'], gridMajorEvery: ['under'], overlays: ['under'], areas: ['under'], areaLooks: ['under'], veils: ['under'], gridStrength: ['under'], marks: ['under'],
+    board: EVERY_CANVAS, light: EVERY_CANVAS, layers: EVERY_CANVAS, palette: EVERY_CANVAS, terrainLooks: ['under', 'light'], objectPainters: ['under'], art: ['under'], showGrid: ['under'], gridMajorEvery: ['under'], overlays: ['under', 'over'], areas: ['under'], areaLooks: ['under'], veils: ['under'], gridStrength: ['under'], marks: ['under'],
     // A piece's aura is painted under it; the dark between pools of light is part of the fog, which also trims the pools.
     // A region's fill is cleared round each piece, and its label chip keeps clear of the pieces (drawn on 'over', above them): both follow a move.
     pieces: ['under', REGIONS_CANVAS, 'over'], pieceStates: ['under'], glows: ['under', 'light'], ambient: ['under', 'light'], regions: [REGIONS_CANVAS, 'over'], regionLooks: [REGIONS_CANVAS, 'over'],
@@ -107,6 +107,8 @@
     slideMs: 170,
     /** A ping older than this when it is first handed in does not pull the view: it is history, not a call. */
     freshPingMs: 1500,
+    /** The ground is painted this long after a new target's reticle has settled, so the last frame drawn is the settled one, not one that was a frame short. */
+    reticleSettleMs: 50,
   };
   /** The most device pixels a CSS pixel is drawn at: beyond 3 a phone pays for sharpness nobody sees. */
   const MOST_PIXEL_RATIO = 3;
@@ -137,6 +139,7 @@
       width: calc(var(--piece-unit) * var(--piece-fill)); height: calc(var(--piece-unit) * var(--piece-fill));
       padding: 0; border: 0; background: none; border-radius: 50%; opacity: var(--piece-opacity, 1); cursor: inherit; -webkit-tap-highlight-color: transparent;
       transform: translate(-50%, -50%) translateY(var(--piece-lift, 0px)) scale(var(--piece-scale, 1)); transition: transform 0.12s ease-out; }
+    .ui-board-piece.is-ghost { pointer-events: none; z-index: 0; }
     .ui-board-piece:focus-visible { outline: 2px solid var(--board-ink); outline-offset: calc(var(--piece-unit) * 0.1); }
     .ui-board-piece-halo { position: absolute; inset: -50%; border-radius: 50%; pointer-events: none;
       background: radial-gradient(circle closest-side, transparent 44%, color-mix(in srgb, var(--piece-halo, transparent) 96%, transparent) 50%, color-mix(in srgb, var(--piece-halo, transparent) 50%, transparent) 70%, transparent 100%);
@@ -144,7 +147,7 @@
     @keyframes ui-board-beat { 0%, 100% { opacity: 0.8; } 38% { opacity: 1; transform: scale(1.04); } 62% { opacity: 0.66; } 80% { opacity: 0.94; } }
     /* A foe's barbs stand three tenths of the disc past it. Zoomed out they are never smaller than they are at the default 48 pixels a cell (12 CSS pixels long, 18 across the root), until a disc under 24 pixels, which carries barbs half its own width.
        They are cut out on a child (::before) and outlined on this box: a filter is drawn before a clip on the same box, so an edge drawn there would be cut away.
-       The pale edge, then a dark line round it, keeps them readable without colour: on a halo of their own hue (a targeted foe), on pale floor and on dark. */
+       The pale edge, then a dark line round it, keeps them readable without colour: on a halo of their own hue (a foe whose turn it is), on pale floor and on dark. */
     .ui-board-piece-barbs { --barb-reach: max(30%, min(12px, 50%)); --barb-half: max(14%, min(9px, 19%)); --barb-near: calc(50% - var(--barb-half)); --barb-far: calc(50% + var(--barb-half));
       --barb-edge: var(--piece-barb-edge, var(--board-barb-edge)); --barb-edge-width: var(--piece-barb-edge-width, ${BARB_LOOK.edgePixels}px);
       display: var(--piece-barbs, none); position: absolute; inset: calc(-1 * var(--barb-reach)); pointer-events: none;
@@ -244,6 +247,8 @@
   /** One piece: a button, so it takes focus and is named; everything on it is decoration. */
   const Piece = ({ row, isDragging, isHovered, named, figures }) => {
     const piece = row.piece;
+    // The ghost of a path (A9): the piece's own face at its end, faint, with nothing to press or read.
+    if (row.isGhost) return html`<span class="ui-board-piece is-ghost" data-ghost=${row.id} aria-hidden="true" style=${pieceStyle(row, named)}><span class="ui-board-piece-disc"><span class="ui-board-piece-face">${pieceFace(piece, figures)}</span></span></span>`;
     const facing = typeof piece.facing === 'number' ? html`<span class="ui-board-piece-facing" style=${'transform: rotate(' + piece.facing + 'rad)'}></span>` : null;
     const badge = (row) => html`<span style=${row.colour ? '--badge-colour: ' + cssColour(row.colour, named) : ''} title=${row.label}>${row.icon}</span>`;
     const badges = (piece.badges || []).length ? html`<span class="ui-board-piece-badges" aria-hidden="true">${piece.badges.map(badge)}</span>` : null;
@@ -290,6 +295,7 @@
       /** @type {string[]} */ hiddenMarkIds: [],
       /** @type {Map<string, HTMLImageElement>} */ images: new Map(),
       /** @type {Map<string, number>} */ pingTimes: new Map(),
+      /** When each target (by its cell, 'x,y') was first shown: its reticle scales in once from then. @type {Map<string, number>} */ targetTimes: new Map(),
       /** @type {Map<string, number>} */ effectTimes: new Map(),
       /** @type {{key: Array<*>, rows: Array<Object>}|null} */ rows: null,
       /** @type {{key: Array<*>, value: Object}|null} */ seenOverlays: null,
@@ -441,13 +447,15 @@
       local.regionRows = { key, rows: regionRows(local.props.regions, { looks: tablesOf().regionLooks, outlineOf, tiling: tilingOf(boardOf()) }) };
       return local.regionRows.rows;
     };
+    /** The rows of the pieces that are on the board: all but a path's ghost, which has no name, no disc the regions keep clear of and no effects. */
+    const solidRows = () => rows().filter((row) => !row.isGhost);
     /** Each piece's disc, its middle and radius in cells: what the regions leave clear round. Nothing while no region is handed in. */
-    const pieceDiscs = () => (regionsOf().length ? rows().map((row) => ({ x: row.x, y: row.y, radius: (row.span * PIECE_FILL) / 2 })) : []);
+    const pieceDiscs = () => (regionsOf().length ? solidRows().map((row) => ({ x: row.x, y: row.y, radius: (row.span * PIECE_FILL) / 2 })) : []);
     /** What a region's label chip keeps clear of, as boxes in cells: each piece's disc and its name. Nothing while no region is handed in. */
     const regionBlocks = () =>
       pieceDiscs().flatMap((disc, index) => {
         const box = { x0: disc.x - disc.radius, y0: disc.y - disc.radius, x1: disc.x + disc.radius, y1: disc.y + disc.radius };
-        const name = rows()[index].nameBox;
+        const name = solidRows()[index].nameBox;
         return name ? [box, name] : [box];
       });
 
@@ -820,18 +828,32 @@
     const effectsOf = () => begun(local.props.effects, local.effectTimes);
 
     /**
+     * The ghost of the piece that walks the path in view: its own markup at the path's last cell, in the ghost state. The path's own piece, else the one the reach is of (the page hands a reach only for the piece that walks), else the
+     * chosen one; none when there is no path of a step or more, or that piece is not on the board. It has no name and takes no room (Kit.boardPicture.pieceRows).
+     */
+    const ghostsOf = () => {
+      const path = local.props.overlays && local.props.overlays.path ? overlaysOf().path : null;
+      if (!path || !Array.isArray(path.cells) || path.cells.length < 2) return [];
+      const reach = local.props.overlays.reach;
+      const walker = shownPieces().find((piece) => piece.id === (path.piece || (reach && reach.pieceId) || local.props.selected));
+      if (!walker) return [];
+      const end = path.cells[path.cells.length - 1];
+      return [{ id: 'ghost:' + walker.id, x: end.x, y: end.y, size: walker.size, name: walker.name, colour: walker.colour, picture: walker.picture, glyph: walker.glyph, figure: walker.figure, states: ['ghost'] }];
+    };
+
+    /**
      * The rows the pieces are drawn from, with each name placed where it covers no neighbour. Worked out once
      * for each state of the board that changes them: a frame, a render and a slide all read the same rows.
      */
     const rows = () => {
       const drag = local.shown && local.shown.drag, board = boardOf(), light = local.props.light, looks = tablesOf().terrainLooks;
       const pending = [...local.pendingMoves].map(([id, move]) => id + ':' + move.x + ':' + move.y).join(' ');
-      const key = [local.props.pieces, local.props.selected, statesOf(), local.props.scale, board, light, looks, local.props.namePlaces, local.nameStep, roomyFrom(), pending, drag ? drag.id + ':' + drag.x + ':' + drag.y + (drag.centre ? ':' + drag.centre.x + ':' + drag.centre.y : '') : '', local.nameOpening];
+      const key = [local.props.pieces, local.props.selected, local.props.overlays && local.props.overlays.path, local.props.overlays && local.props.overlays.reach && local.props.overlays.reach.pieceId, statesOf(), local.props.scale, board, light, looks, local.props.namePlaces, local.nameStep, roomyFrom(), pending, drag ? drag.id + ':' + drag.x + ':' + drag.y + (drag.centre ? ':' + drag.centre.x + ':' + drag.centre.y : '') : '', local.nameOpening];
       if (local.rows && local.rows.key.every((part, index) => part === key[index])) return local.rows.rows;
       // An object standing on a seen cell is something a name should not lie on.
       const isBlocked = (x, y) => isSeen(board, light, x, y) && !!lookOf(board.get(x, y), looks).look.prop;
       const names = local.nameStep && board ? { cellPixels: local.nameStep * NAME_STEP_PIXELS, isBlocked, withFigures: local.nameStep * NAME_STEP_PIXELS >= roomyFrom(), places: local.props.namePlaces, opening: local.nameOpening || undefined } : null;
-      local.rows = { key, rows: pieceRows(shownPieces(), { selected: local.props.selected, states: statesOf(), scale: local.props.scale, names, tiling: board ? tilingOf(board) : undefined }) };
+      local.rows = { key, rows: pieceRows([...shownPieces(), ...ghostsOf()], { selected: local.props.selected, states: statesOf(), scale: local.props.scale, names, tiling: board ? tilingOf(board) : undefined }) };
       return local.rows.rows;
     };
 
@@ -869,7 +891,7 @@
         ambient: local.props.ambient,
         rulers: local.props.rulers,
         pings: pingsOf(),
-        pieceEffects: effectRows(effectsOf(), rows(), now, { looks: tablesOf().effectLooks, isStill: local.isStill }),
+        pieceEffects: effectRows(effectsOf(), solidRows(), now, { looks: tablesOf().effectLooks, isStill: local.isStill }),
         regions: regionsOf(),
         regionBlocks: regionBlocks(),
         pieceDiscs: pieceDiscs(),
@@ -878,6 +900,7 @@
         dragSize: drag ? sizeOf((local.props.pieces || []).find((piece) => piece.id === drag.id) || {}) : 1,
         dragCentre: drag && drag.centre ? drag.centre : null,
         time: now,
+        targetAges: new Map([...local.targetTimes].map(([id, at]) => [id, now - at])),
         isStill: local.isStill,
         extraLayers: local.props.layers,
       };
@@ -891,6 +914,7 @@
       const names = [];
       if (local.glide || pingsOf().some((ping) => now < ping.at + PING.lifeMs) || effectsOf().some((effect) => now < effect.at + PIECE_EFFECT.lifeMs)) names.push('over');
       if (local.isStill) return names;
+      if ([...local.targetTimes.values()].some((at) => now - at < Kit.boardDraw.TARGET.scaleMs + TIMING.reticleSettleMs)) names.push('under');
       if (glowsOf().some((glow) => glow.flicker)) names.push('light');
       (local.props.layers || []).filter((layer) => layer.animated).forEach((layer) => names.push(canvasOf(layer.over)));
       return names;
@@ -996,6 +1020,7 @@
       // Pings are stamped before anything is painted, so one with no `at` begins at the render that brought it.
       if (changed('pings')) followPings();
       if (changed('effects')) stamp(local.effectTimes, next.effects || []);
+      if (changed('overlays')) stamp(local.targetTimes, ((next.overlays && next.overlays.targets) || []).map((target) => ({ id: target.x + ',' + target.y })));
       if (!local.root) {
         local.isTakingProps = false;
         return;
@@ -1018,7 +1043,7 @@
     const afterRender = () => {
       if (!local.root) return;
       const drag = local.shown && local.shown.drag;
-      rows().forEach((row) => {
+      solidRows().forEach((row) => {
         const last = local.places.get(row.id);
         local.places.set(row.id, { x: row.x, y: row.y });
         if (!last || local.isStill || (drag && drag.id === row.id) || (last.x === row.x && last.y === row.y)) return;
@@ -1137,7 +1162,7 @@
    * @param {Object} [props.scale]            { unitsPerCell = 5, unitName = 'ft', rule = 'alternating' }
    * @param {Array<Object>} [props.pieces]    { id, x, y, size, name, picture | glyph | figure, colour, states, badges, bar, barLabel, note, aura, facing, elevation }
    * @param {string|null} [props.selected]    id of the chosen piece
-   * @param {Object} [props.overlays]         { reach, path, targets, templates }: the reach and each template are drawn as areas (below), so a page that hands them needs nothing more
+   * @param {Object} [props.overlays]         { reach, path, targets, templates }: the reach and each template are drawn as areas (below), so a page that hands them needs nothing more. A path is `{ cells, label?, colour?, piece?, labels? }`: one ribbon through the cells, one ring at its end, the piece that walks it (`piece`, else the one `reach.pieceId` names, else the chosen one) as a ghost in the ring, and `label`, the page's words for the whole walk, once above the ring (the board has no words of its own); `labels` (Kit.walk.labels) only say where the budget runs out, from which the ribbon is red. A target `{ x, y, kind?, colour? }` is one still reticle on its cell, scaling in once when first shown
    * @param {Array<{id: string, cells: Array<{x: number, y: number}>, kind: string, tier?: 'could'|'now'|'about', strength?: number, edge?: 'solid'|'dashed', within?: string, shape?: Object, colour?: string}>} [props.areas]
    *   ground that is covered by something: where a creature may move, may affect, is harmed. One soft fill of the union of the cells, a glow inside its edge and one rounded 2 pixel line; never a mark in a cell. `kind` is a row of `areaLooks`;
    *   `tier` is how real it is (fill 8, 12 or 25 percent; 'could' is dashed); `strength` (0 to 1) scales all of it; `within` names an earlier area this one lies round (a band: filled outside it, lined round both); `shape` is a template's true shape drawn instead of the cells.
@@ -1159,7 +1184,7 @@
    * @param {Array<{id: string, x: number, y: number}>} [props.namePlaces]  where a piece's name may sit, in the order tried: rows of Kit.boardGeometry.NAME_PLACES ('below', 'above', 'right', 'left'), all four by default. A name takes the first place where it covers no other piece, object or name
    * @param {Object<string, string>} [props.palette]  the page's colours by key: every colour the board is handed (a piece's ring, a mark, a ruler, a ping, a cursor, a template, a glow, the tool's) may be a CSS colour or a key of this; an event carries back exactly what the tool carried
    * @param {Object<string, string|{picture: string}>} [props.figures]  what a piece is drawn as by its `figure`: rows laid over Kit.boardPicture.FIGURES
-   * @param {Object<string, Object>} [props.pieceStates]  drawn states of a piece, by id: rows laid over Kit.boardPicture.PIECE_STATES (turn, targeted, hidden, foe, down, dead, remembered)
+   * @param {Object<string, Object>} [props.pieceStates]  drawn states of a piece, by id: rows laid over Kit.boardPicture.PIECE_STATES (turn, hidden, foe, down, dead, remembered, ghost)
    * @param {Object<string, Object>} [props.terrainLooks]  how each kind of terrain is drawn, by terrain id: rows laid over Kit.boardPicture.TERRAIN_LOOKS
    * @param {Object<string, {colour: string, ring?: boolean, text?: string}>} [props.effectLooks]  passing effects by kind: rows laid over Kit.boardPicture.PIECE_EFFECTS.
    *   Every one of these tables, and props.regionLooks and props.objectPainters, is the kit's rows with the page's laid over them: handing one row of your own loses none of the kit's; a row of the same name replaces the kit's whole

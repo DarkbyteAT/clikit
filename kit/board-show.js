@@ -18,7 +18,7 @@
   if (!Kit.ui.html) return;
   const { html, signal, computed, css, classes } = Kit.ui;
   const { Board, BoardTools, boardToolForKey } = Kit.ui;
-  const { PEOPLE, WALK_UNITS, scene: firstScene, viewFor, regionsFor, sightSwitches, reachOf, areasFor, veilsFor, allows, personOf, moved, doorToggled, marked, erased, veiled, large } = Kit.boardSample;
+  const { PEOPLE, WALK_UNITS, scene: firstScene, viewFor, regionsFor, sightSwitches, reachOf, pathFor, areasFor, veilsFor, allows, personOf, moved, doorToggled, marked, erased, veiled, large } = Kit.boardSample;
   const { PING, PIECE_EFFECT, REGION_LOOKS } = Kit.boardPicture;
 
   const BACKDROP_COLOR = 0x06070c;
@@ -202,13 +202,15 @@
       if (isLarge.value) return sight.value.includes(LARGE_SWITCH) ? bigTable.regions : [];
       return regionsFor(table.value, seat.value, sight.value);
     });
-    /** Reach and a path for the chosen piece when this seat may move it; the area laid; a marked cell. */
+    /** Reach, and with the ranges shown a path, for the chosen piece when this seat may move it; the area laid; a target. */
     const overlays = computed(() => {
       if (isLarge.value) return {};
       // The reach is worked out on the board this seat is shown, never on the whole map: see Kit.boardSample.reachOf.
       const reach = reachOf(table.value, seat.value, selected.value, WALK_UNITS);
       const isSeen = (cell) => Kit.boardPicture.isSeen(view.value.board, view.value.light, Math.floor(cell.x), Math.floor(cell.y));
-      return { reach, templates: areas.value.filter((area) => isSeen(area.origin)), targets: [{ x: 13, y: 7, kind: 'danger' }].filter(isSeen) };
+      // A walk to the farthest cell a Dash reaches is shown with the ranges, and only then: at rest the board holds its pieces.
+      const path = isRangeShown.value ? pathFor(table.value, seat.value, selected.value) : null;
+      return { reach, ...(path ? { path } : {}), templates: areas.value.filter((area) => isSeen(area.origin)), targets: [{ x: 13, y: 7, kind: 'danger' }].filter(isSeen) };
     });
 
     /** The ground the chosen piece covers: its walk, the band a Dash adds, a bow's range and the long range round it. Only for a piece this seat may move. */

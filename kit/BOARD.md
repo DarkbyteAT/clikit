@@ -105,7 +105,7 @@ type Piece = {
   glyph?: string;              // one or two characters, drawn when there is no picture
   figure?: string;             // what it is: a row of the figures table (props.figures, default Kit.boardPicture.FIGURES), used when there is no picture and no glyph
   colour?: string;             // the ring: whose it is, or which side it is on. A CSS colour, or a key of props.palette
-  states?: string[];           // ids of the drawn-states table: 'turn', 'targeted', 'hidden', 'foe' (barbs round the disc with a pale edge: told from a friend by shape, not by ring colour, and in grey; how long they are at each size is under What is not proven), 'down', 'dead', 'remembered' (last seen here, not in sight now), or rows the product adds
+  states?: string[];           // ids of the drawn-states table: 'turn', 'hidden', 'foe' (barbs round the disc with a pale edge: told from a friend by shape, not by ring colour, and in grey; how long they are at each size is under What is not proven), 'down', 'dead', 'remembered' (last seen here, not in sight now), 'ghost' (the board sets it, on the piece that walks a path: see The visual language; a page does not), or rows the product adds
   badges?: Badge[];            // small marks on its rim
   bar?: number | null;         // 0..1 draws a bar as an arc round it; null or absent draws none
   barLabel?: string;           // short text beside the name, such as '21/22'; spoken after the name. Shown on every name from props.showFiguresFrom pixels a cell, and below that on the piece pointed at, chosen or focused
@@ -116,9 +116,9 @@ type Piece = {
 };
 
 type Reach = { pieceId?: string; budget?: number; cells: Array<Cell & { cost: number }>; strength?: number };   // cost and budget in distance units; strength multiplies how strongly it is drawn (default 1). Its colour is the token --board-accent
-type PathPreview = { cells: Cell[]; colour?: string; cost?: number; labels?: StepLabel[] };
-type StepLabel = Cell & { text: string; isOverBudget?: boolean };   // what Kit.walk.labels gives: text drawn above the step on that cell of the path (a running total, a step's own cost: the page's words). From the first cell marked isOverBudget the path is drawn dashed in --board-danger. Labels are read in order and each belongs to a place in the path (the next cell after the last match that it names), so a label is drawn only on a step that is itself drawn: a path that goes into the dark and comes back over a seen cell keeps no label from after the dark
-type Target = Cell & { kind?: string; label?: string };          // kind: a row of Kit.boardPicture.TARGET_LOOKS ('target', 'danger', 'ally')
+type PathPreview = { cells: Cell[]; colour?: string; cost?: number; label?: string; piece?: string; labels?: StepLabel[] };   // label: the page's words for the whole walk, drawn once on the one label above the ring where the path ends (none given: none drawn; the kit has no words of its own); piece: the id of the piece that walks it, drawn as a ghost in that ring (else the piece `overlays.reach.pieceId` names, else the chosen one)
+type StepLabel = Cell & { text: string; isOverBudget?: boolean };   // what Kit.walk.labels gives. No step's text is drawn: a step's label (or its cell) says where the budget runs out, and from the first cell marked isOverBudget the path is drawn red in --board-danger, as a solid ribbon. Labels are read in order and each belongs to a place in the path (the next cell after the last match that it names), so a label counts only on a step that is itself drawn: a path that goes into the dark and comes back over a seen cell keeps no label from after the dark
+type Target = Cell & { kind?: string; label?: string };          // kind: a row of Kit.boardPicture.TARGET_LOOKS ('target', 'danger', 'ally'): the hue of its one reticle. One target per cell of the creature it marks
 type Template = {
   id: string; owner?: string;
   shape: 'cone' | 'circle' | 'line' | 'square';
@@ -448,8 +448,33 @@ module exports a name this table does not hold, or the table holds one that is n
 | `Kit.boardCamera` | `ZOOM_LIMITS` `limitsOf` `toScreen` `toBoard` `panned` `zoomedAt` `fit` `cellsInView` `insetsClearOf` `tilingOf` `isSquareGrid` `boxOfRange` | `opening` `keptInOpening` `focusOf` `pinched` `centredOn` `held` `revealed` `between` `isSame` |
 | `Kit.boardPicture` | `LAYERS` `LIGHT` `TERRAIN_LOOKS` `PIECE_STATES` `PIECE_EFFECTS` `REGION_LOOKS` `AREA_LOOKS` `AREA_TIERS` `TARGET_LOOKS` `FIGURES` `TABLES` `tablesFor` `regionRows` `areaRows` `regionWords` `edgePlaces` `labelPlaces` `cut` | `gridEdges` `shadeTexels` `PIECE_EFFECT` `DETAIL_BANDS` `PING` `areaRowsOfOverlays` `lightAt` `isSeen` `lookOf` `lookGlows` `detailFor` `ground` `walls` `fog` `veil` `rimOf` `seenRuns` `seenOverlays` `overlayShapes` `cellsShade` `areasOfOverlays` `gridLines` `rulerShape` `pingRings` `effectRows` `pieceRows` `cellLabel` `seenRange` `isInside` |
 | `Kit.boardGestures` | none: the tools and what a hand does are typed above, as the tool prop and the events | `TUNING` `TOOLS` `KEYS` `initial` `step` `preview` `isPressing` `holds` `toolOf` |
-| `Kit.boardDraw` | `BOARD_TOKEN_DEFAULTS` `PROPS` `palette` | `TEXTURES` `GROUND` `EDGE` `OVERLAY` `AREA` `VEIL` `INK` `EFFECT` `POOL` `REGION` `HATCHES` `PAINTERS` `paint` `regionChips` `channelsOf` `cellNoise` |
+| `Kit.boardDraw` | `BOARD_TOKEN_DEFAULTS` `PROPS` `palette` | `TEXTURES` `GROUND` `EDGE` `OVERLAY` `PATH` `TARGET` `AREA` `VEIL` `INK` `EFFECT` `POOL` `REGION` `HATCHES` `PAINTERS` `paint` `regionChips` `channelsOf` `cellNoise` |
 
+
+## The visual language
+
+Ten rules hold for everything the board lays over its ground. The kit enforces them in its painters; the props below carry what a
+page may choose, and nothing in a prop reaches a rule. `tools/test-board-tiling.js` (on a recording context, on squares and on both
+hexagon tilings) and `tools/test-board.js` (in a browser) fail when a painter breaks one.
+
+| # | Rule | What carries it | What a page may choose | What a page may not |
+|---|---|---|---|---|
+| 1 | **Areas, never cells.** Anything that covers more than one cell is one area: a union fill, a glow inside its edge and one line with corners rounded to a quarter of a cell. No rim, dot, square or number is drawn in a cell, except the one cell a keyboard cursor stands on. | `areas`, and the `reach` and `templates` of `overlays`, through the `AREA` look of the painter; `veils` (no outline at all) | which cells, which kind, which tier | draw a cell |
+| 2 | **Two line weights.** A hairline (the grid, quiet dividers) and 2 CSS pixels for the edge of anything: an area's line, the ring at a path's end, a target's reticle. A path's ribbon is 4 pixels because it is a body, not an edge. Widths are screen pixels, so a phone and a desk match. | `AREA.edgePixels`, `PATH.ribbonPixels`, `PATH.ringPixels`, `TARGET.ringPixels`; the grid's hairline | nothing | set a width |
+| 3 | **One meaning for dashes.** A dashed line is "not yet real": the `could` tier of an area (a Dash band, a long range, a planned template), a hidden or remembered piece's ring, a private mark. A path past its budget is red and solid, a ruler is solid; nothing permanent is dashed. | `AREA_TIERS`, `AREA.dashPixels`, `PIECE_STATES` | the tier | dash a thing that is real |
+| 4 | **Three fills, three strengths.** Ember is you (your move, your path), steel blue your reach to affect, red harm and foes; one desaturated violet is the game master's. 8 percent is a band you could add, 12 what you have now, 25 what is about to happen. | `AREA_LOOKS` (`move`, `reach`, `harm`), `AREA_TIERS`, `--board-veil`, `strength` | the hue of a kind (`areaLooks`, the `--board-*` tokens); a new kind | a fourth strength |
+| 5 | **Show on intent, fade at rest.** A page hands reach and range while a person is choosing and none otherwise, or hands them with a `strength` that fades them. A piece's figures (its health, its height) show on the piece that is hovered or chosen, and on every piece where there is room (`data-roomy`); zoomed far out, a name shows only on a piece that is hovered or chosen (`data-detail`). | `areas`, `overlays`, `strength`; `data-detail`, `showFiguresFrom` | when | |
+| 6 | **Mark the creature, not the floor.** A target is one reticle on its creature: a ring and four ticks on the diagonals, a 2 pixel line in the target's hue. It tints no cell and has no corners. The piece that walks a path stands at its end as a ghost: its own face at 40 percent, with no name, no press and nothing for a screen reader. | `overlays.targets` through the `TARGET` look of the painter; `PIECE_STATES.ghost`; `overlays.path` | which creature; the reticle's hue (`kind`); `path.piece` | tint a cell for a target |
+| 7 | **One label style.** One dark pill, pale text of 12 pixels or more and a 1 pixel edge in the hue of what it labels, never inside a cell: the words of a path, a ruler's distance, a ping's owner, another person's cursor, a drag's cost and a region's name. | `EFFECT` and `REGION` of the painter; `path.label` | the words (`path.label`, `rulers[].label`, `name`) | draw its own text on the board; the kit has no words of its own |
+| 8 | **Animate state changes, not states.** A new target's reticle scales from 1.15 to 1 over 150 ms, once, and then holds still. A ping and what lands on a piece pass; light flickers. Reduced motion stops every one of them. | `TARGET.scaleMs`, `frame.isStill` | | loop a state |
+| 9 | **Shape before colour, one shape cue each.** A foe has barbs; a hidden piece and a remembered one have a dashed ring (a remembered one also says "last seen"); colour then confirms. | `PIECE_STATES.foe`, `hidden`, `remembered` | the colour of a piece | |
+| 10 | **The art wins at rest.** With nothing chosen and nothing aimed a page hands no `overlays` and no `areas`, and the board holds its pieces, one ring each, the fog and the light. The kit's own screen shows ranges only on request (`Kit.boardShow.set({ ranges: true })`). | what a page hands | | |
+
+Where the board does not yet hold a rule, and says so: a ruler's line is 3 pixels with a 3 pixel dark casing, a ping's rings 3 and the keyboard cursor
+3 pixels (rule 2); the acting piece's halo beats, and its chosen ring turns, for as long as they are shown (rule 8; reduced motion stops both); a
+region's look is a pattern of dashes and hatching that tells one region from another, not a statement that it is unreal (rule 3), and regions
+have a label chip of their own look beside the swatch (rule 7 holds for its pill and edge). A page's own elements laid over the board (a walk's
+squares, a tray) are outside these rules until the page removes them.
 
 ## Areas
 
