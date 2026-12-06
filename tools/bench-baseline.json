@@ -13,7 +13,7 @@
     }
   },
   "node": {
-    "savedOn": "node v22.23.4",
+    "savedOn": "node v22.16.0",
     "note": "relative scores (ops/s divided by the calibration loop of the same run)",
     "scores": {
       "path.sample": 1.6357350805289248,
@@ -26,7 +26,15 @@
       "body.resolve": 0.12878475485682914,
       "body.pose": 0.6592968262883117,
       "reach.twoBone": 0.2780634533860304,
-      "board.areas": 0.00003972310996159371
+      "board.areas": 0.00003972310996159371,
+      "board.paint.square": 0.005524863629312214,
+      "board.paint.hex": 0.0001769997025124323,
+      "board.pan.square": 0.007057256848755036,
+      "board.pan.hex": 0.000297348325957346,
+      "sculpt.figure.low": 0.000007700396577309817,
+      "sculpt.figure.far": 0.000006892946767923791,
+      "sculpt.simplify": 0.000026610881289947436,
+      "figure.detailFor": 4.18109208012072
     }
   }
 }

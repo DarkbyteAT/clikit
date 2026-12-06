@@ -504,11 +504,18 @@
    * @param {CellRange} range  the cells in view
    * @param {number} strength  0 to 1: how dark the veiled cells are
    * @returns {DarknessMap}
-   * @complexity O(cells of the range + cells of the set) time and space
+   * @complexity O(cells of the range) time and space, once the set has been seen; the first time for an array also O(cells of the set). Never change `cells` in place: a changed set is a new array
    */
   const cellsShade = (cells, range, strength) => {
-    const held = new Set(cells.map((cell) => cell.x + ',' + cell.y));
+    const held = keysOf(cells);
     return darknessOver(range, (x, y) => (held.has(x + ',' + y) ? strength : 0));
+  };
+  /** The keys ('x,y') of each array of cells a shade was asked for, kept for as long as the caller keeps the array: a pan asks again for every strip it uncovers. @type {WeakMap<Array<Cell>, Set<string>>} */
+  const cellKeys = new WeakMap();
+  /** The set of keys of an array of cells, made once for the array. @param {Cell[]} cells @returns {Set<string>} */
+  const keysOf = (cells) => {
+    if (!cellKeys.has(cells)) cellKeys.set(cells, new Set(cells.map((cell) => cell.x + ',' + cell.y)));
+    return cellKeys.get(cells);
   };
 
   /**

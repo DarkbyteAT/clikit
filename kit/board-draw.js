@@ -1132,6 +1132,37 @@
   };
 
   /**
+   * A path written down as the calls that make it, so it can be laid again without working it out again.
+   * @param {function(Object): void} trace  draws the path on the object it is given (beginPath, moveTo, arcTo, closePath)
+   * @returns {Array<[string, number[]]>} each call by name and arguments
+   * @complexity O(calls of the path)
+   */
+  const writtenPath = (trace) => {
+    const calls = [];
+    const writer = Object.fromEntries(['beginPath', 'moveTo', 'arcTo', 'closePath'].map((name) => [name, (...args) => calls.push([name, args])]));
+    trace(writer);
+    return calls;
+  };
+  /** Lay a written path on a context. @param {CanvasRenderingContext2D} context @param {Array<[string, number[]]>} calls from writtenPath */
+  const replayPath = (context, calls) => calls.forEach(([name, args]) => context[name](...args));
+  /** The rounded fill and edge paths of each area row at the zoom they were last asked for: working them out is a pass over the corners, laying them is not, and a pan asks again for every strip. @type {WeakMap<Object, {zoom: number, fill: Array, edge: Array}>} */
+  const roundedPaths = new WeakMap();
+  /**
+   * The fill path and the edge path of an area, as written paths: the outline inset by half the line's width and its corners rounded.
+   * @param {Object} row  a Kit.boardPicture.AreaRow without a shape
+   * @param {number} zoom  CSS pixels a cell: the inset and the corners are in cells of this size
+   * @returns {{fill: Array<[string, number[]]>, edge: Array<[string, number[]]>}}
+   * @complexity O(corners) the first time at a zoom for a row, O(1) after
+   */
+  const roundedPathsOf = (row, zoom) => {
+    const kept = roundedPaths.get(row);
+    if (kept && kept.zoom === zoom) return kept;
+    const inset = (loops) => loops.map((loop) => Kit.boardGeometry.inset(loop, (AREA.edgePixels * HALF) / zoom));
+    const made = { zoom, fill: writtenPath((writer) => traceRoundedLoops(writer, inset(row.fillLoops), AREA.cornerRadius)), edge: writtenPath((writer) => traceRoundedLoops(writer, inset(row.loops), AREA.cornerRadius)) };
+    roundedPaths.set(row, made);
+    return made;
+  };
+  /**
    * One area: a soft fill of the whole of it, a glow inside its edge and one rounded line round it, over the cells it covers, which the
    * overlay layer has clipped to what the viewer has seen. The line is inset by half its width so it lies inside the area and not on its
    * neighbours. An area with a shape (a template) is that shape, drawn as it is, and not a union of cells. A band is filled on its own
@@ -1144,9 +1175,9 @@
   const paintArea = (context, frame, row) => {
     const pixel = 1 / frame.camera.zoom;
     const colour = colourOf(frame, row.colour, '--board-accent');
-    const inset = (loops) => loops.map((loop) => Kit.boardGeometry.inset(loop, AREA.edgePixels * HALF * pixel));
-    const fillPath = row.shape ? () => traceShape(context, row.shape) : () => traceRoundedLoops(context, inset(row.fillLoops), AREA.cornerRadius);
-    const edgePath = row.shape ? fillPath : () => traceRoundedLoops(context, inset(row.loops), AREA.cornerRadius);
+    const rounded = row.shape ? null : roundedPathsOf(row, frame.camera.zoom);
+    const fillPath = row.shape ? () => traceShape(context, row.shape) : () => replayPath(context, rounded.fill);
+    const edgePath = row.shape ? fillPath : () => replayPath(context, rounded.edge);
     context.save();
     context.fillStyle = colour;
     context.strokeStyle = colour;
@@ -1176,6 +1207,28 @@
   const traceShape = (context, template) => {
     context.beginPath();
     TEMPLATE_OUTLINES[template.shape](context, template);
+  };
+
+  /** The box round each area's outline, in board units: made once for a row, as the row is kept for as long as its cells. @type {WeakMap<Object, {x0: number, y0: number, x1: number, y1: number}>} */
+  const areaBoxes = new WeakMap();
+  /**
+   * Does an area lie near the cells being painted? A pan paints a strip, and an area wholly clear of it is not drawn there: its outline
+   * is a few hundred corners, a stroke of it costs the same however little of it shows. "Near" is a cell: a stroke, the glow and the
+   * line reach a little past the outline.
+   * @param {Object} frame  its `range` is the cells being painted
+   * @param {Object} row    a Kit.boardPicture.AreaRow
+   * @returns {boolean}  true for an area with no outline to measure (a template's shape)
+   * @complexity O(corners) the first time for a row, O(1) after
+   */
+  const isNearRange = (frame, row) => {
+    const corners = (row.loops || []).flat();
+    if (!corners.length) return true;
+    if (!areaBoxes.has(row)) {
+      const xs = corners.map((corner) => corner.x), ys = corners.map((corner) => corner.y);
+      areaBoxes.set(row, { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) });
+    }
+    const box = areaBoxes.get(row), view = Kit.boardCamera.boxOfRange(tilingOfFrame(frame), frame.range);
+    return box.x1 >= view.x0 - 1 && box.x0 <= view.x1 + 1 && box.y1 >= view.y0 - 1 && box.y0 <= view.y1 + 1;
   };
 
   /** How many numbers Kit.boardPicture.seenRuns gives for a run: its row, its first column, the column after its last. */
@@ -1220,7 +1273,7 @@
       context.globalAlpha = 1;
     });
     const shapes = frame.overlay, preview = frame.preview;
-    (frame.areas || []).forEach((row) => paintArea(context, frame, row));
+    (frame.areas || []).filter((row) => isNearRange(frame, row)).forEach((row) => paintArea(context, frame, row));
     shapes.targets.forEach((target) => paintTarget(context, frame, target));
     if (shapes.path) paintStepPath(context, frame, shapes.path);
     // What a hand is placing is an area too, the same look as when it is placed: a template in its true shape, the fog brush's cells as one.
@@ -1345,8 +1398,8 @@
     fog: (frame) => Kit.boardPicture.fog(frame.board, frame.light, frame.range, { ambient: frame.ambient, glows: frame.glows }),
     veil: (frame) => Kit.boardPicture.veil(frame.board, frame.light, frame.range),
   };
-  /** For each shade: the small canvas it is written to before it is scaled up, the frame it was last written for, and its map. Kept, so a redraw allocates no canvas. */
-  const shadeScratch = { fog: { canvas: null, frame: null, map: null, texels: null }, veil: { canvas: null, frame: null, map: null, texels: null } };
+  /** For each shade by key: the small canvas it is written to before it is scaled up, the map and the cells it covers, and what it was made from (see drawShade). Kept, so a redraw allocates no canvas. */
+  const shadeScratch = {};
   /** Write a darkness map to a canvas as an image, a pixel a cell, in the fog's colour. Hot path: an index loop writing four bytes each. */
   const writeShade = (canvas, map, channels) => {
     if (canvas.width !== map.columns || canvas.height !== map.rows) {
@@ -1365,24 +1418,45 @@
     scratch.putImageData(image, 0, 0);
   };
   /**
-   * Lay one of a frame's shades over its cells, scaled up with smoothing: that is what makes its edge soft.
-   * The image is made once for a frame however many layers ask for it (the fog itself, and the light it trims).
-   * @param {CanvasRenderingContext2D} context
-   * @param {Object} frame
-   * @param {string} kind  a row of SHADES
-   * @param {Object} [options]  `key` names the scratch image kept (a veil of its own hue has its own), `makeMap` makes the darkness map from the frame, `channels` is the colour
-   * @complexity O(cells in view + cells inside each pool of light) the first time in a frame, O(1) after
+   * How much of a shade is made beyond the cells in view, as a share of the view's cells on each side. A pan then paints from the same
+   * image until it has moved this far, instead of making one for every strip it uncovers: the image costs a pass over every cell it
+   * covers (and on hexagons over every texel), the paint from it costs one draw.
    */
-  const drawShade = (context, frame, kind, { key = kind, makeMap = SHADES[kind], channels = frame.fogChannels } = {}) => {
-    if (!shadeScratch[key]) shadeScratch[key] = { canvas: null, frame: null, map: null, texels: null };
+  const SHADE_PAD = 0.5;
+  /** A cell range grown by the shade's padding on every side, and kept inside the board. */
+  const paddedRange = (range, board) => {
+    const padColumns = Math.ceil((range.x1 - range.x0) * SHADE_PAD), padRows = Math.ceil((range.y1 - range.y0) * SHADE_PAD);
+    return { x0: Math.max(0, range.x0 - padColumns), y0: Math.max(0, range.y0 - padRows), x1: Math.min(board.w, range.x1 + padColumns), y1: Math.min(board.h, range.y1 + padRows) };
+  };
+  const rangeHolds = (outer, inner) => outer.x0 <= inner.x0 && outer.y0 <= inner.y0 && outer.x1 >= inner.x1 && outer.y1 >= inner.y1;
+  const sameList = (first, second) => first.length === second.length && first.every((item, index) => item === second[index]);
+  /** What each shade is made from besides the cells it covers: the shade is made again when any of these is another thing. */
+  const SHADE_INPUTS = { fog: (frame) => [frame.board, frame.light, frame.ambient, ...(frame.glows || [])], veil: (frame) => [frame.board, frame.light] };
+  /**
+   * Lay one of a frame's shades over its cells, scaled up with smoothing: that is what makes its edge soft.
+   * The image is kept, and made again only when what it is made from changes (the board, the light, the glows, the cells of a veil, its
+   * colour, the grid) or the cells in view leave the cells it covers. So it is made once for a whole pan, and once however many layers
+   * ask for it (the fog itself, and the light it trims). The things it is made from are never changed in place: a change is a new one.
+   * @param {CanvasRenderingContext2D} context
+   * @param {Object} frame  `range` is the cells to paint; `viewRange`, when it is not the whole view (a strip of a pan), is the cells of the whole view
+   * @param {string} kind  a row of SHADES
+   * @param {Object} [options]  `key` names the scratch image kept (a veil of its own hue has its own), `makeMap` makes the darkness map from a frame whose range is the cells to cover, `channels` is the colour, `inputs` what the map is made from besides the range
+   * @complexity O(cells covered + cells inside each pool of light) when the image is made, O(1) after
+   */
+  const drawShade = (context, frame, kind, { key = kind, makeMap = SHADES[kind], channels = frame.fogChannels, inputs = SHADE_INPUTS[kind] ? SHADE_INPUTS[kind](frame) : [] } = {}) => {
+    if (!shadeScratch[key]) shadeScratch[key] = { canvas: null, map: null, texels: null, range: null, inputs: [], tiling: null, colour: '' };
     const kept = shadeScratch[key];
-    if (kept.frame !== frame) {
-      kept.frame = frame;
-      kept.map = makeMap(frame);
+    const tiling = tilingOfFrame(frame), colour = channels.join();
+    const isKept = kept.map && kept.tiling === tiling && kept.colour === colour && sameList(kept.inputs, inputs) && rangeHolds(kept.range, frame.range);
+    if (!isKept) {
+      // Padded from the whole view, not from the strip being painted: every strip of a pan is then covered by the one image.
+      const covered = paddedRange(frame.viewRange || frame.range, frame.board);
+      Object.assign(kept, { range: covered, inputs, tiling, colour, map: makeMap({ ...frame, range: covered }) });
       kept.canvas = kept.canvas || document.createElement('canvas');
+      kept.texels = null;
       if (!kept.map.isClear && kept.map.columns && kept.map.rows) {
         // On hexagons the map is re-sampled to a texel grid over its box, so a hexagon's darkness fills the hexagon.
-        kept.texels = isSquareFrame(frame) ? null : Kit.boardPicture.shadeTexels(kept.map, tilingOfFrame(frame), HEX_LOOK.fogTexelsPerCell, HEX_LOOK.fogMostTexels);
+        kept.texels = isSquareFrame(frame) ? null : Kit.boardPicture.shadeTexels(kept.map, tiling, HEX_LOOK.fogTexelsPerCell, HEX_LOOK.fogMostTexels);
         writeShade(kept.canvas, kept.texels || kept.map, channels);
       }
     }
@@ -1400,6 +1474,27 @@
   };
   /** The fog: darkness over every cell by how little light it has. */
   const paintFog = (context, frame) => drawShade(context, frame, 'fog');
+  /** The veils handed in, each with the palette their colours were read from, and their cells by colour: made once for a list of veils, so a pan does not join them again. @type {WeakMap<Array<Object>, {palette: Object, byColour: Map<string, Array<Object>>}>} */
+  const veilGroups = new WeakMap();
+  /**
+   * The cells of a frame's veils, joined by the colour they are drawn in. The joined arrays are kept for as long as the page keeps the
+   * array of veils, which is also what lets Kit.boardPicture.cellsShade keep the keys of each.
+   * @param {Object} frame
+   * @returns {Map<string, Array<{x: number, y: number}>>}
+   * @complexity O(cells of the veils) the first time for a list of veils and a palette, O(1) after
+   */
+  const veilsByColour = (frame) => {
+    const veils = frame.veils || [];
+    const kept = veilGroups.get(veils);
+    if (kept && kept.palette === frame.palette) return kept.byColour;
+    const byColour = new Map();
+    veils.forEach((veil) => {
+      const colour = colourOf(frame, veil.colour, VEIL.colour);
+      byColour.set(colour, [...(byColour.get(colour) || []), ...veil.cells]);
+    });
+    veilGroups.set(veils, { palette: frame.palette, byColour });
+    return byColour;
+  };
   /**
    * A game master's veils: each a set of cells darkened in the veil's hue, soft at its edge as the fog is, and with no outline. They are
    * drawn for a viewer who may see the whole board, so they are not cut to the cells seen; a page hands a veil only to a viewer who may know
@@ -1407,13 +1502,8 @@
    * @complexity O(cells in view + cells of the veils) a frame, as the fog is
    */
   const paintVeils = (context, frame) => {
-    const byColour = new Map();
-    (frame.veils || []).forEach((veil) => {
-      const colour = colourOf(frame, veil.colour, VEIL.colour);
-      byColour.set(colour, [...(byColour.get(colour) || []), ...veil.cells]);
-    });
-    byColour.forEach((cells, colour) => {
-      drawShade(context, frame, 'veils', { key: 'veils:' + colour, makeMap: () => Kit.boardPicture.cellsShade(cells, frame.range, VEIL.strength), channels: channelsOf(/^rgba?\(/.test(colour) ? colour : resolved(colour)) });
+    veilsByColour(frame).forEach((cells, colour) => {
+      drawShade(context, frame, 'veils', { key: 'veils:' + colour, makeMap: (shadeFrame) => Kit.boardPicture.cellsShade(cells, shadeFrame.range, VEIL.strength), inputs: [cells], channels: channelsOf(/^rgba?\(/.test(colour) ? colour : resolved(colour)) });
     });
   };
 
@@ -1951,5 +2041,95 @@
     });
   };
 
-  Kit.boardDraw = { BOARD_TOKEN_DEFAULTS, TEXTURES, PROPS, GROUND, EDGE, OVERLAY, PATH, TARGET, AREA, VEIL, INK, EFFECT, POOL, REGION, HATCHES, PAINTERS, palette, paint, regionChips, channelsOf, cellNoise };
+  /**
+   * How a pan is painted: the pixels already on a canvas move with the board, and only the strips the move uncovered are painted.
+   *   growCells   a strip is painted for the cells that touch it and this many more on every side, because a cell draws a little past
+   *               its own edge (the shadow a raised cell throws, 0.3 of a cell; a prop that overhangs) and what is drawn in the strip
+   *               must not depend on where the strip's cells end. Any more and, on a phone, a strip of a few pixels is most of the view
+   */
+  const PAN = { growCells: 0.5 };
+
+  /**
+   * The cells a whole view is painted for: the cells that touch it, and PAN.growCells more on every side. A cell just outside the view
+   * lays its shadow and the rim of its props on the view's edge, so painting only the cells in view leaves the edge differently lit
+   * from the same ground a pan has moved in from the middle of the screen.
+   * @param {Object} camera
+   * @param {Object} viewport
+   * @param {Object} board
+   * @returns {{x0: number, y0: number, x1: number, y1: number}} cells, clipped to the board
+   * @complexity O(1)
+   */
+  const paintedRange = (camera, viewport, board) => Kit.boardCamera.cellsInRectangle(camera, viewport, board, { x: 0, y: 0, width: viewport.width, height: viewport.height }, PAN.growCells);
+
+  /**
+   * The parts of a canvas a shift leaves without pixels: a band along the edge the board moved away from, and one along the other axis
+   * (the band along the first axis is not repeated in the corner). A shift of a whole canvas or more leaves all of it.
+   * @param {number} width   canvas pixels
+   * @param {number} height  canvas pixels
+   * @param {{dx: number, dy: number}} shift  device pixels the board moved: right and down are positive
+   * @returns {Array<{x: number, y: number, width: number, height: number}>} canvas pixels; none when there is no shift
+   * @example exposedStrips(100, 80, { dx: 3, dy: 0 }) // [{ x: 0, y: 0, width: 3, height: 80 }]
+   */
+  const exposedStrips = (width, height, shift) => {
+    const { dx, dy } = shift;
+    if (Math.abs(dx) >= width || Math.abs(dy) >= height) return [{ x: 0, y: 0, width, height }];
+    const rows = dy === 0 ? [] : [{ x: 0, y: dy > 0 ? 0 : height + dy, width, height: Math.abs(dy) }];
+    const columns = dx === 0 ? [] : [{ x: dx > 0 ? 0 : width + dx, y: dy > 0 ? dy : 0, width: Math.abs(dx), height: height - Math.abs(dy) }];
+    return [...rows, ...columns];
+  };
+
+  /**
+   * Paint a pan: the canvas is copied onto itself shifted by whole device pixels, and each strip the shift uncovered is painted as
+   * the layers paint it, clipped to the strip and over only the cells that touch it. What is on the canvas afterwards is what a
+   * whole paint at `frame.camera` would have made, because the shift is exactly the move of the board from the camera the
+   * canvas was painted at to `frame.camera` (the caller chooses `frame.camera` for that).
+   * @param {CanvasRenderingContext2D} context  holds the picture of the layers before the pan
+   * @param {Object} frame                      as for paint; its camera is the one the pan ends at
+   * @param {string[]} layerNames               the layers the canvas holds, as for paint
+   * @param {{dx: number, dy: number}} shift    whole device pixels the board moved
+   * @returns {number} the device pixels painted anew
+   * @complexity O(pixels copied) for the copy, then as paint over the strips: O(cells touching the strips + things drawn in them)
+   */
+  const paintPanned = (context, frame, layerNames, shift) => {
+    const { width, height } = context.canvas;
+    const strips = exposedStrips(width, height, shift);
+    if (!strips.length) return 0;
+    context.save();
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    // 'copy', not the usual 'source-over': the canvas is moved, not drawn over itself (on a canvas with clear pixels the old picture would stay beside the new).
+    context.globalCompositeOperation = 'copy';
+    context.drawImage(context.canvas, shift.dx, shift.dy);
+    context.restore();
+    const pixel = 1 / frame.pixelRatio;
+    const viewRange = paintedRange(frame.camera, frame.viewport, frame.board);
+    strips.forEach((strip) => {
+      context.save();
+      context.beginPath();
+      context.rect(strip.x, strip.y, strip.width, strip.height);
+      context.clip();
+      const rectangle = { x: strip.x * pixel, y: strip.y * pixel, width: strip.width * pixel, height: strip.height * pixel };
+      paint(context, { ...frame, viewRange, range: Kit.boardCamera.cellsInRectangle(frame.camera, frame.viewport, frame.board, rectangle, PAN.growCells) }, layerNames);
+      context.restore();
+    });
+    return strips.reduce((total, strip) => total + strip.width * strip.height, 0);
+  };
+
+  /**
+   * Is the effects canvas (the one above the pieces) the same picture however the board is panned? It is when it holds only the
+   * vignette, which belongs to the screen; any other thing it draws (a ruler, a ping, a cursor, a label, a region's chip, a page's own
+   * layer) is placed by the camera and must be painted again.
+   * @param {Object} frame  as kit/ui/board.js builds it
+   * @param {string[]} layerNames  the layers that canvas holds
+   * @returns {boolean}
+   * @complexity O(things the canvas could draw)
+   */
+  const isFixedToScreen = (frame, layerNames) => {
+    const preview = frame.preview || {};
+    const placedByCamera = frame.cursorCell || (frame.rulers || []).length || preview.ruler || preview.drag || (frame.pings || []).length || (frame.pieceEffects || []).length
+      || (frame.cursors || []).length || (frame.overlay && frame.overlay.path && frame.overlay.path.label) || (frame.regions || []).some((row) => row.label)
+      || (frame.extraLayers || []).some((layer) => layerNames.includes(layer.over));
+    return !placedByCamera;
+  };
+
+  Kit.boardDraw = { PAN, paintedRange, exposedStrips, paintPanned, isFixedToScreen, BOARD_TOKEN_DEFAULTS, TEXTURES, PROPS, GROUND, EDGE, OVERLAY, PATH, TARGET, AREA, VEIL, INK, EFFECT, POOL, REGION, HATCHES, PAINTERS, palette, paint, regionChips, channelsOf, cellNoise };
 })();

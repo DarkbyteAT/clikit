@@ -22,11 +22,16 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { readKit, loadOrder } = require('./dev/modules');
+const { countingContext, stubGlobals } = require('./dev/recording-context');
 
 const ROOT = path.resolve(__dirname, '..');
 const BASELINE_FILE = path.join(__dirname, 'bench-baseline.json');
-/** Pure kit files the benchmarks need, in load order. */
-const KIT_FILES = [
+/**
+ * The kit files the benchmarks use. What each declares it needs (@needs) is loaded with it, each after what it needs, so a file
+ * that gains a need cannot be forgotten here: the list this replaced had lost sculpt-relief, and the sculpt rows crashed.
+ */
+const BENCH_KIT_FILES = [
   'core',
   'model',
   'flow',
@@ -68,6 +73,9 @@ const KIT_FILES = [
   'board-camera',
   'board-geometry',
   'board-picture',
+  'sculpt-relief',
+  'drape',
+  'board-draw',
 ];
 /** Timing: each sample runs the operation in batches for about this long; each benchmark takes ROUNDS rounds. */
 const SAMPLE_MS = 80;
@@ -79,9 +87,21 @@ const WARM_UP_SAMPLES = 3;
  */
 const TOLERANCE = 0.5;
 const MS_PER_SECOND = 1000;
+/**
+ * What the painter may spend on one frame of a pan of the board's ground canvas (the ground, grid, areas, fog and veil), in milliseconds.
+ * Four: a mid-range phone is taken as four times slower than this machine, and one frame at 60 Hz is about 16 ms, so 4 ms here is a
+ * frame there. It counts the painter's own work against a context that draws nothing; the browser's drawing of what it asked for is
+ * measured by the pan check of tools/test-board.js. A row over it fails the run: unlike a regression against a baseline, a budget
+ * does not drift with a shared machine's load, and the pan frame sits a long way inside it.
+ */
+const PAN_FRAME_BUDGET_MS = 4;
 
 /** Sizes of the benchmark inputs, chosen to match what games actually build. */
 const SIZES = { gridSide: 32, wallChance: 0.2, linePoints: 200, statModifiers: 40, netKeys: 50, seed: 7, sightRadius: 8, edgeChance: 0.1, boardSide: 40, largeBoardSide: 128, areaBoardSide: 40, reachCells: 600 };
+/** The phone the pan rows paint for: its board's box and pixel density, the cell size a player pans at, and how far one frame of a pan moves the board (device pixels). */
+const PAN_SCENE = { viewport: { width: 390, height: 844 }, pixelRatio: 2, zoom: 44, shift: { dx: -18, dy: -7 } };
+/** The layers of the ground canvas, lowest first (kit/ui/board.js CANVAS_LAYERS.under). */
+const GROUND_LAYERS = ['ground', 'art', 'grid', 'walls', 'overlays', 'fog', 'veils', 'marks'];
 
 /** A samples human and its layout at a level of detail: what the sculpt benchmarks sculpt. */
 const sculptCase = (Kit, level) => {
@@ -100,10 +120,12 @@ const loadKit = () => {
     setTimeout,
     clearTimeout,
     localStorage: { getItem: (key) => stored[key] || null, setItem: (key, value) => (stored[key] = value) },
+    // The board's painters make scratch canvases (a texture tile, the fog's image); these canvases draw nothing.
+    ...stubGlobals(),
   };
   sandbox.window = sandbox;
   vm.createContext(sandbox);
-  KIT_FILES.forEach((name) => vm.runInContext(fs.readFileSync(path.join(ROOT, 'kit', `${name}.js`), 'utf8'), sandbox, { filename: `${name}.js` }));
+  loadOrder(readKit(), BENCH_KIT_FILES).forEach((name) => vm.runInContext(fs.readFileSync(path.join(ROOT, 'kit', `${name}.js`), 'utf8'), sandbox, { filename: `${name}.js` }));
   return sandbox.Kit;
 };
 
@@ -225,6 +247,28 @@ const BENCHMARKS = {
       const range = { x0: 0, y0: 0, x1: side, y1: side };
       return () => [Kit.boardPicture.areaRows(areas, { tiling }), Kit.boardPicture.cellsShade(veil, range, 0.35)];
     },
+  },
+  'board.paint.square': {
+    about: 'the ground canvas of a phone painted whole, on squares, with areas and a veil: what every frame of a pan cost before a pan was a shift',
+    cost: 'O(cells in view + things drawn)',
+    setup: (Kit) => paintWhole(Kit, 'square'),
+  },
+  'board.paint.hex': {
+    about: 'the same on hexagons (hex-pointy)',
+    cost: 'O(cells in view + things drawn)',
+    setup: (Kit) => paintWhole(Kit, 'hex-pointy'),
+  },
+  'board.pan.square': {
+    about: 'one frame of a pan of that canvas on squares: the pixels shift and the strips the shift uncovers are painted',
+    cost: 'O(pixels copied + cells touching the strips)',
+    budgetMs: PAN_FRAME_BUDGET_MS,
+    setup: (Kit) => paintPan(Kit, 'square'),
+  },
+  'board.pan.hex': {
+    about: 'the same on hexagons (hex-pointy)',
+    cost: 'O(pixels copied + cells touching the strips)',
+    budgetMs: PAN_FRAME_BUDGET_MS,
+    setup: (Kit) => paintPan(Kit, 'hex-pointy'),
   },
   'line.nearest': {
     about: `closest point on a ${SIZES.linePoints}-point polyline`,
@@ -375,6 +419,48 @@ const BENCHMARKS = {
   },
 };
 
+/**
+ * What the board's ground canvas is painted from on a phone: a board of open floor on a grid with a reach of about reachCells, a band
+ * round it and a veil, as the 'board.areas' row builds them, looked at through a camera in its middle.
+ * @param {Object} Kit
+ * @param {string} tilingId  a key of Kit.tiling.KINDS ('square' or 'hex-pointy')
+ * @returns {Object} a frame for Kit.boardDraw.paint
+ */
+function buildPanFrame(Kit, tilingId) {
+  const side = SIZES.areaBoardSide, middle = side / 2;
+  const board = Kit.grid(side, side, { fill: () => ({ id: 'floor' }) });
+  board.tiling = tilingId;
+  const tiling = Kit.boardCamera.tilingOf(board);
+  const disc = (cellCount) => {
+    const radius = Math.sqrt(cellCount / Math.PI);
+    return Kit.boardGeometry.cellsWithin ? [] : Array.from({ length: side * side }, (_unused, index) => ({ x: index % side, y: Math.floor(index / side) })).filter((cell) => Math.hypot(cell.x - middle, cell.y - middle) <= radius);
+  };
+  const areas = [{ id: 'reach', cells: disc(SIZES.reachCells), kind: 'move' }, { id: 'band', cells: disc(SIZES.reachCells * 2), kind: 'move', tier: 'could', within: 'reach' }];
+  const camera = { x: middle, y: middle, zoom: PAN_SCENE.zoom };
+  const { viewport, pixelRatio } = PAN_SCENE;
+  return {
+    camera, viewport, pixelRatio, board, tiling, light: null, range: Kit.boardCamera.cellsInView(camera, viewport, board),
+    looks: Kit.boardPicture.TERRAIN_LOOKS, palette: Kit.boardDraw.BOARD_TOKEN_DEFAULTS, fogChannels: [5, 5, 7], fontFamily: 'sans-serif',
+    showGrid: true, gridMajorEvery: 0, art: [], auras: [], overlay: Kit.boardPicture.overlayShapes({}, undefined, { board, light: null }),
+    areas: Kit.boardPicture.areaRows(areas, { tiling }), veils: [{ id: 'veil', cells: disc(SIZES.reachCells * 3) }], preview: { erasedIds: [] }, hiddenMarkIds: [], pendingMarks: [],
+    glows: [], targetAges: new Map(), time: 0, isStill: true, extraLayers: [],
+  };
+}
+
+/** The operation of a 'board.paint' row: the whole ground canvas painted afresh. */
+function paintWhole(Kit, tilingId) {
+  const frame = buildPanFrame(Kit, tilingId);
+  const { context } = countingContext({ width: frame.viewport.width * frame.pixelRatio, height: frame.viewport.height * frame.pixelRatio });
+  return () => Kit.boardDraw.paint(context, frame, GROUND_LAYERS);
+}
+
+/** The operation of a 'board.pan' row: one frame of a pan, painted as the board paints it. */
+function paintPan(Kit, tilingId) {
+  const frame = buildPanFrame(Kit, tilingId);
+  const { context } = countingContext({ width: frame.viewport.width * frame.pixelRatio, height: frame.viewport.height * frame.pixelRatio });
+  return () => Kit.boardDraw.paintPanned(context, frame, GROUND_LAYERS, PAN_SCENE.shift);
+}
+
 /** A seeded grid with scattered walls and its "can walk here" test (the corners are kept open). */
 function buildGrid(Kit) {
   const random = Kit.rng(SIZES.seed);
@@ -493,14 +579,19 @@ function main() {
   console.log(`bench on ${runtime}; calibration about ${Math.round(calibration).toLocaleString('en')} ops/s (each score is relative to the calibration timed beside it)`);
   const scores = {};
   const slower = [];
+  const overBudget = [];
   names.forEach((name) => {
     const { opsPerSecond, relative } = measure(BENCHMARKS[name].setup(Kit), calibrate);
     scores[name] = relative;
+    const { budgetMs } = BENCHMARKS[name];
+    const millisecondsPerOp = 1000 / opsPerSecond;
+    if (budgetMs !== undefined && millisecondsPerOp > budgetMs) overBudget.push(name);
+    const budgetNote = budgetMs === undefined ? '' : ` ${millisecondsPerOp.toFixed(2)} ms of ${budgetMs} ms${millisecondsPerOp > budgetMs ? ' OVER BUDGET' : ''}`;
     const { verdict, change } = judge(scores[name], baseline.scores[name]);
     if (verdict === 'SLOWER') slower.push(name);
     const versus = verdict === 'new' ? 'no baseline' : `${change >= 0 ? '+' : ''}${Math.round(change * 100)}% vs baseline`;
     console.log(
-      `  ${name.padEnd(16)} ${Math.round(opsPerSecond).toLocaleString('en').padStart(13)} ops/s  rel ${scores[name].toFixed(4)}  ${verdict.padEnd(6)} ${versus.padEnd(22)} ${BENCHMARKS[name].cost}  - ${BENCHMARKS[name].about}`
+      `  ${name.padEnd(16)} ${Math.round(opsPerSecond).toLocaleString('en').padStart(13)} ops/s  rel ${scores[name].toFixed(4)}  ${verdict.padEnd(6)} ${versus.padEnd(22)} ${BENCHMARKS[name].cost}  - ${BENCHMARKS[name].about}${budgetNote}`
     );
   });
   if (args.includes('--save')) {
@@ -513,8 +604,9 @@ function main() {
       ? `REGRESSION: ${slower.join(', ')} more than ${TOLERANCE * 100}% slower than the baseline. Re-run once to rule out machine noise, then look at the change.`
       : 'no regression against the baseline'
   );
-  process.exit(slower.length && args.includes('--strict') ? 1 : 0);
+  if (overBudget.length) console.log(`OVER BUDGET: ${overBudget.join(', ')}. A budget is a promise about one frame, not a trend: fix the code, do not raise the number without saying why.`);
+  process.exit(overBudget.length || (slower.length && args.includes('--strict')) ? 1 : 0);
 }
 
 if (require.main === module) main();
-module.exports = { BENCHMARKS, measure, sample, judge };
+module.exports = { BENCHMARKS, measure, sample, judge, loadKit, buildPanFrame, GROUND_LAYERS, PAN_SCENE };

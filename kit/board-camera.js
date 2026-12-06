@@ -304,16 +304,24 @@
   };
 
   /**
-   * The cells that are at least partly inside a viewport, for drawing only those.
+   * The cells that are at least partly inside a rectangle of the viewport, for drawing only those: the whole view, or
+   * a strip of it that a pan has uncovered.
    * @param {Camera} camera
    * @param {Viewport} viewport
    * @param {{w: number, h: number, tiling?: (string|Object)}} board
-   * @returns {CellRange} clipped to the board; x1 <= x0 or y1 <= y0 when none of the board is in view. On hexagons
+   * @param {{x: number, y: number, width: number, height: number}} rectangle  in CSS pixels of the board's box
+   * @param {number} [grow=0]  cells added on every side, for a painter that draws a little past its own cell
+   * @returns {CellRange} clipped to the board; x1 <= x0 or y1 <= y0 when none of the board is in the rectangle. On hexagons
    *   the range is wide enough to hold the half-cell shift of every second row or column, so no cell in view is left out
    * @complexity O(1)
    */
-  const cellsInView = (camera, viewport, board) => {
-    const topLeft = toBoard(camera, viewport, { x: 0, y: 0 }), bottomRight = toBoard(camera, viewport, { x: viewport.width, y: viewport.height });
+  const cellsInRectangle = (camera, viewport, board, rectangle, grow = 0) => {
+    const topLeft = toBoard(camera, viewport, { x: rectangle.x, y: rectangle.y });
+    const bottomRight = toBoard(camera, viewport, { x: rectangle.x + rectangle.width, y: rectangle.y + rectangle.height });
+    topLeft.x -= grow;
+    topLeft.y -= grow;
+    bottomRight.x += grow;
+    bottomRight.y += grow;
     const tiling = tilingOf(board);
     if (!isSquareGrid(tiling)) {
       const cells = tiling.cellsTouching({ x0: topLeft.x, y0: topLeft.y, x1: bottomRight.x, y1: bottomRight.y });
@@ -332,6 +340,16 @@
       y1: Kit.math.clamp(Math.ceil(bottomRight.y), 0, board.h),
     };
   };
+
+  /**
+   * The cells that are at least partly inside a viewport, for drawing only those.
+   * @param {Camera} camera
+   * @param {Viewport} viewport
+   * @param {{w: number, h: number, tiling?: (string|Object)}} board
+   * @returns {CellRange} clipped to the board (see cellsInRectangle)
+   * @complexity O(1)
+   */
+  const cellsInView = (camera, viewport, board) => cellsInRectangle(camera, viewport, board, { x: 0, y: 0, width: viewport.width, height: viewport.height });
 
   /**
    * The camera moved the least that brings a board point into the uncovered part of the viewport, with a margin
@@ -365,5 +383,5 @@
   /** Are two cameras the same view? @param {Camera} first @param {Camera} second @returns {boolean} */
   const isSame = (first, second) => first.x === second.x && first.y === second.y && first.zoom === second.zoom;
 
-  Kit.boardCamera = { ZOOM_LIMITS, tilingOf, isSquareGrid, boxOfRange, limitsOf, opening, insetsClearOf, keptInOpening, focusOf, toScreen, toBoard, panned, zoomedAt, pinched, fit, centredOn, held, cellsInView, revealed, between, isSame };
+  Kit.boardCamera = { ZOOM_LIMITS, tilingOf, isSquareGrid, boxOfRange, limitsOf, opening, insetsClearOf, keptInOpening, focusOf, toScreen, toBoard, panned, zoomedAt, pinched, fit, centredOn, held, cellsInView, cellsInRectangle, revealed, between, isSame };
 })();

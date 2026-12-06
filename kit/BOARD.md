@@ -274,7 +274,7 @@ type BoardHandle = {
   toBoard(clientX: number, clientY: number): Point;         // a point of the window to a point of the board (for a drop from a tray)
   toClient(point: Point): { x: number; y: number };
   camera(): Camera;
-  stats(): { underMs: number; lightMs: number; regionsMs: number; overMs: number; paints: number };
+  stats(): { underMs: number; lightMs: number; regionsMs: number; overMs: number; underPaints: number; lightPaints: number; regionsPaints: number; overPaints: number; paints: number; panPaints: number; underPanPixels: number; lightPanPixels: number; regionsPanPixels: number };
   labels(): Array<{ id: string; label: string; x: number; y: number; width: number; height: number; isClear: boolean }>;   // the regions' label chips as drawn now, CSS pixels of the board's box
 };
 ```
@@ -493,6 +493,7 @@ each `overlays.templates` row an area of kind `harm` in the template's true shap
   lined round both, so the inner area's own line is the line between them and no side is drawn twice.
 - **A shape** (a template) is drawn as it is, with the same soft fill and one line; no cells are looked at.
 - The cells array of an area is never changed in place; a changed set is a new array. Its outline is worked out once for the array and the board's grid.
+  The same holds for `veils`, `light` and `glows`, whose shading is kept across a pan (see "What a pan paints").
 - Areas are clipped to the cells the viewer has seen and are painted on the ground canvas, so a change of `areas` repaints that canvas and no other.
 
 **Veils** are not areas: `veils` darkens cells in the game master's hue (`--board-veil`), soft at the edge by being a one-pixel-a-cell image scaled with
@@ -548,6 +549,29 @@ the painter, it does so later, so **the time from a press of zoom to the third f
 same, 445 to 509 ms against 401 to 709**. The cost moved out of what the painter measures; it did not go. Three regions of 96 to 116 cells on a 26 by 18 board (the kit's screen): 2.5 ms the first paint
 (1.6 before), 0.2 to 0.6 ms a repaint, zoomed or panned. These are times in the painter, not the browser's
 raster.
+
+## What a pan paints
+
+A pan is not a repaint. Moving the view by whole device pixels shifts what the ground, light and regions canvases already hold and paints only the
+strips the move uncovered, over the cells that touch those strips (`Kit.boardDraw.paintPanned`, `exposedStrips`). The strip is painted at the camera
+the shift made, so what it adds sits exactly beside what was kept. A move that is not a whole number of device pixels is shifted by the nearest whole
+ones, and 120 ms after the last such frame (`TIMING.panSettleMs`) the canvases are painted whole at the camera's own place; a view at rest is exact.
+A frame of a pan can differ from a whole paint at that camera at the very edge of the strip (a cast shade or the rim of a prop from a cell just past
+the edge); the settling paint puts it right. The top canvas is not touched while it holds only the vignette, which belongs to the screen and not to
+the board; a cursor, ruler, ping, label chip or a page's own layer on it is painted again. A zoom, a resize and a change of anything drawn are whole paints.
+
+What a pan costs is measured by `node tools/bench.js` (`board.paint.*` for a whole paint of a phone's ground canvas, `board.pan.*` for a pan frame; the pan
+rows carry a budget of 4 ms of painter time and the run exits 1 over it) and, with the browser's raster included, by the board tests. Headless Chromium on
+software rendering, a phone (390 by 844, density 2) on a 40 by 40 board with a reach of 600 cells, a band round it and a veil, a frame of a pan, in ms:
+
+| Grid | Whole paint, median | Shift and strips, median |
+|---|---:|---:|
+| squares | 24.0 | 3.4 |
+| hexagons, point up | 30.4 | 5.9 |
+
+The fog and the veils are kept as images made for a padded range of the view and reused while the pan stays inside it; the rounded outline of an area is
+kept per row and zoom. Both follow the rule the areas have: the arrays `areas`, `veils`, `light` and `glows` are never changed in place; a changed set
+is a new array (a pan reuses what it holds for the same array, so an array changed in place is not drawn again).
 
 ## The page's job
 

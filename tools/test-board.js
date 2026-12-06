@@ -2258,7 +2258,7 @@ async function areaChecks({ page, settle }) {
   await page.evaluate(setBare, { areas: area(AREA_CELLS.slice(0, 3)) });
   await settle();
   const after = await stats();
-  check('a change of areas repaints the ground canvas and no other', after.underMs !== before.underMs && after.lightMs === before.lightMs && after.regionsMs === before.regionsMs && after.overMs === before.overMs, { before, after });
+  check('a change of areas repaints the ground canvas and no other', after.underPaints > before.underPaints && after.lightPaints === before.lightPaints && after.regionsPaints === before.regionsPaints && after.overPaints === before.overPaints, { before, after });
 
   const inside = await under(AREA_CELLS[0]);
   const outside = await under(OUTSIDE_CELL);
@@ -2288,6 +2288,161 @@ async function areaChecks({ page, settle }) {
   await page.evaluate(() => window.bare.dispose());
 }
 
+/**
+ * The pan checks (kit/ui/board.js `repaint`, Kit.boardDraw.paintPanned). A board with the things that make a canvas hard to shift: raised
+ * ground and props, fog with lights in it, areas, a veil and regions. `side`: cells a side; `zoom`: CSS pixels a cell, with the board
+ * centred; `steps`: whole-pixel pans (CSS pixels at density 1, so whole device pixels); `fractions`: a pan that lands between pixels, which the
+ * board settles with a paint of its own; `mostShare`: the share of a canvas's pixels a pan frame may paint anew (a strip is a few percent of it);
+ * `frames`: animation frames to wait for a pan to be painted (not so many that the settling paint, after `TIMING.panSettleMs`, has run).
+ */
+const PAN_CHECK = {
+  side: 24,
+  zoom: 40,
+  steps: [{ x: 37, y: -23 }, { x: -61, y: 14 }, { x: 5, y: 80 }],
+  fractions: { x: 12.4, y: -7.6 },
+  mostShare: 0.2,
+  frames: 3,
+  settleMs: 400,
+  /** Levels of 255 (alpha-weighted) a pixel may differ by and still count as the same: antialiasing of a shape cut at a strip's seam. */
+  levelTolerance: 8,
+  /** The share of a canvas's pixels that may differ by more than that between a pan frame and a whole paint: the cast shade and raised rims of cells a little past the edge, which a strip paints from only the cells it can see; the settling paint redoes them. A pan that shifted wrongly differs in tens of percent. */
+  strayShare: 0.01,
+  /** Rounding of a colour kept premultiplied by a mostly clear pixel. */
+  settledTolerance: 1,
+};
+const PAN_CANVASES = ['under', 'light', 'regions'];
+/** The canvases' pixels of the bare board, as plain arrays, kept on the window under a name. */
+const keepPixels = (name) => {
+  window[name] = Object.fromEntries(['under', 'light', 'regions'].map((canvasName) => {
+    const canvas = document.querySelector('#bare-board .ui-board-' + canvasName);
+    return [canvasName, canvas.width ? canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data : new Uint8ClampedArray(0)];
+  }));
+};
+/** How many pixels of each canvas differ, by more than `tolerance` levels once weighed by their alpha, between two kept sets of pixels (-1: not the same size). */
+const pixelsDiffering = ([first, second, tolerance]) =>
+  Object.fromEntries(Object.keys(window[first]).map((canvasName) => {
+    const before = window[first][canvasName], after = window[second][canvasName];
+    let differing = 0;
+    for (let index = 0; index < before.length; index += 4) {
+      const weighed = (data, channel) => (data[index + channel] * data[index + 3]) / 255;
+      const colourGaps = [0, 1, 2].map((channel) => Math.abs(weighed(before, channel) - weighed(after, channel)));
+      const gap = Math.max(...colourGaps, Math.abs(before[index + 3] - after[index + 3]));
+      if (gap > tolerance) differing += 1;
+    }
+    return [canvasName, before.length === after.length ? differing : -1];
+  }));
+/** Runs in the page: waits for some animation frames. */
+const afterFrames = (count) => new Promise((resolve) => (function next(left) { return left ? requestAnimationFrame(() => next(left - 1)) : resolve(); })(count));
+/**
+ * Runs in the page: mounts the board the pan checks look at, in a box of the window. The terrain is a fixed scatter of every kind of
+ * ground, a block of the board is unseen and a band half lit, two lights stand in it, and areas, a veil and two regions are laid over it.
+ * Keeps what mountBare keeps on `window.bare`, and the things it handed in on `window.panSpec`, to be handed in again as new arrays.
+ */
+const mountPanBoard = ([box, spec]) => {
+  const { html, mount, signal, Board } = Kit.ui;
+  if (window.bare) window.bare.dispose();
+  const host = document.createElement('div');
+  host.id = 'bare-board';
+  host.style.cssText = 'position: fixed; z-index: 50; left: ' + box.left + 'px; top: ' + box.top + 'px; width: ' + box.width + 'px; height: ' + box.height + 'px;';
+  document.body.appendChild(host);
+  const { side, zoom } = spec, middle = side / 2;
+  // No brazier: its light breathes by itself, which is painted every frame whether or not the board is panned.
+  const grounds = ['.', '.', '.', '#', '~', 'c', 'w', 'g', 'p', 'b', 'o'];
+  const board = Kit.grid(side, side, { fill: (x, y) => Kit.boardSample.TERRAIN[grounds[(x * 7 + y * 13) % grounds.length]] });
+  if (spec.tiling !== 'square') board.tiling = spec.tiling;
+  const light = new Float32Array(side * side).fill(1);
+  for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) light[y * side + x] = x < 3 ? 0 : x < 5 ? 0.5 : 1;
+  const disc = (radius, around) => Array.from({ length: side * side }, (_unused, index) => ({ x: index % side, y: Math.floor(index / side) })).filter((cell) => Math.hypot(cell.x - around.x, cell.y - around.y) <= radius);
+  const reach = disc(4, { x: middle, y: middle });
+  const props = {
+    board, light, pieces: [{ id: 'wren', x: middle, y: middle, name: 'Wren', colour: '#4fd1c5' }, { id: 'bram', x: middle + 2, y: middle + 1, name: 'Bram', colour: '#f6ad55' }],
+    palette: {}, can: { movePieces: 'all' }, selected: null, tool: { id: 'select' }, insets: {}, cursors: [], effects: [],
+    areas: [{ id: 'reach', cells: reach, kind: 'move' }, { id: 'band', cells: disc(6, { x: middle, y: middle }), kind: 'move', tier: 'could', within: 'reach' }],
+    veils: [{ id: 'unseen', cells: disc(5, { x: middle + 4, y: middle - 3 }) }],
+    glows: [{ x: middle + 3.5, y: middle - 2.5, radius: 4 }, { x: middle - 4.5, y: middle + 3.5, radius: 3 }],
+    regions: [{ id: 'one', cells: disc(3, { x: middle - 3, y: middle - 3 }) }, { id: 'two', cells: disc(3, { x: middle + 1, y: middle + 5 }) }],
+    camera: { x: middle, y: middle, zoom }, zoomLimits: undefined,
+  };
+  const signals = Object.fromEntries(Object.entries(props).map(([name, value]) => [name, signal(value)]));
+  const kept = { signals, intents: [], handle: null, dispose: () => {} };
+  const mounted = mount(html`<${Board} ...${signals} onIntent=${(intent) => kept.intents.push(intent)} onReady=${(handle) => (kept.handle = handle)} />`, host);
+  kept.dispose = () => {
+    mounted.dispose();
+    host.remove();
+  };
+  window.bare = kept;
+};
+/** Runs in the page: the camera that puts the board's corner on a whole pixel of the box (so a pan by whole pixels is exact), at the zoom asked. */
+const cameraOnWholePixel = (zoom) => {
+  const root = document.querySelector('#bare-board .ui-board'), viewport = { width: root.clientWidth, height: root.clientHeight, insets: {} };
+  const focus = Kit.boardCamera.focusOf(viewport), middle = window.bare.handle.camera();
+  const corner = Kit.boardCamera.toScreen({ ...middle, zoom }, viewport, { x: 0, y: 0 });
+  return { x: (focus.x - Math.round(corner.x)) / zoom, y: (focus.y - Math.round(corner.y)) / zoom, zoom };
+};
+/** Runs in the page: hands the board the arrays it has as new ones, so every canvas is painted whole at the camera it has. */
+const paintWholeNow = () => {
+  const { signals } = window.bare;
+  ['areas', 'glows', 'regions', 'veils'].forEach((name) => (signals[name].value = signals[name].value.slice()));
+};
+
+/**
+ * A pan moves what is on the canvases and paints only the strips it uncovered, and what it leaves is what a whole paint would have made:
+ * the same pixels on every canvas (ground, light, regions), on squares and on hexagons; a pan that lands between pixels is painted whole
+ * once the view rests; a zoom and a change of what is drawn are whole paints.
+ * @param {{page: Object, settle: function(): Promise<void>}} tools
+ */
+async function panChecks({ page, settle }) {
+  for (const tilingId of ['square', 'hex-pointy']) {
+    await page.evaluate(mountPanBoard, [BARE.desk, { ...PAN_CHECK, tiling: tilingId }]);
+    await settle();
+    const wholePixels = await page.evaluate(() => {
+      const canvas = document.querySelector('#bare-board .ui-board-under');
+      return canvas.width * canvas.height;
+    });
+    const start = await page.evaluate(cameraOnWholePixel, PAN_CHECK.zoom);
+    await page.evaluate(setBare, { camera: start });
+    await settle();
+    let camera = start;
+    for (const step of PAN_CHECK.steps) {
+      // The hand drags the board by (x, y) pixels: the camera moves the other way (Kit.boardCamera.panned).
+      camera = { ...camera, x: camera.x - step.x / camera.zoom, y: camera.y - step.y / camera.zoom };
+      const before = await page.evaluate(() => window.bare.handle.stats());
+      await page.evaluate(setBare, { camera });
+      await page.evaluate(afterFrames, PAN_CHECK.frames);
+      const after = await page.evaluate(() => window.bare.handle.stats());
+      await page.evaluate(keepPixels, 'panned');
+      await page.evaluate(paintWholeNow);
+      await page.evaluate(afterFrames, PAN_CHECK.frames);
+      await page.evaluate(keepPixels, 'whole');
+      const differing = await page.evaluate(pixelsDiffering, ['panned', 'whole', PAN_CHECK.levelTolerance]);
+      const label = tilingId + ': a pan of ' + step.x + ', ' + step.y;
+      check(label + ' paints the ground canvas by shifting it and painting strips: ' + (after.panPaints - before.panPaints) + ' shifted paint(s), ' + after.underPanPixels + ' of ' + wholePixels + ' pixels painted anew', after.panPaints > before.panPaints && after.underPanPixels > 0 && after.underPanPixels < wholePixels * PAN_CHECK.mostShare, { before, after });
+      check(label + ' leaves every canvas as a whole paint would, to within ' + PAN_CHECK.strayShare * 100 + '% of its pixels: ' + JSON.stringify(differing) + ' pixels of ' + wholePixels + ' differ', PAN_CANVASES.every((name) => differing[name] >= 0 && differing[name] <= wholePixels * PAN_CHECK.strayShare), differing);
+    }
+    // A pan that lands between device pixels is shifted by the nearest whole pixels and then painted whole, once the view rests.
+    const beforeFraction = await page.evaluate(() => window.bare.handle.stats().paints);
+    camera = { ...camera, x: camera.x - PAN_CHECK.fractions.x / camera.zoom, y: camera.y - PAN_CHECK.fractions.y / camera.zoom };
+    await page.evaluate(setBare, { camera });
+    await page.evaluate(afterFrames, PAN_CHECK.frames);
+    const duringFraction = await page.evaluate(() => window.bare.handle.stats().paints);
+    await page.waitForTimeout(PAN_CHECK.settleMs);
+    const afterFraction = await page.evaluate(() => window.bare.handle.stats().paints);
+    await page.evaluate(keepPixels, 'panned');
+    await page.evaluate(paintWholeNow);
+    await page.evaluate(afterFrames, PAN_CHECK.frames);
+    await page.evaluate(keepPixels, 'whole');
+    const settled = await page.evaluate(pixelsDiffering, ['panned', 'whole', PAN_CHECK.settledTolerance]);
+    check(tilingId + ': a pan between pixels is painted whole once the view rests: ' + (duringFraction - beforeFraction) + ' frame(s) of the pan, ' + (afterFraction - duringFraction) + ' of the settling', afterFraction > duringFraction && PAN_CANVASES.every((name) => settled[name] === 0), { settled });
+    // A zoom is not a pan: the canvases are painted whole.
+    const beforeZoom = await page.evaluate(() => window.bare.handle.stats());
+    await page.evaluate(setBare, { camera: { ...camera, zoom: camera.zoom * 1.25 } });
+    await page.evaluate(afterFrames, PAN_CHECK.frames);
+    const afterZoom = await page.evaluate(() => window.bare.handle.stats());
+    check(tilingId + ': a zoom paints the ground canvas whole', afterZoom.paints > beforeZoom.paints && afterZoom.panPaints === beforeZoom.panPaints, { beforeZoom, afterZoom });
+    await page.evaluate(() => window.bare.dispose());
+  }
+}
+
 async function main() {
   const session = await openArcade({ size: WINDOW });
   const { page } = session;
@@ -2302,6 +2457,7 @@ async function main() {
     await bareChecks(tools);
     await hexChecks(tools);
     await areaChecks(tools);
+    await panChecks(tools);
     await pathChecks(tools);
     await regionChecks(tools);
     await adoptionChecks(tools);

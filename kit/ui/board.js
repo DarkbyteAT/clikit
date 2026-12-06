@@ -43,6 +43,11 @@
   };
   /** Which named layers each canvas holds, lowest first. The pieces are elements between `regions` and `over`. */
   const CANVAS_LAYERS = { under: ['ground', 'art', 'grid', 'walls', 'overlays', 'fog', 'veils', 'marks'], light: ['light'], regions: ['regions'], over: ['pieces', 'regionLabels', 'effects'] };
+  /**
+   * The canvases whose picture moves with the board. A pan copies such a canvas onto itself, shifted, and paints only the strips the
+   * shift uncovered (Kit.boardDraw.paintPanned). The top canvas is not one: it holds the vignette, which stays with the screen.
+   */
+  const SHIFTED_CANVASES = ['under', 'light', 'regions'];
   /** The canvas that has pixels only while a page hands regions in: most boards (every player's) never do. */
   const REGIONS_CANVAS = 'regions';
   const EVERY_CANVAS = Object.keys(CANVAS_LAYERS);
@@ -109,7 +114,15 @@
     freshPingMs: 1500,
     /** The ground is painted this long after a new target's reticle has settled, so the last frame drawn is the settled one, not one that was a frame short. */
     reticleSettleMs: 50,
+    /**
+     * A pan shifts a canvas by whole device pixels, so what it shows can be up to half a pixel from where the board is. This long
+     * after the last such frame the canvases are painted afresh at the camera's own place. Long enough that a hand still moving is
+     * never interrupted by it, short enough that a view at rest is exact before it is looked at.
+     */
+    panSettleMs: 120,
   };
+  /** A pan frame is as exact as a whole paint when the board is within this many device pixels of where the shift put it (rounding in the arithmetic, nothing a person could see). */
+  const PAN_EXACT_PIXELS = 0.001;
   /** The most device pixels a CSS pixel is drawn at: beyond 3 a phone pays for sharpness nobody sees. */
   const MOST_PIXEL_RATIO = 3;
   /** Wheel travel reported in lines, as pixels a line. */
@@ -285,6 +298,15 @@
       /** @type {HTMLElement|null} */ root: null,
       /** @type {Object<string, CanvasRenderingContext2D>} */ contexts: {},
       dirty: { under: true, light: true, regions: true, over: true },
+      /** Is a canvas stale only because the camera moved without zooming? Then it may be shifted instead of painted again. */
+      panOnly: { under: false, light: false, regions: false, over: false },
+      /**
+       * What each canvas shows, as it was last painted: where the board's corner lay (CSS pixels), the zoom, the view's size, the screen's
+       * density and the canvas's own pixels. A pan is a shift of a canvas only while all of these still hold.
+       * @type {Object<string, {origin: {x: number, y: number}, zoom: number, width: number, height: number, pixelRatio: number, pixelsWide: number, pixelsHigh: number}>}
+       */
+      painted: {},
+      /** @type {*} */ panSettleTimer: 0,
       frameId: 0,
       /** @type {*} */ pressTimer: 0,
       pressFrame: 0,
@@ -327,7 +349,7 @@
       isKeyboard: false,
       /** @type {string|null} */ hoverId: null,
       keys: { under: '', over: '' },
-      stats: { underMs: 0, lightMs: 0, regionsMs: 0, overMs: 0, paints: 0 },
+      stats: { underMs: 0, lightMs: 0, regionsMs: 0, overMs: 0, underPaints: 0, lightPaints: 0, regionsPaints: 0, overPaints: 0, paints: 0, panPaints: 0, underPanPixels: 0, lightPanPixels: 0, regionsPanPixels: 0 },
       /** @type {Array<function(): void>} */ disposers: [],
     };
 
@@ -483,10 +505,39 @@
     const invalidate = (...names) => {
       names.forEach((name) => {
         local.dirty[name] = true;
+        local.panOnly[name] = false;
       });
       if (!local.frameId && local.root) local.frameId = requestAnimationFrame(frame);
     };
     const invalidateAll = () => invalidate(...EVERY_CANVAS);
+
+    /**
+     * How far the board has moved on a canvas since the canvas was painted, in whole device pixels, when that is all that has changed
+     * (the zoom, the view's size, the density and the canvas's pixels are as they were); else null.
+     * @param {string} name  a key of CANVAS_LAYERS
+     * @returns {{dx: number, dy: number, origin: {x: number, y: number}}|null}  `origin`: where the board's corner then lies on the canvas, CSS pixels
+     * @complexity O(1)
+     */
+    const panShiftOf = (name) => {
+      const record = local.painted[name], canvas = local.contexts[name] && local.contexts[name].canvas;
+      if (!record || !local.camera || !canvas || !canvas.width) return null;
+      const { viewport, camera, pixelRatio } = local;
+      const isUnchanged = record.zoom === camera.zoom && record.width === viewport.width && record.height === viewport.height && record.pixelRatio === pixelRatio && record.pixelsWide === canvas.width && record.pixelsHigh === canvas.height;
+      if (!isUnchanged) return null;
+      const corner = toScreen(camera, viewport, { x: 0, y: 0 });
+      const dx = Math.round((corner.x - record.origin.x) * pixelRatio), dy = Math.round((corner.y - record.origin.y) * pixelRatio);
+      return { dx, dy, origin: { x: record.origin.x + dx / pixelRatio, y: record.origin.y + dy / pixelRatio } };
+    };
+
+    /** The camera moved: a canvas that only has to follow the board is shifted on the next frame; any other is painted again. */
+    const invalidateForCamera = () => {
+      const shifted = EVERY_CANVAS.filter((name) => panShiftOf(name));
+      shifted.forEach((name) => {
+        if (!local.dirty[name]) local.panOnly[name] = true;
+        local.dirty[name] = true;
+      });
+      invalidate(...EVERY_CANVAS.filter((name) => !shifted.includes(name)));
+    };
 
     /**
      * Keep names inside the opening (the part of the board's box no panel covers, and so the screen's edges too)
@@ -526,7 +577,7 @@
       const layer = /** @type {HTMLElement} */ (local.root.querySelector('.ui-board-pieces'));
       layer.style.transform = 'translate(' + origin.x + 'px, ' + origin.y + 'px)';
       settleNameOpening();
-      invalidateAll();
+      invalidateForCamera();
     };
 
     /** Deliver an intent: to `onIntent`, and to its own callback without the `type`. */
@@ -864,7 +915,7 @@
         camera: local.camera,
         viewport: local.viewport,
         pixelRatio: local.pixelRatio,
-        range: cellsInView(local.camera, local.viewport, boardOf()),
+        range: Kit.boardDraw.paintedRange(local.camera, local.viewport, boardOf()),
         board: boardOf(),
         tiling: tilingOf(boardOf()),
         light: local.props.light,
@@ -920,6 +971,46 @@
       return names;
     };
 
+    /** Remember what a canvas now shows, for the next pan. */
+    const notePainted = (name, origin) => {
+      const canvas = local.contexts[name].canvas;
+      local.painted[name] = { origin, zoom: local.camera.zoom, width: local.viewport.width, height: local.viewport.height, pixelRatio: local.pixelRatio, pixelsWide: canvas.width, pixelsHigh: canvas.height };
+    };
+
+    /**
+     * Paint one stale canvas. After a pan alone: the top canvas is left as it is while it holds only the vignette; the others are shifted
+     * and their uncovered strips painted, at a camera moved by whole device pixels from the one they were painted at (so what is there is
+     * exactly what a whole paint at that camera makes), and a whole paint at the camera's own place follows once the view rests.
+     * Anything else, and the first paint, is a whole paint.
+     * @param {string} name  a key of CANVAS_LAYERS
+     * @param {Object} drawing  what a painter reads, for this instant
+     * @complexity O(pixels copied + the strips uncovered) after a pan; as paint after anything else
+     */
+    const repaint = (name, drawing) => {
+      const layers = CANVAS_LAYERS[name], context = local.contexts[name];
+      const wasOnlyPanned = local.panOnly[name];
+      local.panOnly[name] = false;
+      const shift = wasOnlyPanned ? panShiftOf(name) : null;
+      if (shift && name === 'over' && Kit.boardDraw.isFixedToScreen(drawing, layers)) return;
+      // The light canvas shows a pool for each light and nothing else: with no light it is blank before the pan and after it.
+      if (shift && name === 'light' && !(drawing.glows || []).length) return;
+      if (shift && SHIFTED_CANVASES.includes(name)) {
+        const { viewport, camera } = local, corner = toScreen(camera, viewport, { x: 0, y: 0 });
+        const movedCamera = { ...camera, x: camera.x + (corner.x - shift.origin.x) / camera.zoom, y: camera.y + (corner.y - shift.origin.y) / camera.zoom };
+        local.stats[name + 'PanPixels'] = Kit.boardDraw.paintPanned(context, { ...drawing, camera: movedCamera }, layers, shift);
+        local.stats.panPaints += 1;
+        notePainted(name, shift.origin);
+        const missed = Math.max(Math.abs(corner.x - shift.origin.x), Math.abs(corner.y - shift.origin.y)) * local.pixelRatio;
+        if (missed > PAN_EXACT_PIXELS) {
+          clearTimeout(local.panSettleTimer);
+          local.panSettleTimer = setTimeout(() => invalidate(...SHIFTED_CANVASES), TIMING.panSettleMs);
+        }
+        return;
+      }
+      paint(context, drawing, layers);
+      notePainted(name, toScreen(local.camera, local.viewport, { x: 0, y: 0 }));
+    };
+
     /** One animation frame: advance a glide, paint each canvas that is stale, and ask for another frame while anything moves. */
     const frame = () => {
       local.frameId = 0;
@@ -936,8 +1027,9 @@
         if (!local.dirty[name]) return;
         local.dirty[name] = false;
         const started = performance.now();
-        paint(local.contexts[name], drawing, CANVAS_LAYERS[name]);
+        repaint(name, drawing);
         local.stats[name + 'Ms'] = performance.now() - started;
+        local.stats[name + 'Paints'] += 1;
       });
       local.stats.paints += 1;
       const stillMoving = moving(Date.now());
@@ -1134,6 +1226,7 @@
       cancelAnimationFrame(local.pressFrame);
       clearTimeout(local.pressTimer);
       clearTimeout(local.pendingTimer);
+      clearTimeout(local.panSettleTimer);
       local.frameId = 0;
       local.root = null;
     };

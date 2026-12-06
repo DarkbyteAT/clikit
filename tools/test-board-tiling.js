@@ -17,6 +17,7 @@
 
 const assert = require('assert');
 const { load } = require('./dev/modules');
+const { recordingContext: recordingContextOf } = require('./dev/recording-context');
 
 const Kit = load(['board-gestures', 'board-picture', 'board-draw', 'viewer-view', 'map-make']);
 const { boardCamera, boardGeometry, boardPicture, boardGestures, tiling: tilings } = Kit;
@@ -404,34 +405,8 @@ const BLOCK = { x: 2, y: 2, columns: 5, rows: 4 };
 /** The cells of a block, as the cells a page hands in. */
 const blockOf = ({ x, y, columns, rows } = BLOCK) => Array.from({ length: columns * rows }, (_unused, index) => ({ x: x + (index % columns), y: y + Math.floor(index / columns) }));
 
-/**
- * A 2D context that writes down what it is asked and the state it is asked in: the calls in order, each with the line width, opacity
- * and dash that were set when it was made. It draws nothing, so a test can count what a painter does.
- */
-const recordingContext = () => {
-  const calls = [];
-  const state = { lineWidth: 1, globalAlpha: 1, lineDash: [], fillStyle: '', strokeStyle: '', lineJoin: 'miter', lineCap: 'butt' };
-  const saved = [];
-  const context = new Proxy({}, {
-    get: (_target, name) => {
-      if (name in state) return state[name];
-      if (name === 'canvas') return { width: VIEWPORT.width, height: VIEWPORT.height };
-      if (name === 'measureText') return (text) => ({ width: String(text).length * 7 });
-      if (name === 'createRadialGradient' || name === 'createLinearGradient') return () => ({ addColorStop: () => {} });
-      return (...args) => {
-        if (name === 'save') saved.push({ ...state });
-        if (name === 'restore') Object.assign(state, saved.pop());
-        if (name === 'setLineDash') state.lineDash = args[0];
-        calls.push({ op: name, args, lineWidth: state.lineWidth, globalAlpha: state.globalAlpha, dash: state.lineDash.slice(), fillStyle: state.fillStyle, strokeStyle: state.strokeStyle, lineJoin: state.lineJoin, lineCap: state.lineCap });
-      };
-    },
-    set: (_target, name, value) => {
-      state[name] = value;
-      return true;
-    },
-  });
-  return { context, calls };
-};
+/** A recording context the size of the viewport the checks look through. */
+const recordingContext = () => recordingContextOf(VIEWPORT);
 
 /** A frame to paint the overlay layer of: a board on a grid, seen through a camera of this zoom, with these overlays and areas. */
 const overlayFrame = (tilingId, { zoom, overlays = {}, areas = [], light = null }) => {
@@ -874,6 +849,57 @@ test('a door is a gap in the wall with a leaf in it: square-ended posts either s
     const afterLeaf = calls.slice(calls.indexOf(strokes.find((call) => Math.abs(call.lineWidth - Kit.boardDraw.EDGE.doorWidth) < TOLERANCE)));
     assert.strictEqual(countOf(afterLeaf.slice(0, afterLeaf.indexOf(bands[0]) + 1).filter((call) => call.op === 'lineTo'), 'lineTo'), 2, id + ': two bands across the leaf');
   });
+});
+
+/** A canvas of the pan checks, device pixels, and a shift small enough to leave most of it in place. */
+const PAN_CANVAS = { width: 100, height: 80 };
+const strips = (shift) => Kit.boardDraw.exposedStrips(PAN_CANVAS.width, PAN_CANVAS.height, shift);
+/** CSS pixels a cell is drawn across when the view is smaller than the board, so a grown strip is not cut by the board's edge. */
+const PAN_ZOOM = 60;
+const areaOf = (list) => list.reduce((total, strip) => total + strip.width * strip.height, 0);
+
+test('a pan uncovers an L of strips and no more: a shift right and up exposes the left edge and the bottom', () => {
+  same(strips({ dx: 3, dy: -2 }), [{ x: 0, y: 78, width: 100, height: 2 }, { x: 0, y: 0, width: 3, height: 78 }], 'a row along the bottom, a column down the left above it');
+  same(strips({ dx: -3, dy: 2 }), [{ x: 0, y: 0, width: 100, height: 2 }, { x: 97, y: 2, width: 3, height: 78 }], 'the other corner');
+  same(strips({ dx: 0, dy: 4 }), [{ x: 0, y: 0, width: 100, height: 4 }], 'one direction only is one strip');
+  same(strips({ dx: 0, dy: 0 }), [], 'no shift uncovers nothing');
+});
+
+test('the strips and the part kept cover the canvas exactly once: no pixel is left unpainted, none painted twice', () => {
+  [{ dx: 7, dy: 5 }, { dx: -13, dy: 9 }, { dx: 21, dy: -30 }, { dx: -1, dy: -1 }].forEach((shift) => {
+    const kept = (PAN_CANVAS.width - Math.abs(shift.dx)) * (PAN_CANVAS.height - Math.abs(shift.dy));
+    same(areaOf(strips(shift)) + kept, PAN_CANVAS.width * PAN_CANVAS.height, JSON.stringify(shift));
+  });
+});
+
+test('a shift past the canvas keeps nothing, so it is painted whole', () => {
+  same(strips({ dx: 100, dy: 0 }), [{ x: 0, y: 0, width: 100, height: 80 }], 'a whole width');
+  same(strips({ dx: 0, dy: -90 }), [{ x: 0, y: 0, width: 100, height: 80 }], 'more than the height');
+});
+
+test('the cells that touch the whole viewport are the cells in view, on every grid, and a grown rectangle holds more', () => {
+  EVERY_GRID.forEach((id) => {
+    const board = boardOn(id, [], FAR_COLUMNS, FAR_ROWS);
+    const camera = { x: FAR_COLUMNS / 2, y: FAR_ROWS / 2, zoom: PAN_ZOOM };
+    const whole = { x: 0, y: 0, width: VIEWPORT.width, height: VIEWPORT.height };
+    same(boardCamera.cellsInRectangle(camera, VIEWPORT, board, whole), boardCamera.cellsInView(camera, VIEWPORT, board), id + ': the whole viewport');
+    const strip = { x: 0, y: 0, width: 10, height: VIEWPORT.height };
+    const bare = boardCamera.cellsInRectangle(camera, VIEWPORT, board, strip);
+    const grown = boardCamera.cellsInRectangle(camera, VIEWPORT, board, strip, 1);
+    const cellsIn = (range) => (range.x1 - range.x0 + 1) * (range.y1 - range.y0 + 1);
+    assert.ok(cellsIn(grown) > cellsIn(bare), id + ': growing by a cell takes in cells beyond the strip');
+    assert.ok(bare.x1 - bare.x0 < boardCamera.cellsInView(camera, VIEWPORT, board).x1 - boardCamera.cellsInView(camera, VIEWPORT, board).x0, id + ': a strip touches fewer columns than the view');
+  });
+});
+
+test('the effects canvas is the same picture under a pan only when it holds the vignette alone', () => {
+  const layers = ['effects'];
+  assert.strictEqual(Kit.boardDraw.isFixedToScreen({}, layers), true, 'nothing placed by the camera');
+  assert.strictEqual(Kit.boardDraw.isFixedToScreen({ pings: [{ x: 1, y: 1 }] }, layers), false, 'a ping is on a cell');
+  assert.strictEqual(Kit.boardDraw.isFixedToScreen({ cursors: [{ cell: { x: 0, y: 0 } }] }, layers), false, 'a cursor is on a cell');
+  assert.strictEqual(Kit.boardDraw.isFixedToScreen({ preview: { drag: {} } }, layers), false, 'a drag preview follows the camera');
+  assert.strictEqual(Kit.boardDraw.isFixedToScreen({ regions: [{ id: 'a', label: 'Hall' }] }, layers), false, 'a region chip is on its region');
+  assert.strictEqual(Kit.boardDraw.isFixedToScreen({ regions: [{ id: 'a' }] }, layers), true, 'a region with no chip draws nothing here');
 });
 
 let failed = 0;
