@@ -22,8 +22,8 @@
   if (!Kit.ui.html) return;
   const { html, read, classes, css, useRef, useEffect, useSignal } = Kit.ui;
   const { toScreen, toBoard, fit, held, cellsInView, centredOn, between, isSame, opening, tilingOf } = Kit.boardCamera;
-  const { isRow, sizeOf, scaleOf, mayMove, outline, PIECE_FILL, NAME_BOX } = Kit.boardGeometry;
-  const { PIECE_EFFECT, PING, TABLES, tablesFor, detailFor, overlayShapes, seenOverlays, pieceRows, effectRows, regionRows, regionWords, cellLabel, seenRange, lookGlows, lookOf, isSeen } = Kit.boardPicture;
+  const { isRow, sizeOf, scaleOf, mayMove, PIECE_FILL, NAME_BOX } = Kit.boardGeometry;
+  const { PIECE_EFFECT, PING, TABLES, tablesFor, detailFor, overlayShapes, seenOverlays, pieceRows, effectRows, regionRows, areaRowsOfOverlays, regionWords, cellLabel, seenRange, lookGlows, lookOf, isSeen } = Kit.boardPicture;
   const { TUNING, KEYS, initial, step, preview, isPressing, holds, toolOf } = Kit.boardGestures;
   const { BOARD_TOKEN_DEFAULTS, PROPS, palette, paint, channelsOf } = Kit.boardDraw;
   /**
@@ -53,7 +53,7 @@
    * @type {Object<string, string[]>}
    */
   const PROP_CANVASES = {
-    board: EVERY_CANVAS, light: EVERY_CANVAS, layers: EVERY_CANVAS, palette: EVERY_CANVAS, terrainLooks: ['under', 'light'], objectPainters: ['under'], art: ['under'], showGrid: ['under'], gridMajorEvery: ['under'], overlays: ['under'], marks: ['under'],
+    board: EVERY_CANVAS, light: EVERY_CANVAS, layers: EVERY_CANVAS, palette: EVERY_CANVAS, terrainLooks: ['under', 'light'], objectPainters: ['under'], art: ['under'], showGrid: ['under'], gridMajorEvery: ['under'], overlays: ['under'], areaLooks: ['under'], marks: ['under'],
     // A piece's aura is painted under it; the dark between pools of light is part of the fog, which also trims the pools.
     // A region's fill is cleared round each piece, and its label chip keeps clear of the pieces (drawn on 'over', above them): both follow a move.
     pieces: ['under', REGIONS_CANVAS, 'over'], pieceStates: ['under'], glows: ['under', 'light'], ambient: ['under', 'light'], regions: [REGIONS_CANVAS, 'over'], regionLooks: [REGIONS_CANVAS, 'over'],
@@ -297,6 +297,8 @@
       /** @type {{key: Array<*>, value: Object<string, Object<string, *>>}|null} */ tables: null,
       /** The outline of each set of cells handed in as a region, kept for as long as the page keeps the array. @type {WeakMap<Array<Object>, Array<Array<{x: number, y: number}>>>} */ outlines: new WeakMap(),
       /** The grid those outlines were made for. @type {Object|null} */ outlineTiling: null,
+      /** The overlays as they are drawn, worked out once for the overlays, scale, board and light handed in. @type {{key: Array<*>, value: Object}|null} */ drawnOverlays: null,
+      /** The areas as they are drawn, worked out once for what they are made of. @type {{key: Array<*>, rows: Array<Object>}|null} */ areaRows: null,
       /** Has this board put the page's "nothing can be selected" class on, for a pointer that is down on it? */
       holdsSelection: false,
       /** The cell size names are placed for, in steps of NAME_STEP_PIXELS; 0 while names are not shown. */
@@ -394,8 +396,33 @@
         local.outlines = new WeakMap();
         local.outlineTiling = tiling;
       }
-      if (!local.outlines.has(cells)) local.outlines.set(cells, outline(cells, tiling));
+      // Looked up on the kit at the moment it is wanted, so a test that counts the outlines worked out sees every one.
+      if (!local.outlines.has(cells)) local.outlines.set(cells, Kit.boardGeometry.outline(cells, tiling));
       return local.outlines.get(cells);
+    };
+    /**
+     * What the overlay layer draws, worked out once for the overlays, the scale, the board and the light handed in: a pan or a zoom
+     * draws the same shapes again and walks none of their cells.
+     */
+    const overlayDrawnOf = () => {
+      const key = [local.props.overlays, local.props.scale, boardOf(), local.props.light];
+      const kept = local.drawnOverlays;
+      if (kept && key.every((part, index) => part === kept.key[index])) return kept.value;
+      local.drawnOverlays = { key, value: overlayShapes(local.props.overlays, local.props.scale, { board: boardOf(), light: local.props.light }) };
+      return local.drawnOverlays.value;
+    };
+    /**
+     * The areas the board draws: the reach the overlays hand in, as an area of the move kind. Each is outlined once, for as long as the
+     * page keeps the array of its cells, so painting it again walks no cell.
+     */
+    const areasOf = () => {
+      const overlay = overlayDrawnOf();
+      const key = [overlay, tablesOf().areaLooks, tilingOf(boardOf())];
+      const kept = local.areaRows;
+      if (kept && key.every((part, index) => part === kept.key[index])) return kept.rows;
+      const options = { looks: tablesOf().areaLooks, outlineOf, tiling: tilingOf(boardOf()) };
+      local.areaRows = { key, rows: areaRowsOfOverlays(overlay, options) };
+      return local.areaRows.rows;
     };
     /** The rows of the region layer, worked out once for each list of regions and table of looks handed in. */
     const regionsOf = () => {
@@ -819,7 +846,8 @@
         art: artOf(),
         scale: local.props.scale,
         auras: rows().filter((row) => row.auraCells > 0).map((row) => ({ x: row.x, y: row.y, radius: row.auraCells, colour: row.auraColour || row.piece.colour })),
-        overlay: overlayShapes(local.props.overlays, local.props.scale, { board: boardOf(), light: local.props.light }),
+        overlay: overlayDrawnOf(),
+        areas: areasOf(),
         preview: local.shown || preview(local.gesture, contextOf()),
         marks: local.props.marks,
         hiddenMarkIds: local.hiddenMarkIds,

@@ -48,6 +48,11 @@
     '--board-edge-shade': '#0f0b08', // its foot, and the outline of anything raised
     '--board-door-leaf': '#9a7146', // a door
     '--board-accent': 'var(--accent, #ffc27a)', // reach, paths, the chosen
+    // The three hues of an area (Kit.boardPicture.AREA_LOOKS): ember for the ground you may move over, steel blue for the ground you may
+    // affect, red for the ground that harms. A page that sets --board-accent or --board-danger moves the first and the last with it.
+    '--board-area-move': 'var(--board-accent, #ffc27a)',
+    '--board-area-reach': '#6fa3d8',
+    '--board-area-harm': 'var(--board-danger, #ff7466)',
     '--board-turn': '#ffd596', // the halo of whoever's turn it is
     '--board-danger': 'var(--hot, #ff7466)',
     '--board-barb-edge': '#f3e6c8', // the pale edge round a foe's barbs: they read on a halo of their own hue, and without colour
@@ -107,13 +112,11 @@
   /** A door filling a cell, in cells: its leaf's length and thickness, its dark outline, the iron bands across it, and how far an open leaf stands off the jamb. */
   const DOOR = { length: 0.96, thickness: 0.3, outline: 0.03, band: 0.05, bandAt: [0.22, 0.78], openThickness: 0.14, jambGap: 0.02 };
   /**
-   * Overlays, in cells and opacity. How strongly a reach is drawn is reachFill (the tint), reachRim (the line
-   * round it) and reachDotAlpha (the dot in each cell), each times the reach's own `strength` (1 unless a page
-   * hands another); its colour is the token --board-accent. A path's part past its budget is dashed by
+   * Overlays, in cells and opacity. A reach is an area (AREA below), not a row here. A path's part past its budget is dashed by
    * pathPastDash (cells drawn, cells left); a step's label is stepText of a cell high with a dark edge of
    * stepTextEdge, and its foot is stepTextRise of a cell above the step's dot so the two do not touch.
    */
-  const OVERLAY = { reachFill: 0.16, reachRim: 0.75, reachDot: 0.075, reachDotAlpha: 0.85, rimWidth: 0.035, pathWidth: 0.1, pathDot: 0.09, pathPastDash: [0.16, 0.14], stepText: 0.3, stepTextEdge: 0.08, stepTextRise: 0.16, targetCorner: 0.26, targetWidth: 0.06, targetInset: 0.06, targetFill: 0.12, templateFill: 0.18, templateRim: 0.7, auraFill: 0.07, auraRim: 0.45, brushFill: 0.28, outlinePixels: 1.5, outlineDash: [0.14, 0.1] };
+  const OVERLAY = { rimWidth: 0.035, pathWidth: 0.1, pathDot: 0.09, pathPastDash: [0.16, 0.14], stepText: 0.3, stepTextEdge: 0.08, stepTextRise: 0.16, targetCorner: 0.26, targetWidth: 0.06, targetInset: 0.06, targetFill: 0.12, templateFill: 0.18, templateRim: 0.7, auraFill: 0.07, auraRim: 0.45, brushFill: 0.28, outlinePixels: 1.5, outlineDash: [0.14, 0.1] };
   /** Marks: default width in cells, text height in cells, dash of a private mark in cells, how much of a closed shape is filled. */
   const INK = { width: 0.08, edge: 0.05, edgeAlpha: 0.55, textHeight: 0.42, textEdge: 0.09, dash: [0.18, 0.14], boxFill: 0.07 };
   /** Rulers, pings, what lands on a piece, cursors and labels. Lengths in CSS pixels; the words of an effect are a share of a cell within a least and a most, and their dark edge a share of their size. */
@@ -127,7 +130,6 @@
    * How the board looks on hexagons: one table, so a restyle is an edit to a row. What lies over the ground is a soft
    * tint with at most one line, never a dot in each cell and never an outline round each cell. Opacities are 0 to 1; lengths in
    * cells unless they say CSS pixels.
-   *   reachFill, reachRim, reachRimWidth     where a piece may walk: the tint over its cells, the one line round the whole reach, its width
    *   templateFill, templateRim              an area template's cells: the tint and the line round them
    *   brushFill                              the fog brush's cells
    *   targetFill, targetRim, targetRimWidth, targetInset   a target: the tint, and one line a little inside its cell
@@ -137,7 +139,6 @@
    *   fogTexelsPerCell, fogMostTexels        the fog is an image sampled a few times a cell (more are softer-edged and costlier), and never more texels than fogMostTexels in all
    */
   const HEX_LOOK = {
-    reachFill: 0.2, reachRim: 0.5, reachRimWidth: 0.04,
     templateFill: 0.2, templateRim: 0.55,
     brushFill: 0.3,
     targetFill: 0.2, targetRim: 0.8, targetRimWidth: 0.05, targetInset: 0.08,
@@ -146,6 +147,21 @@
     cursorWidth: 3, cursorInset: 3,
     fogTexelsPerCell: 4, fogMostTexels: 120000,
   };
+  /**
+   * How an area is drawn (Kit.boardPicture.areaRows says what is drawn: its hue, its tier, its outline). One look for every grid and
+   * every area: reach, a band, a range, a template. A fill of the whole area, a feather just inside its edge, and one line round it;
+   * never a mark in a cell and never a line round a cell. Lengths in CSS pixels unless they say cells, so a phone and a desk look alike.
+   *   cornerRadius    how far the outline's corners are rounded, in cells: a quarter (rule 1)
+   *   edgePixels      the line round the area: 2 (rule 2)
+   *   edgeAlpha       its opacity at full strength
+   *   featherPixels   how far inside the edge the glow reaches
+   *   featherSteps    the glow is this many strokes of the outline, each narrower and laid over the last, so it thins as it goes in
+   *   featherAlpha    the glow's opacity at the edge, all its strokes together. A few strokes of the cached outline, clipped to the fill:
+   *                   no shadow blur, no filter and no gradient a cell, each of which costs a phone too much a frame
+   *   dashPixels      the dash and the gap of an outline that is not yet real (rule 3)
+   * @type {Object<string, *>}
+   */
+  const AREA = { cornerRadius: 0.25, edgePixels: 2, edgeAlpha: 0.85, featherPixels: 6, featherSteps: 3, featherAlpha: 0.3, dashPixels: [6, 5] };
   const { isSquareGrid } = Kit.boardCamera;
   /** The grid a frame is drawn on: the frame's own, else the board's, else squares. */
   const tilingOfFrame = (frame) => frame.tiling || Kit.boardCamera.tilingOf(frame.board);
@@ -1095,25 +1111,72 @@
     context.stroke();
   };
 
-  /** Where a piece may walk: the cells tinted, a dot in each, and a faint rim round them all. */
-  const paintReach = (context, frame, reach) => {
-    const colour = frame.palette['--board-accent'];
-    const strong = (alpha) => Kit.math.clamp(alpha * (reach.strength === undefined ? 1 : reach.strength), 0, 1);
-    if (!isSquareFrame(frame)) {
-      // On hexagons a reach is a soft tint with one line round the whole of it: no dot in each cell.
-      paintCells(context, reach.cells, reach.rim, colour, strong(HEX_LOOK.reachFill), strong(HEX_LOOK.reachRim), tilingOfFrame(frame), HEX_LOOK.reachRimWidth);
-      return;
-    }
-    paintCells(context, reach.cells, reach.rim, colour, strong(OVERLAY.reachFill), strong(OVERLAY.reachRim));
-    context.fillStyle = colour;
-    context.globalAlpha = strong(OVERLAY.reachDotAlpha);
+  /**
+   * Lay closed loops of corners as one path with every corner rounded: the path starts in the middle of the side before the first
+   * corner and takes each corner as an arc that ends in the middle of the side after it, so the sides join smoothly and no side is
+   * drawn twice. A corner is rounded by the radius asked, or less where a short side would not hold it (the arc starts no further
+   * from the corner than half a side).
+   * @param {CanvasRenderingContext2D} context  in board space
+   * @param {Array<Array<{x: number, y: number}>>} loops  closed loops of corners, as Kit.boardGeometry.outline gives them
+   * @param {number} radius  in cells
+   * @complexity O(corners)
+   */
+  const traceRoundedLoops = (context, loops, radius) => {
     context.beginPath();
-    reach.cells.forEach((cell) => {
-      context.moveTo(cell.x + HALF + OVERLAY.reachDot, cell.y + HALF);
-      context.arc(cell.x + HALF, cell.y + HALF, OVERLAY.reachDot, 0, FULL_TURN);
+    loops.forEach((loop) => {
+      const count = loop.length;
+      const middleOf = (from, to) => ({ x: (from.x + to.x) * HALF, y: (from.y + to.y) * HALF });
+      const start = middleOf(loop[count - 1], loop[0]);
+      context.moveTo(start.x, start.y);
+      loop.forEach((corner, index) => {
+        const before = loop[(index + count - 1) % count], after = loop[(index + 1) % count];
+        const arriving = Math.hypot(corner.x - before.x, corner.y - before.y), leaving = Math.hypot(after.x - corner.x, after.y - corner.y);
+        // The turn at the corner: an arc of radius r starts r * tan(turn / 2) from it, and may not start past the middle of a side.
+        const turn = Math.abs(Math.atan2((corner.x - before.x) * (after.y - corner.y) - (corner.y - before.y) * (after.x - corner.x), (corner.x - before.x) * (after.x - corner.x) + (corner.y - before.y) * (after.y - corner.y)));
+        const reach = Math.tan(turn * HALF);
+        const roomy = reach > 0 ? (Math.min(arriving, leaving) * HALF) / reach : radius;
+        const next = middleOf(corner, after);
+        context.arcTo(corner.x, corner.y, next.x, next.y, Math.min(radius, roomy));
+      });
+      context.closePath();
     });
+  };
+
+  /**
+   * One area: a soft fill of the whole of it, a glow inside its edge and one rounded line round it, over the cells it covers, which the
+   * overlay layer has clipped to what the viewer has seen. The outline is inset by half the line's width so the line lies inside the
+   * area and not on its neighbours. Everything is scaled by the area's strength.
+   * @param {CanvasRenderingContext2D} context  in board space
+   * @param {Object} frame
+   * @param {Object} row  a Kit.boardPicture.AreaRow
+   * @complexity O(corners of the outline), a few strokes of it: no cell is visited, whatever the area covers
+   */
+  const paintArea = (context, frame, row) => {
+    const pixel = 1 / frame.camera.zoom;
+    const colour = colourOf(frame, row.colour, '--board-accent');
+    const loops = row.loops.map((loop) => Kit.boardGeometry.inset(loop, AREA.edgePixels * HALF * pixel));
+    context.save();
+    context.fillStyle = colour;
+    context.strokeStyle = colour;
+    context.lineJoin = 'round';
+    context.lineCap = 'round';
+    traceRoundedLoops(context, loops, AREA.cornerRadius);
+    context.globalAlpha = row.fill * row.strength;
     context.fill();
-    context.globalAlpha = 1;
+    // The glow: the same outline stroked wider and wider, kept inside the fill, so the edge brightens towards the line.
+    context.save();
+    context.clip();
+    for (let step = 1; step <= AREA.featherSteps; step++) {
+      context.lineWidth = 2 * AREA.featherPixels * pixel * (step / AREA.featherSteps);
+      context.globalAlpha = (AREA.featherAlpha * row.strength) / AREA.featherSteps;
+      context.stroke();
+    }
+    context.restore();
+    context.globalAlpha = AREA.edgeAlpha * row.strength;
+    context.lineWidth = AREA.edgePixels * pixel;
+    context.setLineDash(row.edge === 'dashed' ? AREA.dashPixels.map((length) => length * pixel) : []);
+    context.stroke();
+    context.restore();
   };
 
   /** How many numbers Kit.boardPicture.seenRuns gives for a run: its row, its first column, the column after its last. */
@@ -1158,7 +1221,7 @@
       context.globalAlpha = 1;
     });
     const shapes = frame.overlay, preview = frame.preview;
-    if (shapes.reach) paintReach(context, frame, shapes.reach);
+    (frame.areas || []).forEach((row) => paintArea(context, frame, row));
     shapes.templates.forEach((template) => paintTemplate(context, frame, template));
     shapes.targets.forEach((target) => paintTarget(context, frame, target));
     if (shapes.path) paintStepPath(context, frame, shapes.path);
@@ -1845,5 +1908,5 @@
     });
   };
 
-  Kit.boardDraw = { BOARD_TOKEN_DEFAULTS, TEXTURES, PROPS, GROUND, EDGE, OVERLAY, INK, EFFECT, POOL, REGION, HATCHES, PAINTERS, palette, paint, regionChips, channelsOf, cellNoise };
+  Kit.boardDraw = { BOARD_TOKEN_DEFAULTS, TEXTURES, PROPS, GROUND, EDGE, OVERLAY, AREA, INK, EFFECT, POOL, REGION, HATCHES, PAINTERS, palette, paint, regionChips, channelsOf, cellNoise };
 })();

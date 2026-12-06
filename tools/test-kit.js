@@ -3015,9 +3015,9 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', 'board-draw.js
     assert.ok(pairs.some((pair) => pair.worst < NEEDS_PATTERN), 'control: some pairs do come that near, so the rule above is held by something');
   });
   test('board tables: a product\'s rows are laid over the kit\'s, table by table, so handing a few loses none', () => {
-    const own = { pieceStates: { blessed: { label: 'blessed' } }, terrainLooks: { mud: { fill: '--board-rough' } }, figures: { owl: 'M0 0' }, effectLooks: { burn: { colour: 'orange' } }, regionLooks: { hazard: { ...boardPicture.REGION_LOOKS.sixth } } };
+    const own = { pieceStates: { blessed: { label: 'blessed' } }, terrainLooks: { mud: { fill: '--board-rough' } }, figures: { owl: 'M0 0' }, effectLooks: { burn: { colour: 'orange' } }, regionLooks: { hazard: { ...boardPicture.REGION_LOOKS.sixth } }, areaLooks: { calm: { colour: '--board-good' } } };
     const merged = boardPicture.tablesFor(own);
-    same(Object.keys(merged), ['pieceStates', 'terrainLooks', 'figures', 'effectLooks', 'regionLooks'], 'one table for each prop that carries rows');
+    same(Object.keys(merged), ['pieceStates', 'terrainLooks', 'figures', 'effectLooks', 'regionLooks', 'areaLooks'], 'one table for each prop that carries rows');
     Object.keys(boardPicture.TABLES).forEach((name) => {
       const added = Object.keys(own[name])[0];
       assert.deepStrictEqual(Object.keys(merged[name]), [...Object.keys(boardPicture.TABLES[name]), added], name + ': every row of the kit\'s, then the product\'s');

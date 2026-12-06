@@ -18,7 +18,7 @@
 const assert = require('assert');
 const { load } = require('./dev/modules');
 
-const Kit = load(['board-gestures', 'board-picture', 'viewer-view', 'map-make']);
+const Kit = load(['board-gestures', 'board-picture', 'board-draw', 'viewer-view', 'map-make']);
 const { boardCamera, boardGeometry, boardPicture, boardGestures, tiling: tilings } = Kit;
 
 /** The two grids of hexagons, by Kit.tiling id. */
@@ -383,6 +383,155 @@ test('a scene on hexagons is sent with its grid, its doors and walls on the grid
     assert.throws(() => Kit.viewerView.of({ ...Kit.mapMake.sceneOf(map), things: { doors: [{ id: 'odd', x: 1, y: 1, side: strange, state: 'shut' }] } }, { id: 'gm', seesAll: true }), /has side/, id + ': a side the grid has not is refused');
   });
   assert.throws(() => Kit.viewerView.of({ board: { w: 2, h: 2, tiles: ['floor', 'floor', 'floor', 'floor'], tiling: 'triangles' }, things: {} }, { id: 'gm', seesAll: true }), /tiling/, 'a grid that is not a tiling is refused in words');
+});
+
+// ---- what lies over the ground: areas --------------------------------------------------------------------------------
+
+/** Every grid the board can be drawn on. */
+const EVERY_GRID = ['square', ...HEX_GRIDS];
+/** The colours the painters read, as a palette gives them: any text will do, since a recording context takes it as it is. */
+const PALETTE = Object.fromEntries(Object.keys(Kit.boardDraw.BOARD_TOKEN_DEFAULTS).map((token) => [token, 'colour' + token]));
+/** A quarter of a cell: how far an area's corners are rounded (rule 1 of kit/BOARD.md). */
+const QUARTER_CELL = 0.25;
+/** The width of the line round an area, CSS pixels (rule 2 of kit/BOARD.md), at any zoom. */
+const EDGE_PIXELS = 2;
+/** Zooms an area is drawn at, CSS pixels a cell: the desk's fitted cell and a phone's. */
+const DESK_ZOOM = 36;
+const PHONE_ZOOM = 52;
+/** The cells of an area: a block of this many columns and rows, from this corner. */
+const BLOCK = { x: 2, y: 2, columns: 5, rows: 4 };
+
+/** The cells of a block, as the cells a page hands in. */
+const blockOf = ({ x, y, columns, rows } = BLOCK) => Array.from({ length: columns * rows }, (_unused, index) => ({ x: x + (index % columns), y: y + Math.floor(index / columns) }));
+
+/**
+ * A 2D context that writes down what it is asked and the state it is asked in: the calls in order, each with the line width, opacity
+ * and dash that were set when it was made. It draws nothing, so a test can count what a painter does.
+ */
+const recordingContext = () => {
+  const calls = [];
+  const state = { lineWidth: 1, globalAlpha: 1, lineDash: [], fillStyle: '', strokeStyle: '' };
+  const saved = [];
+  const context = new Proxy({}, {
+    get: (_target, name) => {
+      if (name in state) return state[name];
+      if (name === 'canvas') return { width: VIEWPORT.width, height: VIEWPORT.height };
+      return (...args) => {
+        if (name === 'save') saved.push({ ...state });
+        if (name === 'restore') Object.assign(state, saved.pop());
+        if (name === 'setLineDash') state.lineDash = args[0];
+        calls.push({ op: name, args, lineWidth: state.lineWidth, globalAlpha: state.globalAlpha, dash: state.lineDash.slice(), fillStyle: state.fillStyle, strokeStyle: state.strokeStyle });
+      };
+    },
+    set: (_target, name, value) => {
+      state[name] = value;
+      return true;
+    },
+  });
+  return { context, calls };
+};
+
+/** A frame to paint the overlay layer of: a board on a grid, seen through a camera of this zoom, with these overlays and areas. */
+const overlayFrame = (tilingId, { zoom, overlays = {}, areas = [], light = null }) => {
+  const board = boardOn(tilingId, [], 12, 10);
+  const camera = { ...boardCamera.fit(board, VIEWPORT), zoom };
+  const grid = boardCamera.tilingOf(board);
+  const overlay = boardPicture.overlayShapes(overlays, undefined, { board, light });
+  return {
+    camera, viewport: VIEWPORT, pixelRatio: 1, range: boardCamera.cellsInView(camera, VIEWPORT, board), board, tiling: grid, light, palette: PALETTE, fontFamily: 'sans-serif',
+    auras: [], overlay, preview: {}, areas: [...boardPicture.areaRowsOfOverlays(overlay, { tiling: grid }), ...boardPicture.areaRows(areas, { tiling: grid })],
+  };
+};
+
+/** What the overlay layer asked of the context for a frame. */
+const paintedOverlays = (frame) => {
+  const recorded = recordingContext();
+  Kit.boardDraw.PAINTERS.overlays(recorded.context, frame);
+  return recorded.calls;
+};
+
+/** The calls from the last path begun before an index up to it: the path a fill, a stroke or a clip was made of. */
+const pathBefore = (calls, index) => {
+  let start = index;
+  while (start > 0 && calls[start].op !== 'beginPath') start--;
+  return calls.slice(start, index);
+};
+const countOf = (calls, op) => calls.filter((call) => call.op === op).length;
+
+test('reach is one soft area on every grid: one fill, one outline, a rounded corner at each turn of the outline, and nothing for any one cell', () => {
+  EVERY_GRID.forEach((id) => {
+    const cells = blockOf();
+    const calls = paintedOverlays(overlayFrame(id, { zoom: DESK_ZOOM, overlays: { reach: { cells } } }));
+    const corners = boardGeometry.outline(cells, boardCamera.tilingOf(boardOn(id)))[0].length;
+    const afterClip = calls.slice(calls.findIndex((call) => call.op === 'clip') + 1);
+    // Nothing is drawn a cell at a time: no dot, no square, no rim of one cell.
+    ['arc', 'fillRect', 'strokeRect', 'ellipse'].forEach((op) => assert.strictEqual(countOf(afterClip, op), 0, id + ': no ' + op + ' for a cell'));
+    const fills = afterClip.filter((call) => call.op === 'fill');
+    assert.strictEqual(fills.length, 1, id + ': one fill for the whole of the reach');
+    // The fill is the one outline: a start, and a rounded corner at each of its corners.
+    const fillPath = pathBefore(afterClip, afterClip.indexOf(fills[0]));
+    assert.strictEqual(countOf(fillPath, 'moveTo'), 1, id + ': the fill starts one loop');
+    assert.strictEqual(countOf(fillPath, 'arcTo'), corners, id + ': the fill rounds each of the outline\'s ' + corners + ' corners');
+    fillPath.filter((call) => call.op === 'arcTo').forEach((call) => near(call.args[4], QUARTER_CELL, id + ': a corner is rounded by a quarter of a cell'));
+    const outlines = afterClip.filter((call) => call.op === 'stroke' && Math.abs(call.lineWidth * DESK_ZOOM - EDGE_PIXELS) < TOLERANCE);
+    assert.strictEqual(outlines.length, 1, id + ': one line round the reach, ' + EDGE_PIXELS + ' pixels wide');
+  });
+});
+
+test('the line round an area is two CSS pixels wide at any zoom, so a phone and a desk look the same', () => {
+  EVERY_GRID.forEach((id) => {
+    [DESK_ZOOM, PHONE_ZOOM].forEach((zoom) => {
+      const calls = paintedOverlays(overlayFrame(id, { zoom, overlays: { reach: { cells: blockOf() } } }));
+      const widths = calls.filter((call) => call.op === 'stroke').map((call) => call.lineWidth * zoom);
+      assert.ok(widths.some((width) => Math.abs(width - EDGE_PIXELS) < TOLERANCE), id + ' at ' + zoom + ': a line of ' + EDGE_PIXELS + ' pixels is stroked, not ' + JSON.stringify(widths));
+    });
+  });
+});
+
+test('an area handed a strength is that much fainter, fill and outline alike', () => {
+  EVERY_GRID.forEach((id) => {
+    const alphasOf = (strength) => {
+      const calls = paintedOverlays(overlayFrame(id, { zoom: DESK_ZOOM, overlays: { reach: { cells: blockOf(), strength } } }));
+      const fill = calls.find((call) => call.op === 'fill');
+      const outline = calls.find((call) => call.op === 'stroke' && Math.abs(call.lineWidth * DESK_ZOOM - EDGE_PIXELS) < TOLERANCE);
+      return { fill: fill.globalAlpha, outline: outline.globalAlpha };
+    };
+    const full = alphasOf(1), faint = alphasOf(0.4);
+    assert.ok(full.fill > 0 && full.outline > 0, id + ': a reach at full strength is seen');
+    near(faint.fill, full.fill * 0.4, id + ': the fill is 40 percent of the full one');
+    near(faint.outline, full.outline * 0.4, id + ': the outline is 40 percent of the full one');
+  });
+});
+
+test('an area is painted only over the cells the viewer has seen, whatever it is handed', () => {
+  EVERY_GRID.forEach((id) => {
+    const board = boardOn(id, [], 12, 10);
+    // Every cell of the first two columns of the block is in the dark.
+    const light = Array.from({ length: 12 * 10 }, (_unused, index) => (index % 12 < BLOCK.x + 2 ? 0 : 1));
+    const frame = overlayFrame(id, { zoom: DESK_ZOOM, light, areas: [{ id: 'a', cells: blockOf(), kind: 'reach' }] });
+    const calls = paintedOverlays(frame);
+    const clipAt = calls.findIndex((call) => call.op === 'clip');
+    assert.ok(clipAt > 0, id + ': the layer is clipped');
+    assert.ok(clipAt < calls.findIndex((call) => call.op === 'fill'), id + ': before anything is filled');
+    const clipPath = pathBefore(calls, clipAt);
+    let seenCells = 0;
+    for (let y = frame.range.y0; y < frame.range.y1; y++) for (let x = frame.range.x0; x < frame.range.x1; x++) if (boardPicture.isSeen(board, light, x, y)) seenCells++;
+    // A run of squares is one rectangle a row; a hexagon is one start each.
+    const inClip = id === 'square' ? clipPath.filter((call) => call.op === 'rect').reduce((total, call) => total + call.args[2], 0) : countOf(clipPath, 'moveTo');
+    assert.strictEqual(inClip, seenCells, id + ': the clip holds the ' + seenCells + ' seen cells and no other');
+  });
+});
+
+test('an area of a kind with no row of areaLooks is refused naming the rows, and a page\'s own row is taken beside the kit\'s', () => {
+  const grid = boardCamera.tilingOf(boardOn('square'));
+  assert.throws(() => boardPicture.areaRows([{ id: 'odd', cells: blockOf(), kind: 'gm' }], { tiling: grid }), /area "odd" is of kind "gm", which has no row of areaLooks; the rows are move, reach, harm/);
+  assert.throws(() => boardPicture.areaRows([{ id: 'odd', cells: blockOf(), kind: 'reach', tier: 'sure' }], { tiling: grid }), /area "odd" has tier "sure"; the tiers are could, now, about/);
+  // the accept arm: each of the kit's kinds, and a row of the page's own, are drawn
+  const looks = boardPicture.tablesFor({ areaLooks: { calm: { colour: '--board-good' } } }).areaLooks;
+  const rows = boardPicture.areaRows(['move', 'reach', 'harm', 'calm'].map((kind) => ({ id: kind, cells: blockOf(), kind })), { tiling: grid, looks });
+  same(rows.map((row) => row.colour), ['--board-area-move', '--board-area-reach', '--board-area-harm', '--board-good'], 'each kind has its own colour');
+  same(rows.map((row) => row.tier), ['now', 'now', 'now', 'now'], 'a tier left out is "now"');
+  same(rows.map((row) => row.strength), [1, 1, 1, 1], 'a strength left out is 1');
 });
 
 let failed = 0;

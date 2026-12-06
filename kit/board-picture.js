@@ -56,6 +56,8 @@
    * @property {number} [hatchGap]      CSS pixels between the hatching's lines where the region lies alone, 4 to 40; default Kit.boardDraw.REGION.hatchGap (9)
    * @property {number} [hatchOpacity]  0 to 1: how strongly the hatching's lines are drawn; default Kit.boardDraw.REGION.hatchAlpha (0.6)
    */
+  /** @typedef {{colour: string}} AreaLook  how one kind of area is hued: a token of the board, a key of the page's palette, or any CSS colour */
+  /** @typedef {{fill: number, edge: 'solid'|'dashed'}} AreaTier  how real an area is: its fill share (0 to 1) and how its outline runs */
   /**
    * @typedef {Object} Region   a named set of cells drawn over the board: who sees what, a hazard, claimed ground, a zone
    * @property {string} id
@@ -1091,10 +1093,91 @@
   };
 
   /**
+   * How an area is hued, by kind. A row names a colour: a token of the board (kit/board-draw.js BOARD_TOKEN_DEFAULTS), a key of the page's
+   * palette, or any CSS colour. Three kinds, one for each meaning (rule 4 of kit/BOARD.md): the area you may move over, the ground
+   * you may affect, the ground that harms. A page adds rows by handing `areaLooks`, laid over this table as the other looks are.
+   * @type {Object<string, AreaLook>}
+   */
+  const AREA_LOOKS = {
+    move: { colour: '--board-area-move' },
+    reach: { colour: '--board-area-reach' },
+    harm: { colour: '--board-area-harm' },
+  };
+
+  /**
+   * How real an area is, by tier: what share of its hue it is filled with (0 to 1) and how its outline runs when its area says nothing
+   * of its own. The three strengths of rule 4: 8 percent for ground you could add, 12 for what you have now, 25 for what is about to
+   * happen. Only what is not yet real is dashed (rule 3).
+   * @type {Object<string, AreaTier>}
+   */
+  const AREA_TIERS = {
+    could: { fill: 0.08, edge: 'dashed' },
+    now: { fill: 0.12, edge: 'solid' },
+    about: { fill: 0.25, edge: 'solid' },
+  };
+  /** The ways an area's outline may run. */
+  const AREA_EDGES = ['solid', 'dashed'];
+  /** The tier an area has when it names none. */
+  const AREA_USUAL_TIER = 'now';
+
+  /**
+   * One area ready to draw: what kit/board-draw.js paints with one fill, one outline and a feather inside it, for the cells of the
+   * area as the outline of their union. No cell is drawn alone.
+   * @typedef {Object} AreaRow
+   * @property {string} id
+   * @property {string} kind      a row of the areaLooks in force
+   * @property {string} colour    the look's colour: a token, a key of the page's palette, or a CSS colour
+   * @property {string} tier      a row of AREA_TIERS
+   * @property {number} fill      the tier's fill share, 0 to 1
+   * @property {number} strength  0 to 1: what the whole area (fill, feather and outline) is scaled by
+   * @property {string} edge      'solid' or 'dashed'
+   * @property {Point[][]} loops  the outline of the area's cells: closed loops of corners, the set on the right (Kit.boardGeometry.outline)
+   */
+
+  /**
+   * The rows of the areas a page handed in: each checked against the looks in force and given its outline. The outline is worked
+   * out here, once, and kept by the caller for as long as the page keeps the area's cells: a pan or a zoom draws from it and never
+   * walks a cell again. An area is never changed in place (a changed set is a new array), which is what lets a caller key on it.
+   * @param {Array<{id: string, cells: Cell[], kind: string, tier?: string, strength?: number, edge?: string}>} [areas]
+   * @param {Object} [options]
+   * @param {Object<string, AreaLook>} [options.looks]  the looks in force: the kit's AREA_LOOKS with a page's laid over them
+   * @param {Object} [options.tiling]  a Kit.tiling; squares when left out
+   * @param {function(Cell[]): Point[][]} [options.outlineOf]  how a set of cells is outlined, where a caller keeps what it worked out
+   * @returns {AreaRow[]}
+   * @throws naming the area and the rows there are, when a kind or a tier has no row, or an edge is not one the board draws
+   * @complexity O(cells) time and space for an outline not yet worked out, O(areas) when the caller has kept it
+   * @example Kit.boardPicture.areaRows([{ id: 'walk', cells: [{ x: 1, y: 1 }], kind: 'move' }])[0].loops.length // 1
+   */
+  const areaRows = (areas = [], options = {}) => {
+    const looks = options.looks || AREA_LOOKS;
+    const outlineOf = options.outlineOf || ((cells) => Kit.boardGeometry.outline(cells, options.tiling));
+    return areas.map((area) => {
+      if (!Kit.boardGeometry.isRow(looks, area.kind)) throw new Error('Kit.boardPicture.areaRows: area "' + area.id + '" is of kind "' + area.kind + '", which has no row of areaLooks; the rows are ' + Object.keys(looks).join(', '));
+      const tier = area.tier === undefined ? AREA_USUAL_TIER : area.tier;
+      if (!Kit.boardGeometry.isRow(AREA_TIERS, tier)) throw new Error('Kit.boardPicture.areaRows: area "' + area.id + '" has tier "' + tier + '"; the tiers are ' + Object.keys(AREA_TIERS).join(', '));
+      const edge = area.edge === undefined ? AREA_TIERS[tier].edge : area.edge;
+      if (!AREA_EDGES.includes(edge)) throw new Error('Kit.boardPicture.areaRows: area "' + area.id + '" has edge "' + edge + '"; the edges are ' + AREA_EDGES.join(', '));
+      const strength = typeof area.strength === 'number' ? Kit.math.clamp(area.strength, 0, 1) : 1;
+      return { id: area.id, kind: area.kind, colour: looks[area.kind].colour, tier, fill: AREA_TIERS[tier].fill, strength, edge, loops: outlineOf(area.cells) };
+    });
+  };
+
+  /**
+   * The areas the overlays a page already hands in are drawn as: the reach of the piece whose turn it is, as an area of kind move.
+   * So the page of today needs no change to have its reach drawn as one soft area.
+   * @param {{reach: ?{cells: Cell[], strength: number}}} shapes  what overlayShapes gives
+   * @param {Object} [options]  as areaRows
+   * @returns {AreaRow[]}
+   * @complexity as areaRows
+   */
+  const areaRowsOfOverlays = (shapes, options = {}) =>
+    areaRows(shapes.reach ? [{ id: 'reach', cells: shapes.reach.cells, kind: 'move', tier: 'now', strength: shapes.reach.strength }] : [], options);
+
+  /**
    * The kit's tables a product may add rows to, by the prop of Kit.ui.Board that carries the product's rows.
    * @type {Object<string, Object<string, *>>}
    */
-  const TABLES = { pieceStates: PIECE_STATES, terrainLooks: TERRAIN_LOOKS, figures: FIGURES, effectLooks: PIECE_EFFECTS, regionLooks: REGION_LOOKS };
+  const TABLES = { pieceStates: PIECE_STATES, terrainLooks: TERRAIN_LOOKS, figures: FIGURES, effectLooks: PIECE_EFFECTS, regionLooks: REGION_LOOKS, areaLooks: AREA_LOOKS };
 
   /**
    * The tables in force for a board: the product's rows laid over the kit's, table by table. A product that
@@ -1109,7 +1192,7 @@
   const tablesFor = (given = {}, kit = TABLES) => Object.fromEntries(Object.keys(kit).map((name) => [name, { ...kit[name], ...(given[name] || {}) }]));
 
   Kit.boardPicture = {
-    LAYERS, LIGHT, TERRAIN_LOOKS, PIECE_STATES, PIECE_EFFECTS, PIECE_EFFECT, REGION_LOOKS, TARGET_LOOKS, FIGURES, DETAIL_BANDS, PING, TABLES, tablesFor,
-    lightAt, isSeen, lookOf, lookGlows, detailFor, ground, walls, fog, veil, rimOf, seenRuns, seenOverlays, overlayShapes, gridLines, gridEdges, shadeTexels, rulerShape, pingRings, effectRows, pieceRows, regionRows, regionWords, edgePlaces, labelPlaces, isInside, cellLabel, seenRange, cut,
+    LAYERS, LIGHT, TERRAIN_LOOKS, PIECE_STATES, PIECE_EFFECTS, PIECE_EFFECT, REGION_LOOKS, AREA_LOOKS, AREA_TIERS, TARGET_LOOKS, FIGURES, DETAIL_BANDS, PING, TABLES, tablesFor,
+    lightAt, isSeen, lookOf, lookGlows, detailFor, ground, walls, fog, veil, rimOf, seenRuns, seenOverlays, overlayShapes, gridLines, gridEdges, shadeTexels, rulerShape, pingRings, effectRows, pieceRows, regionRows, regionWords, areaRows, areaRowsOfOverlays, edgePlaces, labelPlaces, isInside, cellLabel, seenRange, cut,
   };
 })();
