@@ -5,7 +5,9 @@
  *        and answering with intents (chose a cell, asked to move a piece, measured, pinged, pressed for a context
  *        menu, drew, erased, placed a template, painted fog, moved the camera) and a local preview of what the hand
  *        is doing. A context press is a right click that does not move past the slop, a long press on a piece, a
- *        door or a thing, or the menu key (ContextMenu, Shift and F10); it names what lies under it and where. A pointer's tap
+ *        door or a thing, or the menu key (ContextMenu, Shift and F10), or a Mac's control click (a primary press the
+ *        browser follows with a contextmenu event), or, when the board says longPressOnGround 'menu', a finger held on open
+ *        ground; it names what lies under it and where. A pointer's tap
  *        off every disc chooses a piece whose centre is within half of TUNING.pieceLeastPress (or the board's
  *        pieceLeastPress) while no piece is chosen; drags, hover, long presses and keys read discs only. The table of
  *        what each tool does (TOOLS), the tuning of the hand (TUNING), and the keys (KEYS).
@@ -24,7 +26,7 @@
   /** @typedef {{x: number, y: number}} Point */
   /**
    * @typedef {Object} GestureInput   one thing the hand did, as a plain row
-   * @property {'down'|'move'|'up'|'cancel'|'leave'|'wheel'|'key'|'tick'} type
+   * @property {'down'|'move'|'up'|'cancel'|'leave'|'wheel'|'key'|'tick'|'contextmenu'} type
    * @property {number} [pointerId]   which pointer (down, move, up, cancel)
    * @property {number} [x]           CSS pixels from the left of the board's box
    * @property {number} [y]           CSS pixels from its top
@@ -33,6 +35,7 @@
    * @property {number} [time]        milliseconds on any steady clock
    * @property {boolean} [shift]
    * @property {boolean} [alt]
+   * @property {boolean} [control]    down: the Control key itself is held (not the Command key); with the primary button of a mouse, the press is a control click if a `contextmenu` input follows
    * @property {boolean} [ctrl]       wheel: a pinch on a trackpad arrives as a wheel with ctrl held
    * @property {number} [deltaY]      wheel: pixels, positive away from the person
    * @property {string} [key]         key: KeyboardEvent.key
@@ -56,6 +59,7 @@
    * @property {{min: number, max: number}} [zoomLimits]
    * @property {{x0: number, y0: number, x1: number, y1: number}} [seen]  the cells "fit" shows; default: the whole board
    * @property {number} [pieceLeastPress]  CSS pixels; default TUNING.pieceLeastPress: a tap off a piece's disc within half of this of its centre chooses it, while no piece is chosen; 0: never
+   * @property {'point'|'menu'} [longPressOnGround]  what a finger or pen held still on open ground (no piece, door or thing under it) asks for: 'point' (default) pings; 'menu' is a context press on the cell. A mouse held on ground always pings
    */
   /** @typedef {{type: string} & Object<string, *>} Intent  one thing the person asked for; see kit/ui/board.js for each shape */
   /**
@@ -224,6 +228,25 @@
       return done(settled, isNote ? [{ type: 'markAdded', mark: { kind: 'text', colour: tool.colour, layer: tool.layer, text: tool.text, points: [point] } }] : []);
     }
     return done(settled, chosenAt(point, context, isPointer ? pressReachOf(context) : 0, isPointer ? modifiers.pointerType : undefined));
+  };
+
+  /** What a long press on open ground may mean, the first being the default. */
+  /** @type {ReadonlyArray<'point'|'menu'>} */
+  const LONG_PRESS_ON_GROUND = ['point', 'menu'];
+
+  /**
+   * What a long press on open ground asks for. Absent is 'point'.
+   * @param {string} [word]  the board's `longPressOnGround`
+   * @returns {'point'|'menu'}
+   * @throws when it is neither, naming the two words
+   */
+  const checkedLongPressOnGround = (word) => {
+    if (word === undefined) return LONG_PRESS_ON_GROUND[0];
+    const known = LONG_PRESS_ON_GROUND.find((candidate) => candidate === word);
+    if (!known) {
+      throw new Error('Kit.boardGestures: longPressOnGround is ' + JSON.stringify(word) + '; fix: "point" (a long press on open ground pings) or "menu" (it asks for the menu of the cell)');
+    }
+    return known;
   };
 
   /**
@@ -572,7 +595,9 @@
       const ruler = state.ruler && state.ruler.isOpen ? state.ruler : null;
       // The middle button pans at once. The secondary one waits, as a press does: still, it is a context press; moved past the slop, a pan.
       const gesture = input.button === 1 ? { kind: 'pan', pointerId: input.pointerId, last: pixelOf(input) } : input.button === 2 ? { kind: 'secondary', pointerId: input.pointerId, start: pixelOf(input), pointerType: input.pointerType || 'mouse' } : gestureStarted(input, context);
-      return done({ ...state, pointers, gesture, ruler });
+      // A control click is a primary press of a mouse that the browser follows with a contextmenu event: the press is kept to be told so (see `contextmenu`).
+      const isControlClick = input.control === true && (input.button || 0) === 0 && (input.pointerType || 'mouse') === 'mouse' && gesture.kind === 'press';
+      return done({ ...state, pointers, gesture: isControlClick ? { ...gesture, control: true } : gesture, ruler });
     },
     move: (state, input, context) => {
       const isHeld = isRow(state.pointers, input.pointerId);
@@ -617,13 +642,23 @@
       if (!row) return done(state);
       return row.step ? arrowPressed(state, input, context, row.step) : KEY_ACTS[row.act](state, input, context);
     },
+    // The browser's contextmenu event, after a control click's press: the press, if it has not moved past the slop, was a right click.
+    contextmenu: (state, input, context) => {
+      const gesture = state.gesture;
+      if (!gesture || gesture.kind !== 'press' || gesture.control !== true) return done(state);
+      const moved = Math.hypot((input.x || 0) - gesture.start.x, (input.y || 0) - gesture.start.y);
+      if (moved > TUNING.slop[gesture.pointerType]) return done(state);
+      return done({ ...state, gesture: { kind: 'spent', pointerId: gesture.pointerId } }, contextPressedAt(gesture.start, gesture.pointerType, context));
+    },
     tick: (state, input, context) => {
       const gesture = state.gesture;
       const isHeldLong = !!gesture && gesture.kind === 'press' && (input.time || 0) - gesture.time >= TUNING.longPressMs;
       if (!isHeldLong) return done(state);
       // Held on a piece, a door or a thing, a press asks for its menu (whoever the person is); held on open ground, it points.
       const menu = contextPressedAt(gesture.start, gesture.pointerType, context);
-      if (menu.length && isThingTarget(menu[0].target, context)) return done({ ...state, gesture: { kind: 'spent', pointerId: gesture.pointerId } }, menu);
+      // A finger or pen on open ground asks for a menu too when the page says so (a phone has no right button); a mouse has one, so it keeps pointing.
+      const isMenuOnGround = checkedLongPressOnGround(context.longPressOnGround) === 'menu' && gesture.pointerType !== 'mouse';
+      if (menu.length && (isMenuOnGround || isThingTarget(menu[0].target, context))) return done({ ...state, gesture: { kind: 'spent', pointerId: gesture.pointerId } }, menu);
       const intents = pingIntents(Kit.boardCamera.toBoard(context.camera, context.viewport, gesture.start), gesture.shift, context);
       // A long press that may not ping is still a press: it goes on waiting to be a tap or a drag.
       return intents.length ? done({ ...state, gesture: { kind: 'spent', pointerId: gesture.pointerId } }, intents) : done(state);
@@ -657,6 +692,7 @@
    */
   const step = (state, input, context) => {
     const handle = isRow(INPUTS, input.type) ? INPUTS[input.type] : null;
+    checkedLongPressOnGround(context.longPressOnGround);
     if (!handle) throw new Error('Kit.boardGestures.step: unknown input type "' + input.type + '" (known: ' + Object.keys(INPUTS).join(', ') + ')');
     return handle(state, input, context);
   };
@@ -724,5 +760,5 @@
    */
   const isPressing = (state) => !!state.gesture && state.gesture.kind === 'press';
 
-  Kit.boardGestures = { TUNING, TOOLS, KEYS, initial, step, preview, isPressing, holds, toolOf };
+  Kit.boardGestures = { LONG_PRESS_ON_GROUND, checkedLongPressOnGround, TUNING, TOOLS, KEYS, initial, step, preview, isPressing, holds, toolOf };
 })();

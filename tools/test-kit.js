@@ -2338,6 +2338,36 @@ for (const file of ['board-camera', 'board-geometry', 'walk', 'board-picture', '
     assert.strictEqual(types(play([press(2.5, 2.5), { type: 'tick', time: 600 }, { type: 'move', pointerId: 1, time: 650, ...at(5, 2.5) }, lift(5, 2.5, 700)]).intents), 'contextPressed', 'once the menu is asked for, the hand moving on pans nothing and moves nothing');
     assert.strictEqual(types(play([press(2.5, 2.5), drag(4.5, 2.5, 100), { type: 'tick', time: 600 }, lift(4.5, 2.5, 700)]).intents), 'pieceMoved', 'a drag begun before the time is up is a drag, not a long press');
   });
+  test('board gestures: longPressOnGround "menu" makes a finger held on open ground a context press, not a ping; a mouse still pings', () => {
+    const heldAt = (x, y, extra = {}, context = table()) => play([press(x, y, extra), { type: 'tick', time: 600 }, lift(x, y, 700)], context).intents;
+    const contextIntent = (target, point, how) => ({ type: 'contextPressed', target, point, screen: at(point.x, point.y), how });
+    const menuTable = table({ longPressOnGround: 'menu' });
+    same(heldAt(4.5, 5.5, { pointerType: 'touch' }, menuTable), [contextIntent({ kind: 'cell', x: 4, y: 5 }, { x: 4.5, y: 5.5 }, 'touch')], 'a finger held on open ground: the menu of its cell, no ping, and the lift chooses nothing');
+    same(heldAt(4.5, 5.5, { pointerType: 'pen' }, menuTable).map((intent) => intent.type), ['contextPressed'], 'a pen is held as a finger is');
+    same(heldAt(4.5, 5.5, { pointerType: 'touch' }, table({ longPressOnGround: 'menu', can: undefined })).map((intent) => intent.type), ['contextPressed'], 'it needs no capability, not even to ping');
+    same(heldAt(4.5, 5.5, {}, menuTable).map((intent) => intent.type), ['pinged'], 'a mouse held on open ground still pings: it has a right button for the menu');
+    same(heldAt(4.5, 5.5, { pointerType: 'touch' }).map((intent) => intent.type), ['pinged'], 'control: left out, the option is "point" and a finger pings as before');
+    same(heldAt(4.5, 5.5, { pointerType: 'touch' }, table({ longPressOnGround: 'point' })).map((intent) => intent.type), ['pinged'], 'and "point" says so');
+    same(heldAt(2.5, 2.5, { pointerType: 'touch' }, menuTable).map((intent) => intent.target), [{ kind: 'piece', id: 'wren' }], 'a piece still gets its menu');
+    assert.strictEqual(play([press(4.5, 5.5, { pointerType: 'touch' }), { type: 'tick', time: 300 }], menuTable).intents.length, 0, 'not held long enough');
+    assert.strictEqual(types(play([press(4.5, 5.5, { pointerType: 'touch' }), drag(8, 5.5, 100), { type: 'tick', time: 600 }, lift(8, 5.5, 700)], menuTable).intents), 'cameraChanged', 'a drag begun before the time is up is still a pan');
+    assert.throws(() => boardGestures.checkedLongPressOnGround('tap'), /longPressOnGround.*"point".*"menu"/, 'a word that is neither is refused, naming the two');
+    same([undefined, 'point', 'menu'].map((word) => boardGestures.checkedLongPressOnGround(word)), ['point', 'point', 'menu'], 'absent is "point"');
+  });
+  test('board gestures: a control click (a primary press the browser follows with a contextmenu event) is a context press, with no select and no ping', () => {
+    const control = (x, y, extra = {}) => press(x, y, { control: true, ...extra });
+    const contextmenu = (x, y) => ({ type: 'contextmenu', pointerType: 'mouse', ...at(x, y) });
+    const contextIntent = (target, point) => ({ type: 'contextPressed', target, point, screen: at(point.x, point.y), how: 'mouse' });
+    same(play([control(4.5, 5.5), contextmenu(4.5, 5.5), lift(4.5, 5.5)]).intents, [contextIntent({ kind: 'cell', x: 4, y: 5 }, { x: 4.5, y: 5.5 })], 'on ground: the cell, and the lift after it chooses nothing');
+    same(play([control(2.5, 2.5), contextmenu(2.5, 2.5), lift(2.5, 2.5)]).intents, [contextIntent({ kind: 'piece', id: 'wren' }, { x: 2.5, y: 2.5 })], 'on a piece: its menu, and it is not chosen');
+    same(play([control(4.5, 5.5), contextmenu(4.5, 5.5), { type: 'tick', time: 600 }, lift(4.5, 5.5, 700)]).intents.map((intent) => intent.type), ['contextPressed'], 'held on afterwards, it does not ping');
+    same(play([control(4.5, 5.5), { type: 'move', pointerId: 1, time: 50, ...at(4.5, 5.5), x: 183, y: 222 }, contextmenu(4.5, 5.5), lift(4.5, 5.5)]).intents.map((intent) => intent.type), ['contextPressed'], 'three pixels of slip is still a click, as for the right button');
+    assert.strictEqual(play([control(4.5, 5.5), drag(8, 5.5), contextmenu(8, 5.5), lift(8, 5.5)]).intents.some((intent) => intent.type === 'contextPressed'), false, 'a control press that has moved past the slop is a pan, and asks for no menu');
+    same(play([control(4.5, 5.5), lift(4.5, 5.5)]).intents.map((intent) => intent.type), ['cellChosen'], 'control: with no contextmenu event (a browser where control click is only a click) it is a tap');
+    same(play([press(4.5, 5.5), contextmenu(4.5, 5.5), lift(4.5, 5.5)]).intents.map((intent) => intent.type), ['cellChosen'], 'control: a contextmenu event with no control press (a keyboard, a phone\'s long press) is not a context press here');
+    same(play([control(4.5, 5.5, { pointerType: 'touch' }), contextmenu(4.5, 5.5), lift(4.5, 5.5)]).intents.map((intent) => intent.type), ['cellChosen'], 'control: only a mouse can control click');
+    same(play([press(4.5, 5.5, { button: 2 }), contextmenu(4.5, 5.5), lift(4.5, 5.5)]).intents.map((intent) => intent.type), ['contextPressed'], 'control: a right click is still one menu, not two');
+  });
   test('board gestures: the menu key, and Shift and F10, press the context on the focused piece, else on the cell cursor', () => {
     const contextIntent = (target, point, screen) => ({ type: 'contextPressed', target, point, screen, how: 'key' });
     same(play([{ type: 'key', key: 'ContextMenu', pieceId: 'wren' }]).intents, [contextIntent({ kind: 'piece', id: 'wren' }, { x: 2.5, y: 2.5 }, { x: 100, y: 100 })], 'the piece with keyboard focus, at where it is drawn');

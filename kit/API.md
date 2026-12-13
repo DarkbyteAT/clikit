@@ -132,7 +132,7 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [ui/disclosure.js](#uidisclosurejs) (1) - Kit ui disclosure: one line that opens to show more beneath it, and shuts again.
 - [board-camera.js](#board-camerajs) (22) - Kit board camera: where a flat board sits on a screen, as plain data and the maths over it.
 - [board-geometry.js](#board-geometryjs) (42) - Kit board geometry: the questions a flat tabletop board is asked about points, cells, pieces and ink.
-- [board-gestures.js](#board-gesturesjs) (9) - Kit board gestures: what a person's hand on a flat tabletop board means, as a pure state machine.
+- [board-gestures.js](#board-gesturesjs) (11) - Kit board gestures: what a person's hand on a flat tabletop board means, as a pure state machine.
 - [walk.js](#walkjs) (10) - Kit walk: a planned walk over a tiling, and what each step of it costs.
 - [board-picture.js](#board-picturejs) (50) - Kit board picture: what is drawn of a flat tabletop board, as plain data, before anything draws it.
 - [board-draw.js](#board-drawjs) (25) - Kit board draw: paints the picture of a board (kit/board-picture.js) on 2D canvas contexts, in colours read from theme tokens.
@@ -18681,7 +18681,9 @@ Kit.boardGeometry.chipPlaces([{ id: 'a', anchors: [{ x: 50, y: 20 }], width: 40,
 >        and answering with intents (chose a cell, asked to move a piece, measured, pinged, pressed for a context
 >        menu, drew, erased, placed a template, painted fog, moved the camera) and a local preview of what the hand
 >        is doing. A context press is a right click that does not move past the slop, a long press on a piece, a
->        door or a thing, or the menu key (ContextMenu, Shift and F10); it names what lies under it and where. A pointer's tap
+>        door or a thing, or the menu key (ContextMenu, Shift and F10), or a Mac's control click (a primary press the
+>        browser follows with a contextmenu event), or, when the board says longPressOnGround 'menu', a finger held on open
+>        ground; it names what lies under it and where. A pointer's tap
 >        off every disc chooses a piece whose centre is within half of TUNING.pieceLeastPress (or the board's
 >        pieceLeastPress) while no piece is chosen; drags, hover, long presses and keys read discs only. The table of
 >        what each tool does (TOOLS), the tuning of the hand (TUNING), and the keys (KEYS).
@@ -18694,6 +18696,18 @@ Kit.boardGeometry.chipPlaces([{ id: 'a', anchors: [{ x: 50, y: 20 }], width: 40,
 >
 > @layer models
 > @needs core space board-camera board-geometry
+
+### `Kit.boardGestures.LONG_PRESS_ON_GROUND`
+
+_Undocumented: add a JSDoc block in the source._
+
+### `Kit.boardGestures.checkedLongPressOnGround(word)`
+
+What a long press on open ground asks for. Absent is 'point'.
+
+- `[word]` *string* - the board's `longPressOnGround`
+
+**Returns** *'point'\|'menu'*
 
 ### `Kit.boardGestures.TUNING`
 
@@ -18778,7 +18792,7 @@ The tool in hand with its defaults filled in, or `select` when the person may no
 - **Cell**
 - **Point**
 - **GestureInput** - one thing the hand did, as a plain row
-  - `type` *'down'\|'move'\|'up'\|'cancel'\|'leave'\|'wheel'\|'key'\|'tick'*
+  - `type` *'down'\|'move'\|'up'\|'cancel'\|'leave'\|'wheel'\|'key'\|'tick'\|'contextmenu'*
   - `[pointerId]` *number* - which pointer (down, move, up, cancel)
   - `[x]` *number* - CSS pixels from the left of the board's box
   - `[y]` *number* - CSS pixels from its top
@@ -18787,6 +18801,7 @@ The tool in hand with its defaults filled in, or `select` when the person may no
   - `[time]` *number* - milliseconds on any steady clock
   - `[shift]` *boolean*
   - `[alt]` *boolean*
+  - `[control]` *boolean* - down: the Control key itself is held (not the Command key); with the primary button of a mouse, the press is a control click if a `contextmenu` input follows
   - `[ctrl]` *boolean* - wheel: a pinch on a trackpad arrives as a wheel with ctrl held
   - `[deltaY]` *number* - wheel: pixels, positive away from the person
   - `[key]` *string* - key: KeyboardEvent.key
@@ -18808,6 +18823,7 @@ The tool in hand with its defaults filled in, or `select` when the person may no
   - `[zoomLimits]` *{min: number, max: number}*
   - `[seen]` *{x0: number, y0: number, x1: number, y1: number}* - the cells "fit" shows; default: the whole board
   - `[pieceLeastPress]` *number* - CSS pixels; default TUNING.pieceLeastPress: a tap off a piece's disc within half of this of its centre chooses it, while no piece is chosen; 0: never
+  - `[longPressOnGround]` *'point'\|'menu'* - what a finger or pen held still on open ground (no piece, door or thing under it) asks for: 'point' (default) pings; 'menu' is a context press on the cell. A mouse held on ground always pings
 - **Intent** - one thing the person asked for; see kit/ui/board.js for each shape
 - **ContextTarget** - What a context press lands on, as a row: a piece by id, a door as the board stores it, or else the cell.
 - **ContextPress** - The intent a context press gives: the page opens its menu for `target` at `screen`.
@@ -20373,6 +20389,7 @@ Every prop, type and event is listed with its shape in the typed declarations a 
 - `[props.namesKey='Alt']` *string* - the `key` of the keyboard event that shows every name while it is held (with 'hover'); released, or when the window loses focus, they go. The release is taken (default prevented) when names were shown for it, so a browser does not open its menu bar
 - `[props.showFiguresFrom]` *number* - the cell size, in CSS pixels, from which every name carries its piece's figures (`barLabel`, `elevation`); below it only the piece pointed at, chosen, tapped or focused shows them. A page that hands none has no figures on its names. 0 shows them always; a name with figures is longer, so fewer fit beside their pieces 0 shows them always (a game master reading hit points at a glance on a board fitted small); names with figures are longer, so fewer fit beside their pieces
 - `[props.pieceLeastPress=44]` *number* - CSS pixels: the least size a piece can be pressed at. A tap (a pointer's, with a choosing tool, while no piece is chosen) off every piece's disc but within half of this of one or more piece centres chooses the nearest of them; the drawn piece does not grow. Discs, names and doors are asked first, and drags, hover, long presses and the keyboard are as they were. 0 switches the wider area off, for a screen where a press beside a piece means its cell (painting ground beside a lamp). Default Kit.boardGestures.TUNING.pieceLeastPress
+- `[props.longPressOnGround='point']` *'point'\|'menu'* - what a finger or pen held still on open ground (no piece, door or thing under it) asks for: 'point' pings (`onPinged`, with `can.ping`); 'menu' raises `onContextPressed` with the cell as target and pings nothing, as mobile games do. A mouse held on ground always pings (it has the right button). Any other value throws, naming the two
 - `[props.zoomLimits]` *{min?: number, max?: number, fitMax?: number}* - pixels a cell: the least, the most, and the most "fit" may choose (default 6, 160, 72)
 - `[props.tool]` *Object* - { id: 'select' | 'pan' | 'ruler' | 'ping' | 'draw' | 'erase' | 'template' | 'fog', ...options }. `picksNames: true` (with 'select') says the page is asking for a creature: a press on a name label then chooses its piece; otherwise a label is ground and the press goes to the cell beneath it
 - `[props.can]` *Object* - what this person may do; absent: look, pan, zoom, choose and measure
@@ -20381,7 +20398,7 @@ Every prop, type and event is listed with its shape in the typed declarations a 
 - `[props.insets]` *{top?: number, right?: number, bottom?: number, left?: number}* - CSS pixels panels cover on each side
 - `[props.label]` *string* - what a screen reader calls the board
 - `[props.onIntent]` *function(Object): void* - every event, as { type, ... }; each also has its own callback (onPieceMoved, onPinged ...)
-- `[props.onContextPressed]` *function({target: Object, point: Object, screen: Object, client: Object, how: string}): void* - the person asked for the menu of what is under their hand: a right click that did not move past the slop (one that moved is a pan), a long press on a piece, a door or a thing (terrain with `isThing`; on open ground it pings), or the menu key (ContextMenu, or Shift and F10) on the focused piece or the cell cursor. `target`: { kind: 'piece', id } | { kind: 'door', x, y, side, isOpen } | { kind: 'cell', x, y }; `point`: where, in cells; `screen`: where, CSS pixels from the board's top left corner; `client`: the same in the window's pixels (place a menu there); `how`: 'mouse' | 'touch' | 'pen' | 'key'. The board opens nothing and changes nothing itself; no capability is needed, and what the menu offers is the page's to decide
+- `[props.onContextPressed]` *function({target: Object, point: Object, screen: Object, client: Object, how: string}): void* - the person asked for the menu of what is under their hand: a right click that did not move past the slop (one that moved is a pan; a Mac's control click is one), a long press on a piece, a door or a thing (terrain with `isThing`; on open ground it pings, unless `longPressOnGround` is 'menu' and the hand is a finger or pen), or the menu key (ContextMenu, or Shift and F10) on the focused piece or the cell cursor. `target`: { kind: 'piece', id } | { kind: 'door', x, y, side, isOpen } | { kind: 'cell', x, y }; `point`: where, in cells; `screen`: where, CSS pixels from the board's top left corner; `client`: the same in the window's pixels (place a menu there); `how`: 'mouse' | 'touch' | 'pen' | 'key'. The board opens nothing and changes nothing itself; no capability is needed, and what the menu offers is the page's to decide
 - `[props.onReady]` *function(Object): void* - handed { fit, centreOn, toBoard, toClient, camera, stats, labels } once mounted
 
 **Complexity** a repaint is O(cells in view + things drawn); a pan or zoom repaints, moves one element and restyles none; a render is O(pieces)

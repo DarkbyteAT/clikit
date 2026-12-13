@@ -35,7 +35,7 @@
   const KIT_TABLES = { ...TABLES, objectPainters: PROPS };
 
   /** The props that are data (each may be a signal). The `on...` props are callbacks and are passed as they are. */
-  const DATA_PROPS = ['board', 'light', 'scale', 'art', 'showGrid', 'gridMajorEvery', 'pieces', 'selected', 'overlays', 'areas', 'areaLooks', 'veils', 'gridStrength', 'marks', 'rulers', 'pings', 'cursors', 'glows', 'effects', 'effectLooks', 'regions', 'regionLooks', 'ambient', 'palette', 'figures', 'fitTo', 'namePlaces', 'tool', 'can', 'viewer', 'camera', 'insets', 'label', 'terrainLooks', 'pieceStates', 'objectPainters', 'showFiguresFrom', 'vignette', 'namesShow', 'namesKey', 'layers', 'zoomLimits', 'pieceLeastPress', 'class'];
+  const DATA_PROPS = ['board', 'light', 'scale', 'art', 'showGrid', 'gridMajorEvery', 'pieces', 'selected', 'overlays', 'areas', 'areaLooks', 'veils', 'gridStrength', 'marks', 'rulers', 'pings', 'cursors', 'glows', 'effects', 'effectLooks', 'regions', 'regionLooks', 'ambient', 'palette', 'figures', 'fitTo', 'namePlaces', 'tool', 'can', 'viewer', 'camera', 'insets', 'label', 'terrainLooks', 'pieceStates', 'objectPainters', 'showFiguresFrom', 'vignette', 'namesShow', 'namesKey', 'layers', 'zoomLimits', 'pieceLeastPress', 'longPressOnGround', 'class'];
   /** The callback each intent of Kit.boardGestures is delivered to, beside `onIntent` which gets them all. */
   const INTENT_HANDLERS = {
     pieceMoved: 'onPieceMoved', pieceChosen: 'onPieceChosen', pieceHovered: 'onPieceHovered', cellChosen: 'onCellChosen', cellFocused: 'onCellFocused',
@@ -565,6 +565,7 @@
       isUnder,
       zoomLimits: local.props.zoomLimits,
       pieceLeastPress: local.props.pieceLeastPress,
+      longPressOnGround: local.props.longPressOnGround,
       seen: seenOf(),
     });
 
@@ -834,6 +835,8 @@
         shift: event.shiftKey,
         alt: event.altKey,
         ctrl: event.ctrlKey || event.metaKey,
+        // The Control key alone: a Mac's control click is a right click, and a Command click is not.
+        control: event.ctrlKey,
       };
     };
 
@@ -867,7 +870,11 @@
       pointerleave: (event) => {
         if (!event.buttons) input({ type: 'leave' });
       },
-      contextmenu: (event) => event.preventDefault(),
+      // The browser's own menu never opens on the board. A control click's press is told of this event, which is what makes it a right click.
+      contextmenu: (event) => {
+        event.preventDefault();
+        input(pointerRow('contextmenu', event));
+      },
       wheel: (event) => {
         event.preventDefault();
         const box = local.root.getBoundingClientRect();
@@ -1416,6 +1423,7 @@
    *   centres chooses the nearest of them; the drawn piece does not grow. Discs, names and doors are asked first, and
    *   drags, hover, long presses and the keyboard are as they were. 0 switches the wider area off, for a screen where a
    *   press beside a piece means its cell (painting ground beside a lamp). Default Kit.boardGestures.TUNING.pieceLeastPress
+   * @param {'point'|'menu'} [props.longPressOnGround='point']  what a finger or pen held still on open ground (no piece, door or thing under it) asks for: 'point' pings (`onPinged`, with `can.ping`); 'menu' raises `onContextPressed` with the cell as target and pings nothing, as mobile games do. A mouse held on ground always pings (it has the right button). Any other value throws, naming the two
    * @param {{min?: number, max?: number, fitMax?: number}} [props.zoomLimits]  pixels a cell: the least, the most, and the most "fit" may choose (default 6, 160, 72)
    * @param {Object} [props.tool]             { id: 'select' | 'pan' | 'ruler' | 'ping' | 'draw' | 'erase' | 'template' | 'fog', ...options }.
    *   `picksNames: true` (with 'select') says the page is asking for a creature: a press on a name label then chooses its piece; otherwise a label is ground and the press goes to the cell beneath it
@@ -1426,7 +1434,7 @@
    * @param {string} [props.label]            what a screen reader calls the board
    * @param {function(Object): void} [props.onIntent]  every event, as { type, ... }; each also has its own callback (onPieceMoved, onPinged ...)
    * @param {function({target: Object, point: Object, screen: Object, client: Object, how: string}): void} [props.onContextPressed]  the person asked for the menu of what is under their hand: a right click that did not move
-   *   past the slop (one that moved is a pan), a long press on a piece, a door or a thing (terrain with `isThing`; on open ground it pings), or the menu key (ContextMenu, or Shift and F10) on the focused piece or the cell cursor.
+   *   past the slop (one that moved is a pan; a Mac's control click is one), a long press on a piece, a door or a thing (terrain with `isThing`; on open ground it pings, unless `longPressOnGround` is 'menu' and the hand is a finger or pen), or the menu key (ContextMenu, or Shift and F10) on the focused piece or the cell cursor.
    *   `target`: { kind: 'piece', id } | { kind: 'door', x, y, side, isOpen } | { kind: 'cell', x, y }; `point`: where, in cells; `screen`: where, CSS pixels from the board's top left corner; `client`: the same in the window's pixels
    *   (place a menu there); `how`: 'mouse' | 'touch' | 'pen' | 'key'. The board opens nothing and changes nothing itself; no capability is needed, and what the menu offers is the page's to decide
    * @param {function(Object): void} [props.onReady]   handed { fit, centreOn, toBoard, toClient, camera, stats, labels } once mounted

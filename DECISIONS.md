@@ -2792,5 +2792,25 @@ phones and from the keyboard with no point, so the board could not tell a click 
 another); a new threshold for the right click (the tap's slop already says how far a hand may slip); reading "thing"
 from the terrain's name or blocking (a domain rule that only usually holds); long press as a menu everywhere (a press
 on open ground has nothing to open, and pointing is what it already does).
-**Not handled, not verified:** a Mac's control click (a primary-button press followed by a `contextmenu` event, which the board still
-swallows without raising anything), and a real finger's long press (tested as pointer events).
+**Not handled, not verified:** a Mac's control click (see the next entry), and a real finger's long press (tested as pointer events).
+
+## A long press on open ground can be a menu (a board option), and a control click is a right click
+
+**Decision.** `Kit.ui.Board` takes `longPressOnGround`: `'point'` (the default, as before: a finger held on open ground pings) or
+`'menu'` (the same hold raises `contextPressed` with target `{ kind: 'cell', x, y }` and pings nothing, as mobile games do).
+It governs a finger and a pen, not a mouse: a mouse has the right button for the menu and keeps its hold as a ping. Any other
+word throws on the first input, naming the two (the check lives in `Kit.boardGestures`, as `pieceLeastPress`'s does). The
+Hearthside page sets `'menu'`; every other game is unchanged. Also, a primary press of a mouse with Control held, followed
+by the browser's `contextmenu` event while it has not moved past the slop, is a context press, as a right click is: the press
+is turned into a context press by the event, so it chooses and pings nothing. A control press for which the browser sends no
+`contextmenu` event (Windows, Linux) stays an ordinary tap.
+**Why.** The owner's decision for a phone: holding anywhere opens the menu, whatever is under the finger. The kit is a maintained
+component other games import, so the choice is a setting named by what it means to a game, with today's behaviour as the
+default (`rules/meta/make-it-a-setting.md`). A Mac's control click is how a Mac user means a right click.
+**Rejected:** a boolean such as `menuOnLongPress` (it does not say what the other value does, and 'menu' is not the only thing
+a game could want on open ground); making `'menu'` apply to a mouse too (a desk user loses a quick ping with no gain, as the
+right button already opens the menu); turning every control-primary press into a context press at once, without waiting for the
+`contextmenu` event (it would change a Windows ctrl-click for games that never meant it as a menu); reading the `contextmenu`
+event as the source of every context press (still rejected for the reasons of the previous entry).
+**Not handled, not verified:** the order of events for a control click was only tested as dispatched events (press, `contextmenu`,
+lift) in a headless browser, not on a real Mac in each browser; and a Windows or Linux user cannot control click for a menu.

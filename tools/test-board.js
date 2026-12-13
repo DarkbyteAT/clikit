@@ -1132,6 +1132,42 @@ async function bareChecks({ page, settle, shot }) {
   await bare(() => window.heldPress.release());
   check('a finger that trembles inside the slop is one press, timed from when it was made: the board sets its long-press timer once, and the press is a ping when that time is up', trembling.timersSet === 1 && String(trembling.heard) === 'pinged', trembling);
 
+  // longPressOnGround: 'menu' makes the same trembling-free hold on open ground a menu, for a finger
+  await page.evaluate(mountBare, [BARE.desk, BARE, { can: { movePieces: 'all', ping: true }, longPressOnGround: 'menu' }]);
+  await settle();
+  await bare(holdLongPress);
+  await bare(() => window.bare.intents.splice(0));
+  await finger('pointerdown', { x: 0, y: 0 });
+  await page.waitForTimeout(LONG_PRESS_WAIT_MS);
+  await bare(() => {
+    window.heldPress.timeIsUp();
+    window.heldPress.frameComes();
+  });
+  await finger('pointerup', { x: 0, y: 0 });
+  const groundMenu = await bare(() => window.bare.intents.filter((intent) => ['pinged', 'cellChosen', 'contextPressed'].includes(intent.type)).map((intent) => ({ type: intent.type, target: intent.target, how: intent.how })));
+  await bare(() => window.heldPress.release());
+  check('with longPressOnGround "menu", a finger held on open ground asks for the menu of its cell, and neither pings nor chooses it', groundMenu.length === 1 && groundMenu[0].type === 'contextPressed' && groundMenu[0].how === 'touch' && JSON.stringify(groundMenu[0].target) === JSON.stringify({ kind: 'cell', x: TREMBLE.cell.x, y: TREMBLE.cell.y }), groundMenu);
+
+  // (Mac) a control click is a primary press the browser follows with a contextmenu event
+  await page.evaluate(mountBare, [BARE.desk, BARE, { can: { movePieces: 'all', ping: true } }]);
+  await settle();
+  const controlClick = (isFollowed) =>
+    bare(([x, y, followed]) => {
+      const root = document.querySelector('#bare-board .ui-board');
+      const row = { pointerId: 31, pointerType: 'mouse', isPrimary: true, clientX: x, clientY: y, bubbles: true, cancelable: true, button: 0, ctrlKey: true };
+      root.dispatchEvent(new PointerEvent('pointerdown', { ...row, buttons: 1 }));
+      const menu = new MouseEvent('contextmenu', { ...row, button: 2 });
+      if (followed) root.dispatchEvent(menu);
+      root.dispatchEvent(new PointerEvent('pointerup', { ...row, buttons: 0 }));
+      return { isPrevented: menu.defaultPrevented, heard: window.bare.intents.map((intent) => ({ type: intent.type, target: intent.target, how: intent.how })).filter((intent) => ['pinged', 'cellChosen', 'pieceChosen', 'contextPressed'].includes(intent.type)) };
+    }, [(restingAt.left + restingAt.right) / 2, (restingAt.top + restingAt.bottom) / 2, isFollowed]);
+  await bare(() => window.bare.intents.splice(0));
+  const controlled = await controlClick(true);
+  check('a control click (primary press, then the browser\'s contextmenu event) asks for the menu of the cell, with no select and no ping, and the browser\'s own menu stays shut', controlled.isPrevented && controlled.heard.length === 1 && controlled.heard[0].type === 'contextPressed' && controlled.heard[0].how === 'mouse' && JSON.stringify(controlled.heard[0].target) === JSON.stringify({ kind: 'cell', x: TREMBLE.cell.x, y: TREMBLE.cell.y }), controlled);
+  await bare(() => window.bare.intents.splice(0));
+  const plainControl = await controlClick(false);
+  check('control: a control click the browser sends no contextmenu event for is only a tap', plainControl.heard.length === 1 && plainControl.heard[0].type === 'cellChosen', plainControl);
+
   // (page team d) a press on a name label picks its piece only while the tool says names are being picked
   const nameOf = async (id) => {
     const box = (await bare(bareLayout))[id].name;
