@@ -2,8 +2,10 @@
  * Kit board gestures: what a person's hand on a flat tabletop board means, as a pure state machine.
  *
  * Owns:  reading pointer, wheel and key input (as plain rows) against a board's plain data and the tool in hand,
- *        and answering with intents (chose a cell, asked to move a piece, measured, pinged, drew, erased, placed
- *        a template, painted fog, moved the camera) and a local preview of what the hand is doing. A pointer's tap
+ *        and answering with intents (chose a cell, asked to move a piece, measured, pinged, pressed for a context
+ *        menu, drew, erased, placed a template, painted fog, moved the camera) and a local preview of what the hand
+ *        is doing. A context press is a right click that does not move past the slop, a long press on a piece, a
+ *        door or a thing, or the menu key (ContextMenu, Shift and F10); it names what lies under it and where. A pointer's tap
  *        off every disc chooses a piece whose centre is within half of TUNING.pieceLeastPress (or the board's
  *        pieceLeastPress) while no piece is chosen; drags, hover, long presses and keys read discs only. The table of
  *        what each tool does (TOOLS), the tuning of the hand (TUNING), and the keys (KEYS).
@@ -56,6 +58,19 @@
    * @property {number} [pieceLeastPress]  CSS pixels; default TUNING.pieceLeastPress: a tap off a piece's disc within half of this of its centre chooses it, while no piece is chosen; 0: never
    */
   /** @typedef {{type: string} & Object<string, *>} Intent  one thing the person asked for; see kit/ui/board.js for each shape */
+  /**
+   * What a context press lands on, as a row: a piece by id, a door as the board stores it, or else the cell.
+   * @typedef {{kind: 'piece', id: string} | {kind: 'door', x: number, y: number, side: (string|null), isOpen: boolean} | {kind: 'cell', x: number, y: number}} ContextTarget
+   */
+  /**
+   * The intent a context press gives: the page opens its menu for `target` at `screen`.
+   * @typedef {Object} ContextPress
+   * @property {'contextPressed'} type
+   * @property {ContextTarget} target
+   * @property {Point} point    where, in cells (the piece's middle when a key pressed it)
+   * @property {Point} screen   where, in CSS pixels from the board's top left corner (the view adds `client`, the same in the window's)
+   * @property {'mouse'|'touch'|'pen'|'key'} how
+   */
 
   /**
    * The tuning of the hand. Distances on screen are CSS pixels, on the board cells, times milliseconds.
@@ -63,7 +78,7 @@
   const TUNING = {
     /** How far a pointer may wander and still be a tap: a finger rolls further than a mouse slips. */
     slop: { mouse: 4, pen: 6, touch: 10 },
-    /** How long a still press is held before it pings: long enough not to fire on a slow tap, short enough to feel answered. */
+    /** How long a still press is held before it pings, or opens the menu of what it is held on: long enough not to fire on a slow tap, short enough to feel answered. */
     longPressMs: 500,
     /** A ruler or a pointer in motion is reported at most this often (20 a second), so a table's messages stay few. */
     reportEveryMs: 50,
@@ -139,6 +154,9 @@
     '=': { act: 'zoomIn' },
     '-': { act: 'zoomOut' },
     0: { act: 'fit' },
+    // The menu key, and Shift and F10 for a keyboard without one. F10 alone is the page's (a menu bar), so a view lets it by.
+    ContextMenu: { act: 'contextPress' },
+    F10: { act: 'contextPress', needsShift: true },
   };
 
   const { isRow, cellAt, centreOf, snap, pieceAt, pieceNear, pieceCentre, nameAt, mayMove, sizeOf, rulerDistance, pathDistance, pathExtended, marksAt, erasable, doorAt, brushCells, templateCells, scaleOf } = Kit.boardGeometry;
@@ -274,6 +292,55 @@
     return [{ type: 'cellChosen', x: cell.x, y: cell.y }, ...(context.selected ? [{ type: 'pieceChosen', id: null }] : [])];
   };
 
+  /**
+   * What a context press lands on: the piece under it, else a door (whether or not the person may work it: a menu
+   * is not the door's tap), else a piece whose centre is within reach, else the cell. As for a tap, a name label is
+   * ground, and a point off the board is nothing.
+   * @param {Point} point
+   * @param {GestureContext} context
+   * @param {number} reach  cells (pressReachOf); 0: only a disc counts as a piece
+   * @param {string} [pointerType]  a finger works a door from as near as a fingertip is wide (TUNING.doorLeastPress)
+   * @returns {ContextTarget|null}
+   */
+  const contextTargetAt = (point, context, reach, pointerType) => {
+    const tiling = tilingOfContext(context);
+    const piece = pieceAt(context.pieces || [], point, context.isUnder, tiling);
+    if (piece) return { kind: 'piece', id: piece.id };
+    const door = doorAt(context.board, point, doorReachOf(context, pointerType));
+    if (door) return { kind: 'door', ...door };
+    const near = pieceNear(context.pieces || [], point, context.isUnder, reach, tiling);
+    if (near) return { kind: 'piece', id: near.id };
+    const cell = cellAt(point, tiling);
+    return isOnBoard(cell, context.board) ? { kind: 'cell', x: cell.x, y: cell.y } : null;
+  };
+
+  /**
+   * Is a context target something a long press should open a menu on, and not ping? A piece and a door are; a cell
+   * is only when its terrain says so (`isThing`: a crate, a brazier, a lever, whatever the page lets be pressed on).
+   * The kit does not guess from a terrain's name or its blocking: the page declares it.
+   * @param {ContextTarget} target
+   * @param {GestureContext} context
+   * @returns {boolean}
+   */
+  const isThingTarget = (target, context) => target.kind !== 'cell' || (context.board.get(target.x, target.y) || {}).isThing === true;
+
+  /**
+   * The intent of a context press.
+   * @param {ContextTarget} target
+   * @param {Point} point  in cells
+   * @param {Point} screen  CSS pixels from the board's top left corner
+   * @param {'mouse'|'touch'|'pen'|'key'} how
+   * @returns {ContextPress}
+   */
+  const contextIntent = (target, point, screen, how) => ({ type: 'contextPressed', target, point, screen: { x: screen.x, y: screen.y }, how });
+
+  /** The context press a pointer made at a pixel, or nothing when it fell off the board. */
+  const contextPressedAt = (pixel, pointerType, context) => {
+    const point = Kit.boardCamera.toBoard(context.camera, context.viewport, pixel);
+    const target = contextTargetAt(point, context, pressReachOf(context), pointerType);
+    return target ? [contextIntent(target, point, pixel, pointerType)] : [];
+  };
+
   /** A tap with the ruler: the first lays its start, each next adds a point, and a tap on the last point ends it. */
   const rulerTapped = (state, point, context) => {
     const open = state.ruler && state.ruler.isOpen ? state.ruler : null;
@@ -343,6 +410,12 @@
       return FOLLOWS[begun.gesture.kind](begun, input, context);
     },
     spent: (state) => done(state),
+    secondary: (state, input, context) => {
+      const gesture = state.gesture, moved = Math.hypot(input.x - gesture.start.x, input.y - gesture.start.y);
+      if (moved <= TUNING.slop[gesture.pointerType]) return done(state);
+      // It pans from where it was pressed, so the board does not jump by the slop.
+      return FOLLOWS.pan({ ...state, gesture: { kind: 'pan', pointerId: gesture.pointerId, last: gesture.start } }, input, context);
+    },
     pan: (state, input, context) => {
       const last = state.gesture.last;
       const camera = Kit.boardCamera.panned(context.camera, input.x - last.x, input.y - last.y);
@@ -403,6 +476,7 @@
   const ENDS = {
     press: (state, _input, context) => tapped(state, Kit.boardCamera.toBoard(context.camera, context.viewport, state.gesture.start), state.gesture, context, true),
     spent: (state) => done(state),
+    secondary: (state, _input, context) => done(state, contextPressedAt(state.gesture.start, state.gesture.pointerType, context)),
     pan: (state) => done(state),
     piece: (state, _input, context) => {
       const gesture = state.gesture, to = gesture.path[gesture.path.length - 1];
@@ -435,6 +509,18 @@
       if (input.pieceId && tool.id === 'select') return done(state, [{ type: 'pieceChosen', id: input.pieceId }]);
       const cursor = state.cursor || cursorStart(input, context);
       return tapped({ ...state, cursor }, centreOf(cursor, tilingOfContext(context)), { alt: false, shift: input.shift === true }, context);
+    },
+    contextPress: (state, input, context) => {
+      if (KEYS[input.key].needsShift && input.shift !== true) return done(state);
+      const tiling = tilingOfContext(context);
+      const focused = input.pieceId ? (context.pieces || []).find((candidate) => candidate.id === input.pieceId) : null;
+      const cursor = focused ? state.cursor : state.cursor || cursorStart(input, context);
+      const point = focused ? pieceCentre(focused, tiling) : centreOf(cursor, tiling);
+      // The cell's middle is a point no wider than the cell, so only a disc or a door that fills the cell can answer there.
+      /** @type {ContextTarget|null} */
+      const target = focused ? { kind: 'piece', id: focused.id } : contextTargetAt(point, context, 0, 'mouse');
+      if (!target) return done(state);
+      return done({ ...state, cursor }, [contextIntent(target, point, Kit.boardCamera.toScreen(context.camera, context.viewport, point), 'key')]);
     },
     // Everything in hand is put away at once: what the hand is doing, a ruler, the cell cursor, and the choice of a piece.
     putAway: (state, _input, context) => {
@@ -484,8 +570,8 @@
       if (count > 2) return done({ ...state, pointers });
       // A ruler left on show from the last measure is put away by the next press; one being laid by taps stays.
       const ruler = state.ruler && state.ruler.isOpen ? state.ruler : null;
-      const isPanButton = input.button === 1 || input.button === 2;
-      const gesture = isPanButton ? { kind: 'pan', pointerId: input.pointerId, last: pixelOf(input) } : gestureStarted(input, context);
+      // The middle button pans at once. The secondary one waits, as a press does: still, it is a context press; moved past the slop, a pan.
+      const gesture = input.button === 1 ? { kind: 'pan', pointerId: input.pointerId, last: pixelOf(input) } : input.button === 2 ? { kind: 'secondary', pointerId: input.pointerId, start: pixelOf(input), pointerType: input.pointerType || 'mouse' } : gestureStarted(input, context);
       return done({ ...state, pointers, gesture, ruler });
     },
     move: (state, input, context) => {
@@ -535,6 +621,9 @@
       const gesture = state.gesture;
       const isHeldLong = !!gesture && gesture.kind === 'press' && (input.time || 0) - gesture.time >= TUNING.longPressMs;
       if (!isHeldLong) return done(state);
+      // Held on a piece, a door or a thing, a press asks for its menu (whoever the person is); held on open ground, it points.
+      const menu = contextPressedAt(gesture.start, gesture.pointerType, context);
+      if (menu.length && isThingTarget(menu[0].target, context)) return done({ ...state, gesture: { kind: 'spent', pointerId: gesture.pointerId } }, menu);
       const intents = pingIntents(Kit.boardCamera.toBoard(context.camera, context.viewport, gesture.start), gesture.shift, context);
       // A long press that may not ping is still a press: it goes on waiting to be a tap or a drag.
       return intents.length ? done({ ...state, gesture: { kind: 'spent', pointerId: gesture.pointerId } }, intents) : done(state);

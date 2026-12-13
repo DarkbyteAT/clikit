@@ -2300,6 +2300,57 @@ for (const file of ['board-camera', 'board-geometry', 'walk', 'board-picture', '
     same(play([press(4.5, 5.5), lift(4.5, 5.5)], table({ tool: { id: 'ping', pullsView: true }, can: { ping: true } })).intents, [{ type: 'pinged', x: 4.5, y: 5.5, pullsView: false }], 'pulling views needs its own capability');
     same(play([press(4.5, 5.5), lift(4.5, 5.5)], table({ tool: { id: 'ping' }, can: {} })).intents, [{ type: 'cellChosen', x: 4, y: 5 }], 'a tool the person may not use behaves as select');
   });
+  test('board gestures: a right click that does not move is a context press on what is under it; a right drag still pans', () => {
+    const rightPress = (x, y, extra = {}) => press(x, y, { button: 2, ...extra });
+    const contextIntent = (target, point, how = 'mouse') => ({ type: 'contextPressed', target, point, screen: at(point.x, point.y), how });
+    same(play([rightPress(4.5, 5.5), lift(4.5, 5.5)]).intents, [contextIntent({ kind: 'cell', x: 4, y: 5 }, { x: 4.5, y: 5.5 })], 'ground: the cell, the point pressed, the pixel and the pointer');
+    same(play([rightPress(2.5, 2.5), lift(2.5, 2.5)]).intents, [contextIntent({ kind: 'piece', id: 'wren' }, { x: 2.5, y: 2.5 })], 'a piece, whether or not the person may move it');
+    same(play([rightPress(7.5, 2.5), lift(7.5, 2.5)]).intents, [contextIntent({ kind: 'piece', id: 'gnawer' }, { x: 7.5, y: 2.5 })]);
+    same(play([rightPress(6.5, 6.1), lift(6.5, 6.1)], table({ can: {} })).intents, [contextIntent({ kind: 'door', x: 6, y: 6, side: 'north', isOpen: false }, { x: 6.5, y: 6.1 })], 'a door, with no capability to work it: a menu is not the door\'s tap');
+    same(play([rightPress(2.5, 2.5), lift(2.5, 2.5)], table({ can: undefined })).intents.map((intent) => intent.target), [{ kind: 'piece', id: 'wren' }], 'a spectator may open a menu too: what it holds is the page\'s to decide');
+    same(play([rightPress(2.5, 2.5, { pointerType: 'pen' }), lift(2.5, 2.5)]).intents.map((intent) => intent.how), ['pen']);
+    assert.strictEqual(play([rightPress(-2, -2), lift(-2, -2)]).intents.length, 0, 'off the board is nothing, as for a tap');
+    assert.strictEqual(types(play([rightPress(4.5, 5.5), { type: 'move', pointerId: 1, x: 183, y: 222, time: 50 }, lift(4.5, 5.5)]).intents), 'contextPressed', 'three pixels of slip is still a click (the mouse slop is 4)');
+    const panned = play([rightPress(4.5, 5.5), { type: 'move', pointerId: 1, x: 186, y: 220, time: 50 }, lift(4.5, 5.5)]);
+    assert.strictEqual(types(panned.intents), 'cameraChanged', 'six pixels is a drag: the board pans, and the lift asks for no menu');
+    same([panned.intents[0].reason, panned.intents[0].x < table().camera.x], ['pan', true], 'it pans from where the press was made, in the hand\'s sense, with no jump');
+    assert.strictEqual(types(play([rightPress(2.5, 2.5), drag(4, 4), lift(4, 4)]).intents), 'cameraChanged', 'a right drag that starts on a piece pans and asks for no menu');
+    assert.strictEqual(play([rightPress(4.5, 5.5), { type: 'key', key: 'Escape' }, lift(4.5, 5.5)]).intents.length, 0, 'Escape puts the press away');
+    same([boardGestures.holds(play([rightPress(4.5, 5.5)]).state, table()), boardGestures.preview(play([rightPress(4.5, 5.5)]).state, table()).isPanning], [true, false], 'a right press under way is in hand, and is not yet a pan');
+    assert.strictEqual(types(play([press(4.5, 5.5, { button: 1 }), drag(5.5, 5.5), lift(5.5, 5.5)]).intents), 'cameraChanged', 'the middle button pans at once');
+    assert.strictEqual(play([press(4.5, 5.5, { button: 1 }), lift(4.5, 5.5)]).intents.length, 0, 'and a middle click asks for nothing');
+    same(play([press(3, 2.5, { button: 2 }), lift(3, 2.5)]).intents.map((intent) => intent.target), [{ kind: 'piece', id: 'wren' }], 'a press off a piece\'s disc but within half the least press size of its centre is the piece\'s, as for a tap');
+  });
+  test('board gestures: a long press on a piece, a door or a thing is a context press; on open ground it pings', () => {
+    const heldAt = (x, y, extra = {}, context = table()) => play([press(x, y, extra), { type: 'tick', time: 600 }, lift(x, y, 700)], context).intents;
+    const contextIntent = (target, point, how) => ({ type: 'contextPressed', target, point, screen: at(point.x, point.y), how });
+    same(heldAt(2.5, 2.5, { pointerType: 'touch' }), [contextIntent({ kind: 'piece', id: 'wren' }, { x: 2.5, y: 2.5 }, 'touch')], 'a finger held on a piece: its menu, and the lift after it chooses nothing');
+    same(heldAt(7.5, 2.5, {}, table({ can: undefined })).map((intent) => intent.target), [{ kind: 'piece', id: 'gnawer' }], 'it needs no capability, and no ping one');
+    same(heldAt(6.5, 6.1, { pointerType: 'touch' }, table({ can: {} })).map((intent) => intent.target), [{ kind: 'door', x: 6, y: 6, side: 'north', isOpen: false }], 'a door');
+    same(heldAt(4.5, 5.5), [{ type: 'pinged', x: 4.5, y: 5.5, pullsView: false }], 'control: open ground still pings');
+    // A thing is ground the page says is one: a terrain with isThing. Without the word the same cell is open ground.
+    const brazier = { id: 'brazier', label: 'Brazier', isThing: true };
+    const base = table().board;
+    const withThing = Object.assign(Object.create(base), { get: (x, y) => (x === 8 && y === 7 ? brazier : base.get(x, y)) });
+    same(heldAt(8.5, 7.5, {}, table({ board: withThing })).map((intent) => intent.target), [{ kind: 'cell', x: 8, y: 7 }], 'a cell whose terrain says it is a thing');
+    same(heldAt(8.5, 7.5, {}, table({ board: Object.assign(Object.create(base), { get: (x, y) => (x === 8 && y === 7 ? { ...brazier, isThing: false } : base.get(x, y)) }) })).map((intent) => intent.type), ['pinged'], 'control: a terrain that is not a thing pings');
+    assert.strictEqual(play([press(2.5, 2.5), { type: 'tick', time: 300 }]).intents.length, 0, 'not held long enough');
+    assert.strictEqual(types(play([press(2.5, 2.5), { type: 'tick', time: 600 }, { type: 'move', pointerId: 1, time: 650, ...at(5, 2.5) }, lift(5, 2.5, 700)]).intents), 'contextPressed', 'once the menu is asked for, the hand moving on pans nothing and moves nothing');
+    assert.strictEqual(types(play([press(2.5, 2.5), drag(4.5, 2.5, 100), { type: 'tick', time: 600 }, lift(4.5, 2.5, 700)]).intents), 'pieceMoved', 'a drag begun before the time is up is a drag, not a long press');
+  });
+  test('board gestures: the menu key, and Shift and F10, press the context on the focused piece, else on the cell cursor', () => {
+    const contextIntent = (target, point, screen) => ({ type: 'contextPressed', target, point, screen, how: 'key' });
+    same(play([{ type: 'key', key: 'ContextMenu', pieceId: 'wren' }]).intents, [contextIntent({ kind: 'piece', id: 'wren' }, { x: 2.5, y: 2.5 }, { x: 100, y: 100 })], 'the piece with keyboard focus, at where it is drawn');
+    same(play([{ type: 'key', key: 'F10', shift: true, pieceId: 'wren' }]).intents.map((intent) => intent.target), [{ kind: 'piece', id: 'wren' }], 'Shift and F10 are the same key');
+    assert.strictEqual(play([{ type: 'key', key: 'F10', pieceId: 'wren' }]).intents.length, 0, 'control: F10 alone is not a context press (the page keeps it)');
+    same(play([{ type: 'key', key: 'ContextMenu' }]).intents, [contextIntent({ kind: 'cell', x: 5, y: 4 }, { x: 5.5, y: 4.5 }, { x: 220, y: 180 })], 'with no piece focused: the cell the cursor starts on');
+    const walked = play([{ type: 'key', key: 'ArrowRight' }, { type: 'key', key: 'ContextMenu' }]);
+    same(walked.intents.slice(1), [contextIntent({ kind: 'cell', x: 6, y: 4 }, { x: 6.5, y: 4.5 }, { x: 260, y: 180 })], 'on the cell the cursor was walked to');
+    same(boardGestures.preview(walked.state, table()).cursor, { x: 6, y: 4 }, 'and the cursor stays there');
+    same(play([{ type: 'key', key: 'ContextMenu', pieceId: 'gnawer' }], table({ can: undefined })).intents.map((intent) => intent.target), [{ kind: 'piece', id: 'gnawer' }], 'no capability needed');
+    same(play([{ type: 'key', key: 'ContextMenu', pieceId: 'gone' }]).intents.map((intent) => intent.target), [{ kind: 'cell', x: 5, y: 4 }], 'a focus on a piece the board does not hold falls back to the cell');
+    same(['ContextMenu', 'F10'].map((key) => [boardGestures.KEYS[key].act, boardGestures.KEYS[key].needsShift === true]), [['contextPress', false], ['contextPress', true]], 'the keys are rows of the table the view reads');
+  });
   test('board gestures: the ruler measures a drag, reports it no more than twenty times a second, and is left on show', () => {
     const ruler = table({ tool: { id: 'ruler' } });
     const { intents, state } = play([press(0.5, 0.5), drag(1.5, 1.5, 100), drag(2.5, 2.5, 110), drag(3.5, 4.5, 200), lift(3.5, 4.5, 300)], ruler);
