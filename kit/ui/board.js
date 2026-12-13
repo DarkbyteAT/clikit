@@ -4,7 +4,8 @@
  * Owns:  `Kit.ui.Board`: the element (two canvases for ground and fog, a third for pools of light, a fourth for
  *        regions that has no pixels while no region is handed in, and the pieces above them as real buttons a
  *        keyboard and a screen reader reach), its size and pixel density,
- *        the camera it shows, turning pointer, wheel and key events into rows for Kit.boardGestures (a tap beside a
+ *        the camera it shows, turning pointer, wheel and key events into rows for Kit.boardGestures (the context press's `client` pixels
+ *        are added here, the one thing the pure machine cannot know; a tap beside a
  *        piece drawn smaller than pieceLeastPress, 44 px by default, chooses it, while no piece is chosen), the short
  *        local previews (a dragged piece, a mark or a move until the page answers), following a ping that pulls
  *        views, and when to repaint.
@@ -38,7 +39,7 @@
   /** The callback each intent of Kit.boardGestures is delivered to, beside `onIntent` which gets them all. */
   const INTENT_HANDLERS = {
     pieceMoved: 'onPieceMoved', pieceChosen: 'onPieceChosen', pieceHovered: 'onPieceHovered', cellChosen: 'onCellChosen', cellFocused: 'onCellFocused',
-    doorToggled: 'onDoorToggled', rulerChanged: 'onRulerChanged', rulerEnded: 'onRulerEnded', pinged: 'onPinged', markAdded: 'onMarkAdded',
+    doorToggled: 'onDoorToggled', rulerChanged: 'onRulerChanged', rulerEnded: 'onRulerEnded', pinged: 'onPinged', contextPressed: 'onContextPressed', markAdded: 'onMarkAdded',
     marksErased: 'onMarksErased', templatePlaced: 'onTemplatePlaced', fogPainted: 'onFogPainted', cameraChanged: 'onCameraChanged', pointerMoved: 'onPointerMoved',
   };
   /** Which named layers each canvas holds, lowest first. The pieces are elements between `regions` and `over`. */
@@ -775,6 +776,18 @@
     };
 
     /**
+     * A context press with where it was made in the window's own pixels too (`client`): a page places its menu there, and the machine
+     * that made the intent knows only the board's box.
+     * @param {Object} intent  as the machine gave it
+     * @returns {Object} the same, with `client` added to a context press
+     */
+    const withClient = (intent) => {
+      if (intent.type !== 'contextPressed') return intent;
+      const box = local.root.getBoundingClientRect();
+      return { ...intent, client: { x: box.left + intent.screen.x, y: box.top + intent.screen.y } };
+    };
+
+    /**
      * Feed one row to the gesture machine and act on what comes out.
      * @param {Object} row  a Kit.boardGestures input
      * @returns {Array<Object>} the intents it gave
@@ -783,7 +796,7 @@
       if (!local.root || !local.camera || !boardOf()) return [];
       const result = step(local.gesture, row, contextOf());
       local.gesture = result.state;
-      result.intents.forEach((intent) => {
+      result.intents.map(withClient).forEach((intent) => {
         const effect = LOCAL_EFFECTS[intent.type];
         if (effect) effect(intent);
         emit(intent);
@@ -862,6 +875,8 @@
       },
       keydown: (event) => {
         if (!isRow(KEYS, event.key) || event.ctrlKey || event.metaKey || event.altKey) return;
+        // A key that is the board's only with Shift (F10: the menu key of a keyboard with none) is left to the page without it.
+        if (KEYS[event.key].needsShift === true && !event.shiftKey) return;
         const putsAway = KEYS[event.key].act === 'putAway';
         // The put-away key (Escape) is the board's only while the board has something in hand: a gesture, a
         // ruler, a chosen piece, or the cell cursor. With nothing in hand it is left untouched for whatever
@@ -1410,6 +1425,10 @@
    * @param {{top?: number, right?: number, bottom?: number, left?: number}} [props.insets]  CSS pixels panels cover on each side
    * @param {string} [props.label]            what a screen reader calls the board
    * @param {function(Object): void} [props.onIntent]  every event, as { type, ... }; each also has its own callback (onPieceMoved, onPinged ...)
+   * @param {function({target: Object, point: Object, screen: Object, client: Object, how: string}): void} [props.onContextPressed]  the person asked for the menu of what is under their hand: a right click that did not move
+   *   past the slop (one that moved is a pan), a long press on a piece, a door or a thing (terrain with `isThing`; on open ground it pings), or the menu key (ContextMenu, or Shift and F10) on the focused piece or the cell cursor.
+   *   `target`: { kind: 'piece', id } | { kind: 'door', x, y, side, isOpen } | { kind: 'cell', x, y }; `point`: where, in cells; `screen`: where, CSS pixels from the board's top left corner; `client`: the same in the window's pixels
+   *   (place a menu there); `how`: 'mouse' | 'touch' | 'pen' | 'key'. The board opens nothing and changes nothing itself; no capability is needed, and what the menu offers is the page's to decide
    * @param {function(Object): void} [props.onReady]   handed { fit, centreOn, toBoard, toClient, camera, stats, labels } once mounted
    * @complexity a repaint is O(cells in view + things drawn); a pan or zoom repaints, moves one element and restyles none; a render is O(pieces)
    * @example html`<${Kit.ui.Board} board=${board} light=${light} pieces=${pieces} can=${{ movePieces: ['wren'] }} onPieceMoved=${(move) => send(move)} />`

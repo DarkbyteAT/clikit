@@ -52,7 +52,7 @@ type Cell = { x: number; y: number };
 /** A point of the board, in cells; (3.5, 2.5) is the centre of cell (3, 2). */
 type Point = { x: number; y: number };
 
-/** What a cell or a boundary holds: Kit.tabletop's Terrain. Only id, label and isDoor are read by the board. */
+/** What a cell or a boundary holds: Kit.tabletop's Terrain. Only id, label, isDoor and isThing are read by the board. */
 type Terrain = {
   id: string;            // picks a row of the terrain looks ('floor', 'wall', 'rough', 'door', 'door-open', 'pillar', 'crate', 'brazier', or the product's own)
   label: string;         // read out by a screen reader
@@ -60,6 +60,7 @@ type Terrain = {
   blocksMove?: boolean;  // the same; a door is open when it blocks neither
   moveCost?: number;
   isDoor?: boolean;
+  isThing?: boolean;     // the page's word that this ground can be pressed on for a menu: a long press on it is a `contextPressed` (target kind 'cell') and not a ping. Never inferred from the id or the blocking
 };
 
 /** The ground: a Kit.grid of Terrain as Kit.tabletop.boardOf returns it, or anything with these members. */
@@ -313,6 +314,7 @@ type BoardEventHandlers = {
   onRulerChanged?(event: { points: Point[]; distance: number; cells: number }): void;   // while measuring, at most 20 a second
   onRulerEnded?(event: { points: Point[]; distance: number; cells: number }): void;     // points empty: the ruler was put away
   onPinged?(event: { x: number; y: number; pullsView: boolean }): void;
+  onContextPressed?(event: ContextPress): void;              // the person asked for the menu of what is under their hand; see below
   onMarkAdded?(event: { mark: Omit<Mark, 'id' | 'owner'> }): void;                       // the page or server names it and says whose it is
   onMarksErased?(event: { ids: string[] }): void;            // only marks can.erase allows
   onTemplatePlaced?(event: { shape: Template['shape']; origin: Point; direction: number; size: number; width?: number; colour?: string; cells: Cell[] }): void;
@@ -322,8 +324,31 @@ type BoardEventHandlers = {
   onPointerMoved?(event: { point: Point | null }): void;     // where this person points, at most 20 a second; null: the pointer left
 };
 type BoardIntent = { type: 'pieceMoved' | 'pieceChosen' | 'pieceHovered' | 'cellChosen' | 'doorToggled' | 'rulerChanged' | 'rulerEnded'
-  | 'pinged' | 'markAdded' | 'marksErased' | 'templatePlaced' | 'fogPainted' | 'cameraChanged' | 'cellFocused' | 'pointerMoved' } & Record<string, unknown>;
+  | 'pinged' | 'contextPressed' | 'markAdded' | 'marksErased' | 'templatePlaced' | 'fogPainted' | 'cameraChanged' | 'cellFocused' | 'pointerMoved' } & Record<string, unknown>;
 ```
+
+**The context press** is how a page opens a menu on what was pressed. The board opens nothing itself and needs no capability
+for it (a spectator may open a menu; what it holds is the page's to decide).
+
+```ts
+type ContextTarget =
+  | { kind: 'piece'; id: string }                                              // a creature, a thing standing on the board: any piece
+  | { kind: 'door'; x: number; y: number; side: 'north' | 'west' | null; isOpen: boolean }   // as `doorToggled` gives it, whether or not the person may work it
+  | { kind: 'cell'; x: number; y: number };                                    // the ground, and a thing of the ground (terrain with `isThing`)
+type ContextPress = {
+  target: ContextTarget;
+  point: Point;                    // where, in cells: the pointer's point; for a key, the focused piece's middle or the cursor cell's centre
+  screen: { x: number; y: number };   // CSS pixels from the board's top left corner
+  client: { x: number; y: number };   // the same in the window's pixels (`clientX`, `clientY`): place the menu here
+  how: 'mouse' | 'touch' | 'pen' | 'key';
+};
+```
+
+A press that lands off the board's cells is not a context press. A pointer finds its target as a tap does (the piece under it, else a
+door, else a piece within half of `pieceLeastPress` of its centre, else the cell); a key finds the focused piece, else what stands on the
+cell cursor (a door that fills the cell, else the cell), so a door on a cell's edge is reached by the pointer only. The right button's
+click is told from its drag by the same slop as a tap (the gestures' `TUNING.slop`, CSS pixels by pointer type); the long press
+is the gestures' `TUNING.longPressMs`.
 
 `Kit.ui.BoardTools` (the rail) has its own two: `onTool(tool: Tool)` and `onMarksCleared()`.
 
@@ -363,9 +388,11 @@ Every button is 40 CSS pixels a side, 44 where the pointer is a finger, and none
 | Drag a piece | select | local preview with the cells crossed and the distance (used and left when `overlays.reach` has a budget); on release `pieceMoved`. Only pieces in `can.movePieces` |
 | Tap a piece / a cell | select | `pieceChosen` / `cellChosen`. A tap off every disc within half of `pieceLeastPress` (44 px) of a piece's centre chooses the nearest such piece, while no piece is chosen; with one chosen, a tap beside any piece is its cell, so the chosen piece can be moved one cell |
 | Tap a door | select, with `can.toggleDoors` | `doorToggled` |
-| Drag empty ground; drag with the middle or right button; two-finger drag; drag with the pan tool | any | pan |
+| Drag empty ground; drag with the middle button; drag with the right button past the slop; two-finger drag; drag with the pan tool | any | pan |
+| Right click that does not move past the slop; menu key (ContextMenu) or Shift and F10, on the focused piece or the cell cursor | any | `contextPressed`, with the piece, door or cell under it, where, and how (`mouse`, `pen` or `key`). No capability needed |
 | Wheel; pinch; + and - | any | zoom about the pointer or the pinch |
-| Long press (half a second, touch or mouse); Alt and click; tap with the ping tool | any | `pinged`, with `can.ping`. Shift, or `tool.pullsView`, asks views to follow when `can.pingPullsView` |
+| Long press (half a second, touch or mouse) on a piece, a door or a thing (terrain with `isThing`) | any | `contextPressed` (`how` is the pointer), whoever the person is |
+| Long press (half a second, touch or mouse) on open ground; Alt and click; tap with the ping tool | any | `pinged`, with `can.ping`. Shift, or `tool.pullsView`, asks views to follow when `can.pingPullsView` |
 | Drag | ruler | straight ruler, ends snapped by `tool.snap`, distance shown while dragging; `rulerChanged` then `rulerEnded`. It never bends round walls |
 | Tap, tap, tap; double tap or Enter to finish | ruler | a ruler with waypoints |
 | Drag | draw | a stroke, line, box or circle in `tool.colour`; on release `markAdded`. Tap with shape text places `tool.text` |

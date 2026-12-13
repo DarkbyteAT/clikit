@@ -45,6 +45,8 @@ const LONG_PRESS_WAIT_MS = 650;
  * CSS pixels from where it came down: each well inside a finger's slop (Kit.boardGestures.TUNING.slop.touch, 10).
  */
 const TREMBLE = { cell: { x: 8, y: 6 }, pointerId: 21, offsets: [{ x: 3, y: 0 }, { x: 0, y: 3 }, { x: -3, y: -2 }] };
+/** The right button on the bare board: how far (CSS pixels) a click may land from where the hand pressed and still be where it pressed, and how far, in how many moves, a right drag goes. */
+const CONTEXT = { slack: 1, dragPixels: 40, dragSteps: 4 };
 /** The pan tried on a piece that is not the player's: how far the hand goes, CSS pixels, and how close the board must follow. */
 const PAN = { x: 60, y: 10, slack: 4 };
 /** Where the note is placed: this many cells south of Wren, on the open floor of the nave's door. */
@@ -1048,7 +1050,45 @@ async function bareChecks({ page, settle, shot }) {
   await page.keyboard.press('Escape');
   check('and with the hand empty again the page hears Escape again', (await heard()).length === 2, await heard());
 
-  // a still press is judged to be a long one a frame after its time is up, so a move the page had not heard
+  // (page team e) a person asks for the menu of what is under their hand: the right button, a long press, the menu key
+  await page.evaluate(mountBare, [BARE.desk, BARE, { can: { movePieces: 'all', ping: true } }]);
+  await settle();
+  const menuHeard = () => bare(() => window.bare.intents.filter((intent) => intent.type === 'contextPressed').map((intent) => ({ target: intent.target, how: intent.how, client: intent.client })));
+  const middleOfBox = (box) => ({ x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 });
+  const onDisc = middleOfBox((await bare(bareLayout)).alone.disc), onGround = middleOfBox(await page.evaluate(cellsBox, [TREMBLE.cell, TREMBLE.cell]));
+  const isWhereClicked = (heard, point) => Math.abs(heard.client.x - point.x) <= CONTEXT.slack && Math.abs(heard.client.y - point.y) <= CONTEXT.slack;
+  await bare(() => window.bare.intents.splice(0));
+  await page.mouse.click(onDisc.x, onDisc.y, { button: 'right' });
+  await settle();
+  const rightOnPiece = await menuHeard();
+  check('a right click on a piece asks for its menu: the piece, the mouse, and the window\'s pixels where the hand was', rightOnPiece.length === 1 && rightOnPiece[0].target.kind === 'piece' && rightOnPiece[0].target.id === 'alone' && rightOnPiece[0].how === 'mouse' && isWhereClicked(rightOnPiece[0], onDisc), rightOnPiece);
+  await bare(() => window.bare.intents.splice(0));
+  await page.mouse.click(onGround.x, onGround.y, { button: 'right' });
+  await settle();
+  const rightOnGround = await menuHeard();
+  check('a right click on open ground asks for the menu of its cell', rightOnGround.length === 1 && JSON.stringify(rightOnGround[0].target) === JSON.stringify({ kind: 'cell', x: TREMBLE.cell.x, y: TREMBLE.cell.y }) && isWhereClicked(rightOnGround[0], onGround), rightOnGround);
+  await bare(() => window.bare.intents.splice(0));
+  await page.mouse.move(onGround.x, onGround.y);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(onGround.x + CONTEXT.dragPixels, onGround.y, { steps: CONTEXT.dragSteps });
+  await page.mouse.up({ button: 'right' });
+  await settle();
+  const rightDragged = await bare(() => window.bare.intents.map((intent) => intent.type));
+  check('a right drag still pans the board, and asks for no menu', rightDragged.includes('cameraChanged') && !rightDragged.includes('contextPressed'), rightDragged);
+  await bare(() => {
+    window.heardF10 = [];
+    document.addEventListener('keydown', (event) => event.key === 'F10' && window.heardF10.push(event.defaultPrevented));
+    window.bare.intents.splice(0);
+  });
+  await page.focus('#bare-board [data-piece="alone"]');
+  await page.keyboard.press('ContextMenu');
+  await page.keyboard.press('Shift+F10');
+  await page.keyboard.press('F10');
+  await settle();
+  const byKey = { heard: await menuHeard(), f10: await bare(() => window.heardF10.slice()) };
+  check('the menu key, and Shift and F10, ask for the menu of the focused piece (the page does not also hear Shift and F10); F10 alone is left to the page, its default untouched', byKey.heard.length === 2 && byKey.heard.every((entry) => entry.how === 'key' && entry.target.id === 'alone') && String(byKey.f10) === 'true,false', byKey);
+
+
   // yet (a slow frame, a loaded machine) is heard first. The test takes the board's long-press timer and the
   // frame it asks for into its own hands, so the order is the test's and not the machine's.
   await page.evaluate(mountBare, [BARE.desk, BARE, { can: { movePieces: 'all', ping: true } }]);
@@ -1065,11 +1105,12 @@ async function bareChecks({ page, settle, shot }) {
     await bare(() => window.heldPress.frameComes());
     await page.mouse.up();
     await settle();
-    return bare(() => window.bare.intents.map((intent) => intent.type).filter((type) => type === 'pinged' || type === 'pieceMoved'));
+    return bare(() => window.bare.intents.map((intent) => intent.type).filter((type) => type === 'pinged' || type === 'pieceMoved' || type === 'contextPressed'));
   };
-  const lateDrag = await pressedLong(true), stillHold = await pressedLong(false);
+  // The still hold goes first: the drag leaves its move standing until the page answers or the board lets it go, and a press made where the piece is drawn then would be made where the board no longer holds it.
+  const stillHold = await pressedLong(false), lateDrag = await pressedLong(true);
   await bare(() => window.heldPress.release());
-  check('a drag whose first move is heard after the long press\'s time is up, but before the next frame, is a drag; a press still unmoved at that frame is a ping', String(lateDrag) === 'pieceMoved' && String(stillHold) === 'pinged', { lateDrag, stillHold });
+  check('a drag whose first move is heard after the long press\'s time is up, but before the next frame, is a drag; a press on a piece still unmoved at that frame asks for its menu', String(lateDrag) === 'pieceMoved' && String(stillHold) === 'contextPressed', { lateDrag, stillHold });
 
   // a finger never lies quite still: a press that trembles inside the slop is one press, timed from when it was
   // made. A board that set its timer again at each tremble would never hear a long press from a real finger.

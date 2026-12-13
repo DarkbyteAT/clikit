@@ -2774,3 +2774,23 @@ with the square board's dots (the owner calls the dots an eyesore; the audit ask
 pictures only), and that a viewer is sent the map's picture (the viewer-view has no art row, as before).
 **Limit.** A wall on a hexagon is named by the side it is given on, not by a name shared by the two cells, so a map
 that lays the same boundary twice from both cells has two walls that look as one.
+
+## The board reports a context press, and a long press on something opens its menu instead of pinging
+
+**Decision.** `Kit.ui.Board` raises `contextPressed` ({ target, point, screen, client, how }) where a person asks for the
+menu of what is under their hand: a right click that does not move past the pointer's slop, a long press on a piece, a
+door or a thing, and the menu key (ContextMenu, or Shift and F10) on the focused piece or the cell cursor. `target` is a
+piece by id, a door as `doorToggled` gives it, or a cell. A right drag still pans, from where it was pressed. A long
+press on open ground still pings. A "thing" is a piece, or terrain the page marks `isThing`; the kit does not guess it
+from a terrain's id or whether it blocks. The board opens nothing and asks for no capability, so a spectator can be
+shown a menu of what the page lets them do. The machine (`Kit.boardGestures`) says where in the board's own pixels;
+the view adds the window's (`client`), the one fact it cannot know.
+**Why.** A game master and a player need the menu games and tabletop sites give: right click at a desk, hold on a phone,
+the menu key on a keyboard. The right button used to pan at once, so a click on it could say nothing.
+**Rejected:** a `contextmenu` DOM event as the source (it fires after a right drag, from a touch's long press on some
+phones and from the keyboard with no point, so the board could not tell a click from a pan, or one source from
+another); a new threshold for the right click (the tap's slop already says how far a hand may slip); reading "thing"
+from the terrain's name or blocking (a domain rule that only usually holds); long press as a menu everywhere (a press
+on open ground has nothing to open, and pointing is what it already does).
+**Not handled, not verified:** a Mac's control click (a primary-button press followed by a `contextmenu` event, which the board still
+swallows without raising anything), and a real finger's long press (tested as pointer events).
