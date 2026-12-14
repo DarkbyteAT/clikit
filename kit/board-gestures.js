@@ -60,11 +60,12 @@
    * @property {{x0: number, y0: number, x1: number, y1: number}} [seen]  the cells "fit" shows; default: the whole board
    * @property {number} [pieceLeastPress]  CSS pixels; default TUNING.pieceLeastPress: a tap off a piece's disc within half of this of its centre chooses it, while no piece is chosen; 0: never
    * @property {'point'|'menu'} [longPressOnGround]  what a finger or pen held still on open ground (no piece, door or thing under it) asks for: 'point' (default) pings; 'menu' is a context press on the cell. A mouse held on ground always pings
+   * @property {Array<{id: string, x: number, y: number}>} [lights]  the lights the page lets be pressed, each at its middle in board units (the board hands those of its `glows` rows marked `isPressable`); absent: none, and a press near a light is a press on the ground
    */
   /** @typedef {{type: string} & Object<string, *>} Intent  one thing the person asked for; see kit/ui/board.js for each shape */
   /**
-   * What a context press lands on, as a row: a piece by id, a door as the board stores it, or else the cell.
-   * @typedef {{kind: 'piece', id: string} | {kind: 'door', x: number, y: number, side: (string|null), isOpen: boolean} | {kind: 'cell', x: number, y: number}} ContextTarget
+   * What a context press lands on, as a row: a piece by id, a door as the board stores it, a light by id, or else the cell.
+   * @typedef {{kind: 'piece', id: string} | {kind: 'door', x: number, y: number, side: (string|null), isOpen: boolean} | {kind: 'light', id: string} | {kind: 'cell', x: number, y: number}} ContextTarget
    */
   /**
    * The intent a context press gives: the page opens its menu for `target` at `screen`.
@@ -101,6 +102,13 @@
      * phone can be hit with a fingertip. A mouse keeps doorReach, which a pixel-exact pointer needs no more of.
      */
     doorLeastPress: 44,
+    /** How near a light's middle, in cells, a mouse press counts as on that light: about the flame's own size, so a light's pool, which is far wider, is not all pressable. */
+    lightReach: 0.35,
+    /**
+     * The least size, in CSS pixels, of the place a finger presses to work a light (44, as doorLeastPress): a touch
+     * within half of this of a light's middle is on it, however small the cells are drawn.
+     */
+    lightLeastPress: 44,
     /**
      * The least width, in CSS pixels, of what a finger paints with the fog tool: the brush grows past its
      * size in cells at a zoom where that is narrower than a fingertip, and is never smaller than one cell.
@@ -277,6 +285,29 @@
   const doorReachOf = (context, pointerType) => (pointerType === 'touch' || pointerType === 'pen' ? Math.max(TUNING.doorReach, TUNING.doorLeastPress / 2 / context.camera.zoom) : TUNING.doorReach);
 
   /**
+   * How near a light's middle, in cells, a press is on it: TUNING.lightReach, and for a finger (touch or pen) at
+   * least half of TUNING.lightLeastPress CSS pixels at the zoom the board is drawn at.
+   * @param {GestureContext} context
+   * @param {string} [pointerType]
+   * @returns {number} cells
+   */
+  const lightReachOf = (context, pointerType) => (pointerType === 'touch' || pointerType === 'pen' ? Math.max(TUNING.lightReach, TUNING.lightLeastPress / 2 / context.camera.zoom) : TUNING.lightReach);
+
+  /**
+   * The pressable light a point is on: the one whose middle is nearest within reach (the first listed on a tie).
+   * @complexity O(lights) time, O(1) space
+   * @param {Point} point  in board units
+   * @param {GestureContext} context
+   * @param {string} [pointerType]
+   * @returns {{id: string, x: number, y: number}|null}
+   */
+  const lightAt = (point, context, pointerType) => {
+    const reach = lightReachOf(context, pointerType);
+    const distanceTo = (light) => Math.hypot(light.x - point.x, light.y - point.y);
+    return (context.lights || []).reduce((nearest, light) => (distanceTo(light) <= reach && (!nearest || distanceTo(light) < distanceTo(nearest)) ? light : nearest), null);
+  };
+
+  /**
    * The radius, in cells, a fog brush paints with: the tool's size, and for a finger at least wide enough that the
    * cells it covers are TUNING.brushLeastPress CSS pixels across at this zoom.
    * @param {number} size  the tool's radius in cells
@@ -292,7 +323,7 @@
 
   /**
    * What a tap with the choosing tools picks: the piece under it, else a door the person may work, else a piece
-   * whose centre is within reach (the nearest: a small piece pressed beside its disc), else the cell. A name
+   * whose centre is within reach (the nearest: a small piece pressed beside its disc), else a light the page lets be pressed, else the cell. A name
    * label is ground (a press on it goes to the cell beneath) unless the tool says names are being picked
    * (`tool.picksNames`: the page is asking for a creature), when it picks its piece.
    * @param {Point} point
@@ -310,6 +341,8 @@
     if (door) return [{ type: 'doorToggled', ...door }];
     const near = pieceNear(context.pieces || [], point, context.isUnder, reach, tiling);
     if (near) return [{ type: 'pieceChosen', id: near.id }];
+    const light = lightAt(point, context, pointerType);
+    if (light) return [{ type: 'lightPressed', id: light.id }];
     const cell = cellAt(point, tiling);
     if (!isOnBoard(cell, context.board)) return [];
     return [{ type: 'cellChosen', x: cell.x, y: cell.y }, ...(context.selected ? [{ type: 'pieceChosen', id: null }] : [])];
@@ -317,7 +350,7 @@
 
   /**
    * What a context press lands on: the piece under it, else a door (whether or not the person may work it: a menu
-   * is not the door's tap), else a piece whose centre is within reach, else the cell. As for a tap, a name label is
+   * is not the door's tap), else a piece whose centre is within reach, else a light the page lets be pressed, else the cell. As for a tap, a name label is
    * ground, and a point off the board is nothing.
    * @param {Point} point
    * @param {GestureContext} context
@@ -333,6 +366,8 @@
     if (door) return { kind: 'door', ...door };
     const near = pieceNear(context.pieces || [], point, context.isUnder, reach, tiling);
     if (near) return { kind: 'piece', id: near.id };
+    const light = lightAt(point, context, pointerType);
+    if (light) return { kind: 'light', id: light.id };
     const cell = cellAt(point, tiling);
     return isOnBoard(cell, context.board) ? { kind: 'cell', x: cell.x, y: cell.y } : null;
   };

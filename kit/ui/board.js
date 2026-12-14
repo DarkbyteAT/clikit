@@ -39,7 +39,7 @@
   /** The callback each intent of Kit.boardGestures is delivered to, beside `onIntent` which gets them all. */
   const INTENT_HANDLERS = {
     pieceMoved: 'onPieceMoved', pieceChosen: 'onPieceChosen', pieceHovered: 'onPieceHovered', cellChosen: 'onCellChosen', cellFocused: 'onCellFocused',
-    doorToggled: 'onDoorToggled', rulerChanged: 'onRulerChanged', rulerEnded: 'onRulerEnded', pinged: 'onPinged', contextPressed: 'onContextPressed', markAdded: 'onMarkAdded',
+    doorToggled: 'onDoorToggled', lightPressed: 'onLightPressed', rulerChanged: 'onRulerChanged', rulerEnded: 'onRulerEnded', pinged: 'onPinged', contextPressed: 'onContextPressed', markAdded: 'onMarkAdded',
     marksErased: 'onMarksErased', templatePlaced: 'onTemplatePlaced', fogPainted: 'onFogPainted', cameraChanged: 'onCameraChanged', pointerMoved: 'onPointerMoved',
   };
   /** Which named layers each canvas holds, lowest first. The pieces are elements between `regions` and `over`. */
@@ -566,6 +566,7 @@
       zoomLimits: local.props.zoomLimits,
       pieceLeastPress: local.props.pieceLeastPress,
       longPressOnGround: local.props.longPressOnGround,
+      lights: pressableLightsOf(),
       seen: seenOf(),
     });
 
@@ -976,6 +977,12 @@
     };
     /** Every light on the board: those handed in, then those of the ground. */
     const glowsOf = () => [...(local.props.glows || []), ...groundGlowsOf()];
+    /**
+     * The lights a press can land on: the rows handed in as `glows` that the page marked `isPressable`. A light of the ground
+     * (a brazier's own) is pressed as the cell it stands on, through `isThing`. Off by default, so no other game changes.
+     * @complexity O(glows) time and space, each pointer step
+     */
+    const pressableLightsOf = () => (local.props.glows || []).filter((glow) => glow.isPressable === true && typeof glow.id === 'string');
     /** Rows that pass (pings, effects), each with the moment it began: its own `at`, else when this board first saw it. */
     const begun = (passing, times) => (passing || []).map((row) => (typeof row.at === 'number' ? row : { ...row, at: times.get(row.id) || Date.now() }));
     const pingsOf = () => begun(local.props.pings, local.pingTimes);
@@ -1396,7 +1403,7 @@
    *   The board draws every cell it is handed, seen by this viewer or not, so hand a veil only to a viewer who may know those cells
    * @param {number} [props.gridStrength]       how strongly the grid lines are drawn, 0 to 1 (kept inside); 0.13 when left out
    * @param {number} [props.ambient]          0..1, default 1: how bright ground is that no pool of props.glows reaches (a scene lit by its own torches)
-   * @param {Array<Object>} [props.marks]     drawings; also props.rulers (other people's), props.pings, props.cursors, props.glows, props.art
+   * @param {Array<Object>} [props.marks]     drawings; also props.rulers (other people's), props.pings, props.cursors, props.glows (a row with `isPressable: true` and an `id` can be pressed: see `onLightPressed`), props.art
    * @param {Array<Object>} [props.effects]   passing effects on pieces: { id, pieceId, kind?, text?, colour?, at? }; kind is a row of props.effectLooks (default Kit.boardPicture.PIECE_EFFECTS: hit, miss, heal, note); at absent: the moment the board first saw the id
    * @param {Array<{id: string, cells: Array<{x: number, y: number}>, look?: string, label?: string, colour?: string}>} [props.regions]  named sets of cells drawn over the ground, the fog and the dark and under the pieces, in this order:
    *   who sees what, a hazard, claimed ground. Each is outlined along its own outer edge (holes too), tinted and hatched by its look, with its label on a chip at its edge. A region takes no press and changes no gesture.
@@ -1434,9 +1441,10 @@
    * @param {string} [props.label]            what a screen reader calls the board
    * @param {function(Object): void} [props.onIntent]  every event, as { type, ... }; each also has its own callback (onPieceMoved, onPinged ...)
    * @param {function({target: Object, point: Object, screen: Object, client: Object, how: string}): void} [props.onContextPressed]  the person asked for the menu of what is under their hand: a right click that did not move
-   *   past the slop (one that moved is a pan; a Mac's control click is one), a long press on a piece, a door or a thing (terrain with `isThing`; on open ground it pings, unless `longPressOnGround` is 'menu' and the hand is a finger or pen), or the menu key (ContextMenu, or Shift and F10) on the focused piece or the cell cursor.
-   *   `target`: { kind: 'piece', id } | { kind: 'door', x, y, side, isOpen } | { kind: 'cell', x, y }; `point`: where, in cells; `screen`: where, CSS pixels from the board's top left corner; `client`: the same in the window's pixels
+   *   past the slop (one that moved is a pan; a Mac's control click is one), a long press on a piece, a door, a pressable light or a thing (terrain with `isThing`; on open ground it pings, unless `longPressOnGround` is 'menu' and the hand is a finger or pen), or the menu key (ContextMenu, or Shift and F10) on the focused piece or the cell cursor.
+   *   `target`: { kind: 'piece', id } | { kind: 'door', x, y, side, isOpen } | { kind: 'light', id } | { kind: 'cell', x, y }; `point`: where, in cells; `screen`: where, CSS pixels from the board's top left corner; `client`: the same in the window's pixels
    *   (place a menu there); `how`: 'mouse' | 'touch' | 'pen' | 'key'. The board opens nothing and changes nothing itself; no capability is needed, and what the menu offers is the page's to decide
+   * @param {function({id: string}): void} [props.onLightPressed]  a tap (a press that did not move past the slop, with a choosing tool) on a light the page marked `isPressable` in `props.glows`: `id` is that row's. It needs no capability (the page decides who may switch a light), raises no `onCellChosen`, and a piece under the press wins. A mouse presses within TUNING.lightReach (0.35 cell) of the light's middle, a finger within half of TUNING.lightLeastPress (44 px). Rows not marked are only light
    * @param {function(Object): void} [props.onReady]   handed { fit, centreOn, toBoard, toClient, camera, stats, labels } once mounted
    * @complexity a repaint is O(cells in view + things drawn); a pan or zoom repaints, moves one element and restyles none; a render is O(pieces)
    * @example html`<${Kit.ui.Board} board=${board} light=${light} pieces=${pieces} can=${{ movePieces: ['wren'] }} onPieceMoved=${(move) => send(move)} />`

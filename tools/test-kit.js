@@ -2267,6 +2267,23 @@ for (const file of ['board-camera', 'board-geometry', 'walk', 'board-picture', '
     same(play([press(6.5, 6.1), lift(6.5, 6.1)], table({ can: {} })).intents, [{ type: 'cellChosen', x: 6, y: 6 }], 'without the capability the door is ground');
     assert.strictEqual(play([press(-2, -2), lift(-2, -2)]).intents.length, 0, 'off the board is nothing');
   });
+  test('board gestures: a light a page marks pressable is pressed by a tap or a context press, and a piece over it wins', () => {
+    const lights = [{ id: 'brazier', x: 4.5, y: 5.5 }, { id: 'under-wren', x: 2.5, y: 2.5 }];
+    const lit = table({ lights });
+    const contextIntent = (target, point, how = 'mouse') => ({ type: 'contextPressed', target, point, screen: at(point.x, point.y), how });
+    same(play([press(4.5, 5.5), lift(4.5, 5.5)], lit).intents, [{ type: 'lightPressed', id: 'brazier' }], 'a tap on the light: it is pressed, and the cell is not chosen');
+    same(play([press(4.5, 5.5), lift(4.5, 5.5)], table({ lights, can: undefined })).intents, [{ type: 'lightPressed', id: 'brazier' }], 'it needs no capability: the page decides who may switch it');
+    same(play([press(4.5, 5.5), lift(4.5, 5.5)]).intents, [{ type: 'cellChosen', x: 4, y: 5 }], 'control: a board handed no lights taps the cell as before');
+    same(play([press(4.8, 5.5), lift(4.8, 5.5)], lit).intents.map((intent) => intent.type), ['lightPressed'], 'a mouse within the light\'s reach of its middle presses it');
+    same(play([press(5.9, 5.5), lift(5.9, 5.5)], lit).intents.map((intent) => intent.type), ['cellChosen'], 'a mouse farther than that is on the ground');
+    same(play([press(5.0, 5.5, { pointerType: 'touch' }), lift(5.0, 5.5)], lit).intents.map((intent) => intent.type), ['lightPressed'], 'a fingertip is wider: it presses from as near as half the least press size');
+    same(play([press(2.5, 2.5), lift(2.5, 2.5)], lit).intents, [{ type: 'pieceChosen', id: 'wren' }], 'a light under a piece leaves the piece winning');
+    same(play([press(4.5, 5.5), lift(4.5, 5.5)], table({ lights, can: { ping: true }, tool: { id: 'ping' } })).intents.map((intent) => intent.type), ['pinged'], 'a tool that does not choose leaves the light alone, as it does a door');
+    same(play([press(4.5, 5.5, { button: 2 }), lift(4.5, 5.5)], lit).intents, [contextIntent({ kind: 'light', id: 'brazier' }, { x: 4.5, y: 5.5 })], 'a right click on a light is a context press on it');
+    same(play([press(2.5, 2.5, { button: 2 }), lift(2.5, 2.5)], lit).intents.map((intent) => intent.target), [{ kind: 'piece', id: 'wren' }], 'a piece over a light is the menu target');
+    same(play([press(4.5, 5.5, { pointerType: 'touch' }), { type: 'tick', time: 600 }, lift(4.5, 5.5, 700)], lit).intents, [contextIntent({ kind: 'light', id: 'brazier' }, { x: 4.5, y: 5.5 }, 'touch')], 'a finger held on a light asks for its menu, as on a piece, and does not ping');
+    same(play([press(4.5, 5.5, { button: 2 }), lift(4.5, 5.5)]).intents.map((intent) => intent.target), [{ kind: 'cell', x: 4, y: 5 }], 'control: with no lights the right click is the cell\'s');
+  });
   test('board gestures: a tap beside a piece drawn smaller than the least press size chooses it, until a piece is chosen', () => {
     // At 40 pixels a cell a disc is 33.6 pixels across, under the 44 a fingertip needs: a tap within 22 pixels
     // (0.55 cells) of wren's centre (2.5, 2.5) is wren's; its disc ends at 0.42 cells.

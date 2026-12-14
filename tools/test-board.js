@@ -1051,7 +1051,7 @@ async function bareChecks({ page, settle, shot }) {
   check('and with the hand empty again the page hears Escape again', (await heard()).length === 2, await heard());
 
   // (page team e) a person asks for the menu of what is under their hand: the right button, a long press, the menu key
-  await page.evaluate(mountBare, [BARE.desk, BARE, { can: { movePieces: 'all', ping: true } }]);
+  await page.evaluate(mountBare, [BARE.desk, BARE, { can: { movePieces: 'all', ping: true }, glows: [] }]);
   await settle();
   const menuHeard = () => bare(() => window.bare.intents.filter((intent) => intent.type === 'contextPressed').map((intent) => ({ target: intent.target, how: intent.how, client: intent.client })));
   const middleOfBox = (box) => ({ x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 });
@@ -1075,6 +1075,32 @@ async function bareChecks({ page, settle, shot }) {
   await settle();
   const rightDragged = await bare(() => window.bare.intents.map((intent) => intent.type));
   check('a right drag still pans the board, and asks for no menu', rightDragged.includes('cameraChanged') && !rightDragged.includes('contextPressed'), rightDragged);
+  // a light the page marks isPressable is pressed by a tap or a right click; one it does not mark is ground
+  const lightCentre = { x: TREMBLE.cell.x + 0.5, y: TREMBLE.cell.y + 0.5 };
+  const heardOfLight = () => bare(() => window.bare.intents.filter((intent) => ['lightPressed', 'contextPressed', 'cellChosen'].includes(intent.type)).map((intent) => ({ type: intent.type, id: intent.id, target: intent.target })));
+  // The right drag above panned the view, so where the light is on screen is asked of the board, not taken from before the pan.
+  const onLight = await page.evaluate(clientOfBoardPoint, lightCentre);
+  await page.evaluate(setBare, { glows: [{ id: 'brazier', ...lightCentre, radius: 3 }] });
+  await settle();
+  await bare(() => window.bare.intents.splice(0));
+  await page.mouse.click(onLight.x, onLight.y);
+  await settle();
+  const unmarkedLight = await heardOfLight();
+  check('a light the page did not mark pressable is ground: a tap chooses the cell and no light is pressed', unmarkedLight.length === 1 && unmarkedLight[0].type === 'cellChosen', unmarkedLight);
+  await page.evaluate(setBare, { glows: [{ id: 'brazier', ...lightCentre, radius: 3, isPressable: true }] });
+  await settle();
+  await bare(() => window.bare.intents.splice(0));
+  await page.mouse.click(onLight.x, onLight.y);
+  await settle();
+  const tappedLight = await heardOfLight();
+  check('a tap on a light marked isPressable raises lightPressed with its id, and chooses no cell', tappedLight.length === 1 && tappedLight[0].type === 'lightPressed' && tappedLight[0].id === 'brazier', tappedLight);
+  await bare(() => window.bare.intents.splice(0));
+  await page.mouse.click(onLight.x, onLight.y, { button: 'right' });
+  await settle();
+  const rightOnLight = await heardOfLight();
+  check('a right click on that light asks for the menu of the light', rightOnLight.length === 1 && rightOnLight[0].type === 'contextPressed' && JSON.stringify(rightOnLight[0].target) === JSON.stringify({ kind: 'light', id: 'brazier' }), rightOnLight);
+  await page.evaluate(setBare, { glows: [] });
+  await settle();
   await bare(() => {
     window.heardF10 = [];
     document.addEventListener('keydown', (event) => event.key === 'F10' && window.heardF10.push(event.defaultPrevented));

@@ -2814,3 +2814,21 @@ right button already opens the menu); turning every control-primary press into a
 event as the source of every context press (still rejected for the reasons of the previous entry).
 **Not handled, not verified:** the order of events for a control click was only tested as dispatched events (press, `contextmenu`,
 lift) in a headless browser, not on a real Mac in each browser; and a Windows or Linux user cannot control click for a menu.
+
+## A light the page marks pressable can be tapped, and has a context target
+
+**Decision.** A row of `Kit.ui.Board`'s `glows` with `isPressable: true` and an `id` can be pressed. A tap with a choosing tool,
+off every piece, name and door and off any piece within reach, raises `lightPressed` (`onLightPressed`, `{ id }`) and no
+`cellChosen`; a right click, a control click or a long press on it is a `contextPressed` with target `{ kind: 'light', id }`.
+A piece under the press wins, as it does over a door. A mouse is on a light within `TUNING.lightReach` (0.35 cell) of its middle, a
+finger within half of `TUNING.lightLeastPress` (44 px), as doors have `doorReach` and `doorLeastPress`. It needs no capability:
+the page decides who may switch a light. Rows not marked, and every game that hands none, behave as before. The hit test is in
+`Kit.boardGestures` (the board hands it the marked rows as `context.lights`), so it runs without a browser.
+**Why.** The game master switches a light by pressing it on the board; only a list could do it, because the board raised nothing
+for a press on a light. The door pattern (a target kind, a tap intent, a tuned reach) already answers the same need.
+**Rejected:** pressing anywhere in a light's pool (a pool is several cells wide and would swallow every tap on the ground it
+lights); a new `can` capability (a light has no rule of the kit's to guard, and the page already chooses what to mark);
+making every glow pressable (it would change what a tap on lit ground does in every game); reading the ground's own lights
+(a brazier) as lights (they have no id and are already reached as a cell with `isThing`).
+**Not handled, not verified:** the keyboard reaches no light (a key finds the focused piece or the cell cursor, as for a door on an
+edge); a light in unseen ground is the page's to leave out; a real finger on a phone was tested as pointer events only.

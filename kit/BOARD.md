@@ -142,7 +142,7 @@ type Mark = {
 type LiveRuler = { owner: string; name?: string; colour?: string; points: Point[]; distance?: number };   // distance omitted: measured here
 type Ping = { id: string; owner?: string; name?: string; colour?: string; x: number; y: number; at?: number; pullsView?: boolean };   // at: milliseconds on the clock of Date.now(); absent: the moment the board first saw this id
 type Cursor = { owner: string; name?: string; colour?: string; x: number; y: number };
-type Glow = { id: string; x: number; y: number; radius: number; colour?: string; flicker?: boolean };   // a pool of warm light, cosmetic; radius in cells
+type Glow = { id: string; x: number; y: number; radius: number; colour?: string; flicker?: boolean; isPressable?: boolean };   // a pool of warm light; radius in cells. Cosmetic unless the page sets isPressable: then a press on the light's middle (see onLightPressed)
 
 type ToolId = 'select' | 'pan' | 'ruler' | 'ping' | 'draw' | 'erase' | 'template' | 'fog';
 type Tool = {
@@ -312,6 +312,7 @@ type BoardEventHandlers = {
   onPieceHovered?(event: { id: string | null }): void;
   onCellChosen?(event: Cell): void;
   onDoorToggled?(event: { x: number; y: number; side: 'north' | 'west' | null; isOpen: boolean }): void;   // side null: a door that fills a cell. isOpen: as it stood when pressed
+  onLightPressed?(event: { id: string }): void;              // a tap on a Glow with isPressable (its id): no capability needed, no cellChosen; a piece under the press wins; the page switches the light
   onRulerChanged?(event: { points: Point[]; distance: number; cells: number }): void;   // while measuring, at most 20 a second
   onRulerEnded?(event: { points: Point[]; distance: number; cells: number }): void;     // points empty: the ruler was put away
   onPinged?(event: { x: number; y: number; pullsView: boolean }): void;
@@ -324,7 +325,7 @@ type BoardEventHandlers = {
   onCellFocused?(event: Cell): void;                         // the keyboard cursor moved to this cell
   onPointerMoved?(event: { point: Point | null }): void;     // where this person points, at most 20 a second; null: the pointer left
 };
-type BoardIntent = { type: 'pieceMoved' | 'pieceChosen' | 'pieceHovered' | 'cellChosen' | 'doorToggled' | 'rulerChanged' | 'rulerEnded'
+type BoardIntent = { type: 'pieceMoved' | 'pieceChosen' | 'pieceHovered' | 'cellChosen' | 'doorToggled' | 'lightPressed' | 'rulerChanged' | 'rulerEnded'
   | 'pinged' | 'contextPressed' | 'markAdded' | 'marksErased' | 'templatePlaced' | 'fogPainted' | 'cameraChanged' | 'cellFocused' | 'pointerMoved' } & Record<string, unknown>;
 ```
 
@@ -335,6 +336,7 @@ for it (a spectator may open a menu; what it holds is the page's to decide).
 type ContextTarget =
   | { kind: 'piece'; id: string }                                              // a creature, a thing standing on the board: any piece
   | { kind: 'door'; x: number; y: number; side: 'north' | 'west' | null; isOpen: boolean }   // as `doorToggled` gives it, whether or not the person may work it
+  | { kind: 'light'; id: string }                                              // a Glow the page marked isPressable, by its id
   | { kind: 'cell'; x: number; y: number };                                    // the ground, and a thing of the ground (terrain with `isThing`)
 type ContextPress = {
   target: ContextTarget;
@@ -346,8 +348,8 @@ type ContextPress = {
 ```
 
 A press that lands off the board's cells is not a context press. A pointer finds its target as a tap does (the piece under it, else a
-door, else a piece within half of `pieceLeastPress` of its centre, else the cell); a key finds the focused piece, else what stands on the
-cell cursor (a door that fills the cell, else the cell), so a door on a cell's edge is reached by the pointer only. The right button's
+door, else a piece within half of `pieceLeastPress` of its centre, else a pressable light, else the cell); a key finds the focused piece, else what stands on the
+cell cursor (a door that fills the cell, else the cell), so a door on a cell's edge, and a light, are reached by the pointer only. A mouse is on a light within `TUNING.lightReach` (0.35 cell) of its middle, a finger within half of `TUNING.lightLeastPress` (44 px), not anywhere in its pool; a page hands `isPressable` only on lights the viewer may see. The right button's
 click is told from its drag by the same slop as a tap (the gestures' `TUNING.slop`, CSS pixels by pointer type); the long press
 is the gestures' `TUNING.longPressMs`.
 
@@ -389,10 +391,11 @@ Every button is 40 CSS pixels a side, 44 where the pointer is a finger, and none
 | Drag a piece | select | local preview with the cells crossed and the distance (used and left when `overlays.reach` has a budget); on release `pieceMoved`. Only pieces in `can.movePieces` |
 | Tap a piece / a cell | select | `pieceChosen` / `cellChosen`. A tap off every disc within half of `pieceLeastPress` (44 px) of a piece's centre chooses the nearest such piece, while no piece is chosen; with one chosen, a tap beside any piece is its cell, so the chosen piece can be moved one cell |
 | Tap a door | select, with `can.toggleDoors` | `doorToggled` |
+| Tap a light marked `isPressable` (off by default), with no piece under it | select | `lightPressed` with its `id`; no capability; no `cellChosen`. Right click, or a long press, on it is a `contextPressed` with target `{ kind: 'light', id }` |
 | Drag empty ground; drag with the middle button; drag with the right button past the slop; two-finger drag; drag with the pan tool | any | pan |
 | Right click that does not move past the slop; a Mac's control click (a primary press of a mouse that the browser follows with a `contextmenu` event, within the slop: the press itself chooses and pings nothing); menu key (ContextMenu) or Shift and F10, on the focused piece or the cell cursor | any | `contextPressed`, with the piece, door or cell under it, where, and how (`mouse`, `pen` or `key`). No capability needed. A control press the browser sends no `contextmenu` event for (Windows, Linux) is an ordinary tap |
 | Wheel; pinch; + and - | any | zoom about the pointer or the pinch |
-| Long press (half a second, touch or mouse) on a piece, a door or a thing (terrain with `isThing`) | any | `contextPressed` (`how` is the pointer), whoever the person is |
+| Long press (half a second, touch or mouse) on a piece, a door, a pressable light or a thing (terrain with `isThing`) | any | `contextPressed` (`how` is the pointer), whoever the person is |
 | Long press (half a second, touch or mouse) on open ground, with `longPressOnGround` 'point' (default), or a mouse with either value; Alt and click; tap with the ping tool | any | `pinged`, with `can.ping`. Shift, or `tool.pullsView`, asks views to follow when `can.pingPullsView` |
 | Long press (half a second) of a finger or pen on open ground, with `longPressOnGround` 'menu' | any | `contextPressed` with target `{ kind: 'cell', x, y }`, `how` 'touch' or 'pen'; no ping |
 | Drag | ruler | straight ruler, ends snapped by `tool.snap`, distance shown while dragging; `rulerChanged` then `rulerEnded`. It never bends round walls |
