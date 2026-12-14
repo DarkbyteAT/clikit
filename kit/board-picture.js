@@ -464,6 +464,9 @@
     return { x0, y0, columns, rows, darkness, isClear };
   };
 
+  /** The smoothstep ease: 0 to 1 with no kink at either end, so what it shapes has no visible rim. @param {number} share 0 to 1 @returns {number} */
+  const smoothstep = (share) => share * share * (3 - 2 * share);
+
   /**
    * The fog over a range of cells: how dark each is drawn. A cell that is not seen is fully dark. A scene lit by
    * its own lights is darker away from them: `shade.ambient` is the brightness of ground no pool reaches, and
@@ -481,7 +484,7 @@
     return darknessOver(range, (x, y, index) => {
       const shown = isSeen(board, light, x, y) ? lightAt(board, light, x, y) : 0;
       // Light eases in towards a pool's middle (smoothstep), so its rim has no visible ring.
-      const reached = lit ? lit[index] * lit[index] * (3 - 2 * lit[index]) : 1;
+      const reached = lit ? smoothstep(lit[index]) : 1;
       return 1 - shown * (1 - gloom * (1 - reached));
     });
   };
@@ -650,6 +653,197 @@
       }
     }
     return { x0: box.x0, y0: box.y0, width, height, columns, rows, darkness };
+  };
+
+
+  /** What softShade does when its options say nothing: the blur and the ground edge in cells, the outline and the whole light as shares of the blurred ground. */
+  const SOFT_SHADE = { smoothCells: 0.5, outlineAt: 0.55, fullAt: 1, groundEdgeCells: 0.25 };
+
+  /** Half a texel: from the middle of a texel to the side it shares with its neighbour. */
+  const HALF_TEXEL = 0.5;
+  /** How far round a texel softShade looks for the most the blurred ground reaches, in cells. */
+  const PEAK_REACH_CELLS = 0.5;
+  /** The share of that peak at which the light is whole in a thin gap, so a gap one cell wide is as lit as wide ground. */
+  const MOST_OF_PEAK = 0.97;
+  /** The least the blurred ground must rise from the outline to the whole light, as a share: a gap that never rises this far is lit by what it does reach, never by a step. */
+  const LEAST_RISE = 0.05;
+  /** The outline of ground too small to reach `outlineAt` is this share of the most its blur reaches (80%: wide ground peaks at 1, so its outline is untouched, and a lone cell's contour stays close to its own side). */
+  const OUTLINE_MOST_OF_PEAK = 0.8;
+  /** A weight under this is no seen texels at all in reach (a blur of the seen light has nothing to average). */
+  const MOST_NOTHING = 1e-6;
+  /**
+   * The radius, in texels, of the box that makes a blur of this standard deviation when run twice (two boxes make a triangle of weights, near enough a bell).
+   * Two boxes of radius r have variance 2r(r + 1) / 3.
+   * @param {number} deviationTexels
+   * @returns {number} a whole number of texels, 0 for no blur
+   */
+  const blurRadiusOf = (deviationTexels) => (deviationTexels <= 0 ? 0 : Math.max(1, Math.round((Math.sqrt(1 + 6 * deviationTexels * deviationTexels) - 1) / 2)));
+  /** The weights of two box blurs of this radius run one after the other: a triangle, summing to 1, 4 x radius + 1 long. @param {number} radius @returns {Float32Array} */
+  const triangleKernel = (radius) => {
+    const boxWidth = 2 * radius + 1;
+    return Float32Array.from({ length: 2 * boxWidth - 1 }, (_unused, index) => (boxWidth - Math.abs(index - (boxWidth - 1))) / (boxWidth * boxWidth));
+  };
+  /**
+   * The highest value within a square reach of each texel: a grid of numbers with a running maximum along its rows and then its columns.
+   * @param {ArrayLike<number>} values  row by row
+   * @param {number} columns
+   * @param {number} rows
+   * @param {number} reach  texels each way
+   * @returns {Float32Array} a new grid
+   * @complexity O(texels x reach), two passes
+   */
+  const highestNear = (values, columns, rows, reach) => {
+    const along = new Float32Array(values.length);
+    const result = new Float32Array(values.length);
+    for (let row = 0; row < rows; row++) {
+      for (let column = 0; column < columns; column++) {
+        let highest = 0;
+        for (let step = -reach; step <= reach; step++) highest = Math.max(highest, values[row * columns + Math.min(columns - 1, Math.max(0, column + step))]);
+        along[row * columns + column] = highest;
+      }
+    }
+    for (let row = 0; row < rows; row++) {
+      for (let column = 0; column < columns; column++) {
+        let highest = 0;
+        for (let step = -reach; step <= reach; step++) highest = Math.max(highest, along[Math.min(rows - 1, Math.max(0, row + step)) * columns + column]);
+        result[row * columns + column] = highest;
+      }
+    }
+    return result;
+  };
+  /**
+   * A grid of numbers blurred by a kernel along its rows and then its columns; a grid's edge repeats its last texel.
+   * @param {ArrayLike<number>} values  row by row
+   * @param {number} columns
+   * @param {number} rows
+   * @param {Float32Array} kernel  odd length, centred, from triangleKernel
+   * @returns {Float32Array} a new grid
+   * @complexity O(texels x kernel length), two passes; index loops, as it runs per fog made
+   */
+  const blurred = (values, columns, rows, kernel) => {
+    const reach = (kernel.length - 1) / 2;
+    const along = new Float32Array(values.length);
+    const result = new Float32Array(values.length);
+    // Along a row (stride 1), then down a column (stride `columns`). Away from the grid's edge a tap needs no clamp, which is nearly every texel, so that case has no per-tap test.
+    const pass = (from, to, lineCount, lineLength, lineStep, stride) => {
+      for (let line = 0; line < lineCount; line++) {
+        const first = line * lineStep;
+        for (let position = 0; position < lineLength; position++) {
+          let total = 0;
+          if (position >= reach && position < lineLength - reach) {
+            for (let step = -reach; step <= reach; step++) total += kernel[step + reach] * from[first + (position + step) * stride];
+          } else {
+            for (let step = -reach; step <= reach; step++) total += kernel[step + reach] * from[first + Math.min(lineLength - 1, Math.max(0, position + step)) * stride];
+          }
+          to[first + position * stride] = total;
+        }
+      }
+    };
+    pass(values, along, rows, columns, columns, 1);
+    pass(along, result, columns, rows, 1, columns);
+    return result;
+  };
+  /**
+   * The distance, in texels, from each texel to the nearest solid one (0 for a solid one): two passes of the 3-4 chamfer, which is within
+   * 8 percent of the straight distance. A grid with nothing solid is all far.
+   * @param {Uint8Array} isSolid  1 for solid, row by row
+   * @param {number} columns
+   * @param {number} rows
+   * @returns {Float32Array}
+   * @complexity O(texels), two passes
+   */
+  const distanceToSolid = (isSolid, columns, rows) => {
+    const far = columns + rows;
+    const distance = new Float32Array(isSolid.length);
+    for (let index = 0; index < isSolid.length; index++) distance[index] = isSolid[index] ? 0 : far;
+    const look = (column, row, cost, best) => (column < 0 || column >= columns || row < 0 || row >= rows ? best : Math.min(best, distance[row * columns + column] + cost));
+    for (let row = 0; row < rows; row++) {
+      for (let column = 0; column < columns; column++) {
+        let best = distance[row * columns + column];
+        best = look(column - 1, row, 1, best);
+        best = look(column - 1, row - 1, Math.SQRT2, best);
+        best = look(column, row - 1, 1, best);
+        best = look(column + 1, row - 1, Math.SQRT2, best);
+        distance[row * columns + column] = best;
+      }
+    }
+    for (let row = rows - 1; row >= 0; row--) {
+      for (let column = columns - 1; column >= 0; column--) {
+        let best = distance[row * columns + column];
+        best = look(column + 1, row, 1, best);
+        best = look(column + 1, row + 1, Math.SQRT2, best);
+        best = look(column, row + 1, 1, best);
+        best = look(column - 1, row + 1, Math.SQRT2, best);
+        distance[row * columns + column] = best;
+      }
+    }
+    return distance;
+  };
+
+  /**
+   * A fog (a darkness map sampled to texels, see shadeTexels) with its edge made smooth. The fog of a viewer is dark over every cell they
+   * have not seen, and the ground of a cell not seen is not drawn at all, so the seen ground ends along the cells' own sides. Drawn
+   * as it comes, that edge is a staircase of squares however soft it is made. Here the outline is the outline of a blurred picture of
+   * the seen ground (a diagonal of steps becomes a line, a corner is rounded), and the light comes in from nothing at that outline.
+   *
+   * What is kept: a texel that was fully dark stays fully dark (the ground of an unseen cell is never lit); a seen texel keeps the
+   * light its cells gave it, blurred only among seen texels so the edge does not dim it twice; no light lies on ground at the very side of
+   * a cell that is not seen, where the ground stops, whatever the blur says; a gap one cell wide stays a gap.
+   *
+   * @param {{columns: number, rows: number, width: number, height: number, darkness: Uint8ClampedArray}} texels  from shadeTexels; not changed
+   * @param {Object} [options]
+   * @param {number} [options.smoothCells=0.5]   the blur that rounds the outline and evens out the light levels, in cells (about its standard deviation); 0 for none
+   * @param {number} [options.outlineAt=0.55]    how much of the blurred seen ground there must be for light to begin: 0.5 puts the outline where a straight edge of cells is; a little more keeps the first sliver of ground at an edge dark
+   * @param {number} [options.fullAt=1]          how much of it there must be for the light to be whole (in a gap too thin to reach this, what it does reach); the nearer this is to outlineAt, the harder the edge
+   * @param {number} [options.groundEdgeCells=0.25]  how far from a cell that is not seen the light takes to come in, in cells: the ground ends there, and a light there would show it end
+   * @returns {{columns: number, rows: number, width: number, height: number, darkness: Uint8ClampedArray}} the same grid with the new darkness (and the other fields of `texels`)
+   * @throws when smoothCells is below 0, outlineAt is not between 0 and fullAt, fullAt is over 1, or groundEdgeCells is not above 0
+   * @complexity O(texels x blur width), blur width about 4 x the blur's radius in texels; a handful of passes over the texels and no allocation per texel
+   * @example Kit.boardPicture.softShade(Kit.boardPicture.shadeTexels(Kit.boardPicture.fog(board, light), Kit.tiling.of('square'), 4, 120000)) // the fog of `light`, smooth at its edge
+   */
+  const softShade = (texels, options = {}) => {
+    const { smoothCells, outlineAt, fullAt, groundEdgeCells } = { ...SOFT_SHADE, ...options };
+    if (!(smoothCells >= 0)) throw new Error('Kit.boardPicture.softShade: smoothCells is ' + smoothCells + '; fix: pass 0 or more cells');
+    if (!(outlineAt >= 0 && outlineAt < fullAt && fullAt <= 1)) throw new Error('Kit.boardPicture.softShade: outlineAt ' + outlineAt + ' and fullAt ' + fullAt + ' are not 0 <= outlineAt < fullAt <= 1; fix: pass two shares of the blurred ground, the light beginning at the first and whole at the second');
+    if (!(groundEdgeCells > 0)) throw new Error('Kit.boardPicture.softShade: groundEdgeCells is ' + groundEdgeCells + '; fix: pass more than 0 cells');
+    const { columns, rows, darkness } = texels;
+    const texelsPerCell = columns / texels.width;
+    const kernel = triangleKernel(blurRadiusOf(smoothCells * texelsPerCell));
+    // One index loop makes the three grids the blurs and the distance start from (a hot path: made again whenever the light changes).
+    const isSolid = new Uint8Array(darkness.length);
+    const seenMask = new Float32Array(darkness.length);
+    const seenLight = new Float32Array(darkness.length);
+    for (let index = 0; index < darkness.length; index++) {
+      if (darkness[index] >= FULL_DARKNESS) {
+        isSolid[index] = 1;
+      } else {
+        seenMask[index] = 1;
+        seenLight[index] = 1 - darkness[index] / FULL_DARKNESS;
+      }
+    }
+    // The seen ground as a blurred picture: its outline (where it reads `outlineAt`) is smooth, the cells' staircase blurred away.
+    const groundShare = blurred(seenMask, columns, rows, kernel);
+    // What the blurred ground reaches within half a cell of each texel: a thin gap never reads as thick as wide ground, and its light is whole at what it does reach.
+    const nearbyShare = highestNear(groundShare, columns, rows, Math.round(PEAK_REACH_CELLS * texelsPerCell));
+    // Light of the seen texels, blurred among the seen texels only: the dark is not mixed in, as the outline is already its job.
+    const lightSum = blurred(seenLight, columns, rows, kernel);
+    // How far each seen texel is from a cell not seen, in cells: the chamfer distance between texel middles, less the half texel to the side they share.
+    const nearest = distanceToSolid(isSolid, columns, rows);
+    const softened = new Uint8ClampedArray(darkness.length);
+    for (let index = 0; index < softened.length; index++) {
+      if (isSolid[index]) {
+        softened[index] = FULL_DARKNESS;
+        continue;
+      }
+      const fromGroundEdge = Math.max(0, (nearest[index] - HALF_TEXEL) / texelsPerCell);
+      // Ground too small to blur to the outline (a cell seen on its own) has its outline at its own share of that ground's peak, so it is not closed.
+      const outline = Math.min(outlineAt, nearbyShare[index] * OUTLINE_MOST_OF_PEAK);
+      const whole = Math.max(outline + LEAST_RISE, Math.min(fullAt, nearbyShare[index] * MOST_OF_PEAK));
+      const comeIn = smoothstep(Kit.math.clamp((groundShare[index] - outline) / (whole - outline))) * smoothstep(Kit.math.clamp(fromGroundEdge / groundEdgeCells));
+      const light = groundShare[index] > MOST_NOTHING ? (lightSum[index] / groundShare[index]) * comeIn : 0;
+      softened[index] = Math.round(FULL_DARKNESS * (1 - light));
+    }
+    return { ...texels, darkness: softened };
   };
 
   /**
@@ -887,13 +1081,18 @@
     const wordsOf = (piece) => (piece.note ? [piece.note] : knownStates(piece).map((id) => states[id].words).filter(Boolean));
     // A label is as long as everything set on it: the name, the words of its states, and its figures where they show.
     const lettersOf = (piece) => [piece.name, ...wordsOf(piece), ...(names && names.withFigures ? [piece.barLabel, piece.elevation] : [])].filter(Boolean).join(' ').length;
-    const layout = names ? Kit.boardGeometry.nameLayout(everyPlaced, { ...names, lettersOf }) : null;
+    // What a label says after the name (the words of a state, the figures) is never cut: only the name is, so the numbers stay whole.
+    const fixedLettersOf = (piece) => {
+      const after = [...wordsOf(piece), ...(names && names.withFigures ? [piece.barLabel, piece.elevation] : [])].filter(Boolean);
+      return after.length ? after.join(' ').length + 1 : 0;
+    };
+    const layout = names ? Kit.boardGeometry.nameLayout(everyPlaced, { ...names, lettersOf, fixedLettersOf }) : null;
     const placeRows = (names && names.places) || Kit.boardGeometry.NAME_PLACES;
     // Where the label lies, in cells, for a press on a name; none when names are not placed or this one is held back.
     const boxOf = (placed) => {
       const laid = layout ? layout.get(placed.piece.id) : null;
       const place = laid ? placeRows.find((row) => row.id === laid.place) : null;
-      return place ? Kit.boardGeometry.nameBox(placed, place, lettersOf(placed.piece), names.cellPixels || Kit.boardGeometry.DEFAULT_CELL_PIXELS, laid.cells === null ? undefined : laid.cells) : null;
+      return place ? Kit.boardGeometry.nameBox(placed, place, lettersOf(placed.piece), names.cellPixels || Kit.boardGeometry.DEFAULT_CELL_PIXELS, laid.cells === null ? undefined : laid.cells, fixedLettersOf(placed.piece)) : null;
     };
     const ghostRows = Kit.boardGeometry.placedPieces(allPieces.filter(isGhost), () => false, tiling).map((placed) => {
       const piece = /** @type {Object} */ (placed.piece), stateIds = knownStates(piece);
@@ -1292,6 +1491,6 @@
   Kit.boardPicture = {
     NAMES_SHOW, DEFAULT_NAMES_SHOW, revealOf,
     LAYERS, LIGHT, TERRAIN_LOOKS, PIECE_STATES, PIECE_EFFECTS, PIECE_EFFECT, REGION_LOOKS, AREA_LOOKS, AREA_TIERS, TARGET_LOOKS, FIGURES, DETAIL_BANDS, PING, TABLES, tablesFor,
-    lightAt, isSeen, lookOf, lookGlows, detailFor, ground, walls, fog, veil, rimOf, seenRuns, seenOverlays, cellsShade, overlayShapes, gridLines, gridEdges, shadeTexels, rulerShape, pingRings, effectRows, pieceRows, regionRows, regionWords, areaRows, areasOfOverlays, areaRowsOfOverlays, edgePlaces, labelPlaces, isInside, cellLabel, seenRange, cut,
+    lightAt, isSeen, lookOf, lookGlows, detailFor, ground, walls, fog, veil, rimOf, seenRuns, seenOverlays, cellsShade, overlayShapes, gridLines, gridEdges, shadeTexels, softShade, rulerShape, pingRings, effectRows, pieceRows, regionRows, regionWords, areaRows, areasOfOverlays, areaRowsOfOverlays, edgePlaces, labelPlaces, isInside, cellLabel, seenRange, cut,
   };
 })();

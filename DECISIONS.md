@@ -2832,3 +2832,25 @@ making every glow pressable (it would change what a tap on lit ground does in ev
 (a brazier) as lights (they have no id and are already reached as a cell with `isThing`).
 **Not handled, not verified:** the keyboard reaches no light (a key finds the focused piece or the cell cursor, as for a door on an
 edge); a light in unseen ground is the page's to leave out; a real finger on a phone was tested as pointer events only.
+
+## The board's fog edge is a smooth outline of the seen ground, and a label is cut at its name alone
+
+**Decision.** The fog the board lays over unseen ground is made by `Kit.boardPicture.softShade` from the per cell map, sampled at `SHADE_LOOK.texelsPerCell` (4)
+texels a cell. The outline is where a blur of the seen ground (a triangle kernel about half a cell wide) reads 55%, so a diagonal of steps is a line and a corner is
+rounded. Light comes in from nothing over the first quarter cell from a cell not seen, then follows the cells' own light levels (blurred among seen texels only), and
+its peak is read near each texel (within half a cell), so a gap one cell wide, and a cell seen on its own, stay lit. Texels of cells not seen stay fully dark.
+Only the fog is softened: a game master's `veils` and the `veil` cut a viewer's marks are drawn with keep their cell's edge, since a test (and privacy) hold them to
+exactly their cells. The data stays one number a cell. A name plate is cut at its name alone: the name has the old cap (`NAME_BOX.mostCells`, 3.4 cells) and the words
+and figures come on top of it (`nameBox` and `nameLayout` take `fixedLettersOf`), and a cut label keeps room for its figures and a few letters of its name. In the page the
+name is the one shrinking, ellipsised part of a flex row, and the words and figures do not shrink.
+**Why.** The seen ground was drawn to the cell's side and the old bilinear fog was only half dark there, so the stair of cells showed as a hard rim (the verifier's gaps 6
+and 8, the pictures in `shots/kit-edge`); a plate cut its whole text with an ellipsis, so "Sentry hidden 1..." lost the hit points the viewer needs most.
+**Cost.** `softShade` takes 3 ms for 600 cells, 4 ms for 2400 and 10.6 ms for 9600 (the texel cap, 120000 texels), measured in node here, once whenever the light changes, not
+a frame. `bench --strict` does not regress. The fog image is about 16 times the texels it was on squares.
+**Rejected:** a blurred distance to the unseen cells with a feather (a corridor one cell wide went fully dark, found by a sweep); keeping the per cell bilinear fog
+and only more texels (the edge is still half dark at the ground's side, so the rim stays); the canvas filter's `blur()` over the drawn fog (not tried: its support differs by browser, and it
+would blur the edge of the veils and of the cut the viewer's privacy rests on); softening the veils too (the exact cell test); wrapping a long name to two lines (the plate
+is placed by a box estimate, and two lines change its height and its place beside others); shortening the words or figures (the viewer loses what they came to read).
+**Trade-offs, not verified:** corners of seen ground are rounded and ground within a cell of the edge is dimmer; the first texel beside a one cell hole is about a third lit
+(a faint rim); only fog drawn on squares and hexagons by the node painter and a headless browser were seen, not a phone's GPU or a large hex map's look; a name cut at 3.4 cells
+is cut by an estimate of its letters' width, as before.

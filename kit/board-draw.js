@@ -158,14 +158,19 @@
    *   raisedOutlineWidth                     the dark line between raised ground (a wall cell) and open ground
    *   propScale                              a thing standing on a cell is drawn for a square; on a hexagon it is drawn at this share of its size, so it stands inside the hexagon
    *   cursorWidth, cursorInset               the keyboard cursor's one line, in CSS pixels, and how far inside the cell's rim it runs
-   *   fogTexelsPerCell, fogMostTexels        the fog is an image sampled a few times a cell (more are softer-edged and costlier), and never more texels than fogMostTexels in all
    */
   const HEX_LOOK = {
     raisedOutlineWidth: 0.05,
     propScale: 0.82,
     cursorWidth: 3, cursorInset: 3,
-    fogTexelsPerCell: 4, fogMostTexels: 120000,
   };
+  /**
+   * How the board's darkness is made into an image, on every grid.
+   *   texelsPerCell, mostTexels   a shade is an image sampled a few times a cell (more are smoother and costlier), and never more texels than mostTexels in all
+   */
+  const SHADE_LOOK = { texelsPerCell: 4, mostTexels: 120000 };
+  /** The shades whose edge is smoothed (Kit.boardPicture.softShade): the fog, whose seen ground ends along the cells' sides. A veil of a game master's is drawn over ground that is all there, so its cells' own edge stands. */
+  const SOFT_SHADES = new Set(['fog']);
   /**
    * How an area is drawn (Kit.boardPicture.areaRows says what is drawn: its hue, its tier, its outline). One look for every grid and
    * every area: reach, a band, a range, a template. A fill of the whole area, a feather just inside its edge, and one line round it;
@@ -1452,8 +1457,12 @@
       kept.canvas = kept.canvas || document.createElement('canvas');
       kept.texels = null;
       if (!kept.map.isClear && kept.map.columns && kept.map.rows) {
-        // On hexagons the map is re-sampled to a texel grid over its box, so a hexagon's darkness fills the hexagon.
-        kept.texels = isSquareFrame(frame) ? null : Kit.boardPicture.shadeTexels(kept.map, tiling, HEX_LOOK.fogTexelsPerCell, HEX_LOOK.fogMostTexels);
+        // On hexagons the map is re-sampled to a texel grid over its box, so a hexagon's darkness fills the hexagon; a shade with a smoothed edge is sampled the same way on squares.
+        const isSoft = SOFT_SHADES.has(kind);
+        if (isSoft || !isSquareFrame(frame)) {
+          const sampled = Kit.boardPicture.shadeTexels(kept.map, tiling, SHADE_LOOK.texelsPerCell, SHADE_LOOK.mostTexels);
+          kept.texels = isSoft ? Kit.boardPicture.softShade(sampled) : sampled;
+        }
         writeShade(kept.canvas, kept.texels || kept.map, channels);
       }
     }
@@ -2131,5 +2140,5 @@
     return !placedByCamera;
   };
 
-  Kit.boardDraw = { PAN, paintedRange, exposedStrips, paintPanned, isFixedToScreen, BOARD_TOKEN_DEFAULTS, TEXTURES, PROPS, GROUND, EDGE, OVERLAY, PATH, TARGET, AREA, VEIL, INK, EFFECT, POOL, REGION, HATCHES, PAINTERS, palette, paint, regionChips, channelsOf, cellNoise };
+  Kit.boardDraw = { PAN, paintedRange, exposedStrips, paintPanned, isFixedToScreen, BOARD_TOKEN_DEFAULTS, TEXTURES, PROPS, GROUND, EDGE, OVERLAY, PATH, TARGET, AREA, VEIL, INK, EFFECT, POOL, SHADE_LOOK, REGION, HATCHES, PAINTERS, palette, paint, regionChips, channelsOf, cellNoise };
 })();

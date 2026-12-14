@@ -2290,6 +2290,8 @@ const PLATES = {
   pair: [{ id: 'upper', x: 8, y: 1, name: 'Tamsin' }, { id: 'lower', x: 8, y: 2, name: 'Gnawer' }],
   region: { id: 'hall', look: 'plain', label: 'Wren sees', cells: [{ x: 2, y: 4 }, { x: 3, y: 4 }, { x: 4, y: 4 }, { x: 2, y: 5 }, { x: 3, y: 5 }, { x: 4, y: 5 }] },
   colour: '#4fd1c5',
+  /** A name too long for its plate, with a word of state and hit points: the name is what gives way. */
+  figured: { id: 'long', x: 5, y: 3, name: 'Isolde the Unwavering of the Seven Hills', note: 'Snared', barLabel: '12/22', colour: '#4fd1c5' },
 };
 /** The boards on hexagons: a map of open floor, where things are, and how far a cell's centre may sit from where a press lands. */
 const HEX_BOARD = {
@@ -2826,6 +2828,21 @@ const platesAndChips = () => {
   const chips = window.bare.handle.labels().map((chip) => ({ id: chip.id, x0: chip.x, y0: chip.y, x1: chip.x + chip.width, y1: chip.y + chip.height }));
   return { plates, chips };
 };
+/**
+ * Runs in the page: the parts of the first name plate of the bare board: the name, the words of a state and the figures, each with its box and whether it is
+ * cut short, and the plate's own box and whether anything on it runs past its edge.
+ * @returns {{plate: {x0: number, x1: number, overflows: boolean}, parts: Object<string, {text: string, x0: number, x1: number, isShown: boolean, isShortened: boolean}>}}
+ */
+const plateParts = () => {
+  const plate = document.querySelector('#bare-board .ui-board-piece-name'), box = plate.getBoundingClientRect();
+  const part = (selector) => {
+    const element = plate.querySelector(selector);
+    if (!element) return null;
+    const rect = element.getBoundingClientRect();
+    return { text: element.textContent, x0: rect.left, x1: rect.right, isShown: getComputedStyle(element).display !== 'none', isShortened: element.scrollWidth > element.clientWidth + 1 };
+  };
+  return { plate: { x0: box.left, x1: box.right, overflows: plate.scrollWidth > plate.clientWidth + 1 }, parts: { name: part('.ui-board-piece-who'), words: part('i'), figures: part('em') } };
+};
 /** Do two boxes overlap by more than `slack` CSS pixels in both directions? */
 const boxesOverlap = (first, second, slack) => first.x0 < second.x1 - slack && second.x0 < first.x1 - slack && first.y0 < second.y1 - slack && second.y0 < first.y1 - slack;
 /** The pairs of plates, and plates and chips, that overlap, as text. */
@@ -2863,6 +2880,15 @@ async function plateChecks({ page, settle, shot }) {
   check('two tokens side by side, where their plates would meet, take one plate above and one below', sideBySide.length > 0 && sideBySide.every(([, sides]) => sides.includes('above') && sides.includes('below')), sideBySide);
   const third = Object.entries(seen).map(([key, reading]) => [key, reading.plates.find((plate) => plate.id === 'third')]);
   check('of three in a row the third resolves: a plate of its own, whole or cut short with an ellipsis to no less than a few letters', third.every(([, plate]) => plate && plate.x1 - plate.x0 >= PLATES.leastCutWidth), third);
+  // ---- what a plate says besides the name is never the part that is cut
+  await page.evaluate(mountBare, [BARE.desk, BARE, { pieces: [PLATES.figured], showFiguresFrom: 0, namesShow: 'always' }]);
+  await settle();
+  const read = await page.evaluate(plateParts);
+  const { name, words, figures } = read.parts, inside = (part) => part && part.x0 >= read.plate.x0 - 0.5 && part.x1 <= read.plate.x1 + 0.5;
+  check('a name too long for its plate is cut with an ellipsis (the measure can see a cut)', name && name.isShortened, read);
+  check('the word of state and the hit points beside it are shown whole, inside the plate, and are not what is cut', words && figures && words.isShown && figures.isShown && inside(words) && inside(figures) && !words.isShortened && !figures.isShortened && words.text === 'Snared' && figures.text === '12/22' && !read.plate.overflows, read);
+  await shot('board-plate-figures');
+  await page.evaluate(() => window.bare.dispose());
 }
 
 /**

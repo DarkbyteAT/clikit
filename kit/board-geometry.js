@@ -260,18 +260,22 @@
     return placed.sort((first, second) => layerOf(first) - layerOf(second) || first.y - second.y);
   };
 
+  /** The type size of a label, in cells, at a cell size in CSS pixels: a share of a cell, never under the least that reads or over the most. @param {number} cellPixels @returns {number} */
+  const nameTypeCells = (cellPixels) => Kit.math.clamp(cellPixels * NAME_BOX.font.share, NAME_BOX.font.least, NAME_BOX.font.most) / cellPixels;
+
   /**
    * The cells a name label would cover, sitting at one of NAME_PLACES beside a placed piece.
    * @param {{x: number, y: number, span: number}} placed  a row of placedPieces
    * @param {{x: number, y: number}} place                  a row of NAME_PLACES
    * @param {number} letters      how many letters the label holds
    * @param {number} cellPixels   CSS pixels a cell is drawn at: a label's type has a least size, so it is larger in cells when the board is small
-   * @param {number} [mostCells=NAME_BOX.mostCells]  the widest the label may be, in cells: a label with no room whole is cut to what it has (nameLayout)
+   * @param {number} [mostCells=Infinity]  the widest the label may be, in cells: a label with no room whole is cut to what it has (nameLayout)
+   * @param {number} [fixedLetters=0]  how many of `letters` are never cut: the words of a state and the figures set after the name. `NAME_BOX.mostCells` caps the rest, the name
    * @returns {{x0: number, y0: number, x1: number, y1: number}} in cells
    */
-  const nameBox = (placed, place, letters, cellPixels, mostCells = NAME_BOX.mostCells) => {
-    const type = Kit.math.clamp(cellPixels * NAME_BOX.font.share, NAME_BOX.font.least, NAME_BOX.font.most) / cellPixels;
-    const width = Math.min(mostCells, NAME_BOX.mostCells, (letters * NAME_BOX.letter + NAME_BOX.padding) * type), height = NAME_BOX.height * type;
+  const nameBox = (placed, place, letters, cellPixels, mostCells = Infinity, fixedLetters = 0) => {
+    const type = nameTypeCells(cellPixels);
+    const width = Math.min(mostCells, NAME_BOX.mostCells + fixedLetters * NAME_BOX.letter * type, (letters * NAME_BOX.letter + NAME_BOX.padding) * type), height = NAME_BOX.height * type;
     const near = NAME_BOX.reach * placed.span;
     // Along the way the label lies it starts at the piece's reach; across it, it is centred on the piece.
     const from = (step, length) => (step === 0 ? -length / 2 : step > 0 ? near : -near - length);
@@ -306,7 +310,7 @@
    * another name, and none whose piece stands in the opening runs out of it (under a panel). Pieces are placed
    * in the order given: an earlier one keeps its place and a later one moves. Of the places a name may take, the
    * first that lies in the opening and covers nothing is taken. Where no place holds the name whole, it is cut short with an ellipsis to the
-   * widest that does fit at some place (never narrower than `NAME_BOX.leastPixels`), the first such place in order if two fit alike. Where none
+   * widest that does fit at some place (never narrower than `NAME_BOX.leastPixels` for the name and the room for the label's fixed letters), the first such place in order if two fit alike. Where none
    * fits even so, the first place that lies in the opening (a name on a neighbour is still read, one under a panel is not), else the first.
    * A piece whose middle is outside the opening is placed as if there were none. A piece whose slot holds its name back (three or more sharing
    * a cell) stays held.
@@ -316,12 +320,13 @@
    * @param {function(number, number): boolean} [options.isBlocked]  is something standing on this cell that a label should not cover
    * @param {Array<{id: string, x: number, y: number}>} [options.places=NAME_PLACES]
    * @param {function(PieceLike): number} [options.lettersOf]  how many letters a piece's label holds; default: its name's
+   * @param {function(PieceLike): number} [options.fixedLettersOf]  how many of those are never cut (the words of a state, the figures, with the space before each); default: none. A label is cut at its name alone
    * @param {{x0: number, y0: number, x1: number, y1: number}} [options.opening]  the part of the board no panel covers, in cells; default: unbounded
    * @returns {Map<string, {place: string, cells: (number|null)}>} piece id to the id of a place, or 'held', and how wide its label is drawn in cells: null where it is drawn whole
    * @complexity O(n * places * widths * k), n = pieces, widths = the tries at one place (a handful), k = pieces and names within a label's length of each (a hash by cell finds them)
    * @example Kit.boardGeometry.nameLayout(Kit.boardGeometry.placedPieces([{ id: 'a', x: 1, y: 1, name: 'Wren' }, { id: 'b', x: 1, y: 2, name: 'Bram' }])).get('a') // { place: 'above', cells: null }: Bram stands below
    */
-  const nameLayout = (placed, { cellPixels = DEFAULT_CELL_PIXELS, isBlocked = () => false, places = NAME_PLACES, lettersOf = (piece) => String(piece.name || '').length, opening = UNBOUNDED } = {}) => {
+  const nameLayout = (placed, { cellPixels = DEFAULT_CELL_PIXELS, isBlocked = () => false, places = NAME_PLACES, lettersOf = (piece) => String(piece.name || '').length, fixedLettersOf = () => 0, opening = UNBOUNDED } = {}) => {
     // Everything a label might lie on is filed under each cell it touches, so a label looks only at its own cells.
     const filed = new Map();
     const cellsOf = (box) => {
@@ -347,17 +352,19 @@
       }
       return !coversBlocked(box);
     };
-    const leastCells = NAME_BOX.leastPixels / cellPixels;
+    const leastNameCells = NAME_BOX.leastPixels / cellPixels;
     const layout = new Map();
     placed.forEach((row) => {
       if (row.name === 'held') {
         layout.set(row.piece.id, { place: 'held', cells: null });
         return;
       }
-      const letters = lettersOf(row.piece);
+      const letters = lettersOf(row.piece), fixedLetters = fixedLettersOf(row.piece);
+      // A label is cut at its name only: it keeps room for the words and figures after it, and the least of the name.
+      const leastCells = leastNameCells + fixedLetters * NAME_BOX.letter * nameTypeCells(cellPixels);
       const own = places.find((place) => place.id === row.name);
       const order = own ? [own, ...places.filter((place) => place !== own)] : places;
-      const boxOf = (place, mostCells) => nameBox(row, place, letters, cellPixels, mostCells);
+      const boxOf = (place, mostCells) => nameBox(row, place, letters, cellPixels, mostCells, fixedLetters);
       // A piece out of the opening has no side that keeps its name in view, so every place fits it alike.
       const fits = isPointInBox(row, opening) ? (box) => isBoxInBox(box, opening) : () => true;
       const whole = order.find((candidate) => fits(boxOf(candidate)) && isFree(boxOf(candidate), row));
@@ -367,7 +374,7 @@
         return;
       }
       // No place holds it whole: the widest cut that fits anywhere, the first place in order on a tie.
-      const fullBox = nameBox(row, order[0], letters, cellPixels);
+      const fullBox = nameBox(row, order[0], letters, cellPixels, undefined, fixedLetters);
       const fullCells = fullBox.x1 - fullBox.x0;
       let cut = null;
       for (let cells = fullCells - NAME_BOX.stepCells; cells >= leastCells && !cut; cells -= NAME_BOX.stepCells) {

@@ -672,6 +672,170 @@ test('a veil is drawn for a viewer who sees none of the ground: it is not cut to
   });
 });
 
+// ---- the fog's edge is a smooth outline, not a staircase of cells ---------------------------------------------------------------
+
+/** Half a cell, as a share of it: the middle of a cell and half a texel are both written with it. */
+const HALF_CELL = 0.5;
+/** Texels along one cell's length in the soft-fog checks: the painter's own. */
+const FOG_TEXELS = Kit.boardDraw.SHADE_LOOK.texelsPerCell;
+/** The board the soft-fog checks light, in cells. */
+const FOG_BOARD = { columns: 14, rows: 12 };
+/** Darkness is a byte: 0 clear, 255 black. */
+const BLACK = 255;
+const HALF_DARK = BLACK / 2;
+/**
+ * The soft-fog checks' cases, in cells of the board. `edgeX` is where straight ground ends (cells before it are seen); `middleY` a row through the middle of a cell;
+ * `rim` how far from a side of unseen ground a point is taken to read the rim (under half a texel, so it is the texel beside the side); `hole` the one unseen cell;
+ * `corridorRow` a row of cells seen on its own; `room` the cells of a lit room; `dimLevel` the light of a room that is not bright.
+ */
+const FOG_CASES = {
+  edgeX: 7,
+  middleY: 6.5,
+  rim: 0.07,
+  hole: { x: 6, y: 6 },
+  corridorRow: 6,
+  room: { x0: 2, x1: 11, y0: 2, y1: 9 },
+  dimLevel: 0.6,
+  /** The diagonal's rows, as texel rows: well inside the board, either end of it left out. */
+  diagonalRows: [4 * FOG_TEXELS, 9 * FOG_TEXELS],
+  /** How far the half-dark outline of a diagonal edge may stray from a straight line, cells; and how far the unsoftened staircase must (the measure's negative control). */
+  mostStray: 0.1,
+  leastStaircaseStray: 0.3,
+  /** The least a ramp from a tenth dark to nine tenths dark may take, cells: a ramp, not an edge. */
+  leastRamp: 0.4,
+  /** The darkest a point beside the dark may be read at, as the share of black the rim must reach: two thirds. */
+  rimDarkness: 170,
+  /** The darkness of the first texel against ground that is not drawn (at the least), and of ground a cell and a half in (at the most). */
+  /** The darkest the middle of a cell seen on its own may be: two thirds lit. */
+  loneMiddle: 85,
+  atGroundEdge: 235,
+  wellInside: 8,
+};
+/** The fog of a light map, as a texel grid on squares, softened or not: the two things the painter chooses between for the fog. */
+const fogTexelsOf = (cellsSeen, { level = 1, softened = true } = {}) => {
+  const { columns, rows } = FOG_BOARD;
+  const board = boardOn('square', [], columns, rows);
+  const light = Array.from({ length: columns * rows }, (_unused, index) => (cellsSeen(index % columns, Math.floor(index / columns)) ? level : 0));
+  const texels = boardPicture.shadeTexels(boardPicture.fog(board, light), boardCamera.tilingOf(board), FOG_TEXELS, 1e6);
+  return softened ? boardPicture.softShade(texels) : texels;
+};
+/** The darkness (0 to 255) at a board point of a texel grid. */
+const darknessAt = (texels, point) => {
+  const column = Math.floor(((point.x - texels.x0) / texels.width) * texels.columns), row = Math.floor(((point.y - texels.y0) / texels.height) * texels.rows);
+  return texels.darkness[row * texels.columns + column];
+};
+/** Where, along a texel row, the darkness crosses a level, as a board x found between two texels; null when the row has no crossing. */
+const darknessCrossesAtRow = (texels, row, level) => {
+  for (let column = 1; column < texels.columns; column++) {
+    const before = texels.darkness[row * texels.columns + column - 1], after = texels.darkness[row * texels.columns + column];
+    if (before <= level && after > level) return texels.x0 + ((column - HALF_CELL + (level - before) / (after - before)) * texels.width) / texels.columns;
+  }
+  return null;
+};
+/** How far, in cells, the half-dark outline of a diagonal edge strays from the one straight line through its points: the largest gap over the rows measured. */
+const strayFromLine = (texels, [firstRow, lastRow]) => {
+  const points = [];
+  for (let row = firstRow; row <= lastRow; row++) {
+    const x = darknessCrossesAtRow(texels, row, HALF_DARK);
+    if (x !== null) points.push({ x, y: texels.y0 + ((row + HALF_CELL) * texels.height) / texels.rows });
+  }
+  const count = points.length, meanX = points.reduce((sum, point) => sum + point.x, 0) / count, meanY = points.reduce((sum, point) => sum + point.y, 0) / count;
+  const slope = points.reduce((sum, point) => sum + (point.x - meanX) * (point.y - meanY), 0) / points.reduce((sum, point) => sum + (point.y - meanY) ** 2, 0);
+  return { count, stray: Math.max(...points.map((point) => Math.abs(meanX + slope * (point.y - meanY) - point.x))) };
+};
+/** The darkness a short way (FOG_CASES.rim) outside each side of the cell `cell` (it is the unseen one), on the seen ground beside it. */
+const besideCell = (texels, cell) => {
+  const middle = { x: cell.x + HALF_CELL, y: cell.y + HALF_CELL }, reach = HALF_CELL + FOG_CASES.rim;
+  return [[-reach, 0], [reach, 0], [0, -reach], [0, reach]].map(([across, down]) => darknessAt(texels, { x: middle.x + across, y: middle.y + down }));
+};
+
+test('the edge of seen ground on a diagonal is one smooth line, where a cell by cell edge is a staircase of squares', () => {
+  const isSeen = (x, y) => x <= y + 1;
+  const staircase = strayFromLine(fogTexelsOf(isSeen, { softened: false }), FOG_CASES.diagonalRows);
+  const smooth = strayFromLine(fogTexelsOf(isSeen), FOG_CASES.diagonalRows);
+  assert.ok(staircase.stray > FOG_CASES.leastStaircaseStray, 'the measure sees the staircase of unsoftened cells (negative control): ' + staircase.stray.toFixed(3) + ' cells off a straight line');
+  assert.ok(smooth.count >= FOG_CASES.diagonalRows[1] - FOG_CASES.diagonalRows[0], 'the softened outline is found on every row measured');
+  assert.ok(smooth.stray < FOG_CASES.mostStray, 'the softened outline strays ' + smooth.stray.toFixed(3) + ' cells from a straight line, under ' + FOG_CASES.mostStray);
+});
+
+test('seen ground fades to the dark at its edge, with no rim of light against ground that is not drawn, and is whole further in', () => {
+  const { edgeX, middleY, wellInside } = FOG_CASES;
+  const texels = fogTexelsOf((x) => x < edgeX);
+  const justInside = darknessAt(texels, { x: edgeX - FOG_CASES.rim, y: middleY }), farInside = darknessAt(texels, { x: edgeX - 1.5, y: middleY });
+  // The ground ends at the line x = edgeX. A point just inside it must be all but dark: a lit point would show a hard rim.
+  assert.ok(justInside >= FOG_CASES.atGroundEdge, 'a point beside the edge is dark (' + justInside + ' of 255)');
+  assert.ok(farInside <= wellInside, 'ground a cell and a half inside is clear (' + farInside + ')');
+  const across = Array.from({ length: 24 }, (_unused, step) => darknessAt(texels, { x: edgeX - 1.4 + step / 10, y: middleY }));
+  assert.ok(across.every((value, index) => index === 0 || value >= across[index - 1]), 'darker the whole way out, with no band of light between: ' + across.join(' '));
+  const row = Math.floor(((middleY - texels.y0) / texels.height) * texels.rows);
+  const nearlyClear = darknessCrossesAtRow(texels, row, 25), nearlyDark = darknessCrossesAtRow(texels, row, 230);
+  assert.ok(nearlyDark - nearlyClear >= FOG_CASES.leastRamp, 'from a tenth dark to nine tenths dark takes at least ' + FOG_CASES.leastRamp + ' cells: a ramp, not an edge (' + (nearlyDark - nearlyClear).toFixed(2) + ')');
+});
+
+test('a cell not seen inside seen ground, and the far side of a corner, leave no rim of light on the ground beside them', () => {
+  const { hole } = FOG_CASES;
+  const beside = besideCell(fogTexelsOf((x, y) => !(x === hole.x && y === hole.y)), hole);
+  assert.ok(beside.every((value) => value >= FOG_CASES.rimDarkness), 'a point near each side of a one cell hole is at least two thirds dark: ' + beside.join(' '));
+  // An L: seen ground is the left columns and the top rows; the unseen cell is the corner of the L's inside.
+  const corner = fogTexelsOf((x, y) => x < hole.x || y < hole.y);
+  const [toTheLeft, , above] = besideCell(corner, hole);
+  assert.ok(toTheLeft >= FOG_CASES.rimDarkness && above >= FOG_CASES.rimDarkness, 'and at the inner corner of an L shaped edge, on its two seen sides: ' + toTheLeft + ' ' + above);
+});
+
+test('ground that is not seen stays fully dark on the soft fog, in every texel of every cell the viewer cannot see', () => {
+  const isSeen = (x, y) => (x - 6) ** 2 + (y - 5) ** 2 <= 9;
+  const texels = fogTexelsOf(isSeen);
+  const insideCell = [0.05, 0.5, 0.95];
+  const lit = [];
+  for (let y = 0; y < FOG_BOARD.rows; y++) for (let x = 0; x < FOG_BOARD.columns; x++) if (!isSeen(x, y)) for (const across of insideCell) for (const down of insideCell) if (darknessAt(texels, { x: x + across, y: y + down }) < BLACK) lit.push([x, y, across, down]);
+  assert.deepStrictEqual(lit, [], 'every texel inside a cell that is not seen is fully dark');
+});
+
+test('a one cell wide gap in the dark stays a gap: a doorway does not close to a line of fog', () => {
+  const { corridorRow } = FOG_CASES;
+  const texels = fogTexelsOf((x, y) => y === corridorRow && x >= 1 && x < FOG_BOARD.columns - 1);
+  const middle = darknessAt(texels, { x: FOG_BOARD.columns / 2 + HALF_CELL, y: corridorRow + HALF_CELL });
+  assert.ok(middle <= HALF_DARK / 2, 'the middle of a corridor one cell wide is at least three quarters lit (darkness ' + middle + ')');
+  assert.ok(darknessAt(texels, { x: FOG_BOARD.columns / 2 + HALF_CELL, y: corridorRow - 1 + HALF_CELL }) >= BLACK - 1, 'the cell beside it is dark');
+});
+
+test('a lone seen cell, on squares and on hexagons, is lit at its middle: the soft edge never closes a cell the viewer sees', () => {
+  const lone = { x: 5, y: 2 };
+  [ 'square', ...HEX_GRIDS ].forEach((id) => {
+    const board = boardOn(id, [], FOG_BOARD.columns, FOG_BOARD.rows);
+    const light = Array.from({ length: FOG_BOARD.columns * FOG_BOARD.rows }, (_unused, index) => (index % FOG_BOARD.columns === lone.x && Math.floor(index / FOG_BOARD.columns) === lone.y ? 1 : 0));
+    const texels = boardPicture.softShade(boardPicture.shadeTexels(boardPicture.fog(board, light), boardCamera.tilingOf(board), FOG_TEXELS, 1e6));
+    const middle = tilings.of(id).centre(lone);
+    assert.ok(darknessAt(texels, middle) <= FOG_CASES.loneMiddle, id + ': the middle of a cell seen on its own is at least two thirds lit (darkness ' + darknessAt(texels, middle) + ')');
+  });
+});
+
+test('the light levels of seen cells survive the softening: a dim room is as dim as it was inside, and a bright one is clear', () => {
+  const { room, dimLevel } = FOG_CASES;
+  const inRoom = (x, y) => x >= room.x0 && x <= room.x1 && y >= room.y0 && y <= room.y1;
+  const middle = { x: (room.x0 + room.x1) / 2 + HALF_CELL, y: (room.y0 + room.y1) / 2 + HALF_CELL };
+  assert.ok(Math.abs(darknessAt(fogTexelsOf(inRoom, { level: dimLevel }), middle) - Math.round(BLACK * (1 - dimLevel))) <= 3, 'deep inside a room lit to ' + dimLevel + ', darkness is what the cells gave it');
+  assert.ok(darknessAt(fogTexelsOf(inRoom), middle) <= 3, 'deep inside a fully lit room it is clear');
+});
+
+test('the painter lays the fog as a soft image of several texels a cell on squares and on hexagons: the edge of seen ground is not one pixel a cell', () => {
+  const boardColumns = 12, boardRows = 10, leastTexelsPerColumn = 3, leastStrengths = 8;
+  EVERY_GRID.forEach((id) => {
+    withShadeCanvas(({ images }) => {
+      const light = Array.from({ length: boardColumns * boardRows }, (_unused, index) => (index % boardColumns < boardColumns / 2 ? 1 : 0));
+      const frame = { ...overlayFrame(id, { zoom: DESK_ZOOM, light }), fogChannels: [0, 0, 0] };
+      const recorded = recordingContext();
+      Kit.boardDraw.PAINTERS.fog(recorded.context, frame);
+      assert.strictEqual(countOf(recorded.calls, 'drawImage'), 1, id + ': one image laid over the board');
+      const image = images[images.length - 1];
+      assert.ok(image.columns >= leastTexelsPerColumn * boardColumns, id + ': at least ' + leastTexelsPerColumn + ' texels for each of the board\'s columns (' + image.columns + ')');
+      const alphas = [];
+      for (let index = 3; index < image.data.length; index += 4) alphas.push(image.data[index]);
+      assert.ok(new Set(alphas).size > leastStrengths, id + ': a ramp of many strengths, not a few steps (' + new Set(alphas).size + ')');
+    });
+  });
+});
+
 test('the grid is drawn at the strength the page asks for, kept between 0 and 1, and at 0.13 when it asks for none', () => {
   EVERY_GRID.forEach((id) => {
     const alphaOf = (gridStrength) => {

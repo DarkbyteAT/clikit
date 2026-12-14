@@ -2647,6 +2647,32 @@ for (const file of ['board-camera', 'board-geometry', 'walk', 'board-picture', '
     same(places([at('a', 2, 2), at('b', 2, 2), at('c', 2, 2)]), { a: 'above', b: 'held', c: 'held' }, 'three on a cell: the names held back stay held');
     same(places([at('a', 5, 5), at('s', 5, 6)], { places: [{ id: 'right', x: 1, y: 0 }] }).a, 'right', 'a product may hand in its own places');
   });
+  test('board geometry: what a label says besides the name is never cut: only the name is cut short, and a label is never cut narrower than its figures and a few letters', () => {
+    const at = (id, x, y, name) => ({ id, x, y, name });
+    const NAME = 'Isolde the Unwavering', FIGURES_LETTERS = ' Snared 12/22'.length, CELL_PIXELS = 40;
+    const typeCells = Math.min(Math.max(CELL_PIXELS * boardGeometry.NAME_BOX.font.share, boardGeometry.NAME_BOX.font.least), boardGeometry.NAME_BOX.font.most) / CELL_PIXELS;
+    const figuresCells = FIGURES_LETTERS * boardGeometry.NAME_BOX.letter * typeCells;
+    const box = (name, fixedLetters) => boardGeometry.nameBox({ x: 5.5, y: 5.5, span: 1 }, boardGeometry.NAME_PLACES[0], name.length + fixedLetters, CELL_PIXELS, undefined, fixedLetters);
+    const whole = box(NAME, FIGURES_LETTERS), nameOnly = box(NAME, 0);
+    assert.ok(whole.x1 - whole.x0 >= figuresCells + (nameOnly.x1 - nameOnly.x0) - 0.01, 'the cap on a label is on its name: the figures and words come on top of it (' + (whole.x1 - whole.x0).toFixed(2) + ' cells)');
+    const wide = box('Wren', 30);
+    assert.ok(wide.x1 - wide.x0 > boardGeometry.NAME_BOX.mostCells, 'a label whose words are long is wider than the cap on a name, not cut to it (' + (wide.x1 - wide.x0).toFixed(2) + ' cells)');
+    // A piece whose label, set centred under or over it, is wider than the room the panels leave: the label is cut short to the room.
+    const narrow = { x0: 3.25, y0: 0, x1: 7.75, y1: 20 };
+    const crowded = boardGeometry.placedPieces([at('a', 5, 5, NAME)]);
+    const cutOf = (options) => boardGeometry.nameLayout(crowded, { cellPixels: CELL_PIXELS, opening: narrow, ...options }).get('a');
+    const withFigures = cutOf({ lettersOf: (piece) => piece.name.length + FIGURES_LETTERS, fixedLettersOf: () => FIGURES_LETTERS });
+    assert.ok(withFigures.cells !== null && withFigures.cells <= narrow.x1 - narrow.x0, 'the label is cut to the room there is (' + withFigures.cells + ' cells in 4.5), or this check proves nothing');
+    assert.ok(withFigures.cells >= figuresCells + boardGeometry.NAME_BOX.leastPixels / CELL_PIXELS - 0.01, 'a cut label keeps room for its figures and the least of its name: ' + withFigures.cells.toFixed(2) + ' cells');
+    // Where the room is less than the figures and the least of the name, no cut is made: the label stays whole, and the place with room in the opening, if any, is taken.
+    const tooNarrow = boardGeometry.nameLayout(crowded, { cellPixels: CELL_PIXELS, opening: { x0: 4.5, y0: 0, x1: 6.5, y1: 20 }, lettersOf: (piece) => piece.name.length + FIGURES_LETTERS, fixedLettersOf: () => FIGURES_LETTERS }).get('a');
+    assert.strictEqual(tooNarrow.cells, null, 'a room too small for the figures and a few letters is not cut into: the figures are never cut');
+    // The rows of the piece layer pass the words and figures on as what is never cut.
+    const row = boardPicture.pieceRows([{ id: 'a', x: 5, y: 5, name: NAME, note: 'Snared', barLabel: '12/22' }], { names: { cellPixels: CELL_PIXELS, withFigures: true, opening: narrow } })[0];
+    assert.ok(row.nameCells !== null && row.nameCells >= figuresCells + boardGeometry.NAME_BOX.leastPixels / CELL_PIXELS - 0.01, 'a piece row cuts its label to no less than its words, its figures and a few letters of its name: ' + row.nameCells);
+    const nameOnlyCut = boardGeometry.nameLayout(crowded, { cellPixels: CELL_PIXELS, opening: { x0: 4, y0: 0, x1: 7, y1: 20 }, lettersOf: (piece) => piece.name.length }).get('a');
+    assert.ok(nameOnlyCut.cells !== null && nameOnlyCut.cells <= 3 && nameOnlyCut.cells >= boardGeometry.NAME_BOX.leastPixels / CELL_PIXELS - 0.01, 'a label with no figures is cut as it always was, to the room, and to no less than the least of the name: ' + nameOnlyCut.cells);
+  });
   test('board geometry: a name whose piece stands in the opening is kept inside it, and one whose piece does not is placed as before', () => {
     const at = (id, x, y, name = 'Wren') => ({ id, x, y, name });
     const places = (pieces, options) => Object.fromEntries(boardGeometry.namePlaces(boardGeometry.placedPieces(pieces), options));

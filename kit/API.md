@@ -134,8 +134,8 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [board-geometry.js](#board-geometryjs) (42) - Kit board geometry: the questions a flat tabletop board is asked about points, cells, pieces and ink.
 - [board-gestures.js](#board-gesturesjs) (11) - Kit board gestures: what a person's hand on a flat tabletop board means, as a pure state machine.
 - [walk.js](#walkjs) (10) - Kit walk: a planned walk over a tiling, and what each step of it costs.
-- [board-picture.js](#board-picturejs) (50) - Kit board picture: what is drawn of a flat tabletop board, as plain data, before anything draws it.
-- [board-draw.js](#board-drawjs) (25) - Kit board draw: paints the picture of a board (kit/board-picture.js) on 2D canvas contexts, in colours read from theme tokens.
+- [board-picture.js](#board-picturejs) (51) - Kit board picture: what is drawn of a flat tabletop board, as plain data, before anything draws it.
+- [board-draw.js](#board-drawjs) (26) - Kit board draw: paints the picture of a board (kit/board-picture.js) on 2D canvas contexts, in colours read from theme tokens.
 - [board-sample.js](#board-samplejs) (25) - Kit board sample: one small scene that uses everything a 2D board can show, and the page-side sums a board leaves to its page.
 - [ui/board.js](#uiboardjs) (1) - Kit ui board: a 2D tabletop board a page mounts.
 - [ui/board-tools.js](#uiboard-toolsjs) (3) - Kit ui board tools: a small rail for choosing what the hand does on a board.
@@ -18272,7 +18272,7 @@ a further one. Single-cell pieces on the same cell share it by STACK_SLOTS; a la
 
 **Complexity** O(n log n) time for the ordering, O(n) space, n = pieces
 
-### `Kit.boardGeometry.nameBox(placed, place, letters, cellPixels, mostCells = NAME_BOX.mostCells)`
+### `Kit.boardGeometry.nameBox(placed, place, letters, cellPixels, mostCells = Infinity, fixedLetters = 0)`
 
 The cells a name label would cover, sitting at one of NAME_PLACES beside a placed piece.
 
@@ -18280,17 +18280,18 @@ The cells a name label would cover, sitting at one of NAME_PLACES beside a place
 - `place` *{x: number, y: number}* - a row of NAME_PLACES
 - `letters` *number* - how many letters the label holds
 - `cellPixels` *number* - CSS pixels a cell is drawn at: a label's type has a least size, so it is larger in cells when the board is small
-- `[mostCells=NAME_BOX.mostCells]` *number* - the widest the label may be, in cells: a label with no room whole is cut to what it has (nameLayout)
+- `[mostCells=Infinity]` *number* - the widest the label may be, in cells: a label with no room whole is cut to what it has (nameLayout)
+- `[fixedLetters=0]` *number* - how many of `letters` are never cut: the words of a state and the figures set after the name. `NAME_BOX.mostCells` caps the rest, the name
 
 **Returns** *{x0: number, y0: number, x1: number, y1: number}* in cells
 
-### `Kit.boardGeometry.nameLayout(placed, { cellPixels = DEFAULT_CELL_PIXELS, isBlocked = () => false, places = NAME_PLACES, lettersOf = (piece) => String(piece.name || '').length, opening = UNBOUNDED } = {})`
+### `Kit.boardGeometry.nameLayout(placed, { cellPixels = DEFAULT_CELL_PIXELS, isBlocked = () => false, places = NAME_PLACES, lettersOf = (piece) => String(piece.name || '').length, fixedLettersOf = () => 0, opening = UNBOUNDED } = {})`
 
 Where each piece's name sits and how wide it is drawn, so that as few as can be lie on a neighbouring piece, on an object or on
 another name, and none whose piece stands in the opening runs out of it (under a panel). Pieces are placed
 in the order given: an earlier one keeps its place and a later one moves. Of the places a name may take, the
 first that lies in the opening and covers nothing is taken. Where no place holds the name whole, it is cut short with an ellipsis to the
-widest that does fit at some place (never narrower than `NAME_BOX.leastPixels`), the first such place in order if two fit alike. Where none
+widest that does fit at some place (never narrower than `NAME_BOX.leastPixels` for the name and the room for the label's fixed letters), the first such place in order if two fit alike. Where none
 fits even so, the first place that lies in the opening (a name on a neighbour is still read, one under a panel is not), else the first.
 A piece whose middle is outside the opening is placed as if there were none. A piece whose slot holds its name back (three or more sharing
 a cell) stays held.
@@ -18301,6 +18302,7 @@ a cell) stays held.
 - `[options.isBlocked]` *function(number, number): boolean* - is something standing on this cell that a label should not cover
 - `[options.places=NAME_PLACES]` *Array\<{id: string, x: number, y: number}\>*
 - `[options.lettersOf]` *function(PieceLike): number* - how many letters a piece's label holds; default: its name's
+- `[options.fixedLettersOf]` *function(PieceLike): number* - how many of those are never cut (the words of a state, the figures, with the space before each); default: none. A label is cut at its name alone
 - `[options.opening]` *{x0: number, y0: number, x1: number, y1: number}* - the part of the board no panel covers, in cells; default: unbounded
 
 **Returns** *Map\<string, {place: string, cells: (number\|null)}\>* piece id to the id of a place, or 'held', and how wide its label is drawn in cells: null where it is drawn whole
@@ -19456,6 +19458,32 @@ map of squares cannot be drawn directly.
 
 **Complexity** O(texels), at most mostTexels
 
+### `Kit.boardPicture.softShade(texels, options = {})`
+
+A fog (a darkness map sampled to texels, see shadeTexels) with its edge made smooth. The fog of a viewer is dark over every cell they
+have not seen, and the ground of a cell not seen is not drawn at all, so the seen ground ends along the cells' own sides. Drawn
+as it comes, that edge is a staircase of squares however soft it is made. Here the outline is the outline of a blurred picture of
+the seen ground (a diagonal of steps becomes a line, a corner is rounded), and the light comes in from nothing at that outline.
+
+What is kept: a texel that was fully dark stays fully dark (the ground of an unseen cell is never lit); a seen texel keeps the
+light its cells gave it, blurred only among seen texels so the edge does not dim it twice; no light lies on ground at the very side of
+a cell that is not seen, where the ground stops, whatever the blur says; a gap one cell wide stays a gap.
+
+- `texels` *{columns: number, rows: number, width: number, height: number, darkness: Uint8ClampedArray}* - from shadeTexels; not changed
+- `[options]` *Object*
+- `[options.smoothCells=0.5]` *number* - the blur that rounds the outline and evens out the light levels, in cells (about its standard deviation); 0 for none
+- `[options.outlineAt=0.55]` *number* - how much of the blurred seen ground there must be for light to begin: 0.5 puts the outline where a straight edge of cells is; a little more keeps the first sliver of ground at an edge dark
+- `[options.fullAt=1]` *number* - how much of it there must be for the light to be whole (in a gap too thin to reach this, what it does reach); the nearer this is to outlineAt, the harder the edge
+- `[options.groundEdgeCells=0.25]` *number* - how far from a cell that is not seen the light takes to come in, in cells: the ground ends there, and a light there would show it end
+
+**Returns** *{columns: number, rows: number, width: number, height: number, darkness: Uint8ClampedArray}* the same grid with the new darkness (and the other fields of `texels`)
+
+**Complexity** O(texels x blur width), blur width about 4 x the blur's radius in texels; a handful of passes over the texels and no allocation per texel
+
+```js
+Kit.boardPicture.softShade(Kit.boardPicture.shadeTexels(Kit.boardPicture.fog(board, light), Kit.tiling.of('square'), 4, 120000)) // the fog of `light`, smooth at its edge
+```
+
 ### `Kit.boardPicture.rulerShape(points, scale, tiling)`
 
 A ruler as what is drawn: its points, the distance at its far end, and the distance of each run for a
@@ -19944,6 +19972,11 @@ Rulers, pings, what lands on a piece, cursors and labels. Lengths in CSS pixels;
 ### `Kit.boardDraw.POOL`
 
 A pool of light: how strong, where its hot middle ends, and how it breathes (share of its radius, times a second).
+
+### `Kit.boardDraw.SHADE_LOOK`
+
+How the board's darkness is made into an image, on every grid.
+  texelsPerCell, mostTexels   a shade is an image sampled a few times a cell (more are smoother and costlier), and never more texels than mostTexels in all
 
 ### `Kit.boardDraw.REGION`
 

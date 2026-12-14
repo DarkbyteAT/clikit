@@ -224,10 +224,13 @@
     .ui-board-piece-badges { position: absolute; top: -8%; right: -12%; display: flex; gap: 1px; pointer-events: none; }
     .ui-board-piece-badges span { display: grid; place-items: center; width: max(14px, calc(var(--board-cell) * 0.32)); height: max(14px, calc(var(--board-cell) * 0.32)); border-radius: 50%;
       font: 700 max(8px, calc(var(--board-cell) * 0.19)) var(--body); line-height: 1; color: var(--board-ink); background: var(--badge-colour, var(--board-label)); box-shadow: 0 0 0 1.5px var(--board-piece-rim), 0 1px 3px rgba(0, 0, 0, 0.6); }
-    .ui-board-piece-name { position: absolute; left: 50%; top: calc(50% + var(--piece-unit) * ${NAME_BOX.reach}); transform: translateX(-50%); pointer-events: none; white-space: nowrap; max-width: calc(var(--board-cell) * var(--name-cells, ${NAME_BOX.mostCells})); overflow: hidden; text-overflow: ellipsis;
+    .ui-board-piece-name { position: absolute; left: 50%; top: calc(50% + var(--piece-unit) * ${NAME_BOX.reach}); transform: translateX(-50%); pointer-events: none; white-space: nowrap; display: flex; align-items: baseline;
+      /* The plate is as wide as what it says. Where there is no room whole the layout sets --name-cells, and the name gives way first: the words of a state and the figures never do. */
+      max-width: calc(var(--board-cell) * var(--name-cells));
       padding: 0.12em 0.62em 0.2em; border-radius: 99px; font: 600 clamp(${NAME_BOX.font.least}px, calc(var(--board-cell) * ${NAME_BOX.font.share}), ${NAME_BOX.font.most}px) var(--body); letter-spacing: 0.01em; color: var(--board-ink);
       background: color-mix(in srgb, var(--board-label) 93%, transparent); box-shadow: 0 0 0 1px var(--piece-colour), 0 2px 6px rgba(0, 0, 0, 0.55); }
-    .ui-board-piece-who { font-weight: inherit; }
+    .ui-board-piece-who { font-weight: inherit; min-width: 0; max-width: calc(var(--board-cell) * ${NAME_BOX.mostCells}); overflow: hidden; text-overflow: ellipsis; }
+    .ui-board-piece-name i, .ui-board-piece-name em { flex: none; }
     /* At rest a plate shows only the words a state gives (hidden, last seen); the name is on intent (is-named), and figures only on a board whose page asked for them (data-figures). */
     .ui-board-piece:not(.is-named, .has-words) .ui-board-piece-name { display: none; }
     .ui-board-piece:not(.is-named) .ui-board-piece-who { display: none; }
