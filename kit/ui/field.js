@@ -54,12 +54,18 @@
    * @param {boolean} [props.required]
    * @param {boolean} [props.disabled]
    * @param {function(string): void} [props.onChange] called with the text when the browser reports a finished edit (blur or Enter), beside onInput
+   * @param {{current: ?HTMLInputElement}|function(?HTMLInputElement): void} [props.inputRef] a ref given the `<input>` itself, so a page can focus it and move the cursor to the end of its text; named `inputRef` because Preact keeps a component's own `ref` for the component
+   * @param {function(FocusEvent): void} [props.onFocus] called when the input takes focus
+   * @param {function(FocusEvent): void} [props.onBlur] called when the input loses focus
    * @param {boolean} [props.hideLabel=false] keep the label for screen readers only
    * @param {string} [props.id]
    * @param {string} [props.class] extra CSS classes
    * @example html`<${TextField} label="Find a game" type="search" value=${query} placeholder="Search" hideLabel />`
+   * @example
+   * const nameBox = Kit.ui.useRef(null);
+   * html`<${TextField} label="Name" inputRef=${nameBox} onFocus=${showHint} onBlur=${hideHint} />`
    */
-  const TextField = ({ label, value, onInput, onChange, type = 'text', placeholder, hint, error, maxLength, min, max, step, inputMode, required, disabled, hideLabel = false, id, class: className }) => {
+  const TextField = ({ label, value, onInput, onChange, type = 'text', placeholder, hint, error, maxLength, min, max, step, inputMode, required, disabled, inputRef, onFocus, onBlur, hideLabel = false, id, class: className }) => {
     const fieldId = useRef(id || uid('field')).current;
     const problem = read(error);
     const note = problem || hint;
@@ -68,6 +74,7 @@
       <label class=${classes('ui-label', { 'ui-visually-hidden': hideLabel })} for=${fieldId}>${label}</label>
       <input
         id=${fieldId}
+        ref=${inputRef}
         class="ui-input"
         type=${type}
         value=${read(value)}
@@ -85,6 +92,8 @@
         aria-describedby=${note ? `${fieldId}-note` : undefined}
         onInput=${(event) => report(value, event.target.value, onInput)}
         onChange=${onChange ? (event) => onChange(event.target.value) : undefined}
+        onFocus=${onFocus}
+        onBlur=${onBlur}
         onKeyDown=${keepFromGame}
         onKeyUp=${keepFromGame}
       />
