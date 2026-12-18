@@ -6611,7 +6611,7 @@ const stop = Kit.ui.scrollable(listElement, { snap: 'start', label: 'Recipes' })
 
 ### `Kit.uiLogic.ANCHOR_SIDES`
 
-The sides tried, in order, when the caller names none first: over the box first, the way speech and labels stand.
+_Undocumented: add a JSDoc block in the source._
 
 ### `Kit.uiLogic.ANCHOR_GAP_PX`
 
@@ -6728,7 +6728,7 @@ tailChecked('bottom') // { edge: 'bottom', at: null }
 > Does not own: menus of commands (use a Sheet with a List on a phone) or modal questions (dialog.js).
 >
 > @layer presentation
-> @needs core ui ui/logic ui/anchor-logic ui/core
+> @needs core ui ui/anchor-logic ui/core
 
 ### `Kit.ui.Popover({ label, children, class: className })`
 
@@ -17223,7 +17223,7 @@ html`<${Kit.ui.Icon} class=${ICON_SIZES.button.className} path=${drawingOf('dice
 > The two pure parts are unit-tested in tools/test-act.js; the picker in the browser (tools/test-creator-ui.js).
 >
 > @layer adapters
-> @needs core ui ui/logic ui/core ui/popover ui/icon ui/collection motion gait act act-life creator-icons
+> @needs core ui ui/core ui/popover ui/icon ui/collection motion gait act act-life creator-icons
 > @optional act-moves
 
 ### `Kit.creator.performanceChoices(bake)`
@@ -23241,7 +23241,7 @@ html`<${Row} label="Torch" value="3" note="Burns for one hour"><${Button} onClic
 > box, say. The part is `position: absolute` in it.
 >
 > @layer presentation
-> @needs core ui ui/logic ui/anchor-logic ui/core
+> @needs core ui ui/anchor-logic ui/core
 
 ### `Kit.ui.Anchored({ box, room, taken = [], avoid = [], side, gap, whenFull, onPlace, children, class: className, id })`
 
@@ -23253,10 +23253,10 @@ same thing elsewhere, as a log does for speech. A surface that must open, as a m
 `whenFull="cover"` and stands where it covers least instead. It measures its child after every drawing.
 
 - `props` *Object*
-- `props.box` *import('./anchor-logic.js').PlaceBox* - what it stands beside, in CSS pixels of the element it is drawn in
-- `props.room` *import('./anchor-logic.js').PlaceBox* - where it may stand, in the same pixels
-- `[props.taken]` *import('./anchor-logic.js').PlaceBox[]* - boxes it may never touch: controls, other surfaces
-- `[props.avoid]` *import('./anchor-logic.js').PlaceBox[][]* - boxes it had best not cover, in tiers, most important first
+- `props.box` *PlaceBox* - what it stands beside, in CSS pixels of the element it is drawn in
+- `props.room` *PlaceBox* - where it may stand, in the same pixels
+- `[props.taken]` *PlaceBox[]* - boxes it may never touch: controls, other surfaces
+- `[props.avoid]` *PlaceBox[][]* - boxes it had best not cover, in tiers, most important first
 - `[props.side]` *'above'\|'below'\|'right'\|'left'* - the side tried first
 - `[props.gap]` *number* - room between the box and the surface, CSS pixels (`Kit.uiLogic.ANCHOR_GAP_PX`, 10, by default)
 - `[props.whenFull='hide']` *'hide'\|'cover'* - when no place is free: not shown, or shown where it covers least
@@ -23277,7 +23277,7 @@ A child stood at a place already found. With no place it is drawn unseen (so it 
 press and is not read out.
 
 - `props` *Object*
-- `props.place` *?import('./anchor-logic.js').AnchorPlace* - where it stands, from `Kit.uiLogic.placeBeside`; null for nowhere
+- `props.place` *?AnchorPlace* - where it stands, from `Kit.uiLogic.placeBeside`; null for nowhere
 - `props.children` *\*\|function(Object): \** - what stands there; a function is handed the place (or, with none, a stand-in on the first side so a tail can be drawn while it is measured)
 - `[props.elementRef]` *\** - a ref given the element, for measuring
 - `[props.class]` *string* - extra CSS classes
@@ -23286,6 +23286,18 @@ press and is not read out.
 ```js
 html`<${AnchoredAt} place=${place}>${(at) => html`<${Bubble} tailToward=${at.tail}>Hello<//>`}<//>`
 ```
+
+### Types
+
+- **AnchorPlace** - The shapes `Kit.uiLogic.placeBeside` takes and gives (ui/anchor-logic.js), restated for this file's checks.
+  - `side` *'above'\|'below'\|'right'\|'left'*
+  - `left` *number*
+  - `top` *number*
+  - `width` *number*
+  - `height` *number*
+  - `tail` *{edge: 'top'\|'bottom'\|'left'\|'right', at: number}*
+  - `along` *number*
+  - `[covers]` *boolean*
 
 ## ui/context-menu.js
 
@@ -23300,7 +23312,7 @@ html`<${AnchoredAt} place=${place}>${(at) => html`<${Bubble} tailToward=${at.tai
 >        the main menu of games (ui/menu.js), another thing. What a key does is `Kit.uiLogic.menuKeyAction`.
 >
 > @layer presentation
-> @needs core ui sfx ui/logic ui/parts-logic ui/core ui/icon ui/keycap
+> @needs core ui sfx ui/parts-logic ui/core ui/icon ui/keycap
 
 ### `Kit.ui.ContextMenu({ title, about, onClose, closeLabel = DEFAULT_CLOSE_LABEL, children, class: className, id })`
 
@@ -23356,7 +23368,7 @@ html`<${MenuRow} label="Move" note="30 ft" keycap="M" onPress=${move} />`
 >        a bubble is for a glance).
 >
 > @layer presentation
-> @needs core ui ui/logic ui/parts-logic ui/anchor-logic ui/core
+> @needs core ui ui/parts-logic ui/anchor-logic ui/core
 
 ### `Kit.ui.Bubble({ children, tailToward = 'bottom', mostLines = BUBBLE_MOST_LINES, onPress, class: className, id })`
 
@@ -23367,7 +23379,7 @@ itself for a keyboard.
 
 - `props` *Object*
 - `props.children` *\** - the words
-- `[props.tailToward='bottom']` *import('./anchor-logic.js').AnchorTail\|'top'\|'bottom'\|'left'\|'right'* - the edge the tail leaves from, and how far along it in CSS pixels (the `tail` of an Anchored place); an edge alone puts it in the middle
+- `[props.tailToward='bottom']` *AnchorTail\|'top'\|'bottom'\|'left'\|'right'* - the edge the tail leaves from, and how far along it in CSS pixels (the `tail` of an Anchored place); an edge alone puts it in the middle
 - `[props.mostLines=3]` *number* - lines shown before the words are cut with an ellipsis
 - `[props.onPress]` *function(Event): void* - makes it pressable: a press calls this and goes no further
 - `[props.class]` *string* - extra CSS classes
@@ -23376,6 +23388,10 @@ itself for a keyboard.
 ```js
 html`<${Anchored} box=${token} room=${board}>${(at) => html`<${Bubble} tailToward=${at.tail} onPress=${hide}>Hold the bridge!<//>`}<//>`
 ```
+
+### Types
+
+- **AnchorTail** - where a tail leaves a surface (ui/anchor-logic.js)
 
 ## ui/gallery.js
 
