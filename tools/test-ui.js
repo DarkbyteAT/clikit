@@ -381,6 +381,154 @@ async function main() {
   await settle();
   const bannerFocused = await read(cutBanner);
   check('banner: with mostLines its words are cut, carry the whole words, and read whole once focused', bannerBefore.cut && /folder you chose/.test(bannerBefore.whole) && !bannerFocused.cut, { bannerBefore, bannerFocused });
+
+  // windows: a floating window over a pretend desk, opened, kept, moved and closed by mouse and keys
+  await read(`document.getElementById('gallery-desk').scrollIntoView({ block: 'center' })`);
+  await settle();
+  const windowState = `(() => {
+    const desk = document.getElementById('gallery-desk').getBoundingClientRect();
+    const facts = (id) => {
+      const node = document.getElementById('gallery-window-' + id);
+      if (!node) return null;
+      const box = node.getBoundingClientRect();
+      const bar = node.querySelector('.ui-window-bar').getBoundingClientRect();
+      return { left: box.left - desk.left, top: box.top - desk.top, right: desk.right - box.right, barBottom: desk.bottom - bar.bottom, minimized: node.dataset.minimized === 'true', bodyShown: node.querySelector('.ui-window-body').getClientRects().length > 0, z: Number(getComputedStyle(node).zIndex) || 0, buttons: [...node.querySelectorAll('.ui-window-bar button')].map((button) => Math.round(Math.min(button.getBoundingClientRect().width, button.getBoundingClientRect().height))) };
+    };
+    const focused = document.activeElement;
+    const holder = focused && focused.closest('.ui-window');
+    return { journal: facts('journal'), lantern: facts('lantern'), focusId: focused && focused.id, focusIn: holder ? holder.id : null, readout: document.getElementById('gallery-windows-readout').textContent };
+  })()`;
+  await page.click('#gallery-open-journal');
+  await settle();
+  const windowOpened = await read(windowState);
+  check('window: opening it puts the focus in it, and every button on its bar is a finger wide (44px)', windowOpened.focusIn === 'gallery-window-journal' && windowOpened.journal.buttons.length === 3 && windowOpened.journal.buttons.every((size) => size >= MIN_HIT_PX), windowOpened);
+  const focusSaid = `(() => { const focused = document.activeElement; return focused.closest('#gallery-window-journal') ? (focused.getAttribute('aria-label') || focused.id || focused.tagName) : 'outside: ' + (focused.id || focused.tagName); })()`;
+  const stopsAfter = async (key, count) => {
+    const stops = [];
+    for (let step = 0; step < count; step += 1) {
+      await page.keyboard.press(key);
+      stops.push(await read(focusSaid));
+    }
+    return stops;
+  };
+  const forwardStops = await stopsAfter('Tab', 6);
+  check('window: Tab stays inside it and comes back round to its first control', forwardStops.every((stop) => !stop.startsWith('outside')) && forwardStops[0] === 'Move Journal' && forwardStops.indexOf('Move Journal', 1) > 0, forwardStops);
+  const backwardStops = await stopsAfter('Shift+Tab', 6);
+  check('window: Shift+Tab stays inside it too, round the other way', backwardStops.every((stop) => !stop.startsWith('outside')) && new Set(backwardStops).size < backwardStops.length, backwardStops);
+  // A field keeps what is typed from the game under it, and lets Escape and Tab go on to the window around it.
+  await read(`(window.__keysHeard = [], window.addEventListener('keydown', (event) => window.__keysHeard.push(event.key)), document.getElementById('gallery-journal-note').focus(), true)`);
+  await page.keyboard.type('wx');
+  const typedHeard = await read(`window.__keysHeard.join()`);
+  check('text field: what is typed in it does not reach the page under it', typedHeard === '', typedHeard);
+  await page.keyboard.press('Escape');
+  await settle();
+  const windowEscaped = await read(windowState);
+  check('window: Escape closes it and the focus goes back to what opened it', windowEscaped.journal === null && windowEscaped.focusId === 'gallery-open-journal' && /escape/.test(windowEscaped.readout), windowEscaped);
+  await page.click('#gallery-open-journal');
+  await settle();
+  await page.click('#gallery-window-journal .ui-window-close');
+  await settle();
+  const windowClosed = await read(windowState);
+  check('window: its close button closes it, and the focus goes back to what opened it', windowClosed.journal === null && windowClosed.focusId === 'gallery-open-journal' && /close/.test(windowClosed.readout), windowClosed);
+  await page.click('#gallery-open-journal');
+  await page.click('#gallery-open-lantern');
+  await settle();
+  const lanternOnTop = await read(windowState);
+  await page.click('#gallery-window-journal .ui-window-title');
+  await settle();
+  const journalOnTop = await read(windowState);
+  check('window: the one opened last is on top, and a press on another puts that one on top', lanternOnTop.lantern.z > lanternOnTop.journal.z && journalOnTop.journal.z > journalOnTop.lantern.z, { lanternOnTop, journalOnTop });
+  await page.click('#gallery-desk-piece');
+  await settle();
+  const windowLeft = await read(windowState);
+  check('window: a pointer still reaches what is outside it, and the window stays', windowLeft.focusId === 'gallery-desk-piece' && windowLeft.journal !== null && /Piece pressed/.test(windowLeft.readout), windowLeft);
+  await page.click('#gallery-window-lantern .ui-window-close');
+  await settle();
+  const dragFrom = await read(`(() => { const title = document.querySelector('#gallery-window-journal .ui-window-title').getBoundingClientRect(); return { x: title.left + 20, y: title.top + title.height / 2 }; })()`);
+  const dragBy = async (dx, dy) => {
+    // A short screen may have scrolled the bar out of sight: a pointer can only take what it can reach.
+    const from = await read(`(() => { document.querySelector('#gallery-window-journal .ui-window-title').scrollIntoView({ block: 'nearest' }); const title = document.querySelector('#gallery-window-journal .ui-window-title').getBoundingClientRect(); return { x: title.left + 20, y: title.top + title.height / 2 }; })()`);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + dx, from.y + dy, { steps: 6 });
+    await page.mouse.up();
+    await settle();
+  };
+  const beforeDrag = (await read(windowState)).journal;
+  await dragBy(24, 30);
+  const afterDrag = (await read(windowState)).journal;
+  check('window: dragged by its bar, it follows the pointer', Math.round(afterDrag.left - beforeDrag.left) === 24 && Math.round(afterDrag.top - beforeDrag.top) === 30, { dragFrom, beforeDrag, afterDrag });
+  await dragBy(3000, 3000);
+  const pushed = (await read(windowState)).journal;
+  check('window: dragged far past the edge, it stops with its right edge and its bar inside the desk', Math.abs(pushed.right) <= 1 && Math.abs(pushed.barBottom) <= 1, pushed);
+  await dragBy(-3000, -3000);
+  const pulled = (await read(windowState)).journal;
+  check('window: dragged far the other way, it stops at the left and top edges', Math.abs(pulled.left) <= 1 && Math.abs(pulled.top) <= 1, pulled);
+  await read(`document.querySelector('#gallery-window-journal .ui-window-grip').focus()`);
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowDown');
+  await settle();
+  const nudged = (await read(windowState)).journal;
+  check('window: an arrow on its grip moves it 16px that way', Math.round(nudged.left - pulled.left) === 16 && Math.round(nudged.top - pulled.top) === 16, { pulled, nudged });
+  await page.click('#gallery-window-journal [aria-label="Minimize"]');
+  await settle();
+  const minimizedWindow = (await read(windowState)).journal;
+  await page.click('#gallery-window-journal [aria-label="Restore"]');
+  await settle();
+  const restoredWindow = (await read(windowState)).journal;
+  check('window: minimize leaves only its bar, and restore brings its body back', minimizedWindow.minimized && !minimizedWindow.bodyShown && !restoredWindow.minimized && restoredWindow.bodyShown, { minimizedWindow, restoredWindow });
+  await shot('windows');
+
+  // the bottom sheet: a phone's panel that stays open beside the board, hidden down to its tabs by its handle
+  await read(`document.getElementById('gallery-phone').scrollIntoView({ block: 'center' })`);
+  await settle();
+  const sheetState = `(() => {
+    const sheet = document.getElementById('gallery-sheet');
+    const phone = document.getElementById('gallery-phone').getBoundingClientRect();
+    const box = sheet.getBoundingClientRect();
+    const focused = document.activeElement;
+    return {
+      open: sheet.dataset.open,
+      shown: [...sheet.querySelectorAll('[role=tabpanel]')].filter((panel) => !panel.hidden).map((panel) => panel.id.split('-panel-')[1]),
+      height: Math.round(box.height), phoneHeight: Math.round(phone.height), bottomGap: Math.round(phone.bottom - box.bottom),
+      focused: focused && focused.getAttribute('role') === 'tab' ? 'tab ' + focused.id.split('-tab-')[1] : focused && focused.id,
+      tabHeights: [...sheet.querySelectorAll('[role=tab]')].map((tab) => Math.round(tab.getBoundingClientRect().height)),
+      handle: sheet.querySelector('.ui-bottom-sheet-handle').getAttribute('aria-label'),
+      most: parseFloat(getComputedStyle(sheet).maxHeight),
+    };
+  })()`;
+  const sheetDown = await read(sheetState);
+  check('bottom sheet: hidden, it is its handle and its tabs on the bottom edge, each tab a finger high', sheetDown.open === 'false' && sheetDown.shown.length === 0 && sheetDown.bottomGap === 0 && sheetDown.height <= MIN_HIT_PX * 3 && sheetDown.tabHeights.every((height) => height >= MIN_HIT_PX), sheetDown);
+  await page.click('#gallery-sheet [role=tab][aria-controls$="-panel-chat"]');
+  await settle();
+  const sheetChat = await read(sheetState);
+  check('bottom sheet: a tab opens the panel on that tab, and the board above keeps two fifths of its height', sheetChat.open === 'true' && sheetChat.shown.join() === 'chat' && sheetChat.height <= sheetChat.phoneHeight * 0.6 + 1 && sheetChat.most <= sheetChat.phoneHeight * 0.6 + 1, sheetChat);
+  await page.click('#gallery-sheet [role=tab][aria-controls$="-panel-notes"]');
+  await page.fill('#gallery-sheet-note', 'Rope by the well');
+  await page.click('#gallery-sheet [role=tab][aria-controls$="-panel-bag"]');
+  await page.click('#gallery-sheet [role=tab][aria-controls$="-panel-notes"]');
+  await settle();
+  const keptNote = await read(`document.getElementById('gallery-sheet-note').value`);
+  check('bottom sheet: what was typed in a tab is still there when that tab is chosen again', keptNote === 'Rope by the well', keptNote);
+  const tabFocusAfter = async (key) => {
+    await page.keyboard.press(key);
+    return (await read(sheetState)).focused;
+  };
+  const tabWalk = [await tabFocusAfter('ArrowRight'), await tabFocusAfter('End'), await tabFocusAfter('Home'), await tabFocusAfter('ArrowLeft')];
+  check('bottom sheet: the arrows, Home and End move along the tabs and wrap', tabWalk.join() === 'tab chat,tab party,tab bag,tab party', tabWalk);
+  await read(`document.getElementById('gallery-sheet-note').focus()`);
+  await page.keyboard.press('Escape');
+  await settle();
+  const sheetEscaped = await read(sheetState);
+  check('bottom sheet: Escape hides it, and the focus goes to the tab it showed', sheetEscaped.open === 'false' && sheetEscaped.focused === 'tab notes' && sheetEscaped.handle === 'Show panel', sheetEscaped);
+  await page.click('#gallery-sheet .ui-bottom-sheet-handle');
+  await settle();
+  const sheetAgain = await read(sheetState);
+  await shot('bottom-sheet');
+  await page.click('#gallery-sheet .ui-bottom-sheet-handle');
+  await settle();
+  const sheetHidden = await read(sheetState);
+  check('bottom sheet: its handle shows the same tab again, and hides it', sheetAgain.open === 'true' && sheetAgain.shown.join() === 'notes' && sheetHidden.open === 'false' && sheetHidden.shown.length === 0, { sheetAgain, sheetHidden });
   await press('#gallery-said-next');
   await press('#gallery-measure-toggle');
   await page.waitForTimeout(350);
@@ -655,10 +803,12 @@ async function main() {
   await page.hover('.gallery .ui-grid-board', { position: GRID_POINT });
   // A context menu's classes are drawn only while it is open: the crate's is opened by a press that is not a pointer's, so nothing closes it before it is read.
   await press('#gallery-piece-crate');
+  // A window's classes are drawn only while it is open.
+  await press('#gallery-open-journal');
   const absentClasses = await page.evaluate((rows) => rows.flatMap((row) => row.classes.filter((name) => !document.querySelector('.gallery .' + name)).map((name) => row.component + ' ' + name)), promised);
   await page.mouse.move(0, 0);
   await read(`(document.querySelector('#gallery-crate-menu .ui-menu-close').click(), true)`);
-  check('promised surface: every class kit/README.md promises for every component that installs rules through ui.css is drawn by the gallery', promised.length === 38 && absentClasses.length === 0, absentClasses);
+  check('promised surface: every class kit/README.md promises for every component that installs rules through ui.css is drawn by the gallery', promised.length === 40 && absentClasses.length === 0, absentClasses);
   check('banner: the dismiss word is the caller\'s when given and Dismiss when not', await read(`(() => { const label = (id) => document.querySelector('#' + id + ' .ui-button').textContent.trim(); return label('gallery-inline-banner') === 'Dismiss' && label('gallery-spoken-banner') === 'Fermer'; })()`));
 
   // skins and reduced motion
@@ -669,10 +819,14 @@ async function main() {
   await shot('gallery-neon');
   const bubbleMotion = `getComputedStyle(document.querySelector('.gallery .ui-bubble')).animationName`;
   const bubbleMoves = await read(bubbleMotion);
+  const windowMotion = `[getComputedStyle(document.querySelector('.gallery .ui-window')).animationName, getComputedStyle(document.querySelector('.gallery .ui-bottom-sheet-body')).animationName].join()`;
+  const windowMoves = await read(windowMotion);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   check('reduced motion: transitions are switched off', (await read(`getComputedStyle(document.documentElement).getPropertyValue('--ui-speed').trim()`)) === '0s');
   const bubbleStill = await read(bubbleMotion);
   check('reduced motion: a bubble appears without moving', bubbleMoves !== 'none' && bubbleStill === 'none', { bubbleMoves, bubbleStill });
+  const windowStill = await read(windowMotion);
+  check('reduced motion: a window and a bottom sheet\'s panel appear without moving', windowMoves === 'ui-window-in,ui-bottom-sheet-in' && windowStill === 'none,none', { windowMoves, windowStill });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
 
   // ---- legacy ctx.ui on the native dialog ----

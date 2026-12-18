@@ -5756,6 +5756,192 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
       assert.deepStrictEqual([Array.from(whole.attributesOf('data-cut')).filter(Boolean), Array.from(whole.attributesOf('tabindex')).filter((value) => value !== undefined)], [[], []], 'control: uncut, nothing is added');
       assert.match(refusalOf(() => ui.Banner({ title: 'x', mostLines: 0 })), /mostLines is 0/);
     });
+  // ---- kit/ui windows: Window and BottomSheet, and the pure rules under them, read with no browser ----
+  {
+    const windowsContext = () => componentContext(['ui/parts-logic', 'ui/icon', 'ui/scroll', 'ui/window-logic', 'ui/window', 'ui/bottom-sheet']);
+    const refusalOf = (call) => {
+      try {
+        call();
+        return '';
+      } catch (error) {
+        return error.message;
+      }
+    };
+    const plain = (value) => JSON.parse(JSON.stringify(value));
+    const given = (drawn, name) => Array.from(drawn.attributesOf(name)).filter((value) => value !== undefined);
+    const noop = () => {};
+
+    test('windowRoomOf: how far a window may go each way inside its area, its bar kept in at the bottom', () => {
+      const { windowRoomOf } = windowsContext().Kit.uiLogic;
+      const area = { left: 0, top: 0, right: 800, bottom: 600 };
+      const box = { left: 100, top: 50, right: 400, bottom: 450 };
+      assert.deepStrictEqual(plain(windowRoomOf(box, area, 44)), { left: 100, right: 400, up: 50, down: 506 }, 'down is measured to the bar, so the body may go below the area but the bar never does');
+      assert.deepStrictEqual(plain(windowRoomOf({ left: -30, top: 10, right: 270, bottom: 300 }, area, 44)), { left: -30, right: 530, up: 10, down: 546 }, 'a window already past an edge has negative room that way');
+      assert.match(refusalOf(() => windowRoomOf(box, area, -1)), /barHeight is -1; fix/, 'a negative bar is refused');
+      assert.match(refusalOf(() => windowRoomOf({ left: 'a' }, area, 44)), /windowBox/, 'a box that is not numbers is refused');
+    });
+
+    test('windowMoved: a move is kept inside the room; where it cannot be, the left edge and the bar win', () => {
+      const { windowMoved } = windowsContext().Kit.uiLogic;
+      const room = { left: 100, right: 400, up: 50, down: 506 };
+      assert.deepStrictEqual(plain(windowMoved({ dx: 0, dy: 0 }, { dx: 30, dy: -20 }, room)), { dx: 30, dy: -20 }, 'a move inside the room is taken whole');
+      assert.deepStrictEqual(plain(windowMoved({ dx: 10, dy: 5 }, { dx: 900, dy: 900 }, room)), { dx: 410, dy: 511 }, 'stopped at the right edge and with the bar at the bottom');
+      assert.deepStrictEqual(plain(windowMoved({ dx: 0, dy: 0 }, { dx: -900, dy: -900 }, room)), { dx: -100, dy: -50 }, 'stopped at the left and top edges');
+      assert.deepStrictEqual(plain(windowMoved({ dx: 0, dy: 0 }, { dx: 0, dy: 0 }, { left: -30, right: 530, up: -12, down: 546 })), { dx: 30, dy: 12 }, 'a window past an edge is brought back in by a move of nothing');
+      assert.deepStrictEqual(plain(windowMoved({ dx: 0, dy: 0 }, { dx: 0, dy: 0 }, { left: 20, right: -60, up: 0, down: 0 })), { dx: -20, dy: 0 }, 'wider than its area: its left edge is kept in, so its bar and title are seen');
+      assert.match(refusalOf(() => windowMoved({ dx: 0 }, { dx: 1, dy: 1 }, room)), /start/, 'an offset that is not two numbers is refused');
+    });
+
+    test('windowNudgeOf: an arrow moves a window by a line of text; any other key, nothing', () => {
+      const { windowNudgeOf, WINDOW_NUDGE_PX } = windowsContext().Kit.uiLogic;
+      assert.strictEqual(WINDOW_NUDGE_PX, 16);
+      assert.deepStrictEqual(plain(windowNudgeOf('ArrowLeft')), { dx: -16, dy: 0 });
+      assert.deepStrictEqual(plain(windowNudgeOf('ArrowRight')), { dx: 16, dy: 0 });
+      assert.deepStrictEqual(plain(windowNudgeOf('ArrowUp')), { dx: 0, dy: -16 });
+      assert.deepStrictEqual(plain(windowNudgeOf('ArrowDown')), { dx: 0, dy: 16 });
+      assert.strictEqual(windowNudgeOf('Enter'), null);
+    });
+
+    test('focusWrapped: Tab past the last control comes back to the first, Shift+Tab past the first to the last', () => {
+      const { focusWrapped } = windowsContext().Kit.uiLogic;
+      assert.strictEqual(focusWrapped(3, 4, false), 0, 'forward from the last wraps');
+      assert.strictEqual(focusWrapped(0, 4, true), 3, 'back from the first wraps');
+      assert.strictEqual(focusWrapped(1, 4, false), -1, 'inside the list the browser moves it');
+      assert.strictEqual(focusWrapped(2, 4, true), -1);
+      assert.strictEqual(focusWrapped(-1, 4, false), 0, 'from the window itself, forward is the first control');
+      assert.strictEqual(focusWrapped(-1, 4, true), 3, 'and back is the last');
+      assert.strictEqual(focusWrapped(0, 1, false), 0, 'a window with one control keeps the focus on it');
+      assert.strictEqual(focusWrapped(-1, 0, false), -1, 'nothing to wrap to');
+    });
+
+    test('bottomSheetChecked: tabs with ids, words, one selected at most and five at most; a mark is short', () => {
+      const { bottomSheetChecked, BOTTOM_SHEET_MOST_TABS } = windowsContext().Kit.uiLogic;
+      const tabs = [{ id: 'bag', label: 'Bag', selected: true }, { id: 'chat', label: 'Chat', mark: 2, markTone: 'warn' }];
+      assert.strictEqual(bottomSheetChecked(tabs), tabs, 'well-formed tabs are handed back');
+      assert.strictEqual(BOTTOM_SHEET_MOST_TABS, 5);
+      assert.match(refusalOf(() => bottomSheetChecked([])), /no tabs; fix/);
+      assert.match(refusalOf(() => bottomSheetChecked('bag')), /tabs is "bag"; fix/);
+      const six = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => ({ id, label: id.toUpperCase() }));
+      assert.match(refusalOf(() => bottomSheetChecked(six)), /6 tabs; fix: .*five/, 'six tabs are refused: a row of tabs is cut or crowded past five');
+      assert.ok(bottomSheetChecked(six.slice(0, 5)), 'five pass');
+      assert.match(refusalOf(() => bottomSheetChecked([{ id: 'a', label: 'A' }, { id: 'a', label: 'B' }])), /"a" is used twice/);
+      assert.match(refusalOf(() => bottomSheetChecked([{ id: 'a', label: ' ' }])), /label/);
+      assert.match(refusalOf(() => bottomSheetChecked([{ id: 'a', label: 'A', selected: true }, { id: 'b', label: 'B', selected: true }])), /2 tabs are selected/);
+      assert.match(refusalOf(() => bottomSheetChecked([{ id: 'a', label: 'A', mark: 'many' }])), /has mark "many"; fix: .*3 characters/);
+      assert.ok(bottomSheetChecked([{ id: 'a', label: 'A', mark: '99+' }]), 'three characters pass');
+      assert.match(refusalOf(() => bottomSheetChecked([{ id: 'a', label: 'A', mark: 1, markTone: 'loud' }])), /tone is "loud"/);
+    });
+
+    test('bottomSheetTabOf and bottomSheetToggled: the tab shown is the selected one, else the first; the handle hides or shows it', () => {
+      const { bottomSheetTabOf, bottomSheetToggled } = windowsContext().Kit.uiLogic;
+      const tabs = [{ id: 'bag', label: 'Bag' }, { id: 'chat', label: 'Chat', selected: true }];
+      assert.strictEqual(bottomSheetTabOf(tabs), 'chat');
+      assert.strictEqual(bottomSheetTabOf([{ id: 'bag', label: 'Bag' }, { id: 'chat', label: 'Chat' }]), 'bag', 'none selected: the first');
+      assert.strictEqual(bottomSheetToggled(true, tabs), null, 'open: the handle hides the panel down to its tabs');
+      assert.strictEqual(bottomSheetToggled(false, tabs), 'chat', 'hidden: the handle shows the selected tab again');
+    });
+
+    test('Window: a named window with a bar of a grip, its title, minimize and a close that Escape also presses', () => {
+      const { ui } = windowsContext().Kit;
+      const drawn = ui.readView(ui.Window({ title: 'Journal', icon: 'J', onClose: noop, onMinimize: noop, offset: { dx: 12, dy: -4 }, onMove: noop, children: 'Day one.' }));
+      assert.ok(drawn.text.includes('Journal') && drawn.text.includes('Day one.'), 'the title and the body are drawn');
+      assert.deepStrictEqual(given(drawn, 'role'), ['dialog'], 'one window, said as a dialog');
+      const titleIds = given(drawn, 'id').filter((id) => /^window/.test(id));
+      assert.deepStrictEqual(given(drawn, 'aria-labelledby'), titleIds, 'named by its title');
+      assert.deepStrictEqual(given(drawn, 'aria-label'), ['Move Journal', 'Minimize', 'Close'], 'grip, minimize and close, each named');
+      assert.deepStrictEqual(given(drawn, 'aria-keyshortcuts'), ['Escape'], 'the close says Escape presses it');
+      assert.deepStrictEqual(given(drawn, 'aria-expanded'), ['true'], 'minimize says the body is showing');
+      assert.match(given(drawn, 'style').join(';'), /translate: 12px -4px/, 'it stands at its offset');
+      assert.deepStrictEqual(given(drawn, 'hidden'), [false], 'the body shows');
+      const small = ui.readView(ui.Window({ title: 'Journal', onClose: noop, onMinimize: noop, minimized: true, children: 'Day one.' }));
+      assert.deepStrictEqual(given(small, 'hidden'), [true], 'minimized: the body is hidden, the bar stays');
+      assert.deepStrictEqual(given(small, 'aria-label'), ['Restore', 'Close'], 'minimize becomes restore, and with no onMove there is no grip');
+      assert.deepStrictEqual(given(small, 'data-minimized'), ['true']);
+      const still = ui.readView(ui.Window({ title: 'Journal', onClose: noop, children: 'x' }));
+      assert.deepStrictEqual(given(still, 'aria-label'), ['Close'], 'no onMinimize: no minimize button; the close is always there');
+      assert.match(given(still, 'style').join(';'), /translate: 0px 0px/, 'no offset: at its home');
+      const own = ui.readView(ui.Window({ title: 'Journal', onClose: noop, onMinimize: noop, onMove: noop, words: { close: 'Fermer', minimize: 'Réduire', move: 'Déplacer' }, children: 'x' }));
+      assert.deepStrictEqual(given(own, 'aria-label'), ['Déplacer Journal', 'Réduire', 'Fermer'], 'the caller\'s words over the kit\'s');
+    });
+
+    test('Window: refused without a title, without a way to close it, or with words that are not words', () => {
+      const { ui } = windowsContext().Kit;
+      assert.match(refusalOf(() => ui.Window({ title: '', onClose: noop })), /Kit\.ui\.Window: title is ""; fix/);
+      assert.match(refusalOf(() => ui.Window({ title: 'Journal' })), /onClose is undefined; fix: .*always be closed/);
+      assert.match(refusalOf(() => ui.Window({ title: 'Journal', onClose: noop, words: { close: '' } })), /words\.close is ""; fix/);
+      assert.match(refusalOf(() => ui.Window({ title: 'Journal', onClose: noop, words: { shut: 'x' } })), /words has no "shut"; fix: .*close, minimize, restore, move/);
+      assert.match(refusalOf(() => ui.Window({ title: 'Journal', onClose: noop, offset: { dx: 'far', dy: 0 } })), /offset/);
+    });
+
+    test('Window: the close button and Escape call onClose with why', () => {
+      const { ui } = windowsContext().Kit;
+      const closed = [];
+      const drawn = ui.readView(ui.Window({ title: 'Journal', onClose: (why) => closed.push(why), children: 'x' }));
+      given(drawn, 'onClick').forEach((press) => press({ stopPropagation: noop }));
+      assert.deepStrictEqual(closed, ['close'], 'the close button says close');
+      const holds = given(drawn, 'onClose');
+      assert.strictEqual(holds.length, 1, 'the window\'s keys, focus and drag are held in one place, which is handed onClose');
+      holds[0]('escape');
+      assert.deepStrictEqual(closed, ['close', 'escape']);
+    });
+
+    test('BottomSheet: a handle, every tab\'s panel drawn and all but the shown one hidden, and the tabs as one tab list', () => {
+      const { ui } = windowsContext().Kit;
+      const tabs = [
+        { id: 'bag', label: 'Bag', content: 'Rope' },
+        { id: 'notes', label: 'Notes', content: 'Day one', selected: true },
+        { id: 'chat', label: 'Chat', content: 'Hello', mark: 2 },
+      ];
+      const drawn = ui.readView(ui.BottomSheet({ label: 'Panels', tabs, open: true, onOpen: noop }));
+      assert.ok(['Rope', 'Day one', 'Hello'].every((words) => drawn.text.includes(words)), 'every panel is drawn, so what was typed in one stays');
+      assert.deepStrictEqual(given(drawn, 'role').filter((role) => role !== 'tab'), ['tabpanel', 'tabpanel', 'tabpanel', 'tablist']);
+      assert.deepStrictEqual(given(drawn, 'hidden'), [true, false, true], 'only the selected tab\'s panel shows');
+      assert.deepStrictEqual(given(drawn, 'aria-selected'), ['false', 'true', 'false']);
+      assert.deepStrictEqual(given(drawn, 'tabindex'), [-1, 0, -1], 'one Tab stop: the selected tab');
+      assert.deepStrictEqual(given(drawn, 'aria-expanded'), ['true'], 'the handle says the panel is open');
+      assert.ok(given(drawn, 'aria-label').includes('Hide panel'), 'and that a press hides it');
+      assert.ok(given(drawn, 'aria-label').includes('Chat, 2'), 'a tab\'s mark is said with its name');
+      const down = ui.readView(ui.BottomSheet({ label: 'Panels', tabs, open: false, onOpen: noop }));
+      assert.deepStrictEqual(given(down, 'hidden'), [true, true, true], 'hidden down to its tabs: no panel shows');
+      assert.deepStrictEqual(given(down, 'aria-selected'), ['false', 'false', 'false'], 'and no tab is said to be showing');
+      assert.deepStrictEqual(given(down, 'tabindex'), [-1, 0, -1], 'the selected tab keeps the Tab stop');
+      assert.ok(given(down, 'aria-label').includes('Show panel'));
+      assert.deepStrictEqual(given(down, 'data-open'), ['false']);
+    });
+
+    test('BottomSheet: a tab press shows that tab, the handle hides or shows the panel, Escape hides it', () => {
+      const { ui } = windowsContext().Kit;
+      const asked = [];
+      const tabs = [{ id: 'bag', label: 'Bag', content: 'Rope' }, { id: 'chat', label: 'Chat', content: 'Hello', selected: true }];
+      const open = ui.readView(ui.BottomSheet({ label: 'Panels', tabs, open: true, onOpen: (id) => asked.push(id) }));
+      const presses = given(open, 'onClick');
+      presses.forEach((press) => press({ stopPropagation: noop }));
+      assert.deepStrictEqual(asked, [null, 'bag', 'chat'], 'the handle hides the open panel; each tab shows itself');
+      const focused = [];
+      const escapePress = { key: 'Escape', preventDefault: noop, stopPropagation: noop, currentTarget: { querySelector: () => ({ focus: () => focused.push('tab') }) } };
+      given(open, 'onKeyDown')[0](escapePress);
+      assert.deepStrictEqual([asked.at(-1), focused], [null, ['tab']], 'Escape hides it and the focus goes to the tab it showed');
+      asked.length = 0;
+      const down = ui.readView(ui.BottomSheet({ label: 'Panels', tabs, open: false, onOpen: (id) => asked.push(id) }));
+      given(down, 'onClick')[0]({ stopPropagation: noop });
+      assert.deepStrictEqual(asked, ['chat'], 'hidden: the handle shows the selected tab again');
+      given(down, 'onKeyDown')[0]({ ...escapePress });
+      assert.deepStrictEqual(asked, ['chat'], 'Escape on a hidden panel does nothing and the key goes on');
+    });
+
+    test('BottomSheet: the head rides beside the handle; refused without a label, a way to open, or good tabs', () => {
+      const { ui } = windowsContext().Kit;
+      const tabs = [{ id: 'bag', label: 'Bag', content: 'Rope' }];
+      const drawn = ui.readView(ui.BottomSheet({ label: 'Panels', tabs, open: false, onOpen: noop, head: 'Fit' }));
+      assert.ok(drawn.text.includes('Fit'), 'the head is drawn');
+      const own = ui.readView(ui.BottomSheet({ label: 'Panels', tabs, open: false, onOpen: noop, words: { show: 'Montrer' } }));
+      assert.ok(given(own, 'aria-label').includes('Montrer'));
+      assert.match(refusalOf(() => ui.BottomSheet({ tabs, open: false, onOpen: noop })), /Kit\.ui\.BottomSheet: label is undefined; fix/);
+      assert.match(refusalOf(() => ui.BottomSheet({ label: 'Panels', tabs, open: false })), /onOpen is undefined; fix/);
+      assert.match(refusalOf(() => ui.BottomSheet({ label: 'Panels', tabs, open: 'yes', onOpen: noop })), /open is "yes"; fix/);
+      assert.match(refusalOf(() => ui.BottomSheet({ label: 'Panels', tabs: [], open: false, onOpen: noop })), /no tabs/);
+    });
+  }
   }
 }
 // ---- kit/ui/form-logic.js: the pure decisions behind the form controls (TextArea, Select, FileField) ----
