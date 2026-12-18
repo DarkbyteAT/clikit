@@ -278,3 +278,6 @@ entries become the next tooling work.
 | `sed -i` with no backup suffix fails on macOS (BSD sed), so a scripted edit stopped half way | soft fog edge | fixed: the edit tool is used for file changes |
 | A test written to hold the contract's list of promised names fails when prose in BOARD.md writes `Kit.<module>.<name>` for a name that is the module's own | soft fog edge | fixed: the prose names it without the `Kit.` path; found only by `check` |
 | A plate's name and its figures were cut as one run of text by a CSS ellipsis | name plate | fixed: the name is the one part that shrinks; a page test with a long name checks the words and figures are whole and inside the plate |
+| `node tools/dev.js check` in a fresh worktree failed its browser rows: no Playwright under the worktree's `node_modules`, and the module test's own page test skipped | views without a page | not fixed; the check passed with a Playwright package on `NODE_PATH` |
+| No test held that a bundle with no page takes nothing from the process but the component libraries: making its `window` the whole global object passed every test | views without a page | fixed: a test puts a listener on the process and sees sound leave it alone |
+| `readView`'s `propsOf` and `attributesOf` had no docstring, and `kit/API.md` listed them as undocumented | views without a page | fixed: each has its JSDoc |
