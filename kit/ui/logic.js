@@ -2,9 +2,10 @@
  * Kit ui logic: the decisions the components make, as pure functions.
  *
  * Owns:  `Kit.uiLogic`: the notice queue (what is showing, what waits), roving focus (which item an arrow key
- *        lands on), selection (single and multiple), text search over rows, fraction clamping, where a popover goes,
- *        which ends of a scroll pane have more beyond them, a stylesheet turned into one that one class beats, and
- *        whether a colour handed in is one of the plain forms that may be set in a style (plainColourOf).
+ *        lands on), selection (single and multiple), text search over rows, fraction clamping, the inner size of a
+ *        measured box (boxSizeOf), where a popover goes, which ends of a scroll pane have more beyond them, a
+ *        stylesheet turned into one that one class beats, and whether a colour handed in is one of the plain forms
+ *        that may be set in a style (plainColourOf).
  *        The form controls' own decisions are in ui/form-logic.js.
  * Does not own: any element or event (the component files beside this one apply these decisions to the DOM).
  *
@@ -113,6 +114,16 @@
 
   /** A meter's value as a fraction 0..1; anything that is not a finite number counts as empty. */
   const clampFraction = (value) => (Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0);
+
+  /**
+   * The inner size of a box in CSS pixels: what `clientWidth` and `clientHeight` report. A box that is not there yet
+   * has no size.
+   * @param {?{clientWidth: number, clientHeight: number}} box an element, or anything with those two numbers
+   * @returns {{width: number, height: number}}
+   * @complexity O(1) time and space
+   * @example boxSizeOf({ clientWidth: 240, clientHeight: 96 }) // { width: 240, height: 96 }
+   */
+  const boxSizeOf = (box) => ({ width: box ? box.clientWidth : 0, height: box ? box.clientHeight : 0 });
 
   /** Space kept between a popover and the screen edge, and between it and its button, CSS pixels. */
   const EDGE_MARGIN_PX = 8;
@@ -283,5 +294,5 @@
     return [hashColour, colourName, numberColour].some((form) => form.test(value)) ? value : null;
   };
 
-  Kit.uiLogic = { createQueue, enqueue, dismiss, rovingIndex, toggleSelection, isSelected, searchRows, clampFraction, placePanel, edgesBeyond, lowSpecificityCss, bannerRole, plainColourOf };
+  Kit.uiLogic = { createQueue, enqueue, dismiss, rovingIndex, toggleSelection, isSelected, searchRows, clampFraction, boxSizeOf, placePanel, edgesBeyond, lowSpecificityCss, bannerRole, plainColourOf };
 })();
