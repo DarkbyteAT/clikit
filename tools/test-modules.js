@@ -708,6 +708,23 @@ async function main() {
     }
   });
 
+  await test('node: a bundle without a page sees only the component libraries of the process, not its other globals', () => {
+    const restore = lendComponentLibraries(libraries(kit, ['ui/button']));
+    // A process global that a page's window would have: sound would put its unlock listeners on it if the
+    // bundle's window were the whole global object.
+    const heard = [];
+    globalThis.addEventListener = (type) => heard.push(type);
+    try {
+      const Kit = load(['sfx', 'ui/button']);
+      assert.strictEqual(typeof Kit.sfx.play, 'function', 'sound loaded');
+      assert.strictEqual(typeof Kit.ui.Button, 'function', 'and the component, from the libraries the test gave');
+      assert.deepStrictEqual(heard, [], 'no listener went on the process: its window holds the libraries and nothing else');
+    } finally {
+      delete globalThis.addEventListener;
+      restore();
+    }
+  });
+
   await test('node: an imported bundle takes the libraries a test puts on the global object, and draws a view', async () => {
     const restore = lendComponentLibraries(libraries(kit, ['ui/button']));
     const globalsBefore = Object.getOwnPropertyNames(globalThis).sort().join();
