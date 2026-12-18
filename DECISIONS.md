@@ -2946,3 +2946,38 @@ declarations of the maker and fragment as JSX factories, and the quiet loading o
   The creator keeps its table (`Kit.creator.ICONS`), `drawingOf` (a name the table lacks still draws a dot, where
   `Kit.ui.Icon` would refuse it) and its three sizes as classes that set `--ui-icon-size` and `--ui-icon-stroke`.
   Evidence: landscape pictures of the creator before and after differ in no pixel outside the turning figure.
+
+## Over a board: a surface placed beside a box, a context menu, a speech bubble, and a banner cut to lines
+
+- **One pure placer for every surface beside a box.** `placePanel` (ui/logic.js) placed only a popover, under or over
+  its button. Options: a second placer for board surfaces (two answers to one question); one placer that knows sides,
+  `taken` boxes, tiers of boxes to `avoid` and a `held` side. Chosen: one, `Kit.uiLogic.placeBeside`
+  (ui/anchor-logic.js); `placePanel` is gone, and the popover and the creator's perform panel call
+  `Kit.ui.placePanelBeside`, which fits the panel's height to the larger of the room under and over the button.
+  Cost: O(sides x places along a side x boxes) a call; a side is tried in 8px steps.
+- **When no place is free, the caller says what happens.** Speech can wait and is said elsewhere (a log), so a bubble
+  is not drawn (`whenFull: 'hide'`, the default, gives null). A menu the person asked for must open, so it stands
+  where it covers least (`whenFull: 'cover'`): what is `taken` first, then its own box, then `avoid`; Hearthside's
+  token menu already did this. A hidden-only rule left the gallery's crate menu unopenable on a phone.
+- **A held side is kept while any place on it is free**, nearest to where it stood along that side, whatever walks under
+  it; only when its side has no free place is the place chosen anew. Options: re-place on every move (the bubble jumps
+  sides as tokens pass); hold forever (it covers what walks into it).
+- **What a surface would rather not cover is weighed in quarters of the smaller box**, tier by tier, so a sliver more or
+  less of a token moves nothing, and ground larger than the surface counts by how much of the surface lies over it.
+- **Two surfaces never keep clear of each other both ways.** The gallery's two bubbles first each took the other's place
+  as `taken`, and they chased each other round their tokens without end (a page that never settled). The first
+  surface keeps its place and only later ones keep clear of it; `Anchored`'s `onPlace` says so.
+- **ContextMenu: disabled rows stay focusable (`aria-disabled`) and a row's keycap presses it while the menu has
+  focus; a press does not close the menu, the caller does.** As in Foundry and BG3, an unavailable act is listed and
+  says why in its note. The hooks (first-row focus, outside press, Escape and Tab, focus back to the opener) live in
+  `MenuHold`, so the drawing reads through `readView` in Node. The first row is focused on the next frames until it
+  can take focus, because the menu is hidden while `Anchored` measures it.
+- **Bubble colours are the theme's ink and panel swapped** (`--ui-bubble-surface`, `--ui-bubble-ink`), so speech
+  reads as apart from the page's own panels in every theme without a new colour. Width `min(16rem, 70cqi)`.
+- **Banner gains `mostLines`** for the floating lines of a small screen: the words are cut, carry the whole text in
+  their title, and are whole while focused. A refusal, a fault (its detail joined into `text`), a standing line and a
+  quiet line are all Banner props already, so no second notice part. `.ui-lines-cut` is weightless (`:where`) so a
+  part's own rule beats it.
+- **`AnchoredAt` is exported** for a caller that places several surfaces in one pass with `placeBeside` itself.
+- **Revisit if** a page needs a surface that keeps clear of later ones too (then place them together in one pass), or
+  a menu taller than its room (it scrolls inside today).

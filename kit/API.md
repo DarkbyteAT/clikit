@@ -39,11 +39,12 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [make.js](#makejs) (1) - Kit make: scene-building helpers.
 - [theme.js](#themejs) (10) - Kit theme: the customisation layer that lets each game's HUD look native to that game.
 - [ui.js](#uijs) (2) - Kit ui: the HUD, built from a few primitives.
-- [ui/logic.js](#uilogicjs) (14) - Kit ui logic: the decisions the components make, as pure functions.
+- [ui/logic.js](#uilogicjs) (13) - Kit ui logic: the decisions the components make, as pure functions.
 - [ui/core.js](#uicorejs) (30) - Kit ui core: the foundation every component in kit/ui/ stands on.
-- [ui/parts-logic.js](#uiparts-logicjs) (5) - Kit ui parts logic: the pure decisions shared by the small parts of the component library.
+- [ui/parts-logic.js](#uiparts-logicjs) (7) - Kit ui parts logic: the pure decisions shared by the small parts of the component library.
 - [ui/scroll.js](#uiscrolljs) (2) - Kit ui scroll: the scrollable pane.
-- [ui/popover.js](#uipopoverjs) (2) - Kit ui popover: a little more, on request, next to the thing it is about.
+- [ui/anchor-logic.js](#uianchor-logicjs) (7) - Kit ui anchor logic: where a small surface stands beside a box, inside a room, clear of what it must not cover.
+- [ui/popover.js](#uipopoverjs) (3) - Kit ui popover: a little more, on request, next to the thing it is about.
 - [ui/keycap.js](#uikeycapjs) (1) - Kit ui keycap: the key that does the same as a control, drawn as a small key cap.
 - [ui/icon.js](#uiiconjs) (1) - Kit ui icon: a line drawing from a path or from a product's own table of drawings.
 - [ui/chip.js](#uichipjs) (1) - Kit ui chip: a cost or a state as a small pill rather than a sentence.
@@ -166,6 +167,9 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [ui/inline-form.js](#uiinline-formjs) (1) - Kit ui inline form: one line of fields and a submit button.
 - [ui/measure.js](#uimeasurejs) (1) - Kit ui measure: the hook that reports a box's size as it changes.
 - [ui/rows.js](#uirowsjs) (2) - Kit ui rows: a list of one-line-of-meaning rows, each a label, an optional value, an optional note and optional controls.
+- [ui/anchored.js](#uianchoredjs) (2) - Kit ui anchored: a small surface stood beside a box, inside a room, clear of what it must not cover.
+- [ui/context-menu.js](#uicontext-menujs) (2) - Kit ui context menu: the short menu that opens on a thing, as a right click or a long press opens one.
+- [ui/bubble.js](#uibubblejs) (1) - Kit ui bubble: words in a rounded surface with a tail toward who or what said them.
 - [ui/gallery.js](#uigalleryjs) (0) - Kit ui gallery: every component of kit/ui/ in every state, on one screen, under any skin.
 - [shell.js](#shelljs) (3) - Kit shell: the renderer, the frame loop, the game lifecycle and the menu.
 - [ui/menu.js](#uimenujs) (0) - Kit ui menu: the main menu's list of games, built from the component library (its first real consumer).
@@ -5938,7 +5942,7 @@ The element builder is also available without a HUD instance (the shell builds t
 >
 > Owns:  `Kit.uiLogic`: the notice queue (what is showing, what waits), roving focus (which item an arrow key
 >        lands on), selection (single and multiple), text search over rows, fraction clamping, the inner size of a
->        measured box (boxSizeOf), where a popover goes, which ends of a scroll pane have more beyond them, a
+>        measured box (boxSizeOf), which ends of a scroll pane have more beyond them, a
 >        stylesheet turned into one that one class beats, and whether a colour handed in is one of the plain forms
 >        that may be set in a style (plainColourOf).
 >        The form controls' own decisions are in ui/form-logic.js.
@@ -6049,17 +6053,6 @@ has no size.
 ```js
 boxSizeOf({ clientWidth: 240, clientHeight: 96 }) // { width: 240, height: 96 }
 ```
-
-### `Kit.uiLogic.placePanel(anchor, panel, viewport)`
-
-Where a panel goes: under its anchor (above when there is no room below), kept on screen sideways.
-Pure geometry: boxes in, a position out.
-
-- `anchor` *{left: number, top: number, bottom: number, width: number}* - the button's box
-- `panel` *{width: number, height: number}* - the panel's size
-- `viewport` *{width: number, height: number}*
-
-**Returns** *{left: number, top: number}* viewport coordinates of the panel's top-left corner
 
 ### `Kit.uiLogic.edgesBeyond({ offset, extent, viewport }, tolerance)`
 
@@ -6420,7 +6413,8 @@ Tokens only the component library reads. A game overrides them like any theme to
 >
 > Owns:  `Kit.uiLogic` members for the small parts: resolving an icon path (iconPathOf), checking a choice row
 >        (choiceRowChecked), where a choice row's arrow, Home and End keys move (choiceRowMoved), the heading tag
->        for a level (headingTagOf) and checking a semantic tone (toneChecked).
+>        for a level (headingTagOf), checking a semantic tone (toneChecked), checking how many lines words are cut
+>        to (mostLinesChecked) and what a key does in a menu of rows (menuKeyAction).
 > Does not own: any element or event (the component files beside this one draw the parts and apply these
 >        answers), or the drawings themselves (the caller's table).
 >
@@ -6501,6 +6495,39 @@ A semantic tone checked: one of `good`, `warn` or `bad`, or nothing for the comp
 toneChecked('warn', 'Chip') // 'warn'
 ```
 
+### `Kit.uiLogic.mostLinesChecked(mostLines, component)`
+
+How many lines words are cut to, checked: a whole number from 1.
+
+- `mostLines` *number*
+- `component` *string* - the part asking, named in a refusal
+
+**Returns** *number* the same number
+
+**Complexity** O(1) time and space
+
+```js
+mostLinesChecked(3, 'Bubble') // 3
+```
+
+### `Kit.uiLogic.menuKeyAction(key, index, rows)`
+
+What a key does in a menu of rows. Arrows step and wrap over every row, a disabled one too (it is said, so a person
+learns why it cannot be pressed, as menus do); Home and End jump; a row's own key presses it (a disabled row's only
+focuses it); Escape and Tab close the menu.
+
+- `key` *string* - a KeyboardEvent.key
+- `index` *number* - the focused row, -1 for none
+- `rows` *Array\<{keys?: string, disabled?: boolean}\>* - each row's key (as its key cap shows it) and whether it is disabled
+
+**Returns** *?({focus: number}\|{press: number}\|{close: 'escape'\|'tab'})* null when the key is not the menu's
+
+**Complexity** O(rows) time and space
+
+```js
+menuKeyAction('ArrowDown', 0, [{}, {}]) // { focus: 1 }
+```
+
 ### Types
 
 - **ChoiceOption** - one choice in a ChoiceRow
@@ -6565,17 +6592,143 @@ const stop = Kit.ui.scrollable(listElement, { snap: 'start', label: 'Recipes' })
   - `[safe=false]` *boolean* - pad the far end by the phone's safe-area inset (for a pane that reaches the screen edge)
   - `[label]` *string* - accessible name; a pane that has one is announced as a region
 
+## ui/anchor-logic.js
+
+> Kit ui anchor logic: where a small surface stands beside a box, inside a room, clear of what it must not cover.
+>
+> Owns:  `Kit.uiLogic.placeBeside` (the clearest place beside a box: a side, a corner and where a tail meets the box,
+>        or null when no place is free, or with `whenFull: 'cover'` the place that covers least), `spaceBeside` (how much room each side of a box has), `sharedArea` (how
+>        much two boxes overlap), `tailChecked` (a tail's edge and offset, checked) and `ANCHOR_SIDES`.
+> Does not own: drawing or measuring (`Kit.ui.Anchored` measures its child and stands it where this says), or which
+>        boxes a product counts as taken or would rather keep clear (the caller hands them in).
+>
+> Every box is `{ left, top, width, height }` in one coordinate space the caller chooses (CSS pixels of the element
+> the surface is drawn in, or of the window); a DOMRect is one. Pure: runs in node and is unit-tested by
+> tools/test-kit.js.
+>
+> @layer models
+> @needs core ui/logic
+
+### `Kit.uiLogic.ANCHOR_SIDES`
+
+The sides tried, in order, when the caller names none first: over the box first, the way speech and labels stand.
+
+### `Kit.uiLogic.ANCHOR_GAP_PX`
+
+Room between the box and the surface, in CSS pixels: a tail's length (8) and a little air, so the tail never touches what it points at.
+
+### `Kit.uiLogic.WHEN_FULL`
+
+What a surface does when no place beside its box is free: is not drawn, or stands where it covers least.
+
+### `Kit.uiLogic.placeBeside({ box, size, room, taken = [], avoid = [], side, held = null, gap = ANCHOR_GAP_PX, whenFull = 'hide' })`
+
+The clearest place for a surface beside a box: inside `room`, touching none of `taken` and never its own box, and of
+those, the one that covers least of `avoid`, tier by tier. Of places that weigh the same, the first side in order
+wins, and on a side the place nearest to standing centred on the box. With `held` (the place chosen when the surface
+appeared), its side is kept while any place on it is free, nearest to where it stood along that side, whatever
+`avoid` says, so what walks under a surface never moves it; when its side has no free place left, the place is
+chosen anew.
+
+- `placing` *Object*
+- `placing.box` *PlaceBox* - what the surface stands beside and its tail points at
+- `placing.size` *{width: number, height: number}* - the surface's size, CSS pixels
+- `placing.room` *PlaceBox* - where the surface may stand: it stays wholly inside
+- `[placing.taken]` *PlaceBox[]* - boxes the surface may never touch (other surfaces, controls, what must stay seen)
+- `[placing.avoid]` *PlaceBox[][]* - boxes it had best not cover, in tiers, most important first; each box is weighed by how much of it (or of the surface, when the box is larger) is covered, in quarters
+- `[placing.side]` *AnchorSide* - the side tried first; the others follow in ANCHOR_SIDES order
+- `[placing.held]` *?AnchorPlace* - the place the surface stands at now, to keep its side
+- `[placing.gap=ANCHOR_GAP_PX]` *number* - room between the box and the surface, CSS pixels
+- `[placing.whenFull='hide']` *'hide'\|'cover'* - when no place is free: 'hide' gives null, so the surface is not drawn (speech, which can wait); 'cover' gives the place, pushed inside the room, that covers least of `taken`, then of the box, then of `avoid`, marked `covers` (a menu the person asked for, which must open)
+
+**Returns** *?AnchorPlace* null when no place is free and `whenFull` is 'hide', or when a length is not a number (a page not laid out yet)
+
+**Complexity** O(S·K·n) time and O(S·K) space: S sides (4), K places along a side ((surface + box length) / 8 px), n boxes taken or avoided
+
+```js
+placeBeside({ box: { left: 100, top: 100, width: 40, height: 40 }, size: { width: 80, height: 30 }, room: { left: 0, top: 0, width: 400, height: 300 } });
+// { side: 'above', left: 80, top: 60, width: 80, height: 30, tail: { edge: 'bottom', at: 40 }, along: 0 }
+```
+
+### `Kit.uiLogic.spaceBeside(box, room, gap = ANCHOR_GAP_PX)`
+
+How much room each side of a box has inside a room, past the gap: the most a surface standing there could measure
+across its side's depth (height above and below, width right and left).
+
+- `box` *PlaceBox*
+- `room` *PlaceBox*
+- `[gap=ANCHOR_GAP_PX]` *number* - room kept between the box and the surface, CSS pixels
+
+**Returns** *{above: number, below: number, right: number, left: number}* CSS pixels, never below 0
+
+**Complexity** O(1) time and space
+
+```js
+spaceBeside({ left: 100, top: 100, width: 40, height: 40 }, { left: 0, top: 0, width: 400, height: 300 }, 10) // { above: 90, below: 150, right: 250, left: 90 }
+```
+
+### `Kit.uiLogic.sharedArea(one, other)`
+
+How much two boxes overlap.
+
+- `one` *PlaceBox*
+- `other` *PlaceBox*
+
+**Returns** *number* the area they share, in square CSS pixels; 0 when they only touch or are apart
+
+**Complexity** O(1) time and space
+
+```js
+sharedArea({ left: 0, top: 0, width: 10, height: 10 }, { left: 5, top: 5, width: 10, height: 10 }) // 25
+```
+
+### `Kit.uiLogic.tailChecked(tail)`
+
+A tail as a part draws it: an edge name, or an edge and how far along it.
+
+- `tail` *AnchorTail\|string*
+
+**Returns** *{edge: string, at: ?number}* `at` null for the middle of the edge
+
+**Complexity** O(1) time and space
+
+```js
+tailChecked('bottom') // { edge: 'bottom', at: null }
+```
+
+### Types
+
+- **PlaceBox** - a box, in CSS pixels of the caller's coordinate space
+  - `left` *number*
+  - `top` *number*
+  - `width` *number*
+  - `height` *number*
+- **AnchorSide** - which side of its box a surface stands on
+- **AnchorTail** - where a surface's tail leaves it to point at its box
+  - `edge` *'top'\|'bottom'\|'left'\|'right'* - the edge of the surface the tail leaves from: the one facing the box
+  - `at` *number* - how far along that edge the tail stands, in CSS pixels from the edge's start (its left end for top and bottom, its top end for left and right)
+- **AnchorPlace** - where a surface stands
+  - `side` *AnchorSide* - the side of the box it stands on
+  - `left` *number* - its left edge, in the caller's coordinate space
+  - `top` *number* - its top edge
+  - `width` *number* - its width, as handed in
+  - `height` *number* - its height, as handed in
+  - `tail` *AnchorTail* - where a tail meets it, pointing at the box
+  - `along` *number* - how far it is slid along its side from standing centred on the box, in CSS pixels (positive is right or down): with `side`, what `held` keeps
+  - `[covers]` *boolean* - true when no place was free and this one covers something taken, or its own box (only with `whenFull: 'cover'`)
+
 ## ui/popover.js
 
 > Kit ui popover: a little more, on request, next to the thing it is about.
 >
 > Owns:  `Kit.ui.Popover` (a button that opens a floating panel: tap or Enter opens it, a tap elsewhere or
->        Escape closes it; the native popover API, so it sits above everything, dialogs included) and
+>        Escape closes it; the native popover API, so it sits above everything, dialogs included),
+>        `Kit.ui.placePanelBeside` (stands an open panel by its button, for any native popover a part draws) and
 >        `Kit.ui.Tooltip` (a short description shown on hover, on keyboard focus and on a touch press).
 > Does not own: menus of commands (use a Sheet with a List on a phone) or modal questions (dialog.js).
 >
 > @layer presentation
-> @needs core ui ui/logic ui/core
+> @needs core ui ui/logic ui/anchor-logic ui/core
 
 ### `Kit.ui.Popover({ label, children, class: className })`
 
@@ -6596,6 +6749,20 @@ Wrap something focusable (a Button, a Card with onClick), or pass `focusable` to
 
 ```js
 html`<${Tooltip} text="Doubles ore for 10 s"><${Button}>Surge<//><//>`
+```
+
+### `Kit.ui.placePanelBeside(button, panel)`
+
+Stands an open panel under its button (over it when there is more room above), kept inside the window, and holds
+it to the taller of the two rooms so a long panel scrolls inside itself instead of running off the screen.
+
+- `button` *Element* - what the panel opened from
+- `panel` *HTMLElement* - the open panel: `position: fixed`, laid out (a native popover that has just opened)
+
+**Returns** *void*
+
+```js
+const onToggle = (event) => event.newState === 'open' && placePanelBeside(button.current, panel.current);
 ```
 
 ## ui/keycap.js
@@ -7467,7 +7634,7 @@ Closes every dialog opened through openDialog (the HUD's dispose() calls this wh
 >        results (`ui.banner`). The queue's rules are pure (kit/ui/logic.js) and unit-tested.
 >
 > @layer presentation
-> @needs core ui ui/logic ui/core ui/button
+> @needs core ui ui/logic ui/parts-logic ui/core ui/button
 
 ### `Kit.ui.Banner({ tone, urgency, ...rest })`
 
@@ -7478,6 +7645,7 @@ what is being read out unless you say `urgency="polite"`; any other banner waits
 - `props` *Object*
 - `props.title` *string* - the first line
 - `[props.text]` *string* - a second line of detail
+- `[props.mostLines]` *number* - cut the words to this many lines with an ellipsis, for a banner floating over something on a small screen; the whole words stay a tap away (they take the focus and show whole) and are the title for a pointer. Left out, the words are never cut
 - `[props.tone]` *'good'\|'warn'\|'bad'* - colours the edge; leave out for a neutral banner
 - `[props.urgency]` *'polite'\|'assertive'* - how hard it is read out, apart from how it looks: `assertive` interrupts (role alert), `polite` waits (role status). Left out it follows the tone, so a "bad" banner is assertive and the others polite
 - `[props.icon]` *\** - drawn before the text, as decoration only (hidden from assistive technology): put the meaning in the title
@@ -17055,7 +17223,7 @@ html`<${Kit.ui.Icon} class=${ICON_SIZES.button.className} path=${drawingOf('dice
 > The two pure parts are unit-tested in tools/test-act.js; the picker in the browser (tools/test-creator-ui.js).
 >
 > @layer adapters
-> @needs core ui ui/logic ui/core ui/icon ui/collection motion gait act act-life creator-icons
+> @needs core ui ui/logic ui/core ui/popover ui/icon ui/collection motion gait act act-life creator-icons
 > @optional act-moves
 
 ### `Kit.creator.performanceChoices(bake)`
@@ -23059,6 +23227,156 @@ Any prop may be a plain value or a signal. Use it inside Rows.
 html`<${Row} label="Torch" value="3" note="Burns for one hour"><${Button} onClick=${useTorch}>Use<//><//>`
 ```
 
+## ui/anchored.js
+
+> Kit ui anchored: a small surface stood beside a box, inside a room, clear of what it must not cover.
+>
+> Owns:  `Kit.ui.Anchored` (measures its child and stands it at the clearest place beside a box, holding the side
+>        it first chose while the box moves) and `Kit.ui.AnchoredAt` (stands its child at a place already found,
+>        for a caller that places several surfaces in one pass).
+> Does not own: the choice of a place (`Kit.uiLogic.placeBeside`, pure, in ui/anchor-logic.js), what is drawn there
+>        (a Bubble, a ContextMenu, a label), or which boxes count as taken: the caller hands them in.
+>
+> Every box is in CSS pixels of the positioned element the part is drawn in (its containing block): a board's own
+> box, say. The part is `position: absolute` in it.
+>
+> @layer presentation
+> @needs core ui ui/logic ui/anchor-logic ui/core
+
+### `Kit.ui.Anchored({ box, room, taken = [], avoid = [], side, gap, whenFull, onPlace, children, class: className, id })`
+
+A small surface beside a box: over it first, then under, right and left, inside `room`, touching none of `taken`
+and never the box itself, and of the free places the one covering least of `avoid`, tier by tier. The side it first
+takes is held while it is up, so it follows its box and does not jump when something walks under it; it is chosen
+anew only when its side has no free place left. When no place is free it is not shown (`onPlace(null)`): say the
+same thing elsewhere, as a log does for speech. A surface that must open, as a menu the person asked for, says
+`whenFull="cover"` and stands where it covers least instead. It measures its child after every drawing.
+
+- `props` *Object*
+- `props.box` *import('./anchor-logic.js').PlaceBox* - what it stands beside, in CSS pixels of the element it is drawn in
+- `props.room` *import('./anchor-logic.js').PlaceBox* - where it may stand, in the same pixels
+- `[props.taken]` *import('./anchor-logic.js').PlaceBox[]* - boxes it may never touch: controls, other surfaces
+- `[props.avoid]` *import('./anchor-logic.js').PlaceBox[][]* - boxes it had best not cover, in tiers, most important first
+- `[props.side]` *'above'\|'below'\|'right'\|'left'* - the side tried first
+- `[props.gap]` *number* - room between the box and the surface, CSS pixels (`Kit.uiLogic.ANCHOR_GAP_PX`, 10, by default)
+- `[props.whenFull='hide']` *'hide'\|'cover'* - when no place is free: not shown, or shown where it covers least
+- `[props.onPlace]` *function(?Object): void* - told each new place, null when it has none: what a caller needs to keep later surfaces clear of this one. Hand a place on to the surfaces drawn after it only, never back: two surfaces that each kept clear of the other would chase each other round their boxes
+- `props.children` *\*\|function(Object): \** - what stands there; a function is handed the place, whose `tail` a Bubble points with
+- `[props.class]` *string* - extra CSS classes
+- `[props.id]` *string*
+
+```js
+html`<${Anchored} box=${tokenBox} room=${boardBox} taken=${controls}>
+  ${(place) => html`<${Bubble} tailToward=${place.tail}>Hold the bridge!<//>`}
+<//>`
+```
+
+### `Kit.ui.AnchoredAt({ place, children, elementRef, class: className, id })`
+
+A child stood at a place already found. With no place it is drawn unseen (so it can still be measured), takes no
+press and is not read out.
+
+- `props` *Object*
+- `props.place` *?import('./anchor-logic.js').AnchorPlace* - where it stands, from `Kit.uiLogic.placeBeside`; null for nowhere
+- `props.children` *\*\|function(Object): \** - what stands there; a function is handed the place (or, with none, a stand-in on the first side so a tail can be drawn while it is measured)
+- `[props.elementRef]` *\** - a ref given the element, for measuring
+- `[props.class]` *string* - extra CSS classes
+- `[props.id]` *string*
+
+```js
+html`<${AnchoredAt} place=${place}>${(at) => html`<${Bubble} tailToward=${at.tail}>Hello<//>`}<//>`
+```
+
+## ui/context-menu.js
+
+> Kit ui context menu: the short menu that opens on a thing, as a right click or a long press opens one.
+>
+> Owns:  `Kit.ui.ContextMenu` (a title, at most one quiet line about the thing, a close button and its rows as one
+>        named menu: the first row has the focus when it opens; arrows, Home and End move; a row's key presses it;
+>        Escape, Tab, the close button or a press anywhere outside close it, and the focus goes back where it was) and
+>        `Kit.ui.MenuRow` (one row: a verb, at most a few words of note, a key cap).
+> Does not own: where the menu stands (put it in `Kit.ui.Anchored` beside the thing), what a row does, or whether a
+>        row's press closes the menu (call your onClose from the row's onPress when it should). The kit's `Menu` is
+>        the main menu of games (ui/menu.js), another thing. What a key does is `Kit.uiLogic.menuKeyAction`.
+>
+> @layer presentation
+> @needs core ui sfx ui/logic ui/parts-logic ui/core ui/icon ui/keycap
+
+### `Kit.ui.ContextMenu({ title, about, onClose, closeLabel = DEFAULT_CLOSE_LABEL, children, class: className, id })`
+
+A short menu on a thing: its name, at most one quiet line about it, a close button, and rows of verbs. Stand it
+beside the thing with `Anchored`. It opens with the first row focused and closes on Escape, Tab, its close button
+or a press outside it, each calling `onClose` with why (`'escape'`, `'tab'`, `'close'`, `'outside'`); stop
+drawing it then, and the focus goes back to what had it.
+
+- `props` *Object*
+- `props.title` *string* - what the menu is on, such as the name of a thing
+- `[props.about]` *\** - one quiet line about it
+- `props.onClose` *function(string): void* - called with why it closes; you stop drawing it
+- `[props.closeLabel='Close']` *string* - the close button's spoken word
+- `props.children` *\** - its `MenuRow`s
+- `[props.class]` *string* - extra CSS classes
+- `[props.id]` *string*
+
+```js
+html`<${ContextMenu} title="Crate" about="Nailed shut" onClose=${close}>
+  <${MenuRow} label="Open" keycap="O" onPress=${open} />
+  <${MenuRow} label="Push" note="5 ft" onPress=${push} />
+<//>`
+```
+
+### `Kit.ui.MenuRow({ label, note, keycap, disabled = false, onPress, sound = 'click', class: className, id })`
+
+One row of a ContextMenu: a verb, at most a few words of note, and the key that presses it. A disabled row is
+still reached by the arrows and said to be unavailable; put why in its note.
+
+- `props` *Object*
+- `props.label` *string* - the verb, one to three words
+- `[props.note]` *\** - a few quiet words: a cost, a range, why it cannot be done
+- `[props.keycap]` *string* - the key that presses it while the menu is open, as its key cap shows it ("M", "Delete")
+- `[props.disabled]` *boolean* - cannot be pressed now
+- `[props.onPress]` *function(Event): void*
+- `[props.sound='click']` *?string* - the Kit.sfx name played on a press; null for silence
+- `[props.class]` *string* - extra CSS classes
+- `[props.id]` *string*
+
+```js
+html`<${MenuRow} label="Move" note="30 ft" keycap="M" onPress=${move} />`
+```
+
+## ui/bubble.js
+
+> Kit ui bubble: words in a rounded surface with a tail toward who or what said them.
+>
+> Owns:  `Kit.ui.Bubble` (the words, cut to a number of lines with an ellipsis, on a surface of their own with a tail
+>        leaving one edge; it appears with a short rise, and still under reduced motion; with `onPress`, a press takes
+>        the press, calls back and reaches nothing under it, and without one every press passes through it).
+> Does not own: where it stands (put it in `Kit.ui.Anchored`, whose place gives the tail), how long it stays or who
+>        sees it (the caller's), or the whole of long words (say them where they can be read whole too, as a log does:
+>        a bubble is for a glance).
+>
+> @layer presentation
+> @needs core ui ui/logic ui/parts-logic ui/anchor-logic ui/core
+
+### `Kit.ui.Bubble({ children, tailToward = 'bottom', mostLines = BUBBLE_MOST_LINES, onPress, class: className, id })`
+
+Words in a rounded surface with a tail toward a point: speech over a token, a label on a pin. Its surface, ink,
+width and text size are tokens (`--ui-bubble-surface`, `--ui-bubble-ink`, `--ui-bubble-width`,
+`--ui-bubble-size`). It holds no control: a pressable bubble is a convenience for taking it off, and leaves by
+itself for a keyboard.
+
+- `props` *Object*
+- `props.children` *\** - the words
+- `[props.tailToward='bottom']` *import('./anchor-logic.js').AnchorTail\|'top'\|'bottom'\|'left'\|'right'* - the edge the tail leaves from, and how far along it in CSS pixels (the `tail` of an Anchored place); an edge alone puts it in the middle
+- `[props.mostLines=3]` *number* - lines shown before the words are cut with an ellipsis
+- `[props.onPress]` *function(Event): void* - makes it pressable: a press calls this and goes no further
+- `[props.class]` *string* - extra CSS classes
+- `[props.id]` *string*
+
+```js
+html`<${Anchored} box=${token} room=${board}>${(at) => html`<${Bubble} tailToward=${at.tail} onPress=${hide}>Hold the bridge!<//>`}<//>`
+```
+
 ## ui/gallery.js
 
 > Kit ui gallery: every component of kit/ui/ in every state, on one screen, under any skin.
@@ -23072,7 +23390,7 @@ html`<${Row} label="Torch" value="3" note="Burns for one hour"><${Button} onClic
 > `bun tools/smoke.js gallery` and the play tools reach it like any other.
 >
 > @layer screens
-> @needs core theme tiling ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover ui/plan ui/grid-view ui/tile-palette ui/icon ui/keycap ui/chip ui/choice-row ui/action-row ui/section ui/inline-form ui/rows ui/measure
+> @needs core theme tiling ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover ui/plan ui/grid-view ui/tile-palette ui/icon ui/keycap ui/chip ui/choice-row ui/action-row ui/section ui/inline-form ui/rows ui/measure ui/anchored ui/context-menu ui/bubble
 
 ## shell.js
 
