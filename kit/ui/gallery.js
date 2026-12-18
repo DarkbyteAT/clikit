@@ -10,12 +10,12 @@
  * `bun tools/smoke.js gallery` and the play tools reach it like any other.
  *
  * @layer screens
- * @needs core theme tiling ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover ui/plan ui/grid-view ui/tile-palette
+ * @needs core theme tiling ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover ui/plan ui/grid-view ui/tile-palette ui/icon ui/keycap ui/chip ui/choice-row ui/action-row ui/section
  */
 (() => {
   if (!Kit.ui.html) return;
   const { html, signal, computed, css } = Kit.ui;
-  const { ScrollPane, Button, Stack, Cluster, Empty, Meter, Progress, Stat, Pips, Tabs, Card, List, Grid, TextField, TextArea, Select, FileField, Toggle, Slider, Banner, Disclosure, Dialog, Sheet, Popover, Tooltip, ConfirmPanel, AmountStepper, GridView, TilePalette } = Kit.ui;
+  const { ScrollPane, Button, Stack, Cluster, Empty, Meter, Progress, Stat, Pips, Tabs, Card, List, Grid, TextField, TextArea, Select, FileField, Toggle, Slider, Banner, Disclosure, Dialog, Sheet, Popover, Tooltip, ConfirmPanel, AmountStepper, GridView, TilePalette, Icon, Keycap, Chip, ChoiceRow, ActionRow, Section, Heading, Note } = Kit.ui;
 
   const BACKDROP_COLOR = 0x1b2440;
   const DEMO_ROW_COUNT = 14;
@@ -147,9 +147,23 @@
     { id: 'starglass', name: 'Starglass', note: 'Falls at night' },
   ];
   const SEEDS = ['Fern', 'Moss', 'Reed', 'Lily', 'Sage', 'Thyme'].map((name) => ({ id: name.toLowerCase(), name }));
+  /** The drawings the gallery's icon demos use: simple generic marks, not any product's table. */
+  const DEMO_ICONS = Object.freeze({
+    check: 'M5 12l5 5L20 7',
+    search: 'M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14zM16 16l4 4',
+    plus: 'M12 5v14M5 12h14',
+    dot: 'M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6z',
+  });
+  /** The gallery's choice row: a chosen option, an unchosen one, a hint, and one disabled option. */
+  const DEMO_SORTS = [
+    { id: 'name', label: 'Name', hint: 'Alphabetical' },
+    { id: 'size', label: 'Size', hint: 'Largest first' },
+    { id: 'recent', label: 'Recent' },
+    { id: 'manual', label: 'Manual', hint: 'Not kept in this demo', disabled: true },
+  ];
 
   /** One titled block of the gallery. */
-  const Section = ({ title, note, children }) =>
+  const GallerySection = ({ title, note, children }) =>
     html`<section class="gallery-section">
       <h3>${title}</h3>
       ${note ? html`<p class="gallery-note">${note}</p>` : null}
@@ -197,6 +211,8 @@
     const hexCursor = signal({ x: 5, y: 2 });
     const standingChoice = signal('demo-floor');
     const lyingChoice = signal('demo-lamp');
+    const sortChoice = signal('name');
+    const sortOptions = computed(() => DEMO_SORTS.map((option) => ({ ...option, selected: option.id === sortChoice.value })));
     let toastCount = 0;
 
     const wear = (name) => {
@@ -228,7 +244,7 @@
             <//>
           </header>
 
-          <${Section} title="Scroll pane" note="Native scrolling: momentum, overscroll kept inside, fade edges where more lies beyond, arrow keys when focused.">
+          <${GallerySection} title="Scroll pane" note="Native scrolling: momentum, overscroll kept inside, fade edges where more lies beyond, arrow keys when focused.">
             <${Demo} caption=${computed(() => `Vertical with snap. Scrolled ${scrolledBy.value}px`)}>
               <div onScrollCapture=${(event) => (scrolledBy.value = Math.round(event.target.scrollTop))}>
                 <${ScrollPane} id="gallery-pane" class="gallery-pane" snap="start" label="Demo rows"><${Stack}>${rows}<//><//>
@@ -239,7 +255,7 @@
             <//>
           <//>
 
-          <${Section} title="Buttons" note="Variants, and the states a button can be in.">
+          <${GallerySection} title="Buttons" note="Variants, and the states a button can be in.">
             <${Cluster}>
               <${Button}>Default<//>
               <${Button} variant="primary">Primary<//>
@@ -254,9 +270,13 @@
               <${Button} id="gallery-busy" variant="primary" busy=${isBusy} onClick=${demoBusy}>Press to be busy<//>
               <${Button} busy>Busy<//>
             <//>
+            <${Cluster}>
+              <${Button} id="gallery-key-button" icon=${html`<${Icon} name="check" icons=${DEMO_ICONS} />`} keys="Enter" onClick=${() => {}}>Confirm<//>
+              <${Button} id="gallery-hint-button" hint="Saves the current draft" onClick=${() => Kit.ui.notify('Saved')}>Save<//>
+            <//>
           <//>
 
-          <${Section} title="Meter, progress, stat, pips" note="Bound to signals: each frame writes only the value that changed.">
+          <${GallerySection} title="Meter, progress, stat, pips" note="Bound to signals: each frame writes only the value that changed.">
             <${Toggle} id="gallery-animate" label="Animate the values" checked=${isAnimated} />
             <${Stack} rowAt="medium">
               <${Meter} label="Heat" value=${level} tone="warn" />
@@ -274,7 +294,7 @@
             <//>
           <//>
 
-          <${Section} title="Dialog and sheet" note="Native dialog: focus stays inside, Escape closes, focus returns to the button that opened it.">
+          <${GallerySection} title="Dialog and sheet" note="Native dialog: focus stays inside, Escape closes, focus returns to the button that opened it.">
             <${Cluster}>
               <${Button} id="open-dialog" onClick=${() => (isDialogOpen.value = true)}>Open dialog<//>
               <${Button} id="open-sheet" onClick=${() => (isSheetOpen.value = true)}>Open sheet<//>
@@ -293,7 +313,7 @@
             <//>
           <//>
 
-          <${Section} title="Tabs" note="Arrow keys move between tabs; a disabled tab is skipped.">
+          <${GallerySection} title="Tabs" note="Arrow keys move between tabs; a disabled tab is skipped.">
             <${Tabs}
               label="Demo tabs"
               tabs=${[
@@ -305,7 +325,7 @@
             />
           <//>
 
-          <${Section} title="List, grid and cards" note="Selection with touch, mouse or keyboard (arrows, then Enter or Space).">
+          <${GallerySection} title="List, grid and cards" note="Selection with touch, mouse or keyboard (arrows, then Enter or Space).">
             <${Stack} rowAt="medium">
               <${Demo} caption=${computed(() => `List, one choice: ${chosenOre.value}`)}>
                 <${List} label="Ore" items=${ORES} selected=${chosenOre} isDisabled=${(ore) => Boolean(ore.locked)} render=${(ore) => html`<span><b>${ore.name}</b><br /><small>${ore.note}</small></span>`} />
@@ -321,7 +341,7 @@
             <//>
           <//>
 
-          <${Section} title="Toasts and banners" note="Toasts queue three at a time and leave by themselves; banners show one at a time until dismissed.">
+          <${GallerySection} title="Toasts and banners" note="Toasts queue three at a time and leave by themselves; banners show one at a time until dismissed.">
             <${Cluster}>
               <${Button} id="gallery-toast" onClick=${() => Kit.ui.notify(`Saved slot ${++toastCount}`)}>Toast<//>
               <${Button} onClick=${() => ['good', 'warn', 'bad', undefined, 'good'].forEach((tone, index) => Kit.ui.notify(`Burst ${index + 1} of 5`, { tone }))}>Burst of five<//>
@@ -329,7 +349,7 @@
             <//>
           <//>
 
-          <${Section} title="Popover and tooltip">
+          <${GallerySection} title="Popover and tooltip">
             <${Cluster}>
               <${Popover} label="Drop rates"><p>Common 70%, rare 25%, epic 5%. Luck shifts five points toward rare.</p><//>
               <${Tooltip} text="Doubles ore for 10 seconds"><${Button}>Hover or focus me<//><//>
@@ -337,7 +357,7 @@
             <//>
           <//>
 
-          <${Section} title="Text field, toggle, slider">
+          <${GallerySection} title="Text field, toggle, slider">
             <${Stack} rowAt="medium">
               <${TextField} id="gallery-name" label="Player name" value=${playerName} error=${nameError} hint="Shown to the table" maxLength=${16} />
               <${TextField} label="Search" type="search" placeholder="Search recipes" />
@@ -354,7 +374,7 @@
             <//>
           <//>
 
-          <${Section} title="Many-line text, select, file" note="A statblock pasted here keeps its line ends; the select is the system's own; a file that cannot be read is said in words.">
+          <${GallerySection} title="Many-line text, select, file" note="A statblock pasted here keeps its line ends; the select is the system's own; a file that cannot be read is said in words.">
             <${Stack} rowAt="medium">
               <${TextArea} id="gallery-statblock" label="Statblock" rows=${7} value=${statblock} hint="One line per row of the block" />
               <${TextArea} id="gallery-note" label="Note to the table" value=${limitedNote} maxLength=${DEMO_NOTE_LIMIT} />
@@ -379,7 +399,7 @@
             <${Cluster}><span class="gallery-note" id="gallery-file-readout">${lastFile}</span><//>
           <//>
 
-          <${Section} title="Banner and disclosure" note="A banner is drawn where it is put, in the flow of the page; a disclosure is one line that opens and shuts.">
+          <${GallerySection} title="Banner and disclosure" note="A banner is drawn where it is put, in the flow of the page; a disclosure is one line that opens and shuts.">
             <${Banner} title="Table closed" text="The host left. Rejoin to carry on." tone="warn" action=${{ label: 'Rejoin', onClick: () => {} }} />
             <${Banner} title="Saved" tone="good" />
             <${Banner} title="That move was refused" text="The Hollow Warden is more than 30 feet away, so it cannot be reached this turn." tone="bad" />
@@ -396,7 +416,7 @@
             <${Disclosure} id="gallery-plain-disclosure" variant="plain" summary="A folded line, plain">Only the arrow and the words, until it is opened.<//>
           <//>
 
-          <${Section} title="Two-way scroll pane" note="axis both: a map larger than its box pans by finger, wheel and arrow keys, fading each edge that has more beyond it.">
+          <${GallerySection} title="Two-way scroll pane" note="axis both: a map larger than its box pans by finger, wheel and arrow keys, fading each edge that has more beyond it.">
             <${Demo} caption="Drag, wheel or arrow keys">
               <${ScrollPane} id="gallery-map-pane" class="gallery-pane" axis="both" label="Demo map">
                 <div class="gallery-map" style=${`width: ${DEMO_MAP_PX.width}px; height: ${DEMO_MAP_PX.height}px`}><b>Top left</b><b>Bottom right</b></div>
@@ -404,7 +424,7 @@
             <//>
           <//>
 
-          <${Section} title="Confirm panel and amount stepper" note="What an act will do and cost before it happens. The stepper reads rows it is handed and passes over those that cannot be chosen; the reason is said in words.">
+          <${GallerySection} title="Confirm panel and amount stepper" note="What an act will do and cost before it happens. The stepper reads rows it is handed and passes over those that cannot be chosen; the reason is said in words.">
             <${Demo} caption=${computed(() => `Can be confirmed, the stepper mid-range. Last answer: ${planAnswer.value}`)}>
               <${ConfirmPanel} id="gallery-plan" plan=${galleryPlan} onConfirm=${() => (planAnswer.value = `confirmed at ${planAmount.value}`)} onCancel=${() => (planAnswer.value = 'cancelled')}>
                 <${AmountStepper} label="Points" rows=${DEMO_POINT_ROWS} amount=${planAmount} onAmount=${(next) => (planAmount.value = next)} />
@@ -420,7 +440,7 @@
             <//>
           <//>
 
-          <${Section} title="Grid view" note="One drawing for any tiling: kinds told apart by a pattern as well as a colour, a tinted reach, a walk whose part past the budget is dashed, an area's cells tinted by how much each is covered, its outline, markers on cells and at points, a heavier line every five cells on squares, a tint and a piece in a player's own colour, and the keyboard cursor. Point at a cell with a mouse to ring it.">
+          <${GallerySection} title="Grid view" note="One drawing for any tiling: kinds told apart by a pattern as well as a colour, a tinted reach, a walk whose part past the budget is dashed, an area's cells tinted by how much each is covered, its outline, markers on cells and at points, a heavier line every five cells on squares, a tint and a piece in a player's own colour, and the keyboard cursor. Point at a cell with a mouse to ring it.">
             <${Demo} caption="Squares: two players, each reach and piece in the player's own colour; a walk past its budget; the cursor on a cell">
               <${GridView}
                 label="A small yard"
@@ -460,7 +480,7 @@
             <//>
           <//>
 
-          <${Section} title="Tile palette" note="Rows a person chooses one of, in groups: one Tab stop, then arrows, Home and End, passing over a row that cannot be chosen; that row says why. Standing beside a board, or lying in one sideways line along the bottom of a phone.">
+          <${GallerySection} title="Tile palette" note="Rows a person chooses one of, in groups: one Tab stop, then arrows, Home and End, passing over a row that cannot be chosen; that row says why. Standing beside a board, or lying in one sideways line along the bottom of a phone.">
             <${Demo} caption=${computed(() => 'Standing. Chosen: ' + standingChoice.value)}>
               <${TilePalette} label="Ground and tools" groups=${DEMO_PALETTE_GROUPS} value=${standingChoice} />
             <//>
@@ -469,10 +489,69 @@
             <//>
           <//>
 
-          <${Section} title="Layout and empty state" note="A stack becomes a row when its own container is wide enough (a container query); a cluster wraps.">
+          <${GallerySection} title="Layout and empty state" note="A stack becomes a row when its own container is wide enough (a container query); a cluster wraps.">
             <${Stack} rowAt="narrow"><${Stat} label="rowAt narrow" value="360px" /><${Stat} label="rowAt narrow" value="360px" /><//>
             <${Stack} rowAt="wide"><${Stat} label="rowAt wide" value="720px" /><${Stat} label="rowAt wide" value="720px" /><//>
             <${Empty} title="No fish yet" text="Cast from the pier to catch your first."><${Button} variant="primary">Go fishing<//><//>
+          <//>
+
+          <${GallerySection} title="Icon" note="A line drawing from a path or from the caller's own table, on a 24-unit square, hidden from screen readers beside a word.">
+            <${Demo} caption="By path, by name from a caller's table, and inside a chip">
+              <${Cluster}>
+                <${Icon} id="gallery-icon-path" path=${DEMO_ICONS.search} />
+                <${Icon} id="gallery-icon-name" name="check" icons=${DEMO_ICONS} />
+                <${Icon} name="plus" icons=${DEMO_ICONS} />
+                <${Chip} tone="good"><${Icon} name="check" icons=${DEMO_ICONS} /> Ready<//>
+              <//>
+            <//>
+          <//>
+
+          <${GallerySection} title="Key cap" note="The key that does the same as a control, in the control or alone.">
+            <${Cluster}>
+              <${Keycap} keys="Enter" />
+              <${Keycap} keys="Esc" />
+              <${Keycap} keys="Shift" />
+              <${Keycap} keys="7" />
+            <//>
+          <//>
+
+          <${GallerySection} title="Chip" note="A cost or a state as a small pill; its tone is optional.">
+            <${Cluster}>
+              <${Chip}>Neutral<//>
+              <${Chip} tone="good">Ready<//>
+              <${Chip} tone="warn">Tight<//>
+              <${Chip} tone="bad">Blocked<//>
+            <//>
+          <//>
+
+          <${GallerySection} title="Choice row" note="One row of exclusive choices: one Tab stop, arrow keys move and pass over a disabled choice, and a hint shows on hover.">
+            <${ChoiceRow} id="gallery-choice" label="Sort order" options=${sortOptions} onChoose=${(id) => (sortChoice.value = id)} />
+            <span class="gallery-note" id="gallery-choice-readout">${computed(() => `Chosen: ${sortChoice.value}`)}</span>
+          <//>
+
+          <${GallerySection} title="Action row" note="A row of actions at the foot of a surface: at most one primary button.">
+            <${ActionRow} id="gallery-action-row">
+              <${Button} variant="quiet">Cancel<//>
+              <${Button} variant="primary">Save<//>
+            <//>
+            <${ActionRow} id="gallery-action-row-quiet">
+              <${Button}>Back<//>
+              <${Button} variant="danger">Delete<//>
+            <//>
+          <//>
+
+          <${GallerySection} title="Section, heading and note" note="A group with an optional heading, a heading at any level, and one quiet note with a tone.">
+            <${Section} id="gallery-section" heading="Loadout">
+              <${Heading} level=${2}>A level-two heading<//>
+              <${Note}>One quiet line under a control.<//>
+              <${Note} tone="good">A good-tone note.<//>
+              <${Note} tone="warn">A warning-tone note.<//>
+              <${Note} tone="bad">A bad-tone note.<//>
+            <//>
+            <${Section} id="gallery-plain-section">
+              <${Heading} level=${4}>A level-four heading<//>
+              <${Note}>A group with no heading of its own; the heading above is one placed inside it.<//>
+            <//>
           <//>
         </div>
       <//>
@@ -490,7 +569,7 @@
     .gallery-icon { width: 14px; height: 14px; border-radius: 50%; background: var(--accent); }
     .gallery-own-control { min-width: var(--ui-hit); min-height: var(--ui-hit); padding: 0 14px; color: var(--ink); background: transparent; border: 1px solid var(--line); border-radius: var(--radius); font: 700 14px var(--display); }
     .gallery-section { display: flex; flex-direction: column; gap: 10px; padding: var(--ui-pad); border-radius: var(--radius-lg); background: var(--panel); border: var(--border) solid var(--line); box-shadow: var(--shadow); }
-    .gallery-section h3 { margin: 0; font: 700 18px var(--display); }
+    .gallery-section > h3 { margin: 0; font: 700 18px var(--display); }
     .gallery-demo { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
     .gallery-pane { max-height: 220px; }
     .gallery-map {
