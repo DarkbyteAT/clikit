@@ -4460,7 +4460,7 @@ for (const file of ['games/arena-data.js', 'games/arena-sim.js', 'games/arena-bo
 // ---- kit/ui/logic.js: the pure decisions behind the component library ----
 {
   loadKitFile('kit/ui/logic.js');
-  const { createQueue, enqueue, dismiss, rovingIndex, toggleSelection, isSelected, searchRows, clampFraction, placePanel } = Kit.uiLogic;
+  const { createQueue, enqueue, dismiss, rovingIndex, toggleSelection, isSelected, searchRows, clampFraction } = Kit.uiLogic;
   const idsOf = (notices) => notices.map((notice) => notice.id).join();
   test('uiLogic notice queue: shows up to the limit, holds the rest, promotes in arrival order', () => {
     const full = [1, 2, 3, 4, 5].reduce((queue, id) => enqueue(queue, { id }), createQueue(3));
@@ -4494,13 +4494,8 @@ for (const file of ['games/arena-data.js', 'games/arena-sim.js', 'games/arena-bo
     assert.strictEqual(found('run'), '1,3'); assert.strictEqual(found('RUN swipe'), '1', 'words may match different fields'); assert.strictEqual(found('ore'), '2', 'matches inside a word');
     assert.strictEqual(found('run ore'), '', 'all words are required'); assert.strictEqual(found('   '), '1,2,3'); assert.strictEqual(found(undefined), '1,2,3');
   });
-  test('uiLogic clampFraction and placePanel', () => {
+  test('uiLogic clampFraction', () => {
     assert.strictEqual(clampFraction(1.4), 1); assert.strictEqual(clampFraction(-2), 0); assert.strictEqual(clampFraction(0.25), 0.25); assert.strictEqual(clampFraction(NaN), 0); assert.strictEqual(clampFraction('x'), 0);
-    const viewport = { width: 390, height: 780 }, panel = { width: 200, height: 100 };
-    same(placePanel({ left: 150, top: 100, bottom: 144, width: 90 }, panel, viewport), { left: 95, top: 152 }, 'centred under its anchor');
-    assert.strictEqual(placePanel({ left: 0, top: 100, bottom: 144, width: 50 }, panel, viewport).left, 8, 'kept on screen at the left edge');
-    assert.strictEqual(placePanel({ left: 340, top: 100, bottom: 144, width: 50 }, panel, viewport).left, 182, 'kept on screen at the right edge');
-    assert.strictEqual(placePanel({ left: 150, top: 700, bottom: 744, width: 90 }, panel, viewport).top, 592, 'flips above when there is no room below');
   });
 }
 // ---- Kit.body and the generic subsystems it is composed of ----
@@ -5621,6 +5616,147 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     assert.deepStrictEqual(Array.from(drawn.attributesOf('d')), [creator.ICONS.head]);
     assert.deepStrictEqual(Object.values(creator.ICON_SIZES).map((size) => size.sizePx), [22, 20, 24], 'the sizes the creator drew before');
   });
+
+  // ---- kit/ui over a board: Anchored, ContextMenu, MenuRow, Bubble and a Banner cut to lines, read with no browser ----
+  {
+    const overBoardContext = () => componentContext(['ui/parts-logic', 'ui/anchor-logic', 'ui/popover', 'ui/keycap', 'ui/icon', 'ui/chip', 'ui/button', 'ui/anchored', 'ui/context-menu', 'ui/bubble', 'ui/notice']);
+    const refusalOf = (call) => {
+      try {
+        call();
+        return '';
+      } catch (error) {
+        return error.message;
+      }
+    };
+    const plain = (value) => JSON.parse(JSON.stringify(value));
+
+    test('mostLinesChecked: a whole number of lines from 1, refused otherwise with the fix', () => {
+      const { mostLinesChecked } = overBoardContext().Kit.uiLogic;
+      assert.strictEqual(mostLinesChecked(3, 'Bubble'), 3);
+      assert.strictEqual(mostLinesChecked(1, 'Bubble'), 1);
+      ['0', 0, 2.5, -1, NaN, null].forEach((bad) => assert.match(refusalOf(() => mostLinesChecked(bad, 'Bubble')), /Bubble: mostLines is .*; fix: give a whole number of lines from 1/, 'refused: ' + String(bad)));
+    });
+
+    test('menuKeyAction: arrows wrap over every row, disabled ones too; Home and End; a row\'s key presses it; Escape and Tab close', () => {
+      const { menuKeyAction } = overBoardContext().Kit.uiLogic;
+      const rows = [{ keys: 'M' }, { keys: 'A', disabled: true }, {}, { keys: 'Delete' }];
+      assert.deepStrictEqual(plain(menuKeyAction('ArrowDown', 0, rows)), { focus: 1 }, 'a disabled row is still reached, as menus do, and says why it cannot be pressed');
+      assert.deepStrictEqual(plain(menuKeyAction('ArrowDown', 3, rows)), { focus: 0 }, 'wraps from the last to the first');
+      assert.deepStrictEqual(plain(menuKeyAction('ArrowUp', 0, rows)), { focus: 3 });
+      assert.deepStrictEqual(plain(menuKeyAction('Home', 2, rows)), { focus: 0 });
+      assert.deepStrictEqual(plain(menuKeyAction('End', 0, rows)), { focus: 3 });
+      assert.deepStrictEqual(plain(menuKeyAction('ArrowDown', -1, rows)), { focus: 0 }, 'with no row focused, down starts at the first');
+      assert.deepStrictEqual(plain(menuKeyAction('m', 2, rows)), { press: 0 }, 'a row\'s key, in either case, presses it');
+      assert.deepStrictEqual(plain(menuKeyAction('Delete', 0, rows)), { press: 3 }, 'a named key too');
+      assert.deepStrictEqual(plain(menuKeyAction('a', 0, rows)), { focus: 1 }, 'the key of a disabled row only shows it');
+      assert.deepStrictEqual(plain(menuKeyAction('Escape', 1, rows)), { close: 'escape' });
+      assert.deepStrictEqual(plain(menuKeyAction('Tab', 1, rows)), { close: 'tab' });
+      assert.strictEqual(menuKeyAction('ArrowRight', 0, rows), null, 'a menu runs down: left and right are not its keys');
+      assert.strictEqual(menuKeyAction('x', 0, rows), null, 'a key no row has does nothing');
+      assert.strictEqual(menuKeyAction('ArrowDown', 0, []), null, 'an empty menu moves nowhere');
+    });
+
+    test('ContextMenu: a title, a quiet line, a close button and its rows as one named menu', () => {
+      const { ui } = overBoardContext().Kit;
+      const openRow = ui.createElement(ui.MenuRow, { label: 'Open', onPress: () => {} });
+      const drawn = ui.readView(ui.ContextMenu({ title: 'Crate', about: 'Wooden, nailed shut', onClose: () => {}, children: openRow }));
+      assert.ok(drawn.text.includes('Crate') && drawn.text.includes('Wooden, nailed shut'), 'the title and the quiet line are drawn');
+      const roles = Array.from(drawn.attributesOf('role')).filter(Boolean);
+      assert.deepStrictEqual(roles, ['menu'], 'one menu; its rows are MenuRow parts');
+      const ids = Array.from(drawn.attributesOf('id')).filter(Boolean);
+      assert.deepStrictEqual(Array.from(drawn.attributesOf('aria-labelledby')).filter(Boolean), ids.slice(0, 1), 'the menu is named by its title');
+      assert.deepStrictEqual(Array.from(drawn.attributesOf('aria-label')).filter(Boolean), ['Close'], 'the close button says Close until the caller gives its own word');
+      const own = ui.readView(ui.ContextMenu({ title: 'Caisse', closeLabel: 'Fermer', onClose: () => {}, children: null }));
+      assert.deepStrictEqual(Array.from(own.attributesOf('aria-label')).filter(Boolean), ['Fermer']);
+      assert.ok(!own.text.includes('undefined'), 'no quiet line is drawn when none is given');
+      assert.match(refusalOf(() => ui.ContextMenu({ title: '', onClose: () => {} })), /title/, 'a menu with no title is refused');
+      assert.match(refusalOf(() => ui.ContextMenu({ title: 'Crate' })), /onClose/, 'a menu that cannot be closed is refused');
+    });
+
+    test('MenuRow: a verb, a quiet note and a key; a disabled row is said, kept in reach and not pressed', () => {
+      const page = overBoardContext();
+      const { ui } = page.Kit;
+      const played = [];
+      page.Kit.sfx.play = (name) => played.push(name);
+      const pressed = [];
+      const row = ui.readView(ui.MenuRow({ label: 'Move', note: '30 ft left', keycap: 'M', onPress: () => pressed.push('move') }));
+      assert.deepStrictEqual(Array.from(row.attributesOf('role')), ['menuitem']);
+      assert.deepStrictEqual(Array.from(row.attributesOf('tabindex')), [-1], 'focus is moved by the menu, not by Tab');
+      assert.deepStrictEqual(Array.from(row.attributesOf('aria-keyshortcuts')), ['M'], 'the key is said as a shortcut');
+      assert.ok(row.text.includes('Move') && row.text.includes('30 ft left'));
+      assert.deepStrictEqual(Array.from(row.propsOf(ui.Keycap), (props) => props.keys), ['M'], 'the key is drawn as a key cap');
+      row.attributesOf('onClick')[0]({ stopPropagation: () => {} });
+      assert.deepStrictEqual([pressed, played], [['move'], ['click']], 'a press calls back and plays the click');
+      const quiet = ui.readView(ui.MenuRow({ label: 'Move', sound: null, onPress: () => pressed.push('quiet') }));
+      played.length = 0;
+      quiet.attributesOf('onClick')[0]({ stopPropagation: () => {} });
+      assert.deepStrictEqual(played, [], 'sound null keeps it silent');
+      const locked = ui.readView(ui.MenuRow({ label: 'Pick the lock', note: 'Needs a pick', disabled: true, onPress: () => pressed.push('locked') }));
+      assert.deepStrictEqual(Array.from(locked.attributesOf('aria-disabled')), ['true'], 'disabled is said, not hidden from the arrows');
+      locked.attributesOf('onClick')[0]({ stopPropagation: () => {} });
+      assert.ok(!pressed.includes('locked'), 'a disabled row is not pressed');
+      assert.match(refusalOf(() => ui.MenuRow({ label: ' ', onPress: () => {} })), /label/, 'a row with no words is refused');
+    });
+
+    test('Bubble: words on a surface with a tail toward an edge, cut to a number of lines', () => {
+      const { ui } = overBoardContext().Kit;
+      const said = ui.readView(ui.Bubble({ children: 'Hold the bridge!', tailToward: { edge: 'bottom', at: 37 } }));
+      assert.ok(said.text.includes('Hold the bridge!'));
+      assert.deepStrictEqual(Array.from(said.attributesOf('data-edge')), ['bottom']);
+      const styles = Array.from(said.attributesOf('style')).filter(Boolean).join(';');
+      assert.match(styles, /--ui-most-lines: 3/, 'three lines unless the caller says');
+      assert.match(styles, /--ui-bubble-tail-at: 37px/, 'the tail stands where the place says');
+      const lines = Array.from(ui.readView(ui.Bubble({ children: 'Hm.', tailToward: 'left', mostLines: 2 })).attributesOf('style')).filter(Boolean).join(';');
+      assert.match(lines, /--ui-most-lines: 2/);
+      assert.doesNotMatch(lines, /tail-at/, 'an edge alone puts the tail in its middle');
+      assert.match(refusalOf(() => ui.Bubble({ children: 'Hm.', tailToward: 'down' })), /edge is "down"/, 'a tail toward no edge is refused');
+      assert.match(refusalOf(() => ui.Bubble({ children: 'Hm.', mostLines: 0 })), /mostLines is 0/, 'no lines is refused');
+    });
+
+    test('Bubble: a bubble with no press lets every press through; a pressable one takes the press and keeps it from what is under it', () => {
+      const { ui } = overBoardContext().Kit;
+      const still = ui.readView(ui.Bubble({ children: 'Hm.' }));
+      assert.deepStrictEqual(Array.from(still.attributesOf('data-pressable')).filter(Boolean), [], 'not pressable');
+      assert.deepStrictEqual(Array.from(still.attributesOf('onClick')).filter(Boolean), [], 'no press handler at all');
+      const taken = [];
+      const pressable = ui.readView(ui.Bubble({ children: 'Hm.', onPress: () => taken.push('off') }));
+      assert.deepStrictEqual(Array.from(pressable.attributesOf('data-pressable')).filter(Boolean), ['true']);
+      const stopped = [];
+      const event = { stopPropagation: () => stopped.push('stopped') };
+      ['onPointerDown', 'onPointerUp', 'onClick', 'onContextMenu'].forEach((name) => pressable.attributesOf(name)[0](event));
+      assert.deepStrictEqual(taken, ['off'], 'the press calls back once, on the click');
+      assert.strictEqual(stopped.length, 4, 'down, up, click and the context menu all stop at the bubble');
+    });
+
+    test('AnchoredAt: stands its child at a place, hands it the place, and hides it with no place', () => {
+      const { ui } = overBoardContext().Kit;
+      const place = { side: 'above', left: 80, top: 60, width: 80, height: 30, tail: { edge: 'bottom', at: 40 }, along: 0 };
+      const seen = [];
+      const drawn = ui.readView(ui.AnchoredAt({ place, children: (at) => {
+        seen.push(at);
+        return ui.Bubble({ children: 'Hm.', tailToward: at.tail });
+      } }));
+      assert.match(Array.from(drawn.attributesOf('style')).filter(Boolean)[0], /left: 80px; top: 60px/);
+      assert.deepStrictEqual(Array.from(drawn.attributesOf('data-side')).filter(Boolean), ['above']);
+      assert.deepStrictEqual(Array.from(drawn.attributesOf('data-edge')), ['bottom'], 'the child drew its tail from the place');
+      assert.strictEqual(seen[0], place);
+      const none = ui.readView(ui.AnchoredAt({ place: null, children: 'Hm.' }));
+      assert.deepStrictEqual(Array.from(none.attributesOf('data-placed')), ['false'], 'no place: not shown');
+      assert.deepStrictEqual(Array.from(none.attributesOf('aria-hidden')), ['true'], 'and not read out');
+    });
+
+    test('Banner mostLines: words cut to that many lines, whole in the title, a finger can focus them to read them whole', () => {
+      const { ui } = overBoardContext().Kit;
+      const cut = ui.readView(ui.Banner({ title: 'That move was refused', text: 'The door is locked.', mostLines: 1 }));
+      assert.deepStrictEqual(Array.from(cut.attributesOf('data-cut')).filter(Boolean), ['true']);
+      assert.deepStrictEqual(Array.from(cut.attributesOf('title')).filter(Boolean), ['That move was refused The door is locked.'], 'the whole words, for a pointer');
+      assert.deepStrictEqual(Array.from(cut.attributesOf('tabindex')).filter((value) => value !== undefined), [0], 'a tap focuses them, which shows them whole');
+      assert.match(Array.from(cut.attributesOf('style')).filter(Boolean).join(';'), /--ui-most-lines: 1/);
+      const whole = ui.readView(ui.Banner({ title: 'That move was refused', text: 'The door is locked.' }));
+      assert.deepStrictEqual([Array.from(whole.attributesOf('data-cut')).filter(Boolean), Array.from(whole.attributesOf('tabindex')).filter((value) => value !== undefined)], [[], []], 'control: uncut, nothing is added');
+      assert.match(refusalOf(() => ui.Banner({ title: 'x', mostLines: 0 })), /mostLines is 0/);
+    });
+  }
 }
 // ---- kit/ui/form-logic.js: the pure decisions behind the form controls (TextArea, Select, FileField) ----
 {
@@ -5818,4 +5954,172 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     assert.deepStrictEqual(JSON.parse(JSON.stringify(boxSizeOf(undefined))), { width: 0, height: 0 });
   });
 }
+
+// ---- kit/ui/anchor-logic.js: where a surface stands beside a box ----
+{
+  loadKitFile('kit/ui/anchor-logic.js');
+  const { placeBeside, spaceBeside, sharedArea, tailChecked, ANCHOR_SIDES } = Kit.uiLogic;
+  const plain = (value) => JSON.parse(JSON.stringify(value));
+  const ROOM = { left: 0, top: 0, width: 400, height: 300 };
+  const TOKEN = { left: 100, top: 100, width: 40, height: 40 };
+  const WORDS = { width: 80, height: 30 };
+  const touches = (place, box) => sharedArea(place, box) > 0;
+  const inside = (place, room) => place.left >= room.left && place.top >= room.top && place.left + place.width <= room.left + room.width && place.top + place.height <= room.top + room.height;
+
+  test('placeBeside: with nothing in the way, over the box, centred, its tail at the box\'s middle', () => {
+    // Given a token in open room; when a surface is placed beside it; then it stands above, centred, a gap clear of it.
+    assert.deepStrictEqual(plain(placeBeside({ box: TOKEN, size: WORDS, room: ROOM })), { side: 'above', left: 80, top: 60, width: 80, height: 30, tail: { edge: 'bottom', at: 40 }, along: 0 });
+    assert.deepStrictEqual(plain(ANCHOR_SIDES), ['above', 'below', 'right', 'left'], 'the order sides are tried in');
+  });
+
+  test('placeBeside: a side the room cannot hold is passed over; a side named first is tried first', () => {
+    const nearTop = { ...TOKEN, top: 20 };
+    const below = placeBeside({ box: nearTop, size: WORDS, room: ROOM });
+    assert.strictEqual(below.side, 'below', 'no room above a token at the top');
+    assert.strictEqual(below.top, 70, 'below it by the gap');
+    assert.deepStrictEqual(plain(below.tail), { edge: 'top', at: 40 });
+    const right = placeBeside({ box: TOKEN, size: WORDS, room: ROOM, side: 'right' });
+    assert.deepStrictEqual(plain(right), { side: 'right', left: 150, top: 105, width: 80, height: 30, tail: { edge: 'left', at: 15 }, along: 0 });
+    assert.strictEqual(placeBeside({ box: TOKEN, size: WORDS, room: ROOM, side: 'left' }).left, 10, 'on the left the gap is kept from its own edge');
+  });
+
+  test('placeBeside: kept inside the room by sliding along its side, the tail still on the box', () => {
+    const atEdge = { left: 0, top: 100, width: 40, height: 40 };
+    const place = placeBeside({ box: atEdge, size: WORDS, room: ROOM });
+    assert.strictEqual(place.left, 0, 'slid in from the room\'s left edge');
+    assert.strictEqual(place.tail.at, 20, 'the tail still meets the box\'s middle');
+    assert.ok(inside(place, ROOM));
+  });
+
+  test('placeBeside: never touches a taken box or its own, sliding along a side before changing side', () => {
+    // Given a control over the left half of the place above; when placed; then it slides right, still above.
+    const control = { left: 60, top: 40, width: 50, height: 40 };
+    const slid = placeBeside({ box: TOKEN, size: WORDS, room: ROOM, taken: [control] });
+    assert.strictEqual(slid.side, 'above');
+    assert.strictEqual(slid.left, 112, 'the first step along that clears it');
+    assert.strictEqual(slid.tail.at, 12, 'the tail stays on the straight part of the edge, over the box');
+    assert.ok(!touches(slid, control) && !touches(slid, TOKEN));
+    // Given a bar across the whole of the place above; then it goes below.
+    const bar = { left: 0, top: 50, width: 400, height: 40 };
+    const below = placeBeside({ box: TOKEN, size: WORDS, room: ROOM, taken: [bar] });
+    assert.strictEqual(below.side, 'below');
+    assert.ok(!touches(below, bar));
+    assert.strictEqual(plain(placeBeside({ box: TOKEN, size: WORDS, room: ROOM, taken: [] })).side, 'above', 'control: without the bar it stands above');
+  });
+
+  test('placeBeside: with whenFull cover, the place covering least when none is free, marked, inside the room', () => {
+    // Given the same four bands round the token, which leave no place free beside it.
+    const bands = [{ left: 0, top: 55, width: 400, height: 40 }, { left: 0, top: 145, width: 400, height: 40 }, { left: 55, top: 95, width: 40, height: 50 }, { left: 145, top: 95, width: 40, height: 50 }];
+    const crowded = placeBeside({ box: TOKEN, size: WORDS, room: ROOM, taken: bands, whenFull: 'cover' });
+    assert.strictEqual(crowded.covers, true, 'marked as covering');
+    assert.ok(crowded.left >= ROOM.left && crowded.top >= ROOM.top && crowded.left + crowded.width <= ROOM.left + ROOM.width && crowded.top + crowded.height <= ROOM.top + ROOM.height, 'inside the room');
+    assert.strictEqual(sharedArea(crowded, TOKEN), 0, 'it covers a band, never its own token, while a place beside the token exists');
+    assert.strictEqual(placeBeside({ box: TOKEN, size: WORDS, room: ROOM, taken: bands }), null, 'control: hide, the default, gives nothing');
+    // A room smaller than the surface: pushed inside from the room's start, covering the token, which is all there is.
+    const tight = { left: 90, top: 90, width: 60, height: 60 };
+    const squeezed = placeBeside({ box: TOKEN, size: WORDS, room: tight, whenFull: 'cover' });
+    assert.deepStrictEqual([squeezed.left, squeezed.top, squeezed.covers], [90, 90, true], 'held at the room\'s start');
+    const free = placeBeside({ box: TOKEN, size: WORDS, room: ROOM, whenFull: 'cover' });
+    assert.deepStrictEqual(plain(free), plain(placeBeside({ box: TOKEN, size: WORDS, room: ROOM })), 'with a place free, cover changes nothing');
+    assert.strictEqual(free.covers, undefined, 'and a free place is not marked');
+    assert.throws(() => placeBeside({ box: TOKEN, size: WORDS, room: ROOM, whenFull: 'always' }), /whenFull is "always"; fix: give "hide" or "cover"/);
+  });
+
+  test('placeBeside: covering, it would rather stand over its own box than over something taken', () => {
+    // Given a room only a little wider than the surface and as tall: every place covers the box but the one on the right,
+    // which covers a control.
+    const room = { left: 50, top: 0, width: 150, height: 100 };
+    const box = { left: 90, top: 40, width: 20, height: 20 };
+    const size = { width: 90, height: 100 };
+    const control = { left: 150, top: 40, width: 20, height: 20 };
+    const crowded = placeBeside({ box, size, room, taken: [control], whenFull: 'cover' });
+    assert.strictEqual(sharedArea(crowded, control), 0, 'the control stays clear');
+    assert.ok(sharedArea(crowded, box) > 0, 'its own box is covered instead');
+    const freeOfControl = placeBeside({ box, size, room, whenFull: 'cover' });
+    assert.ok(sharedArea(freeOfControl, box) === 0 && freeOfControl.covers, 'control: with nothing taken the place on the right, over nothing, is chosen');
+    const onlyRight = placeBeside({ box, size, room: { ...room, left: 100, width: 100 }, taken: [control], whenFull: 'cover' });
+    assert.ok(sharedArea(onlyRight, control) > 0, 'control: where every place covers the control, one is still given');
+  });
+
+  test('placeBeside: null when no place is free, or when a length is not a number', () => {
+    const tight = { left: 90, top: 90, width: 60, height: 60 };
+    assert.strictEqual(placeBeside({ box: TOKEN, size: WORDS, room: tight }), null, 'a room only a little larger than the box holds nothing beside it');
+    // A band over the token, one under it, and one beside it on each side, level with it.
+    const [over, under, besideLeft, besideRight] = [{ left: 0, top: 55, width: 400, height: 40 }, { left: 0, top: 145, width: 400, height: 40 }, { left: 55, top: 95, width: 40, height: 50 }, { left: 145, top: 95, width: 40, height: 50 }];
+    assert.strictEqual(placeBeside({ box: TOKEN, size: WORDS, room: ROOM, taken: [over, under, besideLeft, besideRight] }), null, 'taken on every side');
+    assert.strictEqual(placeBeside({ box: { ...TOKEN, left: NaN }, size: WORDS, room: ROOM }), null, 'a box not laid out yet');
+    assert.strictEqual(placeBeside({ box: TOKEN, size: { width: 80, height: undefined }, room: ROOM }), null, 'a surface not measured yet');
+    assert.strictEqual(placeBeside({ box: TOKEN, size: WORDS, room: ROOM, taken: [under, besideLeft, besideRight] }).side, 'above', 'control: one side open is enough');
+  });
+
+  test('placeBeside: of free places, the one covering least of the first tier, then of the next', () => {
+    // Given a row of doors all along the words' place above and a row of creatures all along it below, with both sides taken.
+    const sidesTaken = [{ left: 55, top: 95, width: 40, height: 50 }, { left: 145, top: 95, width: 40, height: 50 }];
+    const doors = { left: 0, top: 55, width: 400, height: 40 };
+    const creatures = { left: 0, top: 145, width: 400, height: 40 };
+    const doorsFirst = placeBeside({ box: TOKEN, size: WORDS, room: ROOM, taken: sidesTaken, avoid: [[doors], [creatures]] });
+    assert.strictEqual(doorsFirst.side, 'below', 'the doors, in the first tier, are kept clear, at the cost of the creatures');
+    const creaturesFirst = placeBeside({ box: TOKEN, size: WORDS, room: ROOM, taken: sidesTaken, avoid: [[creatures], [doors]] });
+    assert.strictEqual(creaturesFirst.side, 'above', 'pinned the other way: the creatures first, so they are the ones kept clear');
+    const door = { left: 130, top: 70, width: 10, height: 20 };
+    const slid = placeBeside({ box: TOKEN, size: WORDS, room: ROOM, avoid: [[door]] });
+    assert.deepStrictEqual([slid.side, touches(slid, door)], ['above', false], 'a place slid along its side clear of a door wins over one centred on it');
+    // Covering a sliver of a creature beats covering it whole.
+    const sliver = { left: 150, top: 62, width: 40, height: 40 };
+    const whole = { left: 60, top: 55, width: 26, height: 26 };
+    const lighter = placeBeside({ box: TOKEN, size: WORDS, room: ROOM, avoid: [[sliver, whole]] });
+    assert.ok(sharedArea(lighter, whole) === 0 && sharedArea(lighter, sliver) < sliver.width * sliver.height, 'it takes the place that hides least of a creature');
+  });
+
+  test('placeBeside: ground larger than the surface is weighed by how much of the surface lies over it', () => {
+    const ground = { left: 0, top: 100, width: 400, height: 200 };
+    const off = placeBeside({ box: TOKEN, size: WORDS, room: ROOM, side: 'below', avoid: [[ground]] });
+    assert.strictEqual(off.side, 'above', 'above stands off the ground; below lies wholly on it');
+    assert.strictEqual(placeBeside({ box: TOKEN, size: WORDS, room: ROOM, side: 'below' }).side, 'below', 'control: without the ground below is taken as asked');
+  });
+
+  test('placeBeside: a held place keeps its side and its slide while free, whatever walks under it', () => {
+    const shown = placeBeside({ box: TOKEN, size: WORDS, room: ROOM, side: 'below' });
+    const crowd = [[{ left: 100, top: 145, width: 40, height: 40 }]];
+    const kept = placeBeside({ box: TOKEN, size: WORDS, room: ROOM, avoid: crowd, held: shown });
+    assert.strictEqual(kept.side, 'below', 'held below though above is preferred and a creature now stands below');
+    assert.strictEqual(kept.along, shown.along);
+    const walked = placeBeside({ box: { ...TOKEN, left: 200 }, size: WORDS, room: ROOM, held: shown });
+    assert.deepStrictEqual([walked.side, walked.left - 200], ['below', shown.left - 100], 'it follows its box when the box moves');
+    assert.strictEqual(placeBeside({ box: TOKEN, size: WORDS, room: ROOM, avoid: crowd }).side, 'above', 'control: not held, it is chosen anew');
+    const blocked = placeBeside({ box: TOKEN, size: WORDS, room: ROOM, taken: [{ left: 0, top: 140, width: 400, height: 160 }], held: shown });
+    assert.strictEqual(blocked.side, 'above', 'a held side with nothing free left is chosen anew');
+  });
+
+  test('placeBeside: a side that is not one of the four is refused with the fix', () => {
+    assert.throws(() => placeBeside({ box: TOKEN, size: WORDS, room: ROOM, side: 'over' }), /side is "over"; fix: give one of above, below, right, left/);
+    assert.throws(() => placeBeside({ box: TOKEN, size: WORDS, room: ROOM, held: { side: 'top', along: 0 } }), /side is "top"/);
+  });
+
+  test('placeBeside: a panel under its button on a screen, as a popover places it', () => {
+    // The popover's room is the window less its 8 px edge, with a gap of 8 px to its button.
+    const viewport = { left: 8, top: 8, width: 374, height: 764 };
+    const panel = { width: 200, height: 100 };
+    const under = (button) => placeBeside({ box: button, size: panel, room: viewport, side: 'below', gap: 8 });
+    assert.deepStrictEqual([under({ left: 150, top: 100, width: 90, height: 44 }).left, under({ left: 150, top: 100, width: 90, height: 44 }).top], [95, 152], 'centred under its anchor');
+    assert.strictEqual(under({ left: 0, top: 100, width: 50, height: 44 }).left, 8, 'kept on screen at the left edge');
+    assert.strictEqual(under({ left: 340, top: 100, width: 50, height: 44 }).left, 182, 'kept on screen at the right edge');
+    assert.deepStrictEqual([under({ left: 150, top: 700, width: 90, height: 44 }).side, under({ left: 150, top: 700, width: 90, height: 44 }).top], ['above', 592], 'flips above when there is no room below');
+  });
+
+  test('spaceBeside and sharedArea: the room on each side of a box, and the overlap of two', () => {
+    assert.deepStrictEqual(plain(spaceBeside(TOKEN, ROOM, 10)), { above: 90, below: 150, right: 250, left: 90 });
+    assert.deepStrictEqual(plain(spaceBeside({ left: 0, top: 0, width: 400, height: 300 }, ROOM, 10)), { above: 0, below: 0, right: 0, left: 0 }, 'never below 0');
+    assert.strictEqual(sharedArea({ left: 0, top: 0, width: 10, height: 10 }, { left: 5, top: 5, width: 10, height: 10 }), 25);
+    assert.strictEqual(sharedArea({ left: 0, top: 0, width: 10, height: 10 }, { left: 10, top: 0, width: 10, height: 10 }), 0, 'touching edges share nothing');
+  });
+
+  test('tailChecked: an edge name or an edge and an offset; anything else is refused with the fix', () => {
+    assert.deepStrictEqual(plain(tailChecked('bottom')), { edge: 'bottom', at: null });
+    assert.deepStrictEqual(plain(tailChecked({ edge: 'left', at: 15 })), { edge: 'left', at: 15 });
+    assert.throws(() => tailChecked('down'), /edge is "down"; fix: give one of top, bottom, left, right/);
+    assert.throws(() => tailChecked({ edge: 'top', at: 'middle' }), /at` is "middle"/);
+  });
+}
+
 runner.done();

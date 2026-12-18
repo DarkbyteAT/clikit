@@ -23,6 +23,11 @@ const { touchDrag, explainDrag, MENU_SCROLLER } = require('./touch-scroll');
 const MIN_HIT_PX = 44;
 /** Real milliseconds for a click's effects (a re-render, a dialog opening) to land on a loaded machine. */
 const SETTLE_MS = 250;
+/** A bubble's widest, from the over-board demo's rule: 16rem, or 70 in 100 of its board when that is less. */
+const BUBBLE_MOST_REM = 16;
+const BUBBLE_MOST_SHARE = 0.7;
+/** The lines a bubble shows before it cuts its words (Kit.ui.Bubble's own). */
+const BUBBLE_MOST_LINES = 3;
 /** How many moves the sideways finger drag of the two-way pane is sent as: enough that the browser sees a drag, not a jump. */
 const SIDEWAYS_DRAG_STEPS = 8;
 
@@ -292,6 +297,91 @@ async function main() {
   await page.waitForTimeout(350);
   const measureAfter = await read(`document.getElementById('gallery-measure-readout').textContent`);
   check('measured box: the hook reports the box size and follows a resize', /^120 × /.test(measureBefore) && /^240 × /.test(measureAfter), { before: measureBefore, after: measureAfter });
+
+  // over a board: bubbles beside their speakers, clear of each other and of the board's control; a menu on a piece; a cut banner
+  await read(`document.getElementById('gallery-board').scrollIntoView({ block: 'center' })`);
+  await settle();
+  const boardLayout = `(() => {
+    const board = document.getElementById('gallery-board').getBoundingClientRect();
+    const boxOf = (element) => { const box = element.getBoundingClientRect(); return { left: box.left - board.left, top: box.top - board.top, width: box.width, height: box.height }; };
+    const said = (id) => { const surface = document.getElementById('gallery-said-' + id); if (!surface) return null; const bubble = surface.querySelector('.ui-bubble'); const words = bubble.querySelector('.ui-bubble-words'); return { placed: surface.dataset.placed, seen: getComputedStyle(surface).visibility === 'visible', side: surface.dataset.side, box: boxOf(bubble), token: boxOf(document.getElementById('gallery-piece-' + id)), cut: words.scrollHeight > words.clientHeight + 1, lines: Math.round(words.clientHeight / parseFloat(getComputedStyle(words).lineHeight)) }; };
+    return { board: { width: board.width, height: board.height }, control: boxOf(document.getElementById('gallery-board-control')), archer: said('archer'), knight: said('knight'), rem: parseFloat(getComputedStyle(document.documentElement).fontSize) };
+  })()`;
+  const overlaps = (one, other) => Math.min(one.left + one.width, other.left + other.width) > Math.max(one.left, other.left) && Math.min(one.top + one.height, other.top + other.height) > Math.max(one.top, other.top);
+  const withinBoard = (box, board) => box.left >= 0 && box.top >= 0 && box.left + box.width <= board.width && box.top + box.height <= board.height;
+  // A bubble with no free place is not drawn at all (a phone's board may have room for only one): every drawn one is clear.
+  const drawnOf = (layout) => ['archer', 'knight'].filter((id) => layout[id] && layout[id].placed === 'true');
+  const clearOfAll = (layout) =>
+    ['archer', 'knight'].every((id) => !layout[id] || layout[id].placed === 'true' || !layout[id].seen) &&
+    drawnOf(layout).every((id) => layout[id].seen && withinBoard(layout[id].box, layout.board) && !overlaps(layout[id].box, layout[id].token) && !overlaps(layout[id].box, layout.control)) &&
+    (drawnOf(layout).length < 2 || !overlaps(layout.archer.box, layout.knight.box));
+  const shortSaid = await read(boardLayout);
+  check('bubble: each stands inside the board, clear of its own speaker, of the other bubble and of the board\'s control', drawnOf(shortSaid).length === 2 && clearOfAll(shortSaid), shortSaid);
+  await press('#gallery-said-next');
+  await press('#gallery-said-next');
+  const longSaid = await read(boardLayout);
+  const mostWidth = Math.min(BUBBLE_MOST_REM * longSaid.rem, BUBBLE_MOST_SHARE * longSaid.board.width);
+  check('bubble: long words are cut to three lines, and a bubble is no wider than 16rem or 70% of the board', longSaid.archer.cut && longSaid.archer.lines === BUBBLE_MOST_LINES && ['archer', 'knight'].every((id) => longSaid[id].box.width <= mostWidth + 1), { longSaid, mostWidth });
+  check('bubble: long words still stand clear of everything, and one with no free place is not drawn', drawnOf(longSaid).length >= 1 && clearOfAll(longSaid), longSaid);
+  await press('#gallery-said-walk');
+  const walkedSaid = await read(boardLayout);
+  check('bubble: when its speaker walks it moves with it and keeps its side', walkedSaid.archer.side === longSaid.archer.side && walkedSaid.archer.box.left > longSaid.archer.box.left, { before: longSaid.archer, after: walkedSaid.archer });
+  // A listener on the board hears every press that reaches it; a press on a bubble must reach nothing under it.
+  await read(`(window.__boardHeard = 0, ['pointerdown', 'pointerup', 'click', 'contextmenu'].forEach((type) => document.getElementById('gallery-board').addEventListener(type, () => (window.__boardHeard += 1))), true)`);
+  await page.click('#gallery-said-archer .ui-bubble');
+  await settle();
+  check('bubble: a press takes it off and reaches nothing under it', (await read(`!document.getElementById('gallery-said-archer') && window.__boardHeard === 0`)), await read(`window.__boardHeard`));
+  await shot('over-a-board');
+
+  const menuState = `(() => {
+    const menu = document.getElementById('gallery-crate-menu');
+    if (!menu) return { open: false, focus: document.activeElement && document.activeElement.id };
+    const board = document.getElementById('gallery-board').getBoundingClientRect();
+    const box = menu.getBoundingClientRect();
+    const control = document.getElementById('gallery-board-control').getBoundingClientRect();
+    const rows = [...menu.querySelectorAll('[role=menuitem]')];
+    return { open: menu.dataset.placed === 'true', focusIndex: rows.indexOf(document.activeElement), focused: document.activeElement && document.activeElement.textContent.trim(), rowHeights: rows.map((row) => row.getBoundingClientRect().height), hit: parseFloat(getComputedStyle(rows[0]).getPropertyValue('min-height')), inside: box.left >= board.left && box.top >= board.top && box.right <= board.right && box.bottom <= board.bottom, clearOfControl: box.right <= control.left || box.left >= control.right || box.bottom <= control.top || box.top >= control.bottom, readout: document.getElementById('gallery-board-readout').textContent };
+  })()`;
+  await page.click('#gallery-piece-crate');
+  await settle();
+  const menuOpened = await read(menuState);
+  check('context menu: a press on the piece opens it inside the board, clear of the control, with the first row focused', menuOpened.open && menuOpened.inside && menuOpened.clearOfControl && menuOpened.focused.startsWith('Open'), menuOpened);
+  check('context menu: every row is at least a finger high (44px)', menuOpened.rowHeights.every((height) => height >= 44), menuOpened.rowHeights);
+  const focusedAfter = async (key) => { await page.keyboard.press(key); return (await read(menuState)).focusIndex; };
+  const walkedRows = [await focusedAfter('ArrowDown'), await focusedAfter('ArrowDown'), await focusedAfter('End'), await focusedAfter('Home'), await focusedAfter('ArrowUp')];
+  check('context menu: the arrows reach every row, a disabled one too, and wrap; Home and End jump', walkedRows.join(',') === '1,2,3,0,3', walkedRows);
+  await focusedAfter('Home');
+  await focusedAfter('ArrowDown');
+  await focusedAfter('ArrowDown');
+  await page.keyboard.press('Enter');
+  await settle();
+  const disabledPressed = await read(menuState);
+  check('context menu: a disabled row takes focus but Enter does not press it', disabledPressed.open && disabledPressed.readout === 'Nothing chosen yet', disabledPressed);
+  await page.keyboard.press('p');
+  await settle();
+  const keyPressed = await read(`({ readout: document.getElementById('gallery-board-readout').textContent, open: Boolean(document.getElementById('gallery-crate-menu')) })`);
+  check('context menu: a row\'s key presses it (and this caller closes the menu on a choice)', keyPressed.readout === 'Chose: Push' && !keyPressed.open, keyPressed);
+  await page.click('#gallery-piece-crate', { button: 'right' });
+  await settle();
+  check('context menu: a right click on the piece opens it too', (await read(menuState)).open, await read(menuState));
+  await page.keyboard.press('Escape');
+  await settle();
+  check('context menu: Escape closes it and focus goes back to the piece', (await read(`!document.getElementById('gallery-crate-menu') && document.activeElement.id === 'gallery-piece-crate'`)), await read(`document.activeElement.id`));
+  await page.click('#gallery-piece-crate');
+  await settle();
+  const boardCorner = await read(`(() => { const box = document.getElementById('gallery-board').getBoundingClientRect(); return { x: box.right - 20, y: box.bottom - 20 }; })()`);
+  await page.mouse.click(boardCorner.x, boardCorner.y);
+  await settle();
+  check('context menu: a press outside it closes it', !(await read(menuState)).open, await read(menuState));
+
+  const cutBanner = `(() => { const words = document.querySelector('#gallery-banner-cut .ui-banner-text'); return { cut: words.scrollHeight > words.clientHeight + 1, whole: words.getAttribute('title') }; })()`;
+  await read(`document.getElementById('gallery-banner-cut').scrollIntoView({ block: 'center' })`);
+  const bannerBefore = await read(cutBanner);
+  await read(`document.querySelector('#gallery-banner-cut .ui-banner-text').focus()`);
+  await settle();
+  const bannerFocused = await read(cutBanner);
+  check('banner: with mostLines its words are cut, carry the whole words, and read whole once focused', bannerBefore.cut && /folder you chose/.test(bannerBefore.whole) && !bannerFocused.cut, { bannerBefore, bannerFocused });
+  await press('#gallery-said-next');
   await press('#gallery-measure-toggle');
   await page.waitForTimeout(350);
 
@@ -436,7 +526,7 @@ async function main() {
 
   // banner (in the page's flow)
   const bannerFacts = await read(`(() => { const banners = [...document.querySelectorAll('.gallery-section .ui-banner')]; return { count: banners.length, positions: [...new Set(banners.map((banner) => getComputedStyle(banner).position))], roles: banners.map((banner) => banner.getAttribute('role')).join(), insidePage: banners.every((banner) => banner.closest('.gallery-inner')), wide: banners.every((banner) => banner.getBoundingClientRect().right <= innerWidth + 1) }; })()`);
-  check('banner: drawn in the page where it is put, within the screen width, announced as a status (an alert when bad)', bannerFacts.count === 8 && bannerFacts.positions.join() === 'static' && bannerFacts.roles === 'status,status,alert,status,status,status,status,status' && bannerFacts.insidePage && bannerFacts.wide, bannerFacts);
+  check('banner: drawn in the page where it is put, within the screen width, announced as a status (an alert when bad)', bannerFacts.count === 12 && bannerFacts.positions.join() === 'static' && bannerFacts.roles === 'status,status,alert,status,status,status,status,status,alert,status,status,status' && bannerFacts.insidePage && bannerFacts.wide, bannerFacts);
   await press('#gallery-inline-banner button');
   check('banner: dismissing removes it and the page offers it again', !(await read(`Boolean(document.getElementById('gallery-inline-banner'))`)) && (await read(`Boolean(document.getElementById('gallery-banner-again'))`)));
   await press('#gallery-banner-again');
@@ -561,9 +651,12 @@ async function main() {
   // The board itself takes the pointer (its cells do not), so the point is given from the board's top left, in CSS pixels: inside its first cell.
   const GRID_POINT = { x: 12, y: 12 };
   await page.hover('.gallery .ui-grid-board', { position: GRID_POINT });
+  // A context menu's classes are drawn only while it is open: the crate's is opened by a press that is not a pointer's, so nothing closes it before it is read.
+  await press('#gallery-piece-crate');
   const absentClasses = await page.evaluate((rows) => rows.flatMap((row) => row.classes.filter((name) => !document.querySelector('.gallery .' + name)).map((name) => row.component + ' ' + name)), promised);
   await page.mouse.move(0, 0);
-  check('promised surface: every class kit/README.md promises for every component that installs rules through ui.css is drawn by the gallery', promised.length === 34 && absentClasses.length === 0, absentClasses);
+  await read(`(document.querySelector('#gallery-crate-menu .ui-menu-close').click(), true)`);
+  check('promised surface: every class kit/README.md promises for every component that installs rules through ui.css is drawn by the gallery', promised.length === 38 && absentClasses.length === 0, absentClasses);
   check('banner: the dismiss word is the caller\'s when given and Dismiss when not', await read(`(() => { const label = (id) => document.querySelector('#' + id + ' .ui-button').textContent.trim(); return label('gallery-inline-banner') === 'Dismiss' && label('gallery-spoken-banner') === 'Fermer'; })()`));
 
   // skins and reduced motion
@@ -572,8 +665,12 @@ async function main() {
   await shot('gallery-paper');
   await press('#skin-neon');
   await shot('gallery-neon');
+  const bubbleMotion = `getComputedStyle(document.querySelector('.gallery .ui-bubble')).animationName`;
+  const bubbleMoves = await read(bubbleMotion);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   check('reduced motion: transitions are switched off', (await read(`getComputedStyle(document.documentElement).getPropertyValue('--ui-speed').trim()`)) === '0s');
+  const bubbleStill = await read(bubbleMotion);
+  check('reduced motion: a bubble appears without moving', bubbleMoves !== 'none' && bubbleStill === 'none', { bubbleMoves, bubbleStill });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
 
   // ---- legacy ctx.ui on the native dialog ----
