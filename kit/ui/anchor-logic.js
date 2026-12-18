@@ -2,7 +2,8 @@
  * Kit ui anchor logic: where a small surface stands beside a box, inside a room, clear of what it must not cover.
  *
  * Owns:  `Kit.uiLogic.placeBeside` (the clearest place beside a box: a side, a corner and where a tail meets the box,
- *        or null when no place is free, or with `whenFull: 'cover'` the place that covers least), `spaceBeside` (how much room each side of a box has), `sharedArea` (how
+ *        or null when no place is free, or with `whenFull: 'cover'` the place that covers least), `placeBesideOrSmaller`
+ *        (the whole surface where it fits, else a smaller stand-in of it, else nothing), `spaceBeside` (how much room each side of a box has), `sharedArea` (how
  *        much two boxes overlap), `tailChecked` (a tail's edge and offset, checked) and `ANCHOR_SIDES`.
  * Does not own: drawing or measuring (`Kit.ui.Anchored` measures its child and stands it where this says), or which
  *        boxes a product counts as taken or would rather keep clear (the caller hands them in).
@@ -297,5 +298,28 @@
     return lightest(covering, [taken, [box], ...avoid]);
   };
 
-  Object.assign(Kit.uiLogic, { ANCHOR_SIDES, ANCHOR_GAP_PX, WHEN_FULL, placeBeside, spaceBeside, sharedArea, tailChecked });
+  /**
+   * The place for a surface or, when the whole of it has no free place, for a smaller stand-in of it (a bubble's
+   * ellipsis in place of its words): the whole surface first, then the stand-in, each through placeBeside with the same
+   * room, taken boxes, tiers and held side. Only when neither has a free place is nothing drawn.
+   * @param {Parameters<typeof placeBeside>[0] & {smaller?: ?{width: number, height: number}}} placing what placeBeside
+   *   takes, `size` being the whole surface's, and `smaller`: the stand-in's size, CSS pixels; left out when there is no
+   *   stand-in, null while it has not been measured yet
+   * @returns {{place: ?AnchorPlace, isSmaller: boolean}} `isSmaller`: the stand-in is what is drawn, at `place`; with no
+   *   place it is drawn unseen (to be measured, or because it has no free place either)
+   * @throws what placeBeside throws
+   * @complexity twice placeBeside's at most: O(S·K·n) time and O(S·K) space
+   * @example
+   * placeBesideOrSmaller({ box: token, size: words, smaller: dots, room: board, taken: controls });
+   * // { place: { side: 'above', ... }, isSmaller: true } when only the dots fit
+   */
+  const placeBesideOrSmaller = (placing) => {
+    const { smaller, ...wholePlacing } = placing;
+    const whole = placeBeside(wholePlacing);
+    if (whole !== null || smaller === undefined) return { place: whole, isSmaller: false };
+    if (smaller === null) return { place: null, isSmaller: true };
+    return { place: placeBeside({ ...wholePlacing, size: smaller }), isSmaller: true };
+  };
+
+  Object.assign(Kit.uiLogic, { ANCHOR_SIDES, ANCHOR_GAP_PX, WHEN_FULL, placeBeside, placeBesideOrSmaller, spaceBeside, sharedArea, tailChecked });
 })();
