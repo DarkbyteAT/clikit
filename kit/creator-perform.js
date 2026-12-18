@@ -13,7 +13,7 @@
  * The two pure parts are unit-tested in tools/test-act.js; the picker in the browser (tools/test-creator-ui.js).
  *
  * @layer adapters
- * @needs core ui ui/logic ui/core ui/icon ui/collection motion gait act act-life creator-icons
+ * @needs core ui ui/core ui/popover ui/icon ui/collection motion gait act act-life creator-icons
  * @optional act-moves
  */
 (() => {
@@ -148,7 +148,7 @@
   const { html, css, useRef, useSignal, List } = Kit.ui;
   const { Icon } = Kit.ui;
   const { ICONS, ICON_SIZES } = Kit.creator;
-  const { placePanel } = Kit.uiLogic;
+  const { placePanelBeside } = Kit.ui;
 
   // --muted is a token no table and no skin defines, so the two rules that read it have always inherited the panel's
   // colour. The fallback says so in the open and keeps that drawing; a page that does define --muted is still obeyed.
@@ -175,9 +175,7 @@
     const onToggle = (event) => {
       if (event.newState !== 'open') return;
       rows.value = choices();
-      const spot = placePanel(button.current.getBoundingClientRect(), panel.current.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight });
-      panel.current.style.left = `${spot.left}px`;
-      panel.current.style.top = `${spot.top}px`;
+      placePanelBeside(button.current, panel.current);
     };
     const onSelect = (_selection, row) => {
       choice.value = row.id;

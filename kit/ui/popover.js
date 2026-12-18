@@ -2,17 +2,42 @@
  * Kit ui popover: a little more, on request, next to the thing it is about.
  *
  * Owns:  `Kit.ui.Popover` (a button that opens a floating panel: tap or Enter opens it, a tap elsewhere or
- *        Escape closes it; the native popover API, so it sits above everything, dialogs included) and
+ *        Escape closes it; the native popover API, so it sits above everything, dialogs included),
+ *        `Kit.ui.placePanelBeside` (stands an open panel by its button, for any native popover a part draws) and
  *        `Kit.ui.Tooltip` (a short description shown on hover, on keyboard focus and on a touch press).
  * Does not own: menus of commands (use a Sheet with a List on a phone) or modal questions (dialog.js).
  *
  * @layer presentation
- * @needs core ui ui/logic ui/core
+ * @needs core ui ui/anchor-logic ui/core
  */
 (() => {
   if (!Kit.ui.html) return;
   const { html, read, classes, css, uid, useRef, createElement } = Kit.ui;
-  const { placePanel } = Kit.uiLogic;
+  const { placeBeside, spaceBeside } = Kit.uiLogic;
+  /** Space kept between a panel and the window's edge, and between it and its button, CSS pixels. */
+  const PANEL_EDGE_PX = 8;
+
+  /**
+   * Stands an open panel under its button (over it when there is more room above), kept inside the window, and holds
+   * it to the taller of the two rooms so a long panel scrolls inside itself instead of running off the screen.
+   * @param {Element} button what the panel opened from
+   * @param {HTMLElement} panel the open panel: `position: fixed`, laid out (a native popover that has just opened)
+   * @returns {void}
+   * @example const onToggle = (event) => event.newState === 'open' && placePanelBeside(button.current, panel.current);
+   */
+  const placePanelBeside = (button, panel) => {
+    const room = { left: PANEL_EDGE_PX, top: PANEL_EDGE_PX, width: window.innerWidth - PANEL_EDGE_PX * 2, height: window.innerHeight - PANEL_EDGE_PX * 2 };
+    const box = button.getBoundingClientRect();
+    // Measured with no height of the last opening left on it, so a panel opened again in a larger room grows back.
+    panel.style.maxHeight = '';
+    const drawn = panel.getBoundingClientRect();
+    const space = spaceBeside(box, room, PANEL_EDGE_PX);
+    const height = Math.min(drawn.height, Math.max(space.below, space.above));
+    const place = placeBeside({ box, size: { width: drawn.width, height }, room, side: 'below', gap: PANEL_EDGE_PX }) || { left: room.left, top: room.top };
+    panel.style.maxHeight = height < drawn.height ? `${height}px` : '';
+    panel.style.left = `${place.left}px`;
+    panel.style.top = `${place.top}px`;
+  };
 
   /**
    * A button with a floating panel.
@@ -26,10 +51,7 @@
     const panel = useRef(null);
     // The panel is laid out when it opens: only then does it have a size to place.
     const onToggle = (event) => {
-      if (event.newState !== 'open') return;
-      const spot = placePanel(button.current.getBoundingClientRect(), panel.current.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight });
-      panel.current.style.left = `${spot.left}px`;
-      panel.current.style.top = `${spot.top}px`;
+      if (event.newState === 'open') placePanelBeside(button.current, panel.current);
     };
     return html`<span class=${classes('ui-popover-anchor', className)}>
       <button type="button" class="ui-button" data-variant="default" popovertarget=${panelId} ref=${button} onClick=${(event) => event.stopPropagation()}><span class="ui-button-text">${label}</span></button>
@@ -60,7 +82,7 @@
   css(`
     .ui-popover-anchor { display: inline-flex; pointer-events: auto; }
     .ui-popover {
-      position: fixed; inset: auto; margin: 0; max-width: min(300px, calc(100vw - 16px)); padding: var(--ui-pad); color: var(--ink); font: 400 var(--ui-panel-size) var(--body);
+      position: fixed; inset: auto; margin: 0; max-width: min(300px, calc(100vw - 16px)); overflow-y: auto; overscroll-behavior: contain; padding: var(--ui-pad); color: var(--ink); font: 400 var(--ui-panel-size) var(--body);
       background: var(--panel); border: var(--border) solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow), 0 8px 24px rgba(0, 0, 0, .35); backdrop-filter: blur(var(--blur));
     }
     .ui-popover p { margin: 0; }
@@ -74,5 +96,5 @@
     .ui-tooltip:hover .ui-tip, .ui-tooltip:focus-within .ui-tip, .ui-tooltip:active .ui-tip { opacity: 1; visibility: visible; }
   `, { lowSpecificity: true });
 
-  Object.assign(Kit.ui, { Popover, Tooltip });
+  Object.assign(Kit.ui, { Popover, Tooltip, placePanelBeside });
 })();

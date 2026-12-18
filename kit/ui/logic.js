@@ -3,7 +3,7 @@
  *
  * Owns:  `Kit.uiLogic`: the notice queue (what is showing, what waits), roving focus (which item an arrow key
  *        lands on), selection (single and multiple), text search over rows, fraction clamping, the inner size of a
- *        measured box (boxSizeOf), where a popover goes, which ends of a scroll pane have more beyond them, a
+ *        measured box (boxSizeOf), which ends of a scroll pane have more beyond them, a
  *        stylesheet turned into one that one class beats, and whether a colour handed in is one of the plain forms
  *        that may be set in a style (plainColourOf).
  *        The form controls' own decisions are in ui/form-logic.js.
@@ -124,25 +124,6 @@
    * @example boxSizeOf({ clientWidth: 240, clientHeight: 96 }) // { width: 240, height: 96 }
    */
   const boxSizeOf = (box) => ({ width: box ? box.clientWidth : 0, height: box ? box.clientHeight : 0 });
-
-  /** Space kept between a popover and the screen edge, and between it and its button, CSS pixels. */
-  const EDGE_MARGIN_PX = 8;
-
-  /**
-   * Where a panel goes: under its anchor (above when there is no room below), kept on screen sideways.
-   * Pure geometry: boxes in, a position out.
-   * @param {{left: number, top: number, bottom: number, width: number}} anchor the button's box
-   * @param {{width: number, height: number}} panel the panel's size
-   * @param {{width: number, height: number}} viewport
-   * @returns {{left: number, top: number}} viewport coordinates of the panel's top-left corner
-   */
-  const placePanel = (anchor, panel, viewport) => {
-    const centred = anchor.left + anchor.width / 2 - panel.width / 2;
-    const left = Math.max(EDGE_MARGIN_PX, Math.min(centred, viewport.width - panel.width - EDGE_MARGIN_PX));
-    const below = anchor.bottom + EDGE_MARGIN_PX;
-    const fitsBelow = below + panel.height <= viewport.height - EDGE_MARGIN_PX;
-    return { left, top: fitsBelow ? below : Math.max(EDGE_MARGIN_PX, anchor.top - EDGE_MARGIN_PX - panel.height) };
-  };
 
   /**
    * Which ends of one scrolling direction have more content beyond them.
@@ -294,5 +275,5 @@
     return [hashColour, colourName, numberColour].some((form) => form.test(value)) ? value : null;
   };
 
-  Kit.uiLogic = { createQueue, enqueue, dismiss, rovingIndex, toggleSelection, isSelected, searchRows, clampFraction, boxSizeOf, placePanel, edgesBeyond, lowSpecificityCss, bannerRole, plainColourOf };
+  Kit.uiLogic = { createQueue, enqueue, dismiss, rovingIndex, toggleSelection, isSelected, searchRows, clampFraction, boxSizeOf, edgesBeyond, lowSpecificityCss, bannerRole, plainColourOf };
 })();
