@@ -10,9 +10,9 @@
  *      CLIKIT_TYPESCRIPT=<folder of a typescript package> node tools/test-modules.js   borrows another project's
  *      TypeScript for the declaration tests when `npm install` has not been run here (they say so when skipped)
  *
- * The proof selection is dice, line of sight and shared state. A second selection holds files that need a page
- * beside files that need none (`PAGE_SELECTION`): the one script made from it is imported here, where there is no
- * page, and loaded by a real page, after the third-party scripts `libraries` names for that selection (no list
+ * The proof selection is dice, line of sight and shared state. A second selection holds pure models beside sound
+ * and the component foundation (`MIXED_SELECTION`): the one script made from it is imported here, where there is
+ * no page, and loaded by a real page, after the third-party scripts `libraries` names for that selection (no list
  * of them is kept here). Every rule of the check is broken on purpose in a
  * throwaway copy of kit/, never in the working tree, and the untouched copy is checked first so a red result
  * cannot come from the copy itself. The rules for a name several files add to, for browser-only names and for
@@ -84,10 +84,10 @@ const SELECTION = ['dice', 'sight', 'space', 'net-trust'];
 const EXPECTED_ORDER = ['core', 'rng', 'dice', 'tiling', 'sight', 'space', 'net', 'net-trust'];
 /** Kit names that belong to files outside the selection: any of them present means something leaked in. */
 const NAMES_THAT_MUST_BE_ABSENT = ['loot', 'inventory', 'stats', 'table', 'tabletop', 'ui', 'theme', 'input', 'spatialHash'];
-/** A selection that holds files which need a page (sound, the foundation of the components) beside files that need none. */
-const PAGE_SELECTION = ['dice', 'tabletop', 'sfx', 'ui/core'];
-/** The names of `PAGE_SELECTION` that only a page has: the files that define them run only where a page loaded the script. */
-const NAMES_ONLY_A_PAGE_HAS = ['sfx', 'ui'];
+/** A selection holding pure models beside sound and the component foundation, which all load where there is no page. */
+const MIXED_SELECTION = ['dice', 'tabletop', 'sfx', 'ui/core'];
+/** The names of `MIXED_SELECTION` that sound and the legacy interface define: present here whether or not a page loaded the script. */
+const SOUND_AND_INTERFACE_NAMES = ['sfx', 'ui'];
 /** The notation both halves of the page proof roll, with one seed, so the page's dice can be held to this process's. */
 const PROOF_ROLL = '4d6kh3+2';
 const PROOF_SEED = 7;
@@ -134,6 +134,23 @@ const test = async (name, run) => {
     console.log(`  FAIL ${name}\n       ${String(error.message).split('\n').slice(0, MOST_FAILURE_LINES).join('\n       ')}`);
   }
 };
+
+/**
+ * Loads the component library scripts a selection reads onto this process's global object, as a page loads them
+ * before the kit and where a Node bundle takes them from. Returns a function that puts the global object back.
+ * @param {Array<{global: string, file: string}>} rows from `libraries(kit, names)`
+ * @returns {function(): void}
+ */
+function lendComponentLibraries(rows) {
+  const before = rows.map(({ global: name }) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+  rows.forEach(({ global: name, file }) => {
+    const script = fs.readFileSync(path.join(PROJECT_ROOT, file), 'utf8');
+    // The UMD wrapper takes its page branch (and defines the global its row names) when its module branches see nothing.
+    new Function('exports', 'module', 'require', 'define', script).call(globalThis, undefined, undefined, undefined, undefined);
+    assert.notStrictEqual(globalThis[name], undefined, `${file} defines ${name}`);
+  });
+  return () => before.forEach(([name, descriptor]) => (descriptor ? Object.defineProperty(globalThis, name, descriptor) : delete globalThis[name]));
+}
 
 /**
  * Uses the three subsystems through nothing but the `Kit` it is handed and returns plain data, so the same
@@ -616,7 +633,7 @@ async function main() {
     assert.deepStrictEqual(complaintsWithoutAPage(kit, Object.keys(kit.modules)), [], 'and the whole kit as one selection loads too');
 
     const pageFiles = Object.keys(kit.modules).filter((name) => kit.modules[name].readsPage);
-    assert.ok(pageFiles.includes('sfx'), 'the real kit has page files, so the checks below are not empty');
+    assert.deepStrictEqual(pageFiles, ['shell'], 'only the shell waits for a page: sound and the component foundation load anywhere, so the checks below still have a file');
     // Most page files rest on another page file, and wait because it does. To see what one file does alone, every
     // other page file is stood in for by a file that needs no page (it makes the names the real one creates, empty).
     const standIn = (module) => ({ ...module, readsPage: false, source: `(() => {\n${module.creates.map((created) => `  ${created} = {};`).join('\n')}\n})();\n` });
@@ -631,38 +648,85 @@ async function main() {
   });
 
   let rolledInNode;
-  await test('node: one script holding page files beside pure ones imports where there is no page, and so does load', async () => {
+  await test('node: one script holding sound, the tabletop and the component foundation imports where there is no page, and so does load', async () => {
     const globalsBefore = Object.getOwnPropertyNames(globalThis).sort().join();
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'clikit-import-'));
     try {
       const file = path.join(directory, 'kit.mjs');
-      fs.writeFileSync(file, bundle(kit, PAGE_SELECTION));
+      fs.writeFileSync(file, bundle(kit, MIXED_SELECTION));
       const imported = await import(pathToFileURL(file).href);
       const Kit = imported.default;
       assert.strictEqual(imported.Kit, Kit, 'the default export and the named one are the same Kit');
       rolledInNode = Kit.dice.describe(Kit.dice.roll(PROOF_ROLL, Kit.rng(PROOF_SEED)));
       assert.strictEqual(rolledInNode, load(['dice']).dice.describe(load(['dice']).dice.roll(PROOF_ROLL, load(['dice']).rng(PROOF_SEED))), 'its dice roll what dice alone rolls');
       assert.strictEqual(typeof Kit.tabletop.boardOf, 'function', 'the shared tabletop is there');
-      NAMES_ONLY_A_PAGE_HAS.forEach((name) => assert.ok(!(name in Kit), `Kit.${name} waits for a page`));
-      assert.deepStrictEqual(Object.keys(load(PAGE_SELECTION)).sort(), Object.keys(Kit).sort(), 'load gives the same names: it runs the same script');
-      // Accept arm: the names are absent because there is no page, not because the script lacks the files.
+      SOUND_AND_INTERFACE_NAMES.forEach((name) => assert.ok(name in Kit, `Kit.${name} loads without a page`));
+      assert.deepStrictEqual(Object.keys(load(MIXED_SELECTION)).sort(), Object.keys(Kit).sort(), 'load gives the same names: it runs the same script');
+      // With a page the same names are there: they no longer wait for it.
       const onPage = onAPage({ document: {}, addEventListener: () => {}, KIT_DEV: true }, () => {
         const realWarn = console.warn;
-        console.warn = () => {}; // the libraries are not on this stand-in page, and ui/core says so
+        console.warn = () => {}; // the component libraries are not on this stand-in page, and ui/core says so
         try {
-          const pageKit = load(PAGE_SELECTION);
+          const pageKit = load(MIXED_SELECTION);
           return { names: Object.keys(pageKit), isDevelopment: pageKit.isDevelopment() };
         } finally {
           console.warn = realWarn;
         }
       });
-      NAMES_ONLY_A_PAGE_HAS.forEach((name) => assert.ok(onPage.result.names.includes(name), `with a page, Kit.${name} is there`));
+      SOUND_AND_INTERFACE_NAMES.forEach((name) => assert.ok(onPage.result.names.includes(name), `with a page, Kit.${name} is there`));
       assert.strictEqual(onPage.kitWrites, 0, 'and Kit is not written to it');
       assert.strictEqual(onPage.result.isDevelopment, false, "core reads a window of its own, so a page's KIT_DEV does not reach a bundle: as before");
     } finally {
       fs.rmSync(directory, { recursive: true, force: true });
     }
     assert.strictEqual(Object.getOwnPropertyNames(globalThis).sort().join(), globalsBefore, 'no new globals');
+  });
+
+  await test('node: the component interface and components load when the libraries are given, and a view reads back', () => {
+    const restore = lendComponentLibraries(libraries(kit, ['ui/button', 'ui/meter']));
+    const globalsBefore = Object.getOwnPropertyNames(globalThis).sort().join();
+    try {
+      const Kit = load(['ui/button', 'ui/meter']);
+      assert.strictEqual(typeof Kit.ui.createElement, 'function', 'the kit hands out Preact\'s element maker');
+      assert.strictEqual(Kit.ui.createElement, globalThis.preact.h, 'it is Preact\'s own h');
+      assert.strictEqual(Kit.ui.Fragment, globalThis.preact.Fragment, 'and its Fragment');
+      ['useState', 'useReducer', 'useEffect', 'useLayoutEffect', 'useRef', 'useImperativeHandle', 'useMemo', 'useCallback', 'useContext', 'useDebugValue', 'useId', 'useErrorBoundary'].forEach((name) => assert.strictEqual(typeof Kit.ui[name], 'function', `Kit.ui.${name}`));
+      assert.strictEqual(typeof Kit.ui.Button, 'function', 'a component loaded beside the interface');
+      assert.strictEqual(typeof Kit.ui.Meter, 'function', 'and another');
+      const given = Kit.ui.createElement(Kit.ui.Button, { variant: 'primary', 'data-role': 'save' }, 'Save');
+      const read = Kit.ui.readView(given);
+      assert.strictEqual(read.text, 'primarysaveSave', 'the values given to the component, in order');
+      assert.deepStrictEqual(read.propsOf(Kit.ui.Button).map((props) => props.children), ['Save']);
+      assert.deepStrictEqual(read.attributesOf('variant'), ['primary']);
+      assert.deepStrictEqual(read.attributesOf('data-role'), ['save']);
+      const drawn = Kit.ui.readView(Kit.ui.Button({ variant: 'primary', children: 'Save' }));
+      assert.match(drawn.text, /Save/);
+      assert.deepStrictEqual(drawn.attributesOf('data-variant'), ['primary'], 'what the component drew is readable too');
+      assert.strictEqual(Object.getOwnPropertyNames(globalThis).sort().join(), globalsBefore, 'load adds no globals');
+    } finally {
+      restore();
+    }
+  });
+
+  await test('node: an imported bundle takes the libraries a test puts on the global object, and draws a view', async () => {
+    const restore = lendComponentLibraries(libraries(kit, ['ui/button']));
+    const globalsBefore = Object.getOwnPropertyNames(globalThis).sort().join();
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'clikit-import-components-'));
+    try {
+      const file = path.join(directory, 'kit.mjs');
+      fs.writeFileSync(file, bundle(kit, ['ui/button']));
+      const imported = await import(pathToFileURL(file).href);
+      const Kit = imported.default;
+      assert.strictEqual(typeof Kit.ui.createElement, 'function', 'the interface loaded without a page');
+      assert.strictEqual(typeof Kit.ui.Button, 'function', 'and the component beside it');
+      const drawn = Kit.ui.readView(Kit.ui.createElement(Kit.ui.Button, { variant: 'quiet' }, 'Close'));
+      assert.deepStrictEqual(drawn.propsOf(Kit.ui.Button).map((props) => props.children), ['Close']);
+      assert.deepStrictEqual(drawn.attributesOf('variant'), ['quiet']);
+      assert.strictEqual(Object.getOwnPropertyNames(globalThis).sort().join(), globalsBefore, 'loading the bundle adds no globals');
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+      restore();
+    }
   });
 
   await test('importing: the files package.json lists are enough to load a selection, and the README names them', () => {
@@ -964,6 +1028,61 @@ async function main() {
       assert.match(text, /"games": any;/, 'a name the kit defines without a docstring is listed, and untyped');
       assert.doesNotMatch(text, /"loot"/, 'a file outside the selection is not declared');
     });
+
+    await test('declarations: TypeScript takes Kit.ui.createElement as the JSX factory and Kit.ui.Fragment as the fragment', () => {
+      const selection = ['ui/button'];
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'clikit-jsx-'));
+      try {
+        fs.writeFileSync(path.join(directory, 'kit.js'), bundle(kit, selection));
+        const generated = declarations(kit, selection, typescript);
+        assert.match(generated, /"createElement": typeof Types\.ui_core\./, 'the declarations give Kit.ui.createElement a type');
+        assert.match(generated, /"Fragment": typeof Types\.ui_core\./, 'and Kit.ui.Fragment');
+        fs.writeFileSync(path.join(directory, 'kit.d.ts'), generated);
+        fs.writeFileSync(path.join(directory, 'package.json'), '{ "type": "module" }\n');
+        fs.writeFileSync(
+          path.join(directory, 'elements.d.ts'),
+          ['declare namespace JSX {', '  type Element = any;', '  interface IntrinsicElements { [tag: string]: any; }', '  interface ElementChildrenAttribute { children: {}; }', '}', ''].join('\n'),
+        );
+        const view = [
+          "import Kit from './kit.js';",
+          "const name = 'Wren';",
+          'export const view = <><p class="note">{name}</p><Kit.ui.Button label="Save" variant="primary" onClick={() => {}} /></>;',
+          "export const made = Kit.ui.createElement('p', { class: 'note' }, name);",
+          'export const wrongVariant = <Kit.ui.Button label="Save" variant="loud" />;',
+          'export const wrongHandler = <Kit.ui.Button label="Save" onClick={5} />;',
+          'export const misspelt = <Kit.ui.Button lable="Save" />;',
+          '',
+        ].join('\n');
+        fs.writeFileSync(path.join(directory, 'view.jsx'), view);
+        const options = {
+          allowJs: true,
+          checkJs: true,
+          noEmit: true,
+          strict: true,
+          skipLibCheck: true,
+          types: [],
+          target: typescript.ScriptTarget.ES2022,
+          lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'],
+          module: typescript.ModuleKind.NodeNext,
+          moduleResolution: typescript.ModuleResolutionKind.NodeNext,
+          jsx: typescript.JsxEmit.React,
+          jsxFactory: 'Kit.ui.createElement',
+          jsxFragmentFactory: 'Kit.ui.Fragment',
+        };
+        const files = ['kit.js', 'kit.d.ts', 'elements.d.ts', 'view.jsx'].map((name) => path.join(directory, name));
+        const program = typescript.createProgram(files, options);
+        const faults = typescript
+          .getPreEmitDiagnostics(program)
+          .filter((fault) => fault.file && fault.file.fileName.endsWith('view.jsx'))
+          .map((fault) => ({ line: fault.file.getLineAndCharacterOfPosition(fault.start).line + 1, text: typescript.flattenDiagnosticMessageText(fault.messageText, ' ') }));
+        assert.deepStrictEqual(faults.map((fault) => fault.line), [5, 6, 7], 'the good view passes; the bad prop value, handler and misspelt prop are refused');
+        assert.match(faults[0].text, /Type '"loud"' is not assignable to type .*"primary"/);
+        assert.match(faults[1].text, /Type 'number' is not assignable to type/);
+        assert.match(faults[2].text, /Property 'lable' does not exist/);
+      } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+    });
   }
 
   let chromium = null;
@@ -1013,9 +1132,9 @@ async function main() {
 
     await test('page: the script that imports without a page gives a real page its page files, reads the page, and writes nothing to it', async () => {
       const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'clikit-page-'));
-      fs.writeFileSync(path.join(directory, 'kit.js'), bundle(kit, PAGE_SELECTION));
+      fs.writeFileSync(path.join(directory, 'kit.js'), bundle(kit, MIXED_SELECTION));
       // The scripts the page loads first are the ones the kit names for this selection, in the order it gives: no list is kept here.
-      const pageLibraries = libraries(kit, PAGE_SELECTION).map(({ file }) => file);
+      const pageLibraries = libraries(kit, MIXED_SELECTION).map(({ file }) => file);
       pageLibraries.forEach((library) => fs.cpSync(path.join(PROJECT_ROOT, library), path.join(directory, library), { recursive: true }));
       // The page sets no `Kit` of its own, and counts every write of one: a script that used the page's window to
       // create Kit, even for a moment, is seen.
@@ -1055,7 +1174,7 @@ async function main() {
         assert.deepStrictEqual(errors, [], 'the page reports no error and no warning');
         assert.ok(reported, 'the page imported the script and reported');
         const fromPage = JSON.parse(await page.title());
-        NAMES_ONLY_A_PAGE_HAS.forEach((name) => assert.ok(fromPage.names.includes(name), `in a page, Kit.${name} is there`));
+        SOUND_AND_INTERFACE_NAMES.forEach((name) => assert.ok(fromPage.names.includes(name), `in a page, Kit.${name} is there`));
         assert.strictEqual(fromPage.sound, 'function', 'sfx loaded: its listeners went on the page\'s window');
         assert.strictEqual(fromPage.drawn, `drawn by ${rolledInNode}`, 'a view made with the page\'s libraries is in the document, holding the roll Node made');
         assert.strictEqual(fromPage.sharedStyleInDocument, true, 'the components\' stylesheet is in the page\'s document');

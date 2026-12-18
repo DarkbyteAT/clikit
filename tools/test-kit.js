@@ -5258,6 +5258,80 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     shared.forEach((name) => assert.strictEqual(onPage[name], TOKEN_DEFAULTS[name], `index.html sets ${name} to a value of its own; the kit's default (kit/theme.js TOKEN_DEFAULTS) is the one home of it`));
   });
 }
+// ---- kit/ui/core.js and kit/sfx.js: views without a page ----
+{
+  const readFile = (relative) => fs.readFileSync(path.join(__dirname, '..', relative), 'utf8');
+  /** A context holding the kit and the component libraries a page would have loaded, with no document: a Node test. */
+  const componentContext = () => {
+    const context = { console, performance, localStorage: { getItem: () => null, setItem: () => {} } };
+    context.window = context;
+    vm.createContext(context);
+    ['preact.umd.min.js', 'hooks.umd.js', 'htm.umd.js', 'signals-core.min.js', 'signals.min.js'].forEach((file) => vm.runInContext(readFile(`vendor/ui/${file}`), context, { filename: file }));
+    vm.runInContext(readFile('kit/core.js'), context, { filename: 'core.js' });
+    vm.runInContext('Kit.ui = {};', context);
+    ['theme', 'ui/logic', 'ui/core', 'sfx', 'ui/button'].forEach((name) => vm.runInContext(readFile(`kit/${name}.js`), context, { filename: `${name}.js` }));
+    return context;
+  };
+
+  test('components in Node: the kit hands out its element maker, fragment and hooks, and a component draws without a page', () => {
+    const context = componentContext();
+    const { ui } = context.Kit;
+    assert.strictEqual(ui.createElement, context.preact.h, 'the element maker is Preact\'s h');
+    assert.strictEqual(ui.Fragment, context.preact.Fragment, 'the fragment is Preact\'s Fragment');
+    ['useState', 'useReducer', 'useEffect', 'useLayoutEffect', 'useRef', 'useImperativeHandle', 'useMemo', 'useCallback', 'useContext', 'useDebugValue', 'useId', 'useErrorBoundary', 'useSignal', 'useComputed'].forEach((name) => assert.strictEqual(typeof ui[name], 'function', `Kit.ui.${name} is a hook`));
+    assert.strictEqual(typeof ui.Button, 'function', 'a component loaded where there is no document');
+    const drawn = ui.Button({ variant: 'primary', children: 'Save' });
+    assert.strictEqual(drawn.type, 'button');
+    assert.strictEqual(drawn.props['data-variant'], 'primary');
+    assert.match(JSON.stringify(drawn, (key, value) => (typeof value === 'function' ? '[fn]' : value)), /Save/);
+    assert.strictEqual(context.document, undefined, 'no page was needed');
+  });
+
+  test('readView: all the words, the props a component was given, and the values under an attribute', () => {
+    const context = componentContext();
+    const { createElement, Fragment, html, readView } = context.Kit.ui;
+    let calls = 0;
+    const Stop = (props) => { calls += 1; return createElement('em', null, props.children); };
+    const view = createElement('div', { class: 'row', 'data-role': 'list' },
+      createElement(Stop, { 'data-tone': 'warn', disabled: undefined, onClick: () => {} }, 'Save'),
+      ' and ', 3, null, false,
+      createElement(Fragment, null, createElement('span', { 'aria-pressed': false }, 'Picked')),
+      [createElement('b', { title: 'Note' }, 'now')],
+    );
+    const drawn = readView(view);
+    assert.strictEqual(calls, 0, 'a component in the tree is not called');
+    assert.strictEqual(drawn.text, 'rowlistwarnSave and 3PickedNotenow', 'strings and numbers in props and children, in order; what draws nothing adds nothing');
+    assert.deepStrictEqual(Array.from(drawn.propsOf(Stop), (props) => ({ 'data-tone': props['data-tone'], disabled: props.disabled, children: props.children })), [{ 'data-tone': 'warn', disabled: undefined, children: 'Save' }]);
+    assert.deepStrictEqual(Array.from(drawn.attributesOf('data-tone')), ['warn']);
+    assert.deepStrictEqual(Array.from(drawn.attributesOf('disabled')), [undefined], 'an attribute put there with nothing under it is still a value');
+    assert.deepStrictEqual(Array.from(drawn.attributesOf('data-role')), ['list']);
+    assert.deepStrictEqual(Array.from(drawn.attributesOf('aria-pressed')), [false]);
+    assert.deepStrictEqual(Array.from(drawn.attributesOf('missing')), [], 'an attribute left out has no value');
+    assert.deepStrictEqual(Array.from(drawn.propsOf(() => null)), []);
+    assert.throws(() => drawn.propsOf('Stop'), /propsOf needs a component function/);
+    assert.throws(() => drawn.attributesOf(''), /attributesOf needs/);
+    const template = html`<p class="note">Hello ${'Wren'}</p>`;
+    assert.match(readView(template).text, /Hello Wren/);
+    assert.deepStrictEqual(Array.from(readView(template).attributesOf('class')), ['note']);
+    const keyed = createElement('li', { key: 'row-7', class: 'item' }, 'One');
+    assert.strictEqual(readView(keyed).text, 'row-7itemOne', 'a key is a value of the node, as it was in a template');
+    assert.deepStrictEqual(Array.from(readView(keyed).attributesOf('key')), ['row-7']);
+    const Keyed = () => null;
+    assert.strictEqual(readView(createElement(Keyed, { key: 'item-3', label: 'Three' })).propsOf(Keyed)[0].key, 'item-3');
+  });
+
+  test('sfx: loads where there is no page, and adds its two unlock listeners only where window has listeners', () => {
+    assert.strictEqual(typeof componentContext().Kit.sfx.play, 'function', 'sound loads with no page and no listeners');
+    const listeners = [];
+    const page = { console, performance, addEventListener: (type) => listeners.push(type) };
+    page.window = page;
+    vm.createContext(page);
+    vm.runInContext(readFile('kit/core.js'), page, { filename: 'core.js' });
+    vm.runInContext(readFile('kit/sfx.js'), page, { filename: 'sfx.js' });
+    assert.deepStrictEqual(listeners, ['pointerdown', 'keydown']);
+    assert.strictEqual(typeof page.Kit.sfx.play, 'function');
+  });
+}
 // ---- kit/ui/form-logic.js: the pure decisions behind the form controls (TextArea, Select, FileField) ----
 {
   loadKitFile('kit/ui/form-logic.js');

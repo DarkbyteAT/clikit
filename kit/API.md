@@ -40,7 +40,7 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [theme.js](#themejs) (10) - Kit theme: the customisation layer that lets each game's HUD look native to that game.
 - [ui.js](#uijs) (2) - Kit ui: the HUD, built from a few primitives.
 - [ui/logic.js](#uilogicjs) (13) - Kit ui logic: the decisions the components make, as pure functions.
-- [ui/core.js](#uicorejs) (17) - Kit ui core: the foundation every component in kit/ui/ stands on.
+- [ui/core.js](#uicorejs) (30) - Kit ui core: the foundation every component in kit/ui/ stands on.
 - [ui/scroll.js](#uiscrolljs) (2) - Kit ui scroll: the scrollable pane.
 - [ui/button.js](#uibuttonjs) (1) - Kit ui button: the one pressable control.
 - [ui/layout.js](#uilayoutjs) (4) - Kit ui layout: arranging things, and saying there is nothing to arrange.
@@ -5172,11 +5172,11 @@ Clears floating text when the game is left (the scene's meshes are disposed by t
 > Does not own: music (music.js) or deciding when a sound plays (games call `Kit.sfx.play`).
 >
 > A singleton rather than a per-game factory: `Kit.sfx` is the same object as `ctx.sfx`.
-> Needs WebAudio, so it is exercised by tools/smoke.js rather than unit tests.
+> Loads where there is no page; its two unlock listeners are added only where the window has listeners.
+> Needs WebAudio to make a sound, so sound is exercised by tools/smoke.js and loading by tools/test-kit.js.
 >
 > @layer presentation
 > @needs core
-> @page listens on window, as it loads, for the first touch or key press
 
 ### `Kit.sfx.tone({ freq = 440, to, dur = 0.1, type = 'triangle', vol = 0.3, delay = 0 } = {})`
 
@@ -6117,16 +6117,19 @@ plainColourOf('red; transform: scale(9)')   // null
 
 > Kit ui core: the foundation every component in kit/ui/ stands on.
 >
-> Owns:  the template tag (`Kit.ui.html`, htm bound to Preact), reactive state (`signal`, `computed`, `effect`,
->        `batch`, straight from @preact/signals; `useSignal`, `useComputed`, `useRef`, `useEffect` for component
->        authors), `bind` (a Kit model in, a signal out), `mount` (a view into the
->        page, with a dispose handle), the one stylesheet the components share (`css`), the base rules every
->        component stands on (the `--ui-*` tokens, box sizing, the reset of a native button, the text of a
->        mounted view), and small helpers (`read`, `classes`, `uid`).
+> Owns:  the element maker (`createElement`, Preact's own `h`), the fragment (`Fragment`), the hooks (Preact's
+>        `useState`, `useReducer`, `useEffect`, `useLayoutEffect`, `useRef`, `useImperativeHandle`, `useMemo`,
+>        `useCallback`, `useContext`, `useDebugValue`, `useId`, `useErrorBoundary`, and signals' `useSignal`,
+>        `useComputed`), the template tag (`Kit.ui.html`, htm bound to Preact), reactive state (`signal`,
+>        `computed`, `effect`, `batch`, straight from @preact/signals), `bind` (a Kit model in, a signal out),
+>        `mount` (a view into the page, with a dispose handle), the reader of what a view drew (`readView`),
+>        the one stylesheet the components share (`css`), the base rules every component stands on (the
+>        `--ui-*` tokens, box sizing, the reset of a native button, the text of a mounted view), and small
+>        helpers (`read`, `classes`, `uid`).
 > Does not own: any component (one file per concern beside this one), the theme tokens (kit/theme.js, whose
 >        defaults this file has put on the page before its own rules), the page's own text, background and
->        buttons (a page's rule always beats a base rule here), or the legacy HUD calls (kit/ui.js, which now
->        leans on these pieces).
+>        buttons (a page's rule always beats a base rule here), the legacy element builder `Kit.ui.h`, or the
+>        legacy HUD calls (kit/ui.js, which now leans on these pieces).
 >
 > Why Preact + htm + signals: see "UI components" in DECISIONS.md. In short: templates with no build step, the
 > same component functions work under JSX later, and a signal read in a template updates only the text node or
@@ -6139,11 +6142,13 @@ plainColourOf('red; transform: scale(9)')   // null
 >   mount(html`<${Meter} label="Heat" value=${heat} />`, ctx.ui.el('div'));
 >   heat.value = 0.8;        // the bar moves; nothing else is touched
 >
-> Needs the DOM; exercised by tools/test-ui.js (in a browser) and the component gallery (Kit.play('gallery')).
+> Loads where there is no page when the component libraries are given: a page loads their scripts before this
+> file, and a Node test puts their globals on its global object (where a bundle takes them from). The shared
+> stylesheet and the mounted views need a document; a component can be called and its nodes read without one.
+> Exercised by tools/test-ui.js (in a browser), tools/test-kit.js and tools/test-modules.js.
 >
 > @layer presentation
 > @needs core theme ui ui/logic
-> @page reads the component libraries off window as it loads, and puts the shared stylesheet in the document
 > @libraries preact preactHooks htm preactSignals
 
 ### `Kit.ui.html`
@@ -6154,6 +6159,20 @@ The template tag: HTML-like markup in, Preact nodes out. Values are escaped (tex
 ```js
 html`<button class="ui-button" onClick=${save}>Save ${count}</button>`
 ```
+
+### `Kit.ui.createElement`
+
+The element maker: Preact's own `h`. A JSX file takes it as its factory (`jsxFactory: "Kit.ui.createElement"`);
+`Kit.ui.h` stays the legacy element builder in kit/ui.js.
+
+```js
+const view = Kit.ui.createElement(Button, { label: 'Save' }, 'Save');
+```
+
+### `Kit.ui.Fragment`
+
+Preact's fragment: groups children with no wrapper element, for JSX fragments
+(`jsxFragmentFactory: "Kit.ui.Fragment"`).
 
 ### `Kit.ui.signal`
 
@@ -6181,13 +6200,22 @@ Runs `run` now and again whenever a signal it read changes.
 
 Runs `run` and tells readers once afterwards, however many signals it wrote.
 
-### `Kit.ui.useSignal`
+### `Kit.ui.useState`
 
-Inside a component: a signal that lives as long as the component does.
+Inside a component: a value and the setter that re-renders the component when it is called.
 
-### `Kit.ui.useComputed`
+### `Kit.ui.useReducer`
 
-Inside a component: a signal worked out from others, kept for the component's life.
+Inside a component: state from a reducer function, and the dispatch that calls the reducer.
+
+### `Kit.ui.useEffect`
+
+Inside a component: runs `run` after a render when a value of `dependencies` changed (every render when
+they are left out); what `run` returns is called before the next run and when the component leaves.
+
+### `Kit.ui.useLayoutEffect`
+
+Inside a component: like `useEffect`, run before the page paints.
 
 ### `Kit.ui.useRef`
 
@@ -6200,10 +6228,41 @@ in TypeScript) may be empty: its `current` is that or null.
 const pane = Kit.ui.useRef(null);
 ```
 
-### `Kit.ui.useEffect`
+### `Kit.ui.useImperativeHandle`
 
-Inside a component: runs `run` after a render when a value of `dependencies` changed (every render when
-they are left out); what `run` returns is called before the next run and when the component leaves.
+Inside a component: sets what a parent's `ref` to it holds to what `create` returns, again when a dependency changes.
+
+### `Kit.ui.useMemo`
+
+Inside a component: the value `factory` returns, worked out again only when a dependency changes.
+
+### `Kit.ui.useCallback`
+
+Inside a component: the same function kept until a dependency changes.
+
+### `Kit.ui.useContext`
+
+Inside a component: the nearest value a provider of `context` gives.
+
+### `Kit.ui.useDebugValue`
+
+Inside a component: a value shown in a developer tool, optionally worked out by `format`.
+
+### `Kit.ui.useId`
+
+Inside a component: an id that stays the same for the component and differs from every other component's.
+
+### `Kit.ui.useErrorBoundary`
+
+Inside a component: catches an error thrown below it, as `[error, reset]`.
+
+### `Kit.ui.useSignal`
+
+Inside a component: a signal that lives as long as the component does.
+
+### `Kit.ui.useComputed`
+
+Inside a component: a signal worked out from others, kept for the component's life.
 
 ### `Kit.ui.isSignal(value)`
 
@@ -6242,6 +6301,45 @@ classes('ui-button', { 'is-busy': busy }, props.class) // 'ui-button is-busy pri
 ### `Kit.ui.uid(prefix = 'ui')`
 
 A page-unique element id, for wiring labels, tabs and popovers to what they describe.
+
+### `Kit.ui.readView(view)`
+
+A reader of what a view drew, over real Preact nodes: all the words, the props a component was given, and the
+values under an attribute or prop name. It walks the tree without a page and without calling a component, so
+a view holding a kit component can be read where there is no document. Strings and numbers in props and
+children are its text, in order; a component use keeps its props and its children; a key or ref, which
+Preact keeps beside the props, is read as the prop named `key` or `ref`; a fragment is read through like any
+other node.
+
+- `view` *\** - a node from `createElement`, `html` or JSX, or a list of them
+
+**Returns** *ViewReader*
+
+**Complexity** O(nodes + prop values) time and space once; each reading filters the nodes collected
+
+```js
+const drawn = Kit.ui.readView(Button({ variant: 'primary', children: 'Save' }));
+drawn.text.includes('Save');            // true
+drawn.attributesOf('data-variant');     // ['primary']
+Kit.ui.readView(view).propsOf(Button);  // [{ variant: 'primary', children: 'Save' }]
+```
+
+#### `Kit.ui.readView().propsOf(component)`
+
+The props each use of `component` in the view was given, in order, with its key and ref among them.
+
+- `component` *Function* - the component function to look for
+
+**Returns** *Array\<Object\>*
+
+#### `Kit.ui.readView().attributesOf(name)`
+
+The values under one attribute or prop name, from every node that sets it, in order; `key` and `ref`
+are read where Preact keeps them.
+
+- `name` *string* - an attribute or prop name, e.g. 'aria-pressed'
+
+**Returns** *Array\<\*\>*
 
 ### `Kit.ui.css(rules, { lowSpecificity = false } = {})`
 
@@ -6285,6 +6383,10 @@ Tokens only the component library reads. A game overrides them like any theme to
   - `value` *T* - the current value; writing it tells every reader
   - `peek` *function(): T* - the current value, read without subscribing
   - `subscribe` *function(function(T): void): function(): void* - calls the listener now and on each change; returns the unsubscribe
+- **ViewReader**
+  - `text` *string* - every string and number in the tree's props and children, in order
+  - `propsOf` *function(Function): Array\<Object\>* - the props each use of the named component was given, in order
+  - `attributesOf` *function(string): Array\<\*\>* - the values under one attribute or prop name, in order
 
 ## ui/scroll.js
 

@@ -1019,8 +1019,10 @@ function filesThatWaitForAPage(kit, order) {
  *             page do not see each other.
  *   `window`  for every other file is the page's own where a page loaded the script (its global object has a
  *             `document`): listeners, libraries and sizes are read from the real page. Where there is no page
- *             (Node, a worker) it is an empty object, and the files that cannot load without a page (`@page`,
- *             and every file that needs one) are not run: the names they define are absent from `Kit` there.
+ *             (Node, a worker) it is an object holding only the component libraries the selection reads, taken
+ *             from this process's global object (where a test puts them), and nothing else. The files that
+ *             cannot load without a page (`@page`, and every file that needs one) are not run: the names they
+ *             define are absent from `Kit` there.
  *
  * @param {Kit} kit
  * @param {string[]} names
@@ -1035,6 +1037,8 @@ function bundle(kit, names, options = {}) {
   const order = loadOrder(kit, names);
   if (order[0] !== ROOT_MODULE) throw new Error(`modules: a selection must rest on "${ROOT_MODULE}", which creates Kit; "${order[0]}" does not declare that it needs it.`);
   const waiting = filesThatWaitForAPage(kit, order);
+  const libraryGlobals = libraries(kit, names).map(({ global }) => global);
+  const libraryWindow = libraryGlobals.length ? `{ ${libraryGlobals.map((global) => `${JSON.stringify(global)}: globalThis[${JSON.stringify(global)}]`).join(', ')} }` : '{}';
   const scriptOf = (name) => {
     const { source } = kit.modules[name];
     // The root file's block has a `window` of its own: where it creates Kit, and all that is ever written to.
@@ -1046,7 +1050,8 @@ function bundle(kit, names, options = {}) {
     ...(waiting.size ? [`// Run only where a page loaded this script: ${[...waiting].join(', ')}.`] : []),
     '// The page that loaded this script (its global object), or null where there is none: Node, a worker.',
     `const ${PAGE_NAME} = typeof document === 'undefined' ? null : globalThis;`,
-    `const window = ${PAGE_NAME} || {};`,
+    `// Where there is no page, the window holds the selection\'s component libraries from this process, and nothing else.`,
+    `const window = ${PAGE_NAME} || ${libraryWindow};`,
     'let Kit;',
     ...order.map((name) => `// ---- kit/${name}.js\n${scriptOf(name)}`),
     format === 'module' ? 'export { Kit };\nexport default Kit;' : 'return Kit;',

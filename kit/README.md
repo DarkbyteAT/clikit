@@ -179,11 +179,31 @@ Kit.pack.toText(catalog.encode(recipe));                              // an 8-ch
 | `figure-show.js` | the `figures` screen (`Kit.play('figures')`): the body samples in 3D, live edits, a debug pose and the binding probe |
 | `board-draw.js` | `Kit.boardDraw`: paints a board's picture on 2D canvas contexts, one painter a named layer (`PAINTERS`); the board's tokens and their defaults (`BOARD_TOKEN_DEFAULTS`, torch-lit stone in the dark); ground textures drawn once as tiles (`TEXTURES`); objects that stand on a cell (`PROPS`: barrel, crate, well, brazier ...); `palette` (tokens and a page's colour keys as colours a canvas takes) The `regions` painter: a tint, hatching in the stroke's colour pinned to the board (`HATCHES`), an outline just inside the set's edge, deeper for each later region (`REGION`), with the fill left clear round each piece's disc (`REGION.pieceClear`, `pieceFade`); the `regionLabels` painter: label chips above the pieces, placed by `regionChips` (every region with a cell in view has one); where regions overlap each keeps one line in as many and that share of its tint, and a look may set its own `hatchGap` and `hatchOpacity`; the region colours are the tokens `--board-region-1` to `-6`. Objects now include `hay` and `trough`; no object's colour is lighter than `--board-edge`, so none glows in the dark; and a page's own painters are laid over `PROPS` (`objectPainters`). Areas (`areas`, and the reach and templates a page hands in `overlays`) are drawn by `AREA`: one fill of the union, a glow just inside the edge and one rounded 2 pixel line, the same on squares and hexagons; a game master's `veils` by `VEIL`, soft-edged and never outlined; the grid is drawn at `gridStrength`. A path is one 4 pixel ribbon with one ring where it ends (`PATH`), red from where its budget runs out, with the page's `label` once above the ring; a target is one still reticle (`TARGET`); every label is one dark pill with a 1 pixel edge in the hue of what it labels. On a board of hexagons the board is drawn in one pass of its own painters: hexagonal cells, grid sides, walls and doors as segments between shared corners, fog as a soft image sampled by hexagon (squares too: the fog's edge is smoothed by `Kit.boardPicture.softShade`, with the image's size in `SHADE_LOOK`), art clipped to the union of the cells, and reach, selection and brush as soft filled regions with one outline weight, every colour, alpha and width of them in `HEX_LOOK` so the look is one table. |
 
-### Component library (`kit/ui/`, needs a browser)
+### Component library (`kit/ui/`)
 
-Preact + htm + signals over native elements (see "UI components" in `../DECISIONS.md`). A component is a function
-from props to an `html` template; any prop may be a plain value or a signal. Build new interface from these, never
-from hand-rolled scroll areas or click-only divs. See them all in every state under every skin: `Kit.play('gallery')`.
+Preact + htm + signals over native elements (see "UI components" and "Views without a page" in `../DECISIONS.md`).
+A component is a function from props to a template or JSX; any prop may be a plain value or a signal. Build new
+interface from these, never from hand-rolled scroll areas or click-only divs. See them all in every state under
+every skin: `Kit.play('gallery')`.
+
+`Kit.ui.createElement` is Preact's own `h` and `Kit.ui.Fragment` its fragment, so a JSX file compiles with the
+TypeScript compiler's `jsxFactory: "Kit.ui.createElement"` and `jsxFragmentFactory: "Kit.ui.Fragment"` with no
+module between the component and Preact. Preact's hooks are on `Kit.ui` too (`useState`, `useReducer`, `useEffect`,
+`useLayoutEffect`, `useRef`, `useImperativeHandle`, `useMemo`, `useCallback`, `useContext`, `useDebugValue`,
+`useId`, `useErrorBoundary`), beside the signals hooks. `Kit.ui.h(tag, className, text)` stays the legacy element
+builder.
+
+`ui/core` and the component files load where there is no page when the component libraries are given: a page loads
+their scripts first, and a Node test puts their globals on its global object, where a bundle takes them from (see
+*Libraries a page loads first*). The shared stylesheet and `Kit.ui.mount` still need a document; a component can be
+called and what it returned read with `Kit.ui.readView`, with no page:
+
+```js
+const drawn = Kit.ui.readView(Button({ variant: 'primary', children: 'Save' }));
+drawn.text;                         // every string and number in the tree's props and children, in order
+drawn.propsOf(Button);              // the props each use of Button was given
+drawn.attributesOf('data-variant'); // ['primary']
+```
 
 ```js
 const { html, signal, bind, ScrollPane, Card, Meter } = Kit.ui;
@@ -197,7 +217,7 @@ const pick = await ctx.ui.dialog({ title: 'Bait', variant: 'sheet', body: (close
 |---|---|
 | `ui/logic.js` | pure. `Kit.uiLogic`: notice queue, roving focus, selection, row search, popover placement, which ends of a scroll pane have more beyond them, and `plainColourOf(value)`: the CSS a colour handed in from outside is set as, or null when it is not one of the plain forms (a token name, `#` and hex digits, a name of letters, `rgb()` or `hsl()` of numbers; 64 characters at most) |
 | `ui/form-logic.js` | pure. `Kit.uiLogic` again: text area limits, select option checks, file kinds, sizes and refusals, reading a chosen file once |
-| `ui/core.js` | `Kit.ui.html`, `signal` / `computed` / `effect` / `batch`, `bind` (Kit model in, signal out), `mount`, `css`, the `--ui-*` tokens, the base rules (see *What the components bring to a page*) |
+| `ui/core.js` | `Kit.ui.html`, `createElement` (Preact's `h`, the JSX factory), `Fragment`, the Preact hooks beside the signals hooks, `signal` / `computed` / `effect` / `batch`, `bind` (Kit model in, signal out), `readView` (all the words, `propsOf(Component)` and `attributesOf(name)` of what a view drew), `mount`, `css`, the `--ui-*` tokens, the base rules (see *What the components bring to a page*). Loads without a page when the component libraries are given |
 | `ui/scroll.js` | `ScrollPane`, `scrollable(element)`: native scrolling up and down, sideways or both ways (`axis: 'both'`, a map larger than its box), contained overscroll, snap, fade edges, keyboard, safe area |
 | `ui/button.js` | `Button`: variants; pressed, disabled and busy states |
 | `ui/layout.js` | `Stack` (container-query row), `Cluster`, `Empty` |
@@ -237,7 +257,8 @@ stylesheet (`<style id="kit-ui-css">`, made when `ui/core.js` loads) brings what
 | The colour and face of text a component leaves inherited: `color: var(--ink); font-family: var(--body)` | `Kit.theme.baseTextCss(selectors)`, called by `ui/core.js` | the element `Kit.ui.mount` renders into (`.ui-host`), at no specificity: it replaces what the host would inherit and loses to any rule for it |
 
 `views.js` installs the same token defaults, its own `--view-*` the same way, resets its own buttons and gives the
-outermost element of each view the same base text, without the component library.
+outermost element of each view the same base text, without the component library. `ui/core` puts the shared
+stylesheet on the page only where there is a document: loaded without a page, it adds no style element.
 `node tools/dev.js tokens` lists every token a kit file reads, who reads it and where its value comes from, and
 fails (with `node tools/test-dev.js`) when a read would have no value on such a page: a file whose CSS reads a
 token `@needs` the file whose `..._TOKEN_DEFAULTS` table lists it, gives it a value itself, or names a fallback.
@@ -391,7 +412,7 @@ itself, so any of them can be selected, alone or as something another file needs
 | Where the script runs | `window`, as the kit's files see it | Files that run |
 |---|---|---|
 | A page loaded it (its global object has a `document`) | the page's own: listeners go on it, and libraries, sizes and settings are read from it | every file of the selection |
-| No page: Node, a worker | an empty object | every file except those that cannot load without a page (`@page`, see *Declaring a file*) and the files that need one. The names they define are absent: `load(['dice', 'sfx'])` has `Kit.dice` and no `Kit.sfx` |
+| No page: Node, a worker | an object holding only the component libraries the selection reads, taken from this process's global object (where a test puts them) | every file except those that cannot load without a page (`@page`, see *Declaring a file*) and the files that need one. The names they define are absent: `load(['dice', 'shell'])` has `Kit.dice` and no `Kit.shell` |
 
 So one selection serves a project's page and its tests: `import Kit from './kit.js'` works in both, and a test
 has every name that needs no page. The script's opening lines name the files that wait for a page. The
@@ -403,7 +424,9 @@ reads no page, and is false in a bundle wherever it is served.
 
 The page's `window` is also where a file finds a third-party library, so a page loads those scripts before
 this one: `libraries(kit, names)` names them for the same selection, in order (see *Libraries a page loads
-first*).
+first*). Where there is no page, a Node test puts the same globals on its global object (`globalThis`) before it
+loads a selection or imports a bundle; the bundle copies only the library globals the selection declares into its
+`window`, and nothing else from the process.
 
 ### Libraries a page loads first
 
@@ -427,7 +450,8 @@ The rows come lowest first: each script after the scripts it needs, in the order
 once. `file` is a path from the folder that holds `kit/` (the package root: `path.join(kit.directory, '..', file)`),
 to copy or serve; a page loads each as a classic `<script>`, in that order, before the kit files that read them.
 `global` is the name the script defines on `window`, to test that it loaded. A selection that reads no library
-gives an empty list.
+gives an empty list. In a Node test, load each script so it defines the same `global` on `globalThis`, before
+loading the selection or importing its bundle.
 
 The table lists the libraries the kit ships to an importer, which today are those of the components. `THREE` and
 `CANNON`, which the 3D and physics files read, are not rows of it: a page that selects those files loads them itself,

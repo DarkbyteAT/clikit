@@ -1,16 +1,19 @@
 /**
  * Kit ui core: the foundation every component in kit/ui/ stands on.
  *
- * Owns:  the template tag (`Kit.ui.html`, htm bound to Preact), reactive state (`signal`, `computed`, `effect`,
- *        `batch`, straight from @preact/signals; `useSignal`, `useComputed`, `useRef`, `useEffect` for component
- *        authors), `bind` (a Kit model in, a signal out), `mount` (a view into the
- *        page, with a dispose handle), the one stylesheet the components share (`css`), the base rules every
- *        component stands on (the `--ui-*` tokens, box sizing, the reset of a native button, the text of a
- *        mounted view), and small helpers (`read`, `classes`, `uid`).
+ * Owns:  the element maker (`createElement`, Preact's own `h`), the fragment (`Fragment`), the hooks (Preact's
+ *        `useState`, `useReducer`, `useEffect`, `useLayoutEffect`, `useRef`, `useImperativeHandle`, `useMemo`,
+ *        `useCallback`, `useContext`, `useDebugValue`, `useId`, `useErrorBoundary`, and signals' `useSignal`,
+ *        `useComputed`), the template tag (`Kit.ui.html`, htm bound to Preact), reactive state (`signal`,
+ *        `computed`, `effect`, `batch`, straight from @preact/signals), `bind` (a Kit model in, a signal out),
+ *        `mount` (a view into the page, with a dispose handle), the reader of what a view drew (`readView`),
+ *        the one stylesheet the components share (`css`), the base rules every component stands on (the
+ *        `--ui-*` tokens, box sizing, the reset of a native button, the text of a mounted view), and small
+ *        helpers (`read`, `classes`, `uid`).
  * Does not own: any component (one file per concern beside this one), the theme tokens (kit/theme.js, whose
  *        defaults this file has put on the page before its own rules), the page's own text, background and
- *        buttons (a page's rule always beats a base rule here), or the legacy HUD calls (kit/ui.js, which now
- *        leans on these pieces).
+ *        buttons (a page's rule always beats a base rule here), the legacy element builder `Kit.ui.h`, or the
+ *        legacy HUD calls (kit/ui.js, which now leans on these pieces).
  *
  * Why Preact + htm + signals: see "UI components" in DECISIONS.md. In short: templates with no build step, the
  * same component functions work under JSX later, and a signal read in a template updates only the text node or
@@ -23,11 +26,13 @@
  *   mount(html`<${Meter} label="Heat" value=${heat} />`, ctx.ui.el('div'));
  *   heat.value = 0.8;        // the bar moves; nothing else is touched
  *
- * Needs the DOM; exercised by tools/test-ui.js (in a browser) and the component gallery (Kit.play('gallery')).
+ * Loads where there is no page when the component libraries are given: a page loads their scripts before this
+ * file, and a Node test puts their globals on its global object (where a bundle takes them from). The shared
+ * stylesheet and the mounted views need a document; a component can be called and its nodes read without one.
+ * Exercised by tools/test-ui.js (in a browser), tools/test-kit.js and tools/test-modules.js.
  *
  * @layer presentation
  * @needs core theme ui ui/logic
- * @page reads the component libraries off window as it loads, and puts the shared stylesheet in the document
  * @libraries preact preactHooks htm preactSignals
  */
 (() => {
@@ -57,8 +62,9 @@
   const libraries = { preact: window.preact, preactHooks: window.preactHooks, htm: window.htm, preactSignals: window.preactSignals };
   const missing = Object.keys(libraries).filter((name) => !libraries[name]);
   if (missing.length) {
-    // The legacy HUD and the shell-built menu keep working without the library; say why the rest is absent.
-    console.warn(`Kit.ui components are unavailable: ${missing.join(', ')} did not load. Check the script tags above kit/core.js in index.html (and the vendor swaps in tools/smoke.js).`);
+    // In a page a missing library script is a setup fault worth saying. Where there is no page, the interface is
+    // simply not defined: a Node test gives the libraries before loading, and the legacy HUD still works without.
+    if (typeof document !== 'undefined') console.warn(`Kit.ui components are unavailable: ${missing.join(', ')} did not load. Check the script tags above kit/core.js in index.html (and the vendor swaps in tools/smoke.js).`);
     return;
   }
   const { h, render } = libraries.preact;
@@ -131,6 +137,81 @@
   const useEffect = libraries.preactHooks.useEffect;
 
   /**
+   * Inside a component: a value and the setter that re-renders the component when it is called.
+   * @type {<T = any>(initial?: T | (() => T)) => [T, (value: T | ((previous: T) => T)) => void]}
+   */
+  const useState = libraries.preactHooks.useState;
+
+  /**
+   * Inside a component: state from a reducer function, and the dispatch that calls the reducer.
+   * @type {<S = any, A = any>(reducer: (state: S, action: A) => S, initial: any, init?: (argument: any) => S) => [S, (action: A) => void]}
+   */
+  const useReducer = libraries.preactHooks.useReducer;
+
+  /**
+   * Inside a component: like `useEffect`, run before the page paints.
+   * @type {(run: () => void | (() => void), dependencies?: readonly unknown[]) => void}
+   */
+  const useLayoutEffect = libraries.preactHooks.useLayoutEffect;
+
+  /**
+   * Inside a component: sets what a parent's `ref` to it holds to what `create` returns, again when a dependency changes.
+   * @type {(ref: any, create: () => any, dependencies?: readonly unknown[]) => void}
+   */
+  const useImperativeHandle = libraries.preactHooks.useImperativeHandle;
+
+  /**
+   * Inside a component: the value `factory` returns, worked out again only when a dependency changes.
+   * @type {<T>(factory: () => T, dependencies?: readonly unknown[]) => T}
+   */
+  const useMemo = libraries.preactHooks.useMemo;
+
+  /**
+   * Inside a component: the same function kept until a dependency changes.
+   * @type {<T extends Function>(callback: T, dependencies: readonly unknown[]) => T}
+   */
+  const useCallback = libraries.preactHooks.useCallback;
+
+  /**
+   * Inside a component: the nearest value a provider of `context` gives.
+   * @type {(context: any) => any}
+   */
+  const useContext = libraries.preactHooks.useContext;
+
+  /**
+   * Inside a component: a value shown in a developer tool, optionally worked out by `format`.
+   * @type {(value: any, format?: (value: any) => any) => void}
+   */
+  const useDebugValue = libraries.preactHooks.useDebugValue;
+
+  /**
+   * Inside a component: an id that stays the same for the component and differs from every other component's.
+   * @type {() => string}
+   */
+  const useId = libraries.preactHooks.useId;
+
+  /**
+   * Inside a component: catches an error thrown below it, as `[error, reset]`.
+   * @type {(handler?: (error: any, reset: () => void) => any) => [any, () => void]}
+   */
+  const useErrorBoundary = libraries.preactHooks.useErrorBoundary;
+
+  /**
+   * The element maker: Preact's own `h`. A JSX file takes it as its factory (`jsxFactory: "Kit.ui.createElement"`);
+   * `Kit.ui.h` stays the legacy element builder in kit/ui.js.
+   * @type {function(...*): *}
+   * @example const view = Kit.ui.createElement(Button, { label: 'Save' }, 'Save');
+   */
+  const createElement = libraries.preact.h;
+
+  /**
+   * Preact's fragment: groups children with no wrapper element, for JSX fragments
+   * (`jsxFragmentFactory: "Kit.ui.Fragment"`).
+   * @type {*}
+   */
+  const Fragment = libraries.preact.Fragment;
+
+  /**
    * The template tag: HTML-like markup in, Preact nodes out. Values are escaped (text is never parsed as HTML);
    * `<${Component} prop=${value} />` renders a component; a signal in a text or attribute position stays live.
    * @example html`<button class="ui-button" onClick=${save}>Save ${count}</button>`
@@ -176,10 +257,82 @@
   const uid = (prefix = 'ui') => `${prefix}-${++nextId}`;
 
   /**
+   * @typedef {Object} ViewReader
+   * @property {string} text every string and number in the tree's props and children, in order
+   * @property {function(Function): Array<Object>} propsOf the props each use of the named component was given, in order
+   * @property {function(string): Array<*>} attributesOf the values under one attribute or prop name, in order
+   */
+
+  /** Is this one Preact node? */
+  const isVNode = (value) => value !== null && typeof value === 'object' && !Array.isArray(value) && typeof value.type !== 'undefined' && value.props !== null && typeof value.props === 'object';
+
+  /**
+   * A reader of what a view drew, over real Preact nodes: all the words, the props a component was given, and the
+   * values under an attribute or prop name. It walks the tree without a page and without calling a component, so
+   * a view holding a kit component can be read where there is no document. Strings and numbers in props and
+   * children are its text, in order; a component use keeps its props and its children; a key or ref, which
+   * Preact keeps beside the props, is read as the prop named `key` or `ref`; a fragment is read through like any
+   * other node.
+   * @param {*} view a node from `createElement`, `html` or JSX, or a list of them
+   * @returns {ViewReader}
+   * @complexity O(nodes + prop values) time and space once; each reading filters the nodes collected
+   * @example
+   * const drawn = Kit.ui.readView(Button({ variant: 'primary', children: 'Save' }));
+   * drawn.text.includes('Save');            // true
+   * drawn.attributesOf('data-variant');     // ['primary']
+   * Kit.ui.readView(view).propsOf(Button);  // [{ variant: 'primary', children: 'Save' }]
+   */
+  const readView = (view) => {
+    /** @type {Object[]} */
+    const nodes = [];
+    /** @type {string[]} */
+    const characters = [];
+    const visit = (value) => {
+      if (Array.isArray(value)) return value.forEach(visit);
+      if (typeof value === 'string' || typeof value === 'number') return characters.push(String(value));
+      if (value === null || value === undefined || typeof value === 'boolean' || typeof value === 'function' || !isVNode(value)) return;
+      nodes.push(value);
+      // Preact takes `key` and `ref` out of the props object as it makes the node: old templates read them as props.
+      if (typeof value.key === 'string' || typeof value.key === 'number') characters.push(String(value.key));
+      Object.keys(value.props).forEach((name) => visit(value.props[name]));
+    };
+    visit(view);
+    return {
+      text: characters.join(''),
+      /**
+       * The props each use of `component` in the view was given, in order, with its key and ref among them.
+       * @param {Function} component the component function to look for
+       * @returns {Array<Object>}
+       */
+      propsOf: (component) => {
+        if (typeof component !== 'function') throw new Error(`Kit.ui.readView: propsOf needs a component function to look for, e.g. drawn.propsOf(Button), but got ${typeof component}.`);
+        return nodes.filter((node) => node.type === component).map((node) => {
+          if (node.key === undefined && node.ref === undefined) return node.props;
+          return { ...(node.key === undefined ? {} : { key: node.key }), ...(node.ref === undefined ? {} : { ref: node.ref }), ...node.props };
+        });
+      },
+      /**
+       * The values under one attribute or prop name, from every node that sets it, in order; `key` and `ref`
+       * are read where Preact keeps them.
+       * @param {string} name an attribute or prop name, e.g. 'aria-pressed'
+       * @returns {Array<*>}
+       */
+      attributesOf: (name) => {
+        if (typeof name !== 'string' || name === '') throw new Error('Kit.ui.readView: attributesOf needs the name of an attribute or prop as non-empty text, e.g. drawn.attributesOf("aria-pressed").');
+        return nodes
+          .filter((node) => Object.prototype.hasOwnProperty.call(node.props, name) || (name === 'key' && node.key !== undefined) || (name === 'ref' && node.ref !== undefined))
+          .map((node) => (Object.prototype.hasOwnProperty.call(node.props, name) ? node.props[name] : name === 'key' ? node.key : node.ref));
+      },
+    };
+  };
+
+  /**
    * The shared <style> element; each component file appends its rules once, when it loads. Making it also puts
    * the theme's token defaults on the page, so every token a component reads has a value before any rule reads it.
    */
   const styleElement = () => {
+    // Where there is no page (a Node test reading vnodes) there is no document to put a stylesheet in.
+    if (typeof document === 'undefined') return null;
     const existing = document.getElementById(STYLE_ID);
     if (existing) return existing;
     Kit.theme.installDefaults();
@@ -203,7 +356,9 @@
    * @example css('.shop-card { padding: var(--ui-pad); }', { lowSpecificity: true }); // a page's `.my-card { padding: 0 }` wins
    */
   const css = (rules, { lowSpecificity = false } = {}) => {
-    styleElement().append((lowSpecificity ? Kit.uiLogic.lowSpecificityCss(rules) : rules) + '\n');
+    const sheet = styleElement();
+    if (!sheet) return;
+    sheet.append((lowSpecificity ? Kit.uiLogic.lowSpecificityCss(rules) : rules) + '\n');
   };
 
   /**
@@ -252,6 +407,12 @@
   `;
   css(BASE_RULES);
 
-  // Preact's own `h` is deliberately not exported: `Kit.ui.h(tag, className, text)` is the legacy element builder (kit/ui.js).
-  Object.assign(Kit.ui, { html, signal, computed, effect, batch, useSignal, useComputed, useRef, useEffect, isSignal, read, bind, classes, uid, css, mount, UI_TOKEN_DEFAULTS });
+  // Preact's own `h` is handed out as `createElement`: `Kit.ui.h(tag, className, text)` is the legacy element builder (kit/ui.js).
+  Object.assign(Kit.ui, {
+    html, createElement, Fragment,
+    signal, computed, effect, batch,
+    useState, useReducer, useEffect, useLayoutEffect, useRef, useImperativeHandle, useMemo, useCallback, useContext, useDebugValue, useId, useErrorBoundary,
+    useSignal, useComputed,
+    isSignal, read, bind, classes, uid, readView, css, mount, UI_TOKEN_DEFAULTS,
+  });
 })();

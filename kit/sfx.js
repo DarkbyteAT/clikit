@@ -7,11 +7,11 @@
  * Does not own: music (music.js) or deciding when a sound plays (games call `Kit.sfx.play`).
  *
  * A singleton rather than a per-game factory: `Kit.sfx` is the same object as `ctx.sfx`.
- * Needs WebAudio, so it is exercised by tools/smoke.js rather than unit tests.
+ * Loads where there is no page; its two unlock listeners are added only where the window has listeners.
+ * Needs WebAudio to make a sound, so sound is exercised by tools/smoke.js and loading by tools/test-kit.js.
  *
  * @layer presentation
  * @needs core
- * @page listens on window, as it loads, for the first touch or key press
  */
 (() => {
   // ---- tunables ------------------------------------------------------------------------------------------------------
@@ -65,8 +65,10 @@
   const unlockAudio = () => {
     if (ensureAudioContext() && audioContext.state === 'suspended') audioContext.resume();
   };
-  window.addEventListener('pointerdown', unlockAudio, { passive: true });
-  window.addEventListener('keydown', unlockAudio);
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('pointerdown', unlockAudio, { passive: true });
+    window.addEventListener('keydown', unlockAudio);
+  }
 
   const isAudioRunning = () => Boolean(audioContext) && audioContext.state === 'running';
 
