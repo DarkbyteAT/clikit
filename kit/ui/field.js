@@ -26,8 +26,15 @@
     if (onChange) onChange(value);
   };
 
+  /**
+   * Keys that leave a field or move between controls, never typing: they go on to what holds the field, so a window
+   * or a panel around it can close on Escape and keep Tab inside. No game key is among them (kit/input.js).
+   */
+  const PASSING_KEYS = Object.freeze(['Escape', 'Tab']);
   /** Typing must not steer the game: its key handlers listen on window (kit/input.js). */
-  const keepFromGame = (event) => event.stopPropagation();
+  const keepFromGame = (event) => {
+    if (!PASSING_KEYS.includes(event.key)) event.stopPropagation();
+  };
 
   /**
    * A labelled text input.
