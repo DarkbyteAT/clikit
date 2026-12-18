@@ -2879,3 +2879,36 @@ one line longer.
 **Evidence.** `tools/test-kit.js` covers the maker, fragment, hooks, a component loaded without a page, the three readings
 and `sfx`'s guarded listeners; `tools/test-modules.js` covers Node loading, an imported bundle with libraries, the
 declarations of the maker and fragment as JSX factories, and the quiet loading of every file without a page.
+
+## Small parts: one radio-group choice row, a tooltip-backed hint, a single primary button, and the caller's icons
+
+- **ChoiceRow is one radio group, not a row of toggle buttons.** Options: `aria-pressed` buttons in a `role="group"`
+  (the old markup; a screen reader hears independent toggles for one exclusive setting); native radio inputs (right
+  semantics, but a pill look needs restyling the native control and its label); buttons with `role="radio"` in a
+  `role="radiogroup"` (one Tab stop; arrows, Home and End move selection and focus, skipping disabled choices, as
+  TilePalette does). Chosen: the third. Cost: callers and tests read `aria-checked` instead of `aria-pressed`, and a
+  row is controlled through each option's `selected` flag. A press plays Button's click, and `sound={null}` silences it as it does Button's. `Kit.uiLogic.choiceRowChecked` refuses duplicate ids and
+  two selected options by name; `choiceRowMoved` owns the keyboard moves so they are tested without a browser.
+- **Button's hint is Tooltip's tip, not a `title` attribute.** Options: native `title` (no markup, but delayed and
+  not shown on keyboard focus); Tooltip (already styled and shown on hover, keyboard focus and touch press). Chosen:
+  Tooltip, with Tooltip putting `aria-describedby` on a single native child so the description belongs to the
+  focused control rather than the wrapper. Cost: a button with a hint is wrapped in one `.ui-tooltip` span. Button
+  also takes an `icon` slot before its words and `keys` after them, drawn as Keycap.
+- **ActionRow refuses a second primary Button.** Options: leave the one-strong-button limit to each product's words
+  test (it cannot see a row); draw any children (nothing stops two strong buttons on one surface). Chosen: the row
+  throws when more than one Button child has `variant="primary"`, naming the count and the fix; `tools/test-kit.js`
+  holds one primary passing and two refused. Cost: a caller that loops must choose the variant itself.
+- **Icon takes `path` or `name` with the caller's table, on a 24-unit square.** Options: a global icon registry in
+  the kit (one mutable table shared by every product, and the drawings stop being the product's); a path-only
+  component (each product keeps an `icon(name)` wrapper, the private copy the owner ruled out). Chosen: `path`, or
+  `name` looked up in an `icons` prop; the drawings stay in the product. Cost: a named call passes its table. The
+  24-unit square is `ICON_SQUARE`, the line-icon convention; size and stroke are `--ui-icon-size` (18px) and
+  `--ui-icon-stroke` (2) so a page restyles them.
+- **Section, Heading and Note share one file and semantic tones.** Section draws a `<section>` with an optional
+  heading (default level 3); Heading draws `h1`..`h6` from `level`; Note draws one quiet line with an optional
+  good/warn/bad tone. Chosen over three files because they are one structure vocabulary and one CSS block;
+  `headingTagOf` and `toneChecked` (shared with Chip) refuse bad values with the fix. Cost: a boxed variant is a
+  page class, as restyling allows.
+- **Sizes of the small parts are tokens.** `--ui-keycap-size` (11px) and `--ui-chip-size` (12px) join the two icon
+  tokens in `ui/core.js`. Rejected: hard-coded sizes (a page cannot restyle them without copying the rule) and
+  sharing the note size across chips and headings (one token with three meanings).

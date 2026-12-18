@@ -12,7 +12,7 @@ run without a browser. [`layers.json`](layers.json) is the list the check reads,
 | Layer | Holds |
 |---|---|
 | `primitives` | `core`, `rng` |
-| `models` | the models and the generic subsystems below, the pure geometry (`figure-shapes`, `figure-detail`, `sculpt`, `sculpt-relief`, `drape`, `paint`), `ui/logic` and `ui/form-logic` |
+| `models` | the models and the generic subsystems below, the pure geometry (`figure-shapes`, `figure-detail`, `sculpt`, `sculpt-relief`, `drape`, `paint`), `ui/logic`, `ui/form-logic` and `ui/parts-logic` |
 | `compositions` | the compositions below, `Kit.body`, movement, `figure-layout`, `figure-sculpt`, `stadium`, `net-claude` and the creator's pure pieces (rows, session, slots, camera) |
 | `presentation` | input, drawing and sound, the look, `figure`, the component library, `creator-icons`, `creator-theme` |
 | `adapters` | `views`, `look-panel`, and the creator's controls, stage, panels and performance picker |
@@ -218,8 +218,15 @@ const pick = await ctx.ui.dialog({ title: 'Bait', variant: 'sheet', body: (close
 | `ui/logic.js` | pure. `Kit.uiLogic`: notice queue, roving focus, selection, row search, popover placement, which ends of a scroll pane have more beyond them, and `plainColourOf(value)`: the CSS a colour handed in from outside is set as, or null when it is not one of the plain forms (a token name, `#` and hex digits, a name of letters, `rgb()` or `hsl()` of numbers; 64 characters at most) |
 | `ui/form-logic.js` | pure. `Kit.uiLogic` again: text area limits, select option checks, file kinds, sizes and refusals, reading a chosen file once |
 | `ui/core.js` | `Kit.ui.html`, `createElement` (Preact's `h`, the JSX factory), `Fragment`, the Preact hooks beside the signals hooks, `signal` / `computed` / `effect` / `batch`, `bind` (Kit model in, signal out), `readView` (all the words, `propsOf(Component)` and `attributesOf(name)` of what a view drew), `mount`, `css`, the `--ui-*` tokens, the base rules (see *What the components bring to a page*). Loads without a page when the component libraries are given |
+| `ui/parts-logic.js` | pure. `Kit.uiLogic` again: `iconPathOf` (a path, or a name looked up in the caller's own table), `choiceRowChecked` and `choiceRowMoved` (a choice row's shape and where its arrow, Home and End keys move, skipping disabled choices), `headingTagOf` (a heading level from 1 to 6) and `toneChecked` (good, warn, bad or none) |
 | `ui/scroll.js` | `ScrollPane`, `scrollable(element)`: native scrolling up and down, sideways or both ways (`axis: 'both'`, a map larger than its box), contained overscroll, snap, fade edges, keyboard, safe area |
-| `ui/button.js` | `Button`: variants; pressed, disabled and busy states |
+| `ui/icon.js` | `Icon`: a line drawing from `path` or from `name` in the caller's `icons` table, on a 24-unit square, hidden from screen readers |
+| `ui/keycap.js` | `Keycap`: a `<kbd>` showing the key that does the same as a control (`keys`) |
+| `ui/chip.js` | `Chip`: a cost or a state as a small pill, in a `good`, `warn` or `bad` tone or neutral |
+| `ui/button.js` | `Button`: variants; pressed, disabled and busy states; a leading `icon` slot, a trailing key cap (`keys`) and a hover line (`hint`, drawn with Tooltip) |
+| `ui/choice-row.js` | `ChoiceRow`: a labelled row of exclusive choices as one radio group (one Tab stop; arrows, Home and End move and pass over disabled choices; an option's `hint` is its hover title) |
+| `ui/action-row.js` | `ActionRow`: a row of buttons at the foot of a surface, refusing more than one primary `Button` in the row |
+| `ui/section.js` | `Section` (a group with an optional `heading`), `Heading` (a heading at a `level` from 1 to 6) and `Note` (one quiet note, optionally toned) |
 | `ui/layout.js` | `Stack` (container-query row), `Cluster`, `Empty` |
 | `ui/meter.js` | `Meter`, `Progress`, `Stat`, `Pips` |
 | `ui/tabs.js` | `Tabs` |
@@ -298,14 +305,14 @@ ones its elements read; what its canvases are painted with is every `--board-*` 
 | `Banner` | `ui/notice.js` | `ui-banner` `ui-banner-icon` `ui-banner-text` | `data-tone` | `--ink` `--panel` `--line` `--accent` `--hot` `--ui-good` `--ui-title-size` `--ui-detail-size` |
 | `Disclosure` | `ui/disclosure.js` | `ui-disclosure` `ui-disclosure-summary` `ui-disclosure-text` `ui-disclosure-mark` `ui-disclosure-panel` | `data-open` `data-variant` `aria-expanded` `hidden` | `--ink` `--panel` `--line` `--dim` `--ui-title-size` `--ui-panel-size` |
 | `ScrollPane` | `ui/scroll.js` | `ui-scroll` `ui-fill` | `data-axis` `data-snap` `data-fade` `data-safe` `data-more-before` `data-more-after` `data-more-before-x` `data-more-after-x` | `--ui-fade` `--line` `--accent` |
-| `Button` | `ui/button.js` | `ui-button` `ui-button-text` | `data-variant` `aria-pressed` `aria-busy` | `--ink` `--panel` `--line` `--accent` `--accent-ink` `--hot` `--ui-hit` `--ui-button-size` |
+| `Button` | `ui/button.js` | `ui-button` `ui-button-body` `ui-button-icon` `ui-button-text` `ui-button-key` | `data-variant` `aria-pressed` `aria-busy` | `--ink` `--panel` `--line` `--accent` `--accent-ink` `--hot` `--ui-hit` `--ui-button-size` |
 | `Tabs` | `ui/tabs.js` | `ui-tabs` `ui-tablist` `ui-tabpanel` `ui-fill` | `aria-selected` | `--panel` `--line` `--dim` `--accent` `--accent-ink` `--ui-hit` `--ui-tab-size` |
 | `Dialog` | `ui/dialog.js` | `ui-dialog` `ui-dialog-card` `ui-dialog-x` `ui-dialog-body` | `data-variant` | `--ink` `--panel` `--line` `--dim` `--scrim` `--ui-pad` `--ui-gap` `--ui-heading-size` |
 | `Meter` | `ui/meter.js` | `ui-bar` | `data-tone` `data-indeterminate` | `--panel` `--line` `--ink` `--accent` `--hot` `--ui-good` `--ui-fill` `--ui-value` |
 | `Stat` | `ui/meter.js` | `ui-stat` |  | `--panel` `--line` `--ink` `--stat-size` |
 | `Pips` | `ui/meter.js` | `ui-pip-row` `ui-pip` | `data-on` | `--ink` `--dim` |
 | `Popover` | `ui/popover.js` | `ui-popover-anchor` `ui-popover` |  | `--ink` `--panel` `--line` `--ui-pad` `--ui-panel-size` |
-| `Tooltip` | `ui/popover.js` | `ui-tooltip` `ui-tip` |  | `--ink` `--panel` `--line` `--accent` |
+| `Tooltip` | `ui/popover.js` | `ui-tooltip` `ui-tip` | `aria-describedby` | `--ink` `--panel` `--line` `--accent` |
 | `Card` | `ui/collection.js` | `ui-card` `ui-card-mark` `ui-card-body` |  | `--ink` `--panel` `--line` `--dim` `--accent` `--ui-card-color` `--ui-subtitle-size` |
 | `List` | `ui/collection.js` | `ui-collection` `ui-option` | `data-layout` `aria-selected` `aria-disabled` | `--ink` `--panel` `--line` `--accent` `--ui-cell` `--ui-gap` |
 | `Stack` | `ui/layout.js` | `ui-flow` `ui-stack` | `data-row-at` | `--ui-gap` |
@@ -315,6 +322,14 @@ ones its elements read; what its canvases are painted with is every `--board-*` 
 | `AmountStepper` | `ui/plan.js` | `ui-stepper` `ui-stepper-row` `ui-stepper-down` `ui-stepper-up` `ui-stepper-value` `ui-stepper-amount` `ui-stepper-cost` `ui-stepper-why` `ui-stepper-left-out` | `data-single` `aria-valuenow` `aria-valuetext` `aria-valuemin` `aria-valuemax` `aria-invalid` | `--ink` `--line` `--dim` `--accent` `--hot` `--ui-gap` `--ui-hit` `--ui-button-size` `--ui-title-size` `--ui-note-size` `--border` `--radius` `--display` |
 | `GridView` | `ui/grid-view.js` | `ui-grid` `ui-grid-pane` `ui-grid-board` `ui-grid-cell` `ui-grid-majors` `ui-grid-major` `ui-grid-tint` `ui-grid-outline` `ui-grid-path` `ui-grid-label` `ui-grid-marker` `ui-grid-pointed` `ui-grid-cursor` `ui-grid-said` | `data-cell` `data-kind` `data-tone` `data-over` `data-at` `data-every` `data-line` | `--ui-grid-edge` `--ui-grid-edge-major` `--ui-grid-mark` `--ui-grid-tint-strength` `--ui-grid-tint-least` `--ui-grid-share` `--ui-grid-reach` `--ui-grid-area` `--ui-grid-warn` `--ui-grid-muted` `--ui-grid-path` `--ui-grid-over` `--ui-grid-halo` `--ui-grid-cursor` |
 | `TilePalette` | `ui/tile-palette.js` | `ui-palette` `ui-palette-group` `ui-palette-heading` `ui-palette-rows` `ui-palette-row` `ui-palette-swatch` `ui-palette-glyph` `ui-palette-text` `ui-palette-label` `ui-palette-hint` `ui-palette-why` `ui-palette-line` | `data-lying` `aria-orientation` `aria-checked` `aria-disabled` `aria-describedby` | `--ink` `--panel` `--line` `--dim` `--accent` `--hot` `--ui-hit` `--ui-speed` `--border` `--radius` `--body` `--display` `--label-spacing` `--label-case` `--ui-palette-fill` |
+| `Icon` | `ui/icon.js` | `ui-icon` |  | `--ui-icon-size` `--ui-icon-stroke` |
+| `Keycap` | `ui/keycap.js` | `ui-keycap` |  | `--border` `--radius` `--ui-keycap-size` `--display` |
+| `Chip` | `ui/chip.js` | `ui-chip` | `data-tone` | `--border` `--body` `--ui-chip-size` `--ink` `--ui-good` `--accent` `--hot` |
+| `ChoiceRow` | `ui/choice-row.js` | `ui-choice-row` `ui-label` `ui-choice-label` `ui-choice-options` `ui-choice-option` | `aria-labelledby` `aria-checked` `aria-disabled` | `--ui-hit` `--border` `--line` `--panel` `--dim` `--accent` `--accent-soft` `--ui-speed` `--ui-tab-size` `--display` `--ink` |
+| `ActionRow` | `ui/action-row.js` | `ui-action-row` |  | `--ui-gap` |
+| `Section` | `ui/section.js` | `ui-section` |  | `--ui-gap` |
+| `Heading` | `ui/section.js` | `ui-heading` |  | `--ui-detail-size` `--display` `--label-spacing` `--label-case` `--dim` |
+| `Note` | `ui/section.js` | `ui-note` | `data-tone` | `--ui-note-size` `--dim` `--ui-good` `--accent` `--hot` |
 | `Board` | `ui/board.js` | `ui-board` `ui-board-canvas` `ui-board-pieces` `ui-board-piece` `ui-board-piece-disc` `ui-board-piece-face` `ui-board-piece-teeth` `ui-board-piece-turn` `ui-board-piece-chosen` `ui-board-piece-health` `ui-board-piece-name` `ui-board-piece-who` `is-selected` `is-named` | `data-tool` `data-detail` `data-roomy` `data-figures` `data-piece` `aria-pressed` | `--board-void` `--board-ink` `--board-accent` `--board-piece` `--board-piece-rim` `--board-label` `--board-danger` `--board-turn` |
 | `BoardTools` | `ui/board-tools.js` | `ui-board-tools` `ui-board-tools-line` `ui-board-tools-button` `ui-board-tools-rule` `ui-board-tools-options` `ui-board-tools-chip` | `data-lying` `aria-pressed` | `--ink` `--panel` `--line` `--dim` `--accent` `--accent-ink` `--board-tools-room` |
 
@@ -567,10 +582,11 @@ from the page. The third-party libraries (CDN tags) load before all of it:
 ```
 core  rng  model  meta  flow  lanes  scrub  span  blend  space  hash  music  place  place-pointer  puzzle
 route  timer  loot  crowd  craft  net  net-trust  net-claude  dice  odds  tiling  sight  tabletop  input  fx
-sfx  make  theme  ui  ui/logic  ui/core  ui/scroll  ui/button  ui/layout  ui/meter  ui/tabs  ui/collection
-ui/form-logic  ui/field  ui/dialog  ui/notice  ui/popover  views  post  ballistics  loadout  physics  bodies
-touch  pixel  dev  lineage  flags  columns  seeded  pack  palette  surface  region  rig  reach  dynamics
-body-plan  body-parts  body-surface  body-recipe  body-edit  body-store  body-face  body-hair  body-samples
+sfx  make  theme  ui  ui/logic  ui/core  ui/parts-logic  ui/scroll  ui/popover  ui/keycap  ui/icon  ui/chip
+ui/button  ui/choice-row  ui/action-row  ui/section  ui/layout  ui/meter  ui/tabs  ui/collection
+ui/form-logic  ui/field  ui/dialog  ui/notice  views  post  ballistics  loadout  physics  bodies  touch  pixel
+dev  lineage  flags  columns  seeded  pack  palette  surface  region  rig  reach  dynamics  body-plan
+body-parts  body-surface  body-recipe  body-edit  body-store  body-face  body-hair  body-samples
 body-wardrobe  body-debug  body-gallery  look-settings  look-toon  look-ink  figure-shapes  figure-detail
 look-view  look-panel  look-show  figure-layout  sculpt  drape  sculpt-relief  figure-sculpt  figure
 figure-show  motion  gait  swim  act  act-moves  act-sport  act-life  gait-gallery  body-sheet  body-portrait

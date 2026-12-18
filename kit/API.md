@@ -41,8 +41,16 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [ui.js](#uijs) (2) - Kit ui: the HUD, built from a few primitives.
 - [ui/logic.js](#uilogicjs) (13) - Kit ui logic: the decisions the components make, as pure functions.
 - [ui/core.js](#uicorejs) (30) - Kit ui core: the foundation every component in kit/ui/ stands on.
+- [ui/parts-logic.js](#uiparts-logicjs) (5) - Kit ui parts logic: the pure decisions shared by the small parts of the component library.
 - [ui/scroll.js](#uiscrolljs) (2) - Kit ui scroll: the scrollable pane.
+- [ui/popover.js](#uipopoverjs) (2) - Kit ui popover: a little more, on request, next to the thing it is about.
+- [ui/keycap.js](#uikeycapjs) (1) - Kit ui keycap: the key that does the same as a control, drawn as a small key cap.
+- [ui/icon.js](#uiiconjs) (1) - Kit ui icon: a line drawing from a path or from a product's own table of drawings.
+- [ui/chip.js](#uichipjs) (1) - Kit ui chip: a cost or a state as a small pill rather than a sentence.
 - [ui/button.js](#uibuttonjs) (1) - Kit ui button: the one pressable control.
+- [ui/choice-row.js](#uichoice-rowjs) (1) - Kit ui choice row: one setting and its exclusive choices, as a row of pills.
+- [ui/action-row.js](#uiaction-rowjs) (1) - Kit ui action row: the row of controls at the foot of a surface, with one strong button at most.
+- [ui/section.js](#uisectionjs) (3) - Kit ui section: grouping content under a heading, a heading at any level, and one quiet line.
 - [ui/layout.js](#uilayoutjs) (4) - Kit ui layout: arranging things, and saying there is nothing to arrange.
 - [ui/meter.js](#uimeterjs) (4) - Kit ui meter: numbers a player reads at a glance.
 - [ui/tabs.js](#uitabsjs) (1) - Kit ui tabs: one of several views at a time.
@@ -51,7 +59,6 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [ui/field.js](#uifieldjs) (6) - Kit ui field: the controls a person sets a value with.
 - [ui/dialog.js](#uidialogjs) (4) - Kit ui dialog: something that takes over until it is dealt with.
 - [ui/notice.js](#uinoticejs) (4) - Kit ui notice: telling the player something without stopping them.
-- [ui/popover.js](#uipopoverjs) (2) - Kit ui popover: a little more, on request, next to the thing it is about.
 - [views.js](#viewsjs) (7) - Kit views: build-crafting screens generated from kit models.
 - [post.js](#postjs) (1) - Kit post: the post-processing chain.
 - [ballistics.js](#ballisticsjs) (5) - Kit ballistics: the maths of thrown things.
@@ -6388,6 +6395,102 @@ Tokens only the component library reads. A game overrides them like any theme to
   - `propsOf` *function(Function): Array\<Object\>* - the props each use of the named component was given, in order
   - `attributesOf` *function(string): Array\<\*\>* - the values under one attribute or prop name, in order
 
+## ui/parts-logic.js
+
+> Kit ui parts logic: the pure decisions shared by the small parts of the component library.
+>
+> Owns:  `Kit.uiLogic` members for the small parts: resolving an icon path (iconPathOf), checking a choice row
+>        (choiceRowChecked), where a choice row's arrow, Home and End keys move (choiceRowMoved), the heading tag
+>        for a level (headingTagOf) and checking a semantic tone (toneChecked).
+> Does not own: any element or event (the component files beside this one draw the parts and apply these
+>        answers), or the drawings themselves (the caller's table).
+>
+> Pure: runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core ui/logic
+
+### `Kit.uiLogic.iconPathOf({ path, name, icons } = {})`
+
+The path data of an icon: given as `path`, or the one named `name` in the caller's `icons` table.
+
+- `[icon]` *{path?: string, name?: string, icons?: Record\<string, string\>}*
+
+**Returns** *string* the SVG path data
+
+**Complexity** O(names in the table) time and space for a named icon (only the table's own names count), O(1) for a path
+
+```js
+iconPathOf({ path: 'M5 12l5 5L20 7' });                    // 'M5 12l5 5L20 7'
+iconPathOf({ name: 'check', icons: { check: 'M5 12l5 5L20 7' } });
+```
+
+### `Kit.uiLogic.choiceRowChecked({ label, options } = { label: '', options: [] })`
+
+A choice row checked: handed back as it is, or refused with an error naming the row, the option and the fix.
+
+- `[row]` *{label: string, options: ChoiceOption[]}*
+
+**Returns** *{label: string, options: ChoiceOption[]}* the checked row
+
+**Complexity** O(options) time and space
+
+```js
+Kit.uiLogic.choiceRowChecked({ label: 'Sort order', options: [{ id: 'name', label: 'Name', selected: true }] })
+```
+
+### `Kit.uiLogic.choiceRowMoved(options, id, key)`
+
+The id an arrow key, Home or End moves a choice row to: arrows step and wrap, Home and End jump, and disabled
+choices are passed over. With no choice focused (an id not in the row), a forward arrow starts at the first
+enabled choice and a backward one at the last.
+
+- `options` *ChoiceOption[]*
+- `id` *string\|undefined* - the focused option's id
+- `key` *string* - a KeyboardEvent.key
+
+**Returns** *string\|null* the id to move to, or null when the key does not move the row or no choice can be made
+
+**Complexity** O(options) time and space
+
+```js
+Kit.uiLogic.choiceRowMoved(options, 'name', 'ArrowRight') // the next enabled choice
+```
+
+### `Kit.uiLogic.headingTagOf(level)`
+
+The tag of a heading at a level from 1 (the page title) to 6 (the deepest heading).
+
+- `level` *number* - a whole number from 1 to 6
+
+**Returns** *string* 'h1' through 'h6'
+
+```js
+headingTagOf(3) // 'h3'
+```
+
+### `Kit.uiLogic.toneChecked(tone, component = 'tone')`
+
+A semantic tone checked: one of `good`, `warn` or `bad`, or nothing for the component's neutral look.
+
+- `tone` *string\|undefined*
+- `[component='tone']` *string* - the component asking, named in a refusal
+
+**Returns** *string\|undefined* the tone, or undefined when none was given
+
+```js
+toneChecked('warn', 'Chip') // 'warn'
+```
+
+### Types
+
+- **ChoiceOption** - one choice in a ChoiceRow
+  - `id` *string* - unique in the row: it is what onChoose receives
+  - `label` *string* - what the choice says
+  - `[hint]` *string* - the hover line
+  - `[selected]` *boolean* - the one chosen option
+  - `[disabled]` *boolean* - whether it cannot be chosen now
+
 ## ui/scroll.js
 
 > Kit ui scroll: the scrollable pane.
@@ -6443,18 +6546,131 @@ const stop = Kit.ui.scrollable(listElement, { snap: 'start', label: 'Recipes' })
   - `[safe=false]` *boolean* - pad the far end by the phone's safe-area inset (for a pane that reaches the screen edge)
   - `[label]` *string* - accessible name; a pane that has one is announced as a region
 
+## ui/popover.js
+
+> Kit ui popover: a little more, on request, next to the thing it is about.
+>
+> Owns:  `Kit.ui.Popover` (a button that opens a floating panel: tap or Enter opens it, a tap elsewhere or
+>        Escape closes it; the native popover API, so it sits above everything, dialogs included) and
+>        `Kit.ui.Tooltip` (a short description shown on hover, on keyboard focus and on a touch press).
+> Does not own: menus of commands (use a Sheet with a List on a phone) or modal questions (dialog.js).
+>
+> @layer presentation
+> @needs core ui ui/logic ui/core
+
+### `Kit.ui.Popover({ label, children, class: className })`
+
+A button with a floating panel.
+
+- `props` *{label: string, children?: \*, variant?: string, class?: string}* - `label` is the button's text; children are the panel's content
+
+```js
+html`<${Popover} label="Drop rates"><p>Common 70%, rare 25%, epic 5%</p><//>`
+```
+
+### `Kit.ui.Tooltip({ text, focusable = false, children })`
+
+A short description attached to something. Shown on hover and on keyboard focus; on touch, press the target.
+Wrap something focusable (a Button, a Card with onClick), or pass `focusable` to give plain content a tab stop.
+
+- `props` *{text: string, focusable?: boolean, children?: \*}*
+
+```js
+html`<${Tooltip} text="Doubles ore for 10 s"><${Button}>Surge<//><//>`
+```
+
+## ui/keycap.js
+
+> Kit ui keycap: the key that does the same as a control, drawn as a small key cap.
+>
+> Owns:  `Kit.ui.Keycap`: a `<kbd>` showing a key's name ("Enter", "Esc"), in the ink of the control it sits in.
+> Does not own: what the key does or where it is handled (the page's own key handling), or a row of shortcuts.
+>
+> @layer presentation
+> @needs core ui ui/core
+
+### `Kit.ui.Keycap({ keys, class: className, id })`
+
+One key cap. `keys` may be a signal.
+
+- `props` *Object*
+- `props.keys` *string\|Object* - the key's name, such as "Enter" or "Esc"
+- `[props.class]` *string* - extra CSS classes
+- `[props.id]` *string*
+
+```js
+html`<${Keycap} keys="Esc" />`
+```
+
+## ui/icon.js
+
+> Kit ui icon: a line drawing from a path or from a product's own table of drawings.
+>
+> Owns:  `Kit.ui.Icon`: one SVG `<path>` on a 24-unit square, drawn in the colour of the text around it and
+>        hidden from a screen reader, because an icon is decoration beside a word (a control is named in words).
+> Does not own: the drawings themselves (the product's table), or what an icon beside a control does (Button
+>        takes an icon slot).
+>
+> @layer presentation
+> @needs core ui ui/parts-logic ui/core
+
+### `Kit.ui.Icon({ path, name, icons, class: className, id })`
+
+An icon, drawn from a path given or from a name looked up in the caller's table. Any prop may be a signal.
+
+- `props` *Object*
+- `[props.path]` *string* - SVG path data on the 24-unit square
+- `[props.name]` *string* - a key of `icons`: the name of a drawing in the product's own table
+- `[props.icons]` *Record\<string, string\>* - the product's table of drawings, name -> SVG path data
+- `[props.class]` *string* - extra CSS classes
+- `[props.id]` *string*
+
+```js
+html`<${Icon} path="M5 12l5 5L20 7" />`
+```
+
+```js
+html`<${Icon} name="check" icons=${ICONS} />`
+```
+
+## ui/chip.js
+
+> Kit ui chip: a cost or a state as a small pill rather than a sentence.
+>
+> Owns:  `Kit.ui.Chip`: a short label, optionally toned good, warn or bad; its border and fill are a wash of its
+>        own ink, so a tone changes the colour without a hard box.
+> Does not own: what the cost or state means, or a button that chooses among chips (use ChoiceRow).
+>
+> @layer presentation
+> @needs core ui ui/parts-logic ui/core
+
+### `Kit.ui.Chip({ tone, children, class: className, id })`
+
+A short tag for a cost or a state. `tone` and `children` may be signals.
+
+- `props` *Object*
+- `[props.tone]` *'good'\|'warn'\|'bad'* - semantic tone; leave out for the neutral look
+- `[props.children]` *\** - the chip's words or a small icon and words
+- `[props.class]` *string* - extra CSS classes
+- `[props.id]` *string*
+
+```js
+html`<${Chip} tone="warn">Tight<//>`
+```
+
 ## ui/button.js
 
 > Kit ui button: the one pressable control.
 >
 > Owns:  `Kit.ui.Button`: a native <button> with variants (default, primary, quiet, danger) and the states a
->        button can be in: pressed (a toggle), disabled, busy.
+>        button can be in: pressed (a toggle), disabled, busy; a leading icon slot, a trailing key cap (Keycap),
+>        and a hover line (`hint`, drawn with Tooltip).
 > Does not own: what a press does. Menus of buttons are a `Cluster` (layout.js); a row of exclusive choices is `Tabs`.
 >
 > @layer presentation
-> @needs core sfx ui/core
+> @needs core sfx ui ui/core ui/keycap ui/popover
 
-### `Kit.ui.Button({ variant = 'default', pressed, disabled, busy, sub, onClick, sound = 'click', label, id, class: className, children })`
+### `Kit.ui.Button({ variant = 'default', pressed, disabled, busy, sub, icon, keys, hint, onClick, sound = 'click', label, id, class: className, children })`
 
 A button. Any prop may be a signal.
 
@@ -6464,6 +6680,9 @@ A button. Any prop may be a signal.
 - `[props.disabled]` *boolean*
 - `[props.busy]` *boolean* - work is under way: shows a spinner and ignores presses
 - `[props.sub]` *string* - a small second line (a price, a shortcut)
+- `[props.icon]` *\** - drawn before the words, as decoration only (hidden from assistive technology); usually an Icon
+- `[props.keys]` *string* - the key that does the same as the button, drawn as a Keycap after the words ("Enter")
+- `[props.hint]` *string* - a short explanation on hover and keyboard focus, drawn with Tooltip; never a sentence under the label
 - `[props.onClick]` *function(MouseEvent): void*
 - `[props.sound='click']` *?string* - Kit.sfx name played on a press; null for silence
 - `[props.label]` *string* - accessible name, for a button whose content is not text
@@ -6474,6 +6693,121 @@ A button. Any prop may be a signal.
 ```js
 html`<${Button} variant="primary" onClick=${save} busy=${isSaving}>Save<//>`
 html`<${Button} pressed=${isMuted} onClick=${toggleMute}>Mute<//>`
+html`<${Button} hint="Saves the current draft" keys="S">Save<//>`
+```
+
+## ui/choice-row.js
+
+> Kit ui choice row: one setting and its exclusive choices, as a row of pills.
+>
+> Owns:  `Kit.ui.ChoiceRow`: a labelled row of choices, drawn as one radio group (one stop in the Tab order;
+>        arrow keys, Home and End move the choice and focus, passing over disabled choices), with an option's
+>        hint as its hover line and a disabled option still announced as disabled.
+> Does not own: what the choices mean (the caller hands rows and is handed back an id), the validation and
+>        keyboard moves (Kit.uiLogic.choiceRowChecked and choiceRowMoved in ui/parts-logic.js), or a long list
+>        of rows with more than one setting (a list of ChoiceRows, or Tabs).
+>
+> @layer presentation
+> @needs core sfx ui ui/parts-logic ui/core
+
+### `Kit.ui.ChoiceRow({ label, options, onChoose, sound = 'click', class: className, id })`
+
+A labelled row of exclusive choices. Any prop may be a plain value or a signal.
+
+- `props` *Object*
+- `props.label` *string\|Object* - the row's name, shown above the choices and read as the group's name
+- `props.options` *Array\<{id: string, label: string, hint?: string, selected?: boolean, disabled?: boolean}\>* - the choices, at most one with `selected: true`; a malformed row throws from Kit.uiLogic.choiceRowChecked
+- `[props.onChoose]` *function(string): void* - called with the id a person chooses (by a press, an arrow key, Home or End)
+- `[props.sound='click']` *?string* - Kit.sfx name played when a choice is pressed; null for silence, as Button takes
+- `[props.class]` *string* - extra CSS classes
+- `[props.id]` *string*
+
+**Complexity** O(options) elements and time a drawing; a key press is O(options)
+
+```js
+html`<${ChoiceRow} label="Sort order" options=${options} onChoose=${(id) => (sort.value = id)} />`
+```
+
+## ui/action-row.js
+
+> Kit ui action row: the row of controls at the foot of a surface, with one strong button at most.
+>
+> Owns:  `Kit.ui.ActionRow`: a wrapping row of buttons aligned to the end of its width, refusing more than one
+>        Button of `variant="primary"` in the row (one strong button to a surface; the rest are default, quiet or
+>        danger).
+> Does not own: what the buttons do, or a modal's footer (a Dialog's own actions are its contract).
+>
+> @layer presentation
+> @needs core ui ui/core ui/button
+
+### `Kit.ui.ActionRow({ children, class: className, id })`
+
+A row of buttons at the foot of a surface. Any prop may be a signal.
+
+- `props` *Object*
+- `[props.children]` *\** - the buttons; at most one may be a Button with `variant="primary"`
+- `[props.class]` *string* - extra CSS classes
+- `[props.id]` *string*
+
+**Complexity** O(children) time to check the row, O(1) space
+
+```js
+html`<${ActionRow}><${Button} variant="quiet">Cancel<//><${Button} variant="primary">Save<//><//>`
+```
+
+## ui/section.js
+
+> Kit ui section: grouping content under a heading, a heading at any level, and one quiet line.
+>
+> Owns:  `Kit.ui.Section` (a group of content with an optional heading), `Kit.ui.Heading` (a heading at a level
+>        from 1 to 6) and `Kit.ui.Note` (a small note under something, optionally toned good, warn or bad).
+> Does not own: the heading's look beyond its token-default size and colour (a page restyles it with one class
+>        of its own), or fields (Field already draws its own hint and error).
+>
+> @layer presentation
+> @needs core ui ui/parts-logic ui/core
+
+### `Kit.ui.Section({ heading, level, children, class: className, id })`
+
+A group of content with an optional heading. Any prop may be a signal.
+
+- `props` *Object*
+- `[props.heading]` *string\|Object* - the group's heading; left out for an unlabelled group
+- `[props.level=3]` *number\|Object* - the heading's level, when a heading is given
+- `[props.children]` *\** - the group's content
+- `[props.class]` *string* - extra CSS classes
+- `[props.id]` *string*
+
+```js
+html`<${Section} heading="Loadout"><${Note}>One line about it.<//><//>`
+```
+
+### `Kit.ui.Heading({ level, children, class: className, id })`
+
+A heading at a chosen level. Any prop may be a signal.
+
+- `props` *Object*
+- `[props.level=3]` *number\|Object* - a whole number from 1 (the page title) to 6 (the deepest heading)
+- `[props.children]` *\** - the heading's words
+- `[props.class]` *string* - extra CSS classes
+- `[props.id]` *string*
+
+```js
+html`<${Heading} level=${4}>Gear<//>`
+```
+
+### `Kit.ui.Note({ tone, children, class: className, id })`
+
+A small note under something, optionally toned. Any prop may be a signal.
+
+- `props` *Object*
+- `[props.tone]` *'good'\|'warn'\|'bad'* - semantic tone; leave out for the quiet look
+- `[props.children]` *\** - the note's words
+- `[props.class]` *string* - extra CSS classes
+- `[props.id]` *string*
+
+```js
+html`<${Note} tone="warn">Check this before saving.<//>`
 ```
 
 ## ui/layout.js
@@ -7152,39 +7486,6 @@ Kit.ui.announce({ title: 'Table closed', text: 'The host left.', action: { label
 ### `Kit.ui.clearNotices()`
 
 Drops every toast and banner, shown or waiting (the HUD's dispose() calls this when a game ends).
-
-## ui/popover.js
-
-> Kit ui popover: a little more, on request, next to the thing it is about.
->
-> Owns:  `Kit.ui.Popover` (a button that opens a floating panel: tap or Enter opens it, a tap elsewhere or
->        Escape closes it; the native popover API, so it sits above everything, dialogs included) and
->        `Kit.ui.Tooltip` (a short description shown on hover, on keyboard focus and on a touch press).
-> Does not own: menus of commands (use a Sheet with a List on a phone) or modal questions (dialog.js).
->
-> @layer presentation
-> @needs core ui ui/logic ui/core
-
-### `Kit.ui.Popover({ label, children, class: className })`
-
-A button with a floating panel.
-
-- `props` *{label: string, children?: \*, variant?: string, class?: string}* - `label` is the button's text; children are the panel's content
-
-```js
-html`<${Popover} label="Drop rates"><p>Common 70%, rare 25%, epic 5%</p><//>`
-```
-
-### `Kit.ui.Tooltip({ text, focusable = false, children })`
-
-A short description attached to something. Shown on hover and on keyboard focus; on touch, press the target.
-Wrap something focusable (a Button, a Card with onClick), or pass `focusable` to give plain content a tab stop.
-
-- `props` *{text: string, focusable?: boolean, children?: \*}*
-
-```js
-html`<${Tooltip} text="Doubles ore for 10 s"><${Button}>Surge<//><//>`
-```
 
 ## views.js
 
@@ -22588,7 +22889,7 @@ The bytes one looker was sent in Play, as numbers, so a check can compare two of
 > `bun tools/smoke.js gallery` and the play tools reach it like any other.
 >
 > @layer screens
-> @needs core theme tiling ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover ui/plan ui/grid-view ui/tile-palette
+> @needs core theme tiling ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover ui/plan ui/grid-view ui/tile-palette ui/icon ui/keycap ui/chip ui/choice-row ui/action-row ui/section
 
 ## shell.js
 
