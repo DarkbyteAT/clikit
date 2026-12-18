@@ -61,6 +61,13 @@
     '--ui-tab-size': '14px', // the label of a tab
     '--ui-heading-size': '22px', // the title of a dialog or sheet
     '--ui-subtitle-size': '17px', // the title line of a card and of an empty state
+    '--ui-menu-width': '12rem', // the least width of a context menu, so short verbs do not leave a sliver
+    '--ui-menu-width-most': '20rem', // the most width of a context menu: wider rows mean a sentence, which belongs elsewhere
+    // The theme's text and surface colours swapped: a bubble stands apart from every panel and from the map under it, in any skin.
+    '--ui-bubble-surface': 'var(--ink)', // the surface of a speech bubble
+    '--ui-bubble-ink': 'var(--panel)', // the words of a speech bubble
+    '--ui-bubble-width': 'min(16rem, 70cqi)', // the most width of a bubble: 16rem, and never more than 70 in 100 of the nearest size container (the window where there is none)
+    '--ui-bubble-size': '1rem', // the words of a bubble: the page's body size, never smaller
   };
 
   const libraries = { preact: window.preact, preactHooks: window.preactHooks, htm: window.htm, preactSignals: window.preactSignals };
@@ -407,6 +414,8 @@
     [class^="ui-"], [class*=" ui-"] { box-sizing: border-box; }
     ${Kit.theme.buttonResetCss(KIT_BUTTON_SELECTORS)}
     .ui-label { font: 600 11px var(--body); letter-spacing: var(--label-spacing); text-transform: var(--label-case); color: var(--dim); }
+    /* Words cut to --ui-most-lines, with an ellipsis. Weightless, so a part's own rule (a cut banner shown whole on focus) wins. */
+    :where(.ui-lines-cut) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--ui-most-lines, 3); overflow: hidden; }
     .ui-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   `;
   css(BASE_RULES);

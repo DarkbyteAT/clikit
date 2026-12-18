@@ -3,7 +3,8 @@
  *
  * Owns:  `Kit.uiLogic` members for the small parts: resolving an icon path (iconPathOf), checking a choice row
  *        (choiceRowChecked), where a choice row's arrow, Home and End keys move (choiceRowMoved), the heading tag
- *        for a level (headingTagOf) and checking a semantic tone (toneChecked).
+ *        for a level (headingTagOf), checking a semantic tone (toneChecked), checking how many lines words are cut
+ *        to (mostLinesChecked) and what a key does in a menu of rows (menuKeyAction).
  * Does not own: any element or event (the component files beside this one draw the parts and apply these
  *        answers), or the drawings themselves (the caller's table).
  *
@@ -163,5 +164,49 @@
     return tone;
   };
 
-  Object.assign(Kit.uiLogic, { iconPathOf, choiceRowChecked, choiceRowMoved, headingTagOf, toneChecked });
+  /**
+   * How many lines words are cut to, checked: a whole number from 1.
+   * @param {number} mostLines
+   * @param {string} component the part asking, named in a refusal
+   * @returns {number} the same number
+   * @throws when it is not a whole number of 1 or more
+   * @complexity O(1) time and space
+   * @example mostLinesChecked(3, 'Bubble') // 3
+   */
+  const mostLinesChecked = (mostLines, component) => {
+    if (!Number.isInteger(mostLines) || mostLines < 1) failText('mostLinesChecked', component + ': mostLines is ' + quoted(mostLines) + '; fix: give a whole number of lines from 1, or leave it out for the part\'s own');
+    return mostLines;
+  };
+
+  /** Keys that step one row down or up a menu; a menu runs down, so left and right are not among them. */
+  const MENU_STEP_KEYS = Object.freeze({ ArrowDown: 'ArrowDown', ArrowUp: 'ArrowUp', Home: 'Home', End: 'End' });
+  /** Keys that close a menu, and the reason handed to its onClose. */
+  const MENU_CLOSE_KEYS = Object.freeze({ Escape: 'escape', Tab: 'tab' });
+
+  /**
+   * What a key does in a menu of rows. Arrows step and wrap over every row, a disabled one too (it is said, so a person
+   * learns why it cannot be pressed, as menus do); Home and End jump; a row's own key presses it (a disabled row's only
+   * focuses it); Escape and Tab close the menu.
+   * @param {string} key a KeyboardEvent.key
+   * @param {number} index the focused row, -1 for none
+   * @param {Array<{keys?: string, disabled?: boolean}>} rows each row's key (as its key cap shows it) and whether it is disabled
+   * @returns {?({focus: number}|{press: number}|{close: 'escape'|'tab'})} null when the key is not the menu's
+   * @complexity O(rows) time and space
+   * @example menuKeyAction('ArrowDown', 0, [{}, {}]) // { focus: 1 }
+   */
+  const menuKeyAction = (key, index, rows) => {
+    if (MENU_CLOSE_KEYS[key]) return { close: MENU_CLOSE_KEYS[key] };
+    if (rows.length === 0) return null;
+    if (MENU_STEP_KEYS[key]) {
+      // With no row focused, a step down starts at the first row and a step up at the last.
+      const asked = index < 0 && (key === 'ArrowDown' || key === 'ArrowUp') ? (key === 'ArrowDown' ? 'Home' : 'End') : key;
+      const target = Kit.uiLogic.rovingIndex(asked, index, rows.length);
+      return target < 0 ? null : { focus: target };
+    }
+    const keyed = rows.findIndex((row) => isText(row.keys) && row.keys.toLowerCase() === key.toLowerCase());
+    if (keyed < 0) return null;
+    return rows[keyed].disabled === true ? { focus: keyed } : { press: keyed };
+  };
+
+  Object.assign(Kit.uiLogic, { iconPathOf, choiceRowChecked, choiceRowMoved, headingTagOf, toneChecked, mostLinesChecked, menuKeyAction });
 })();

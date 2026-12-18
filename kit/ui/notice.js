@@ -9,7 +9,7 @@
  *        results (`ui.banner`). The queue's rules are pure (kit/ui/logic.js) and unit-tested.
  *
  * @layer presentation
- * @needs core ui ui/logic ui/core ui/button
+ * @needs core ui ui/logic ui/parts-logic ui/core ui/button
  */
 (() => {
   if (!Kit.ui.html) return;
@@ -39,13 +39,25 @@
   };
 
   /**
-   * The one drawing of a banner, shared by `Banner` and the queue so the two cannot drift apart.
-   * @param {{title: string, text?: string, tone?: string, icon?: *, action?: {label: string, onClick: function(): void}, onDismiss?: function(): void, dismissLabel?: string, actionClass?: string, dismissClass?: string, sound?: ?string, children?: *, role?: string, id?: string, class?: string}} props
+   * The words of a banner. Cut to `mostLines`, they carry the whole of themselves as a title for a pointer and take a
+   * tap or the Tab key, and while they hold the focus they are shown whole: a title is never shown to a finger.
+   * @param {{title: *, text?: *, mostLines?: number}} words
    */
-  const BannerBody = ({ title, text, tone, icon, action, onDismiss, dismissLabel = DEFAULT_DISMISS_LABEL, actionClass, dismissClass, sound, children, role, id, class: className }) =>
+  const bannerWords = ({ title, text, mostLines }) => {
+    if (mostLines === undefined || mostLines === null) return html`<div class="ui-banner-text"><b>${title}</b>${text ? html`<span>${text}</span>` : null}</div>`;
+    const lines = Kit.uiLogic.mostLinesChecked(mostLines, 'Kit.ui.Banner');
+    const whole = [title, text].filter((part) => typeof part === 'string' && part !== '').join(' ');
+    return html`<div class="ui-banner-text ui-lines-cut" data-cut="true" tabindex=${0} title=${whole || undefined} style=${`--ui-most-lines: ${lines}`}><b>${title}</b>${text ? html` <span>${text}</span>` : null}</div>`;
+  };
+
+  /**
+   * The one drawing of a banner, shared by `Banner` and the queue so the two cannot drift apart.
+   * @param {{title: string, text?: string, mostLines?: number, tone?: string, icon?: *, action?: {label: string, onClick: function(): void}, onDismiss?: function(): void, dismissLabel?: string, actionClass?: string, dismissClass?: string, sound?: ?string, children?: *, role?: string, id?: string, class?: string}} props
+   */
+  const BannerBody = ({ title, text, mostLines, tone, icon, action, onDismiss, dismissLabel = DEFAULT_DISMISS_LABEL, actionClass, dismissClass, sound, children, role, id, class: className }) =>
     html`<div id=${id} class=${classes('ui-banner', className)} role=${role} data-tone=${tone}>
       ${icon ? html`<span class="ui-banner-icon" aria-hidden="true">${icon}</span>` : null}
-      <div class="ui-banner-text"><b>${title}</b>${text ? html`<span>${text}</span>` : null}</div>
+      ${bannerWords({ title, text, mostLines })}
       ${action ? html`<${Button} variant="primary" class=${actionClass} sound=${sound} onClick=${action.onClick}>${action.label}<//>` : null}
       ${onDismiss ? html`<${Button} variant="quiet" class=${dismissClass} sound=${sound} onClick=${onDismiss}>${dismissLabel}<//>` : null}
       ${children}
@@ -75,6 +87,9 @@
    * @param {Object} props
    * @param {string} props.title the first line
    * @param {string} [props.text] a second line of detail
+   * @param {number} [props.mostLines] cut the words to this many lines with an ellipsis, for a banner floating over
+   *   something on a small screen; the whole words stay a tap away (they take the focus and show whole) and are the
+   *   title for a pointer. Left out, the words are never cut
    * @param {'good'|'warn'|'bad'} [props.tone] colours the edge; leave out for a neutral banner
    * @param {'polite'|'assertive'} [props.urgency] how hard it is read out, apart from how it looks: `assertive` interrupts (role alert), `polite` waits (role status). Left out it follows the tone, so a "bad" banner is assertive and the others polite
    * @param {*} [props.icon] drawn before the text, as decoration only (hidden from assistive technology): put the meaning in the title
@@ -90,7 +105,7 @@
    * @example html`<${Banner} tone="bad" title="That move was refused" text=${reason} onDismiss=${() => (refusal.value = null)} />`
    * @example html`<${Banner} tone="warn" urgency="polite" icon=${hourglass} title="The game master paused"><button class="mine" onClick=${go}>Go</button><//>`
    */
-  const Banner = ({ tone, urgency, ...rest }) => html`<${BannerBody} tone=${tone} role=${Kit.uiLogic.bannerRole(tone, urgency)} ...${rest} />`;
+  const Banner = ({ tone, urgency, ...rest }) => BannerBody({ tone, role: Kit.uiLogic.bannerRole(tone, urgency), ...rest });
 
   /** The two regions; mounted once, on first use, at the end of <body>. */
   const Notices = () =>
@@ -148,6 +163,9 @@
     .ui-banner-text { flex: 1 1 160px; display: flex; flex-direction: column; min-width: 0; }
     .ui-banner-text b { font: 700 var(--ui-title-size) var(--display); }
     .ui-banner-text span { font-size: var(--ui-detail-size); color: var(--dim); }
+    .ui-banner-text[data-cut="true"] { display: -webkit-box; border-radius: var(--radius); }
+    .ui-banner-text[data-cut="true"]:focus { display: flex; -webkit-line-clamp: none; outline: 2px solid var(--accent); outline-offset: 2px; }
+    .ui-banner-text[data-cut="true"]:focus:not(:focus-visible) { outline: none; }
     [data-tone="good"].ui-toast, [data-tone="good"].ui-banner { border-color: var(--ui-good); }
     [data-tone="warn"].ui-toast, [data-tone="warn"].ui-banner { border-color: var(--accent); }
     [data-tone="bad"].ui-toast, [data-tone="bad"].ui-banner { border-color: var(--hot); }
