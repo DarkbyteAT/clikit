@@ -130,6 +130,21 @@ async function main() {
   check('creator: starts with no page errors', session.errors.length === 0, session.errors);
   await shot('01-setup');
 
+  const iconFacts = await read(`(() => {
+    const icons = [...document.querySelectorAll('#cr-root svg.cr-icon')];
+    const sizes = [...new Set(icons.map((icon) => Math.round(icon.getBoundingClientRect().width)))].sort((one, two) => one - two);
+    return {
+      count: icons.length,
+      allKit: icons.every((icon) => icon.classList.contains('ui-icon')),
+      sizes,
+      stroke: [...new Set(icons.map((icon) => getComputedStyle(icon).strokeWidth))],
+      hidden: icons.every((icon) => icon.getAttribute('aria-hidden') === 'true' && icon.getAttribute('focusable') === 'false'),
+      oldPart: typeof Kit.creator.Icon,
+      table: Object.keys(Kit.creator.ICONS).length,
+    };
+  })()`);
+  check('icons: the creator draws every icon with the kit\'s Icon at its own sizes and stroke', iconFacts.count > 0 && iconFacts.allKit && iconFacts.sizes.join() === '20,22,24' && iconFacts.stroke.join() === '1.8px' && iconFacts.hidden && iconFacts.oldPart === 'undefined' && iconFacts.table > 20, iconFacts);
+
   // ---- generated structure ----
   const structure = await read(`(() => {
     const tabs = [...document.querySelectorAll('.cr-panel [role=tab]')].map((tab) => tab.textContent.trim());

@@ -5495,6 +5495,131 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     assert.strictEqual(tip.propsOf(ui.Tooltip)[0].text, 'Saves the current draft');
     assert.ok(tip.text.includes('Saves the current draft'));
     assert.strictEqual(ui.Button({ children: 'Plain' }).type, 'button', 'a button with none of the three is still the native button');
+    assert.deepStrictEqual(Array.from(ui.readView(ui.Button({ children: 'Plain' })).attributesOf('type')), ['button'], 'a button is type button by default');
+    assert.deepStrictEqual(Array.from(ui.readView(ui.Button({ type: 'submit', children: 'Send' })).attributesOf('type')), ['submit'], 'a form can ask for a submit button');
+  });
+
+  // ---- kit/ui forms and lists: InlineForm, Rows, Row, Empty line, Card head and foot, TextField ----
+  /** The forms and lists parts, with every file they load. */
+  const formsContext = () => componentContext(['ui/parts-logic', 'ui/popover', 'ui/keycap', 'ui/icon', 'ui/chip', 'ui/button', 'ui/action-row', 'ui/section', 'ui/layout', 'ui/collection', 'ui/inline-form', 'ui/rows', 'ui/measure']);
+  const formsRefusalOf = (call) => {
+    try {
+      call();
+      return '';
+    } catch (error) {
+      return error.message;
+    }
+  };
+
+  test('InlineForm: one line of fields and a submit button; Enter or a press submits unless canSubmit is false', () => {
+    const { ui } = formsContext().Kit;
+    const sent = [];
+    const form = ui.InlineForm({ onSubmit: () => sent.push('sent'), submitLabel: 'Add item', children: ui.createElement('input', { id: 'item-name' }) });
+    assert.strictEqual(form.type, 'form', 'the form is a native form, so Enter in a field submits it');
+    const drawn = ui.readView(form);
+    assert.deepStrictEqual(Array.from(drawn.attributesOf('class')), ['ui-inline-form']);
+    assert.ok(drawn.text.includes('Add item'));
+    assert.strictEqual(drawn.propsOf(ui.Button).length, 1, 'the submit button is the kit\'s Button');
+    assert.strictEqual(drawn.propsOf(ui.Button)[0].type, 'submit', 'the button submits the form');
+    assert.strictEqual(drawn.propsOf(ui.Button)[0].disabled, false, 'a form can submit by default');
+    let prevented = 0;
+    const handler = drawn.attributesOf('onSubmit')[0];
+    handler({ preventDefault: () => (prevented += 1), stopPropagation: () => {} });
+    assert.strictEqual(prevented, 1, 'the browser\'s own submit is stopped');
+    assert.deepStrictEqual(sent, ['sent'], 'the caller\'s onSubmit is called');
+    const blocked = ui.InlineForm({ onSubmit: () => sent.push('blocked'), submitLabel: 'Save', canSubmit: false, children: ui.createElement('input', { id: 'locked' }) });
+    const blockedDrawn = ui.readView(blocked);
+    assert.strictEqual(blockedDrawn.propsOf(ui.Button)[0].disabled, true, 'canSubmit false disables the button');
+    blockedDrawn.attributesOf('onSubmit')[0]({ preventDefault: () => {}, stopPropagation: () => {} });
+    assert.deepStrictEqual(sent, ['sent'], 'and a submit that still fires calls nothing');
+    assert.match(formsRefusalOf(() => ui.InlineForm({ submitLabel: 'Go' })), /onSubmit/, 'onSubmit is required');
+    assert.match(formsRefusalOf(() => ui.InlineForm({ onSubmit: () => {} })), /submitLabel/, 'submitLabel is required');
+    assert.match(formsRefusalOf(() => ui.InlineForm({ onSubmit: () => {}, submitLabel: '  ' })), /submitLabel/, 'blank submit words are refused');
+  });
+
+  test('Rows and Row: a list of rows with a label, a value, a note and its controls', () => {
+    const { ui } = formsContext().Kit;
+    const rows = ui.Rows({ label: 'Gear', children: ui.Row({ label: 'Torch', value: '3', note: 'Burns for one hour', children: ui.createElement(ui.Button, null, 'Use') }) });
+    assert.strictEqual(rows.type, 'ul', 'the rows are a native list');
+    const drawn = ui.readView(rows);
+    const rowClasses = Array.from(drawn.attributesOf('class'));
+    assert.strictEqual(rowClasses[0], 'ui-rows', 'the list has the root class');
+    assert.strictEqual(drawn.attributesOf('aria-label')[0], 'Gear', 'the list is named by its label');
+    assert.ok(drawn.text.includes('Torch') && drawn.text.includes('3') && drawn.text.includes('Burns for one hour') && drawn.text.includes('Use'));
+    ['ui-row', 'ui-row-main', 'ui-row-line', 'ui-row-label', 'ui-row-value', 'ui-row-note', 'ui-row-controls'].forEach((name) => assert.ok(rowClasses.includes(name), 'draws ' + name));
+    assert.strictEqual(drawn.propsOf(ui.Button).length, 1, 'its controls are kept as given');
+    assert.strictEqual(ui.readView(ui.Row({ label: 'Rope' })).text.includes('Rope'), true, 'a row may hold just its label');
+    const bare = ui.readView(ui.Row({ label: 'Rope', value: '50 ft' }));
+    assert.ok(!bare.attributesOf('class').includes('ui-row-note'), 'no note is drawn when none is given');
+    assert.ok(!bare.attributesOf('class').includes('ui-row-controls'), 'no controls container is drawn when none are given');
+    assert.ok(bare.text.includes('50 ft'));
+  });
+
+  test('Empty: boxed state or one quiet line, and an unknown variant is refused', () => {
+    const { ui } = formsContext().Kit;
+    const boxed = ui.Empty({ title: 'No fish yet', text: 'Cast from the pier.', children: ui.createElement(ui.Button, null, 'Go fishing') });
+    assert.strictEqual(boxed.type, 'div');
+    assert.deepStrictEqual(Array.from(ui.readView(boxed).attributesOf('class')), ['ui-empty']);
+    assert.ok(ui.readView(boxed).text.includes('No fish yet'));
+    const line = ui.Empty({ variant: 'line', title: 'Nothing here yet' });
+    assert.strictEqual(line.type, 'p', 'the line form is one paragraph, not a box');
+    const lineDrawn = ui.readView(line);
+    assert.deepStrictEqual(Array.from(lineDrawn.attributesOf('class')), ['ui-empty']);
+    assert.deepStrictEqual(Array.from(lineDrawn.attributesOf('data-variant')), ['line']);
+    assert.deepStrictEqual(Array.from(lineDrawn.attributesOf('role')), ['status']);
+    assert.ok(lineDrawn.text.includes('Nothing here yet'));
+    assert.ok(!lineDrawn.text.includes('Cast from'), 'the line form draws only its title');
+    assert.match(formsRefusalOf(() => ui.Empty({ variant: 'flat', title: 'X' })), /variant.*boxed.*line/, 'an unknown variant names the choices');
+  });
+
+  test('Card: a head for its tools and a foot for its buttons', () => {
+    const { ui } = formsContext().Kit;
+    const html = ui.html;
+    const card = ui.Card({
+      head: html`<${ui.Chip} tone="warn">Draft<//>`,
+      title: 'Request',
+      text: 'Wait for the GM',
+      foot: html`<${ui.Button}>Dismiss<//><${ui.Button} variant="primary">Send<//>`,
+      children: html`<span>Details</span>`,
+    });
+    const drawn = ui.readView(card);
+    assert.strictEqual(card.type, 'article');
+    assert.deepStrictEqual(Array.from(drawn.attributesOf('data-framed')), [''], 'a card with a head or a foot is marked, so only it lets its parts wrap');
+    assert.deepStrictEqual(Array.from(ui.readView(ui.Card({ title: 'Plain' })).attributesOf('data-framed')), [undefined], 'a card with neither keeps mark and body on one line');
+    ['ui-card', 'ui-card-head', 'ui-card-body', 'ui-card-foot'].forEach((name) => assert.ok(Array.from(drawn.attributesOf('class')).includes(name), 'draws ' + name));
+    assert.ok(drawn.text.includes('Draft') && drawn.text.includes('Request') && drawn.text.includes('Details') && drawn.text.includes('Send'));
+    assert.strictEqual(drawn.propsOf(ui.Button).length, 2, 'the foot keeps its buttons');
+    assert.match(formsRefusalOf(() => ui.Card({ title: 'Pressable', onClick: () => {}, foot: ui.Button({ children: 'Save' }) })), /head.*foot|pressable/i, 'a pressable card refuses a head or foot with controls inside a button');
+    assert.strictEqual(ui.Card({ title: 'Plain', onClick: () => {} }).type, 'button', 'a pressable card with no head or foot is still a button');
+  });
+
+  test('Button: busy draws a spinner before the words in place of the icon, so it never covers the label', () => {
+    const { ui } = formsContext().Kit;
+    const icon = ui.Icon({ path: 'M5 12h14' });
+    const idle = ui.readView(ui.Button({ icon, children: 'Save' }));
+    assert.ok(idle.attributesOf('class').includes('ui-button-icon'), 'an idle button draws its icon');
+    assert.ok(!idle.attributesOf('class').includes('ui-button-spinner'), 'and no spinner');
+    const busy = ui.readView(ui.Button({ icon, busy: true, children: 'Save' }));
+    const busyClasses = Array.from(busy.attributesOf('class'));
+    assert.ok(busyClasses.indexOf('ui-button-spinner') > busyClasses.indexOf('ui-button-body'), 'the spinner is inside the body, in the flow beside the words');
+    assert.ok(busyClasses.indexOf('ui-button-spinner') < busyClasses.indexOf('ui-button-text'), 'and before the words');
+    assert.ok(!busyClasses.includes('ui-button-icon'), 'the spinner stands in the icon\'s place');
+    assert.deepStrictEqual(Array.from(busy.attributesOf('aria-busy')), ['true']);
+    assert.ok(busy.text.includes('Save'), 'the words stay');
+  });
+
+  test('creator icons: the creator draws its own table through Kit.ui.Icon, a name it lacks as a dot', () => {
+    const context = componentContext(['ui/parts-logic', 'ui/icon', 'creator-icons']);
+    const { ui, creator } = context.Kit;
+    assert.strictEqual(creator.Icon, undefined, 'the creator keeps no icon part of its own');
+    assert.strictEqual(creator.drawingOf('dice'), creator.ICONS.dice, 'a name in the table is its drawing');
+    assert.strictEqual(creator.drawingOf('no-such-icon'), creator.ICONS.dot, 'a name the table lacks draws a dot');
+    assert.strictEqual(creator.drawingOf(undefined), creator.ICONS.dot, 'and so does no name');
+    assert.strictEqual(creator.drawingOf('toString'), creator.ICONS.dot, 'a name inherited by every object is not in the table');
+    const drawn = ui.readView(ui.Icon({ class: creator.ICON_SIZES.tab.className, path: creator.drawingOf('head') }));
+    assert.deepStrictEqual(Array.from(drawn.attributesOf('class')), ['ui-icon cr-icon cr-icon-tab']);
+    assert.deepStrictEqual(Array.from(drawn.attributesOf('d')), [creator.ICONS.head]);
+    assert.deepStrictEqual(Object.values(creator.ICON_SIZES).map((size) => size.sizePx), [22, 20, 24], 'the sizes the creator drew before');
   });
 }
 // ---- kit/ui/form-logic.js: the pure decisions behind the form controls (TextArea, Select, FileField) ----
@@ -5681,6 +5806,16 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     const refusal = (() => { try { Kit.uiLogic.selectRules([{ id: '', label: 'None' }], undefined); return ''; } catch (error) { return error.message; } })();
     assert.match(refusal, /^Kit\.ui\.Select: option 1 of `options` has the empty text as its `id`, which a native select uses for "nothing chosen"\. Give it another id such as "none", and leave `value` out when nothing is chosen\./);
     assert.doesNotThrow(() => Kit.uiLogic.selectRules([{ id: 'none', label: 'None' }], 'none'), 'control: the suggested id is accepted');
+  });
+}
+
+// ---- kit/ui/logic.js: the size of a box, for useMeasured ----
+{
+  const { boxSizeOf } = Kit.uiLogic;
+  test('uiLogic boxSizeOf: the inner size of a box in CSS pixels, zeroes without one', () => {
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(boxSizeOf({ clientWidth: 240, clientHeight: 96 }))), { width: 240, height: 96 });
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(boxSizeOf(null))), { width: 0, height: 0 }, 'no box has no size');
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(boxSizeOf(undefined))), { width: 0, height: 0 });
   });
 }
 runner.done();

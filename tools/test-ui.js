@@ -121,6 +121,17 @@ async function main() {
   check('button: a toggle reports pressed', (await read(`document.getElementById('gallery-toggle').getAttribute('aria-pressed')`)) === 'true');
   await press('#gallery-busy');
   check('button: busy is announced and shown', (await read(`document.getElementById('gallery-busy').getAttribute('aria-busy')`)) === 'true');
+  const busyBoxes = await read(`(() => {
+    const button = document.getElementById('gallery-busy');
+    const spinner = button.querySelector('.ui-button-spinner');
+    const text = button.querySelector('.ui-button-text');
+    if (!spinner || !text) return { spinner: Boolean(spinner), text: Boolean(text) };
+    const one = spinner.getBoundingClientRect();
+    const two = text.getBoundingClientRect();
+    const overlap = Math.max(0, Math.min(one.right, two.right) - Math.max(one.left, two.left)) * Math.max(0, Math.min(one.bottom, two.bottom) - Math.max(one.top, two.top));
+    return { spinner: true, text: true, overlap, textOpacity: getComputedStyle(text).opacity, inside: one.left >= button.getBoundingClientRect().left && one.right <= button.getBoundingClientRect().right };
+  })()`);
+  check('button: the busy spinner sits beside the words, not over them, and the words stay legible', busyBoxes.spinner && busyBoxes.overlap === 0 && busyBoxes.textOpacity === '1' && busyBoxes.inside, busyBoxes);
 
   // small parts: icon, key cap, chip, choice row, action row, section/heading/note, and the button's three extra slots
   const iconFacts = await read(`(() => {
@@ -204,6 +215,86 @@ async function main() {
   })()`);
   check('button: an icon leads the words and a key cap follows them', keyButtonFacts.hasBody && keyButtonFacts.first === 'ui-button-icon' && keyButtonFacts.iconHidden === 'true' && keyButtonFacts.key === 'Enter' && keyButtonFacts.keyClass && keyButtonFacts.text === 'Confirm', keyButtonFacts);
 
+  // forms and lists: fields, inline form, rows, one-line empty, card head and foot, stepper leap, measured box
+  const numberFacts = await read(`(() => {
+    const input = document.getElementById('gallery-number');
+    return { type: input.type, min: input.getAttribute('min'), max: input.getAttribute('max'), step: input.getAttribute('step'), inputMode: input.getAttribute('inputmode'), required: input.required };
+  })()`);
+  check('text field: a number field takes min, max, step, an input mode and required', numberFacts.type === 'number' && numberFacts.min === '1' && numberFacts.max === '9' && numberFacts.step === '1' && numberFacts.inputMode === 'numeric' && numberFacts.required === true, numberFacts);
+  await page.fill('#gallery-number', '6');
+  await page.locator('#gallery-number').blur();
+  await settle();
+  check('text field: a change notifies onChange with the text', (await read(`document.getElementById('gallery-number-changed').textContent`)) === '6', await read(`document.getElementById('gallery-number-changed').textContent`));
+
+  const optionalFacts = await read(`(() => { const input = document.getElementById('gallery-name'); const locked = document.getElementById('gallery-number-locked'); return { required: input.required, inputMode: input.getAttribute('inputmode'), disabled: input.disabled, lockedDisabled: locked.disabled }; })()`);
+  check('text field: required, an input mode and disabled are left out unless asked for, and disabled is drawn when asked', optionalFacts.required === false && optionalFacts.inputMode === null && optionalFacts.disabled === false && optionalFacts.lockedDisabled === true, optionalFacts);
+
+  const inlineReadout = `document.getElementById('gallery-inline-readout').textContent`;
+  const inlineInitial = await read(inlineReadout);
+  const emptyFacts = await read(`(() => ({ disabled: document.querySelector('#gallery-inline-form button[type=submit]').disabled, tag: document.getElementById('gallery-inline-form').tagName.toLowerCase() }))()`);
+  await page.locator('#gallery-inline-name').focus();
+  await page.keyboard.press('Enter');
+  await settle();
+  check('inline form: with canSubmit false the submit button is disabled and Enter in a field sends nothing', emptyFacts.tag === 'form' && emptyFacts.disabled === true && (await read(inlineReadout)) === inlineInitial, emptyFacts);
+  await page.fill('#gallery-inline-name', 'Torch');
+  await settle();
+  await page.locator('#gallery-inline-name').focus();
+  await page.keyboard.press('Enter');
+  await settle();
+  const inlineAfter = await read(`(() => ({ readout: document.getElementById('gallery-inline-readout').textContent, name: document.getElementById('gallery-inline-name').value, focused: document.activeElement.id }))()`);
+  check('inline form: Enter in a field submits the form once, and the caller clears the field', inlineAfter.readout === 'Added 1: Torch' && inlineAfter.name === '' && inlineAfter.focused === 'gallery-inline-name', inlineAfter);
+  await page.fill('#gallery-inline-name', 'Rope');
+  await settle();
+  await press('#gallery-inline-form button[type=submit]');
+  check('inline form: a press of its button submits too', (await read(inlineReadout)) === 'Added 2: Torch, Rope', await read(inlineReadout));
+
+  const rowFacts = await read(`(() => {
+    const rows = document.getElementById('gallery-rows');
+    const first = rows.querySelector('.ui-row');
+    return { count: rows.querySelectorAll('.ui-row').length, list: rows.tagName.toLowerCase(), label: rows.getAttribute('aria-label'), hasNote: Boolean(first.querySelector('.ui-row-note')), hasControls: Boolean(first.querySelector('.ui-row-controls')) };
+  })()`);
+  check('rows: a list of rows with a label, a value, a note and controls', rowFacts.count >= 2 && rowFacts.list === 'ul' && rowFacts.label === 'Demo rows' && rowFacts.hasNote && rowFacts.hasControls, rowFacts);
+
+  const emptyLine = await read(`(() => { const line = document.getElementById('gallery-empty-line'); const style = getComputedStyle(line); return { tag: line.tagName.toLowerCase(), variant: line.getAttribute('data-variant'), border: style.borderTopWidth, text: line.textContent.trim() }; })()`);
+  check('empty: the one-line form is one quiet paragraph with no box', emptyLine.tag === 'p' && emptyLine.variant === 'line' && emptyLine.border === '0px' && emptyLine.text.length > 0, emptyLine);
+
+  const cardFacts = await read(`(() => {
+    const card = document.getElementById('gallery-card-head-foot');
+    return { tag: card.tagName.toLowerCase(), head: Boolean(card.querySelector('.ui-card-head')), foot: Boolean(card.querySelector('.ui-card-foot')), nestedButton: Boolean(card.querySelector('button button')) };
+  })()`);
+  check('card: a plain card holds a head with tools and a foot for buttons', cardFacts.tag === 'article' && cardFacts.head && cardFacts.foot && !cardFacts.nestedButton, cardFacts);
+
+  const stepperStart = await read(`document.querySelector('#gallery-stepper-leap .ui-stepper-value').getAttribute('aria-valuenow')`);
+  await read(`document.querySelector('#gallery-stepper-leap .ui-stepper-value').focus()`);
+  await page.keyboard.press('PageUp');
+  await settle();
+  const stepperLeaped = await read(`document.querySelector('#gallery-stepper-leap .ui-stepper-value').getAttribute('aria-valuenow')`);
+  check('stepper: PageUp leaps by the leap amount', Number(stepperLeaped) === Number(stepperStart) + 5, { start: stepperStart, after: stepperLeaped });
+  await page.keyboard.press('PageDown');
+  await settle();
+  check('stepper: PageDown leaps back', (await read(`document.querySelector('#gallery-stepper-leap .ui-stepper-value').getAttribute('aria-valuenow')`)) === stepperStart);
+  await read(`document.querySelector('#gallery-stepper-leap .ui-stepper-leap-up').focus()`);
+  await page.keyboard.press('Enter');
+  await settle();
+  check('stepper: a leap button moves by its leap', Number(await read(`document.querySelector('#gallery-stepper-leap .ui-stepper-value').getAttribute('aria-valuenow')`)) === Number(stepperStart) + 5);
+  const stepperLabel = await read(`(() => { const label = document.querySelector('#gallery-stepper-leap .ui-label'); return { hidden: getComputedStyle(label).position === 'absolute' && label.getBoundingClientRect().width <= 1, text: label.textContent }; })()`);
+  check('stepper: hideLabel keeps its label for screen readers only', stepperLabel.hidden && stepperLabel.text === 'Number', stepperLabel);
+  await read(`document.querySelector('#gallery-stepper-leap .ui-stepper-value').focus()`);
+  await page.keyboard.press('End');
+  await settle();
+  await page.keyboard.press('PageUp');
+  await settle();
+  const stepperTop = await read(`(() => { const root = document.getElementById('gallery-stepper-leap'); return { value: root.querySelector('.ui-stepper-value').getAttribute('aria-valuenow'), up: root.querySelector('.ui-stepper-leap-up').disabled, focusedInside: root.contains(document.activeElement) }; })()`);
+  check('stepper: at the top PageUp leaves the amount, the leap button is disabled and the focus stays in the stepper', stepperTop.value === '20' && stepperTop.up === true && stepperTop.focusedInside, stepperTop);
+
+  const measureBefore = await read(`document.getElementById('gallery-measure-readout').textContent`);
+  await press('#gallery-measure-toggle');
+  await page.waitForTimeout(350);
+  const measureAfter = await read(`document.getElementById('gallery-measure-readout').textContent`);
+  check('measured box: the hook reports the box size and follows a resize', /^120 × /.test(measureBefore) && /^240 × /.test(measureAfter), { before: measureBefore, after: measureAfter });
+  await press('#gallery-measure-toggle');
+  await page.waitForTimeout(350);
+
   // meters bound to signals
   const meterNow = `document.querySelector('.gallery [role="meter"]').getAttribute('aria-valuenow')`;
   const firstLevel = await read(meterNow);
@@ -269,7 +360,7 @@ async function main() {
   check('grid: multiple selection adds to the selection', (await read(`document.querySelectorAll('.gallery [aria-label="Seeds"] [aria-selected="true"]').length`)) === 3);
 
   // toasts and banners
-  await press('.gallery-section:nth-of-type(7) .ui-cluster button:nth-child(2)');
+  await press('#gallery-burst');
   check('toasts: a burst of five shows three and queues the rest', (await read(`document.querySelectorAll('.ui-toast').length`)) === 3, await read(`document.querySelectorAll('.ui-toast').length`));
   await shot('toasts');
   // The queue draws into .ui-banners; the gallery's Banner demos are drawn in the page and are not counted here.
@@ -472,7 +563,7 @@ async function main() {
   await page.hover('.gallery .ui-grid-board', { position: GRID_POINT });
   const absentClasses = await page.evaluate((rows) => rows.flatMap((row) => row.classes.filter((name) => !document.querySelector('.gallery .' + name)).map((name) => row.component + ' ' + name)), promised);
   await page.mouse.move(0, 0);
-  check('promised surface: every class kit/README.md promises for every component that installs rules through ui.css is drawn by the gallery', promised.length === 31 && absentClasses.length === 0, absentClasses);
+  check('promised surface: every class kit/README.md promises for every component that installs rules through ui.css is drawn by the gallery', promised.length === 34 && absentClasses.length === 0, absentClasses);
   check('banner: the dismiss word is the caller\'s when given and Dismiss when not', await read(`(() => { const label = (id) => document.querySelector('#' + id + ' .ui-button').textContent.trim(); return label('gallery-inline-banner') === 'Dismiss' && label('gallery-spoken-banner') === 'Fermer'; })()`));
 
   // skins and reduced motion

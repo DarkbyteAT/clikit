@@ -118,6 +118,34 @@ test('amountStepped: refuses a direction that is not +1 or -1, or an amount that
   STEP_REFUSALS.forEach(([amount, direction, pattern, what]) => throwsNaming(() => logic.amountStepped(POOL, amount, direction), pattern, what));
 });
 
+/** Rows of every whole number from 1 to 20, all choosable: a stepper with a leap of 5. */
+const STEPS_OF_ONE = Array.from({ length: 20 }, (_, index) => ({ amount: index + 1, label: String(index + 1), canChoose: true }));
+/** A leap's rows with gaps and spent amounts in the way: [rows, amount, direction, by, lands on, what]. */
+const LEAP_CASES = [
+  [STEPS_OF_ONE, 10, 1, 5, 15, 'up by five'],
+  [STEPS_OF_ONE, 10, -1, 5, 5, 'down by five'],
+  [STEPS_OF_ONE, 1, 1, 5, 6, 'up by five from 1'],
+  [STEPS_OF_ONE, 18, 1, 5, 20, 'a leap past the top lands on the highest that can be chosen'],
+  [STEPS_OF_ONE, 3, -1, 5, 1, 'a leap below the start lands on the lowest that can be chosen'],
+  [POOL, 1, 1, 5, 5, 'a leap past the last row that can be paid lands on it'],
+  [POOL, 5, 1, 5, 5, 'a leap with nothing above stays'],
+  [CHARGES, 1, 1, 2, 3, 'a leap over a spent row lands on the next that can be chosen'],
+  [[{ amount: 1, label: '1', canChoose: true }, { amount: 8, label: '8', canChoose: true }, { amount: 12, label: '12', canChoose: true }], 1, 1, 5, 8, 'a leap between gaps lands on the first row at or past the target'],
+  [[{ amount: 1, label: '1', canChoose: true }, { amount: 8, label: '8', canChoose: true }, { amount: 12, label: '12', canChoose: true }], 12, -1, 5, 1, 'and backwards on the first at or before it'],
+];
+
+test('amountStepped: a leap moves several rows at once, landing on a choosable row and clamping at the ends', () => {
+  LEAP_CASES.forEach(([rows, amount, direction, by, landsOn, what]) => assert.strictEqual(logic.amountStepped(rows, amount, direction, by), landsOn, what));
+  assert.strictEqual(logic.amountStepped(POOL, 2, 1), 3, 'leaving the leap out is still one row');
+});
+
+test('amountStepped: refuses a leap that is not a whole number of 1 or more, naming the fix', () => {
+  [0, -2, 1.5, Number.NaN, '5', null].forEach((by) => {
+    const pattern = /amountStepped: .*by.*fix: .*whole number/;
+    throwsNaming(() => logic.amountStepped(POOL, 2, 1, by), pattern, 'a leap of ' + JSON.stringify(by));
+  });
+});
+
 /** amountForKey: [rows, key, amount named, what]. */
 const KEY_CASES = [
   [POOL, '3', 3, 'a row that can be chosen'],
@@ -589,6 +617,15 @@ test('amountsLeftOut: the words for rows left out, one or many, the caller\'s or
   assert.strictEqual(logic.amountsLeftOut(MANY_LEFT_OUT, logic.planWords({ moreAmounts: '{count} hidden' })), '3 hidden', 'the caller\'s word for many');
   assert.strictEqual(logic.amountsLeftOut(1), '1 more amount is not shown.', 'the kit\'s for one');
   assert.strictEqual(logic.amountsLeftOut(MANY_LEFT_OUT), '3 more amounts are not shown.', 'the kit\'s for many');
+});
+
+test('the stepper\'s leap words hold a count, and planCounted puts the count in', () => {
+  const words = logic.planWords();
+  assert.ok(words.stepUpBy.includes('{count}') && words.stepDownBy.includes('{count}'), 'the kit\'s leap words count the leap');
+  assert.strictEqual(logic.planCounted(words.stepUpBy, 5), words.stepUpBy.replace('{count}', '5'));
+  assert.strictEqual(logic.planCounted('{count} left', 3), '3 left');
+  assert.strictEqual(logic.planWords({ stepUpBy: 'up {count}' }).stepUpBy, 'up {count}', 'a caller\'s leap word is kept');
+  throwsNaming(() => logic.planWords({ stepUpBy: 'up' }), /planWords: `stepUpBy` is "up"; fix: put \{count\} where the number goes/, 'a leap word with no place for the count');
 });
 
 /** Words planWords refuses: [the words, the error, what]. */
