@@ -2,7 +2,7 @@
  * Kit ui bottom sheet: a phone's panel along the bottom edge that stays open beside the content, with its tabs.
  *
  * Owns:  `Kit.ui.BottomSheet` (a handle that hides the panel down to its tabs and shows it again, controls of the
- *        page's riding its top edge beside the handle, the chosen tab's panel, and a row of up to five tabs with an
+ *        page's standing just above its top edge (so they rise and fall with it and never cover it), the chosen tab's panel, and a row of up to five tabs with an
  *        icon, a word and a mark; every tab's panel is drawn and all but the shown one hidden, so what was typed in
  *        one is still there when it is chosen again; Escape hides it and the focus goes to its tab; the arrows,
  *        Home and End move along the tabs).
@@ -77,7 +77,8 @@
    *   one to five tabs; `selected` is the one shown while open (the first when none is), `content` what it shows
    * @param {boolean} props.open whether a tab's panel is showing
    * @param {function(?string): void} props.onOpen called with the tab to show, or null to hide the panel down to its tabs
-   * @param {*} [props.head] the page's controls riding the panel's top edge beside the handle, there whether it is open or not
+   * @param {*} [props.head] the page's controls (a board's Fit, say), standing just above the panel's top edge at its left,
+   *   over the content: they rise and fall with the panel, are there whether it is open or not, and never cover it
    * @param {Partial<typeof BOTTOM_SHEET_WORDS>} [props.words] the handle's spoken words, over the kit's
    * @param {string} [props.class] extra CSS classes
    * @param {string} [props.id]
@@ -134,9 +135,9 @@
         <span class="ui-bottom-sheet-tab-label">${tab.label}${tab.icon ? null : mark}</span>
       </button>`;
     };
-    return html`<section id=${id} class=${classes('ui-bottom-sheet', className)} aria-label=${labelText} data-open=${String(isOpen)} onKeyDown=${onKeyDown}>
+    return html`<section id=${id} class=${classes('ui-bottom-sheet ui-floating', className)} aria-label=${labelText} data-open=${String(isOpen)} onKeyDown=${onKeyDown}>
+      ${head ? html`<div class="ui-bottom-sheet-above">${head}</div>` : null}
       <div class="ui-bottom-sheet-head">
-        ${head ? html`<div class="ui-bottom-sheet-beside">${head}</div>` : null}
         <button type="button" class="ui-bottom-sheet-handle" aria-expanded=${String(isOpen)} aria-label=${isOpen ? said.hide : said.show} onClick=${toggle}></button>
       </div>
       ${checked.map((tab) => html`<div key=${tab.id} id=${panelIdOf(tab)} class="ui-bottom-sheet-body" role="tabpanel" aria-labelledby=${tabIdOf(tab)} hidden=${!isOpen || tab.id !== shownId}>${tab.content}</div>`)}
@@ -145,20 +146,23 @@
   };
 
   // The panel's top corners are rounded and its shadow rises from it; no line parts its tabs from its panel. A hidden
-  // panel is its handle row and its tabs, about two fingers high. The handle fills its row under the page's controls,
-  // so its mark stands in the middle of the panel and the whole empty row takes a press.
+  // panel is its handle row and its tabs, about two fingers high. The handle fills its row, so its mark stands in the
+  // middle of the panel and the whole row takes a press. The page's controls stand a gap above the top edge, over the
+  // content; only the controls themselves take a press there, so the content between them stays in reach.
   css(`
     .ui-bottom-sheet {
-      display: flex; flex-direction: column; max-height: var(--ui-sheet-most); min-height: 0; pointer-events: auto;
-      color: var(--ink); background: var(--panel); border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-      box-shadow: 0 -6px 24px rgba(0, 0, 0, .3); backdrop-filter: blur(var(--blur));
+      position: relative; display: flex; flex-direction: column; max-height: var(--ui-sheet-most); min-height: 0; pointer-events: auto;
+      color: var(--ink); background: var(--ui-float-floor); border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+      box-shadow: 0 -6px 24px rgba(0, 0, 0, .3);
       padding-bottom: env(safe-area-inset-bottom, 0px);
     }
-    .ui-bottom-sheet-head { position: relative; flex: none; display: flex; align-items: center; min-height: var(--ui-hit); padding: 0 var(--ui-gap); }
-    .ui-bottom-sheet-beside {
-      position: relative; z-index: 1; flex: 0 1 auto; min-width: 0; max-width: calc(50% - 32px); display: flex; align-items: center; gap: var(--ui-gap);
-      overflow-x: auto; scrollbar-width: none;
+    .ui-bottom-sheet::before { background: var(--panel); }
+    .ui-bottom-sheet-head { position: relative; flex: none; min-height: var(--ui-hit); }
+    .ui-bottom-sheet-above {
+      position: absolute; left: var(--ui-gap); right: var(--ui-gap); bottom: calc(100% + var(--ui-gap));
+      display: flex; flex-wrap: wrap-reverse; align-items: flex-end; gap: var(--ui-gap); pointer-events: none;
     }
+    .ui-bottom-sheet-above > * { pointer-events: auto; }
     .ui-bottom-sheet-handle { position: absolute; inset: 0; display: grid; place-items: center; }
     .ui-bottom-sheet-handle::before { content: ''; width: 36px; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--ink) 35%, transparent); }
     .ui-bottom-sheet-body {
