@@ -10,12 +10,13 @@
  * `bun tools/smoke.js gallery` and the play tools reach it like any other.
  *
  * @layer screens
- * @needs core theme tiling ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover ui/plan ui/grid-view ui/tile-palette ui/icon ui/keycap ui/chip ui/choice-row ui/action-row ui/section
+ * @needs core theme tiling ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover ui/plan ui/grid-view ui/tile-palette ui/icon ui/keycap ui/chip ui/choice-row ui/action-row ui/section ui/inline-form ui/rows ui/measure
  */
 (() => {
   if (!Kit.ui.html) return;
   const { html, signal, computed, css } = Kit.ui;
-  const { ScrollPane, Button, Stack, Cluster, Empty, Meter, Progress, Stat, Pips, Tabs, Card, List, Grid, TextField, TextArea, Select, FileField, Toggle, Slider, Banner, Disclosure, Dialog, Sheet, Popover, Tooltip, ConfirmPanel, AmountStepper, GridView, TilePalette, Icon, Keycap, Chip, ChoiceRow, ActionRow, Section, Heading, Note } = Kit.ui;
+  const { ScrollPane, Button, Stack, Cluster, Empty, Meter, Progress, Stat, Pips, Tabs, Card, List, Grid, TextField, TextArea, Select, FileField, Toggle, Slider, Banner, Disclosure, Dialog, Sheet, Popover, Tooltip, ConfirmPanel, AmountStepper, GridView, TilePalette, Icon, Keycap, Chip, ChoiceRow, ActionRow, Section, Heading, Note, InlineForm, Rows, Row } = Kit.ui;
+  const { useRef, useMeasured } = Kit.ui;
 
   const BACKDROP_COLOR = 0x1b2440;
   const DEMO_ROW_COUNT = 14;
@@ -162,6 +163,33 @@
     { id: 'manual', label: 'Manual', hint: 'Not kept in this demo', disabled: true },
   ];
 
+  /** The number field's demo: a count from 1 to 9, so min, max and step all show. */
+  const DEMO_COPIES = Object.freeze({ least: 1, most: 9, step: 1, start: '2' });
+  /** The leaping stepper's demo: 1 to 20, one at a time or five at a time. */
+  const DEMO_LEAP_ROWS = Array.from({ length: 20 }, (_, index) => ({ amount: index + 1, label: String(index + 1), canChoose: true }));
+  const DEMO_LEAP_BY = 5;
+  const DEMO_LEAP_START = 5;
+  /** The two widths the measured box takes, CSS pixels: the readout under it follows each. */
+  const DEMO_MEASURE_WIDTHS_PX = Object.freeze({ narrow: 120, wide: 240 });
+
+  /**
+   * A box whose size the hook reads back as it changes: a button swaps its width, and the readout follows.
+   * A component of its own, because a hook runs only inside one.
+   */
+  const MeasuredDemo = () => {
+    const isWide = Kit.ui.useSignal(false);
+    const box = useRef(null);
+    const size = useMeasured(box);
+    const width = isWide.value ? DEMO_MEASURE_WIDTHS_PX.wide : DEMO_MEASURE_WIDTHS_PX.narrow;
+    return html`<div class="gallery-demo">
+      <div ref=${box} id="gallery-measure-box" class="gallery-measure-box" style=${{ width: width + 'px' }}></div>
+      <${Cluster}>
+        <span class="gallery-note" id="gallery-measure-readout">${size.value.width + ' × ' + size.value.height}</span>
+        <${Button} id="gallery-measure-toggle" onClick=${() => (isWide.value = !isWide.value)}>${isWide.value ? 'Narrower' : 'Wider'}<//>
+      <//>
+    </div>`;
+  };
+
   /** One titled block of the gallery. */
   const GallerySection = ({ title, note, children }) =>
     html`<section class="gallery-section">
@@ -213,7 +241,17 @@
     const lyingChoice = signal('demo-lamp');
     const sortChoice = signal('name');
     const sortOptions = computed(() => DEMO_SORTS.map((option) => ({ ...option, selected: option.id === sortChoice.value })));
+    const copies = signal(DEMO_COPIES.start);
+    const copiesChanged = signal('none yet');
+    const itemName = signal('');
+    const itemCount = signal('1');
+    const itemsAdded = signal([]);
+    const leapAmount = signal(DEMO_LEAP_START);
     let toastCount = 0;
+    const addItem = () => {
+      itemsAdded.value = [...itemsAdded.value, itemName.value.trim()];
+      itemName.value = '';
+    };
 
     const wear = (name) => {
       skin.value = name;
@@ -339,12 +377,19 @@
               <${Card} title="Plain card" text="An article: nothing to press" color="#4de2c5" tag="With its own colour" />
               <${Card} mark="x" title="Disabled card" text="Cannot be pressed" disabled onClick=${() => {}} />
             <//>
+            <${Card}
+              id="gallery-card-head-foot"
+              head=${html`<${Chip} tone="warn">Waiting<//>`}
+              title="Trade offer"
+              text="Two copper for a coil of rope"
+              foot=${html`<${ActionRow}><${Button} variant="quiet">Decline<//><${Button} variant="primary">Accept<//><//>`}
+            />
           <//>
 
           <${GallerySection} title="Toasts and banners" note="Toasts queue three at a time and leave by themselves; banners show one at a time until dismissed.">
             <${Cluster}>
               <${Button} id="gallery-toast" onClick=${() => Kit.ui.notify(`Saved slot ${++toastCount}`)}>Toast<//>
-              <${Button} onClick=${() => ['good', 'warn', 'bad', undefined, 'good'].forEach((tone, index) => Kit.ui.notify(`Burst ${index + 1} of 5`, { tone }))}>Burst of five<//>
+              <${Button} id="gallery-burst" onClick=${() => ['good', 'warn', 'bad', undefined, 'good'].forEach((tone, index) => Kit.ui.notify(`Burst ${index + 1} of 5`, { tone }))}>Burst of five<//>
               <${Button} id="gallery-banner" onClick=${() => Kit.ui.announce({ title: 'Table closed', text: 'The host left the table.', tone: 'warn', action: { label: 'Rejoin', onClick: () => Kit.ui.notify('Rejoining', { tone: 'good' }) } })}>Banner<//>
             <//>
           <//>
@@ -362,6 +407,11 @@
               <${TextField} id="gallery-name" label="Player name" value=${playerName} error=${nameError} hint="Shown to the table" maxLength=${16} />
               <${TextField} label="Search" type="search" placeholder="Search recipes" />
             <//>
+            <${Stack} rowAt="medium">
+              <${TextField} id="gallery-number" label="Copies" type="number" value=${copies} min=${DEMO_COPIES.least} max=${DEMO_COPIES.most} step=${DEMO_COPIES.step} inputMode="numeric" required hint="One to nine" onChange=${(text) => (copiesChanged.value = text)} />
+              <${TextField} id="gallery-number-locked" label="Locked" type="number" value="4" disabled />
+            <//>
+            <span class="gallery-note">Last finished edit: <b id="gallery-number-changed">${copiesChanged}</b></span>
             <${Cluster}>
               <${Toggle} label="Screen shake" checked=${true} />
               <${Toggle} label="Off" />
@@ -437,6 +487,9 @@
             <//>
             <${Demo} caption=${'A stepper kept to its lowest ' + DEMO_ROW_LIMITS.mostRows + ' rows of ' + DEMO_POINT_ROWS.length + ': the rest are counted, not drawn'}>
               <${AmountStepper} label="Points" rows=${DEMO_POINT_ROWS} amount=${DEMO_POINT_START} limits=${DEMO_ROW_LIMITS} onAmount=${() => {}} />
+            <//>
+            <${Demo} caption=${'Number, 1 to 20: the outer buttons, PageUp and PageDown leap ' + DEMO_LEAP_BY + '; its label is for screen readers, this caption names it'}>
+              <${AmountStepper} id="gallery-stepper-leap" label="Number" hideLabel rows=${DEMO_LEAP_ROWS} amount=${leapAmount} leap=${DEMO_LEAP_BY} onAmount=${(next) => (leapAmount.value = next)} />
             <//>
           <//>
 
@@ -553,6 +606,29 @@
               <${Note}>A group with no heading of its own; the heading above is one placed inside it.<//>
             <//>
           <//>
+
+          <${GallerySection} title="Inline form" note="Fields and one button on a line. Enter in a field submits; the button waits until the form can be sent.">
+            <${InlineForm} id="gallery-inline-form" submitLabel="Add" canSubmit=${computed(() => itemName.value.trim() !== '')} onSubmit=${addItem}>
+              <${TextField} id="gallery-inline-name" label="Item" hideLabel placeholder="Item name" value=${itemName} />
+              <${TextField} id="gallery-inline-count" class="gallery-count" label="Count" hideLabel type="number" min=${1} inputMode="numeric" value=${itemCount} />
+            <//>
+            <span class="gallery-note" id="gallery-inline-readout">${computed(() => (itemsAdded.value.length ? 'Added ' + itemsAdded.value.length + ': ' + itemsAdded.value.join(', ') : 'Nothing added yet'))}</span>
+          <//>
+
+          <${GallerySection} title="Rows and the one-line empty state" note="A row is a name, a value, at most one quiet note and its controls. A list with nothing in it says so in one quiet line.">
+            <${Rows} id="gallery-rows" label="Demo rows">
+              <${Row} label="Torch" value="3" note="Burns for one hour"><${Button} variant="quiet">Use<//><//>
+              <${Row} label="Rope" value="50 ft"><${Chip}>Coiled<//><//>
+              <${Row} label="Lantern" value="1"><${Chip} tone="good">Lit<//><${Button} variant="quiet">Put out<//><//>
+            <//>
+            <${Demo} caption="An empty list">
+              <${Empty} id="gallery-empty-line" variant="line" title="Nothing in this bag yet." />
+            <//>
+          <//>
+
+          <${GallerySection} title="Measured box" note="useMeasured reads a box's size and follows it as it changes, for drawing that has to fit its box.">
+            <${MeasuredDemo} />
+          <//>
         </div>
       <//>
     </div>`;
@@ -580,6 +656,8 @@
     .gallery-map b:last-child { right: 0; bottom: 0; }
     .gallery-pages { display: flex; gap: var(--ui-gap); padding-inline: 12%; }
     .gallery-page { flex: 0 0 76%; }
+    .gallery-count { flex: 0 0 calc(var(--ui-hit) * 2); }
+    .gallery-measure-box { height: 48px; border-radius: var(--radius); background: var(--accent-soft); }
   `);
 
   Kit.register({
