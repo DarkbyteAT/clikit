@@ -3019,3 +3019,38 @@ declarations of the maker and fragment as JSX factories, and the quiet loading o
   tabbed phone panel, so its callers stay on it.
 - **Revisit if** a page needs a window resized by a corner, or a panel dragged up and down by its handle as well as
   pressed.
+
+## Bubble room: a small bubble for words with no room, solid floating surfaces, soft banner tones, controls above a sheet, the desk size checked
+
+- **Words with no room stand as a small bubble, never as nothing (owner answer 20.2).** `Kit.uiLogic.placeBesideOrSmaller`
+  tries the whole surface with `placeBeside` and, only when it has no room, the stand-in's size under the same rules
+  (clear of what is `taken`, kept to its side), so the small bubble is as clear of tokens and words as a whole one.
+  Nothing is drawn only when even the stand-in has no room. `Anchored` takes the stand-in as `smaller` (a function of
+  the place, like `children`) and marks it `data-smaller`; `Bubble` draws it with `small`: three dots pulsing in turn
+  (`ELLIPSIS_PULSE_S` 1.2 s, stagger 0.2 s), still at full strength under reduced motion, a finger-sized target, the
+  words kept whole for a screen reader and in `title`. Options: a fixed small size in the kit (the page's font and
+  padding decide it, so it is measured like the whole one); the small bubble as a mode of `Anchored` (the stand-in is
+  the page's, any part can be one).
+- **A press on a small bubble is the page's (`onPress`); the gallery says the whole line in its log and lets that
+  speaker go first.** Options: drawing the whole bubble over everything with `whenFull: 'cover'` (tried: it covered
+  the very tokens the rule keeps words off, as the pictures showed); a kit callback named `onExpand` (`onPress` already
+  says it, and what "whole" means, a log or a chat line, is the page's). Chosen: the line is read whole where the page
+  keeps lines, and the speaker moves to the front of the speaking order, so its words stand whole beside it wherever
+  they then fit and another speaker gives way. Revisit if a table wants the whole bubble drawn over the board anyway.
+- **Floating surfaces are solid.** A context menu, a window, a popover and a bottom sheet stand on an opaque floor,
+  `--ui-float-floor` (the default panel colour at full strength), with the skin's `--panel` drawn over it on a
+  `::before` layer (`.ui-floating`), so a glass, gradient or transparent panel still shows its look and nothing behind
+  is readable. Options: `--panel` at full opacity (changes every skin's panel everywhere, cards too); a stronger blur
+  (words behind still read through at 0.78). The `backdrop-filter` blur of these four is gone: nothing shows through.
+- **Banner and toast tones are a tinted surface and a sign, not a coloured edge.** Every tone keeps the neutral soft
+  edge; the surface is washed with the tone at `TONE_TINT_PERCENT` (16%), and each tone has its own shape (a cross in a
+  ring for a refusal, a triangle for a warning, a tick for good), so it reads without colour. A banner's own `icon`
+  still wins. Revisit if a skin needs the tone stronger than a wash.
+- **A bottom sheet's `head` stands above its top edge**, not on its handle row: the board's controls rise with the sheet
+  and never sit on it (they did at the desk size, over the handle). Options: keeping the controls on the handle row
+  (the handle and the controls fight for one line on a phone); a page rule moving its own controls (each page would
+  repeat it).
+- **`check` runs the gallery's page test at the desk size too** (`test-ui.js --landscape`). The three scroll-pane checks
+  that failed there failed in the test tool, not the kit: `touch-scroll.js` started a drag at a point clipped only to
+  the screen, so in a scrolled gallery the finger landed past the scroll pane's visible bottom, on the game canvas.
+  It now clips to every clipping ancestor and starts where the element itself is the nearest scroller.
