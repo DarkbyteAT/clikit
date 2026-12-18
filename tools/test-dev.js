@@ -369,10 +369,13 @@ test('check: the browser tests of a screen are a row that their exit code decide
   assert.match(pageTestRows([], { allowMissing: ['playwright'], isInstalled: () => false, run: passing, tests })[0].detail, /NOT VERIFIED/);
   assert.ok(PAGE_TESTS.some((row) => row.script === 'test-board.js' && row.screen === 'board'), 'the board is held by the gate');
   // The components' browser tests are a row of their own: a broken component fails the check (exit 1), and the gallery names its screen.
+  // Desktop first: the components are checked at the phone's size and again at the wide one, each a row of its own.
   const uiRows = pageTestRows(['gallery'], { isInstalled: installed, run: failing });
-  assert.deepStrictEqual(uiRows.map((row) => [row.name, row.status]), [['page tests (test-ui.js)', 'FAIL']], 'test-ui.js exiting 1 fails its row');
+  assert.deepStrictEqual(uiRows.map((row) => [row.name, row.status]), [['page tests (test-ui.js)', 'FAIL'], ['page tests (test-ui.js --landscape)', 'FAIL']], 'test-ui.js exiting 1 fails its row, at either size');
   assert.strictEqual(uiRows[0].detail, 'FAIL it draws (saw: 3)', 'the row names the first failed check');
-  assert.deepStrictEqual(pageTestRows(['gallery'], { isInstalled: installed, run: passing }).map((row) => row.status), ['PASS']);
+  ran.length = 0;
+  assert.deepStrictEqual(pageTestRows(['gallery'], { isInstalled: installed, run: passing }).map((row) => row.status), ['PASS', 'PASS']);
+  assert.deepStrictEqual(ran.map(([script, args]) => [script, args]), [['test-ui.js', []], ['test-ui.js', ['--landscape']]], 'the wide row hands the script its flag');
   assert.strictEqual(pageTestRows(['gallery'], { isInstalled: () => false, run: passing })[0].status, 'FAIL', 'without the browser the components are not verified');
 });
 

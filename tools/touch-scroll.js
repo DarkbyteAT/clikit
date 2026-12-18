@@ -11,7 +11,7 @@
  * Owns:  the finger drag, the measurement, and a self-test that proves the check can both pass and fail.
  * Does not own: opening the page (tools/smoke.js and tools/dev/browser.js do that and hand a Playwright page in).
  *
- *   bun tools/touch-scroll.js --self-test       four control pages: one must scroll, three must not
+ *   bun tools/touch-scroll.js --self-test       six control pages: three must scroll, three must not
  *   bun tools/touch-scroll.js <selector>        drag on the arcade page (default selector: the menu's scroller)
  *
  * From another tool:
@@ -33,6 +33,8 @@ const SETTLE_MS = 350;
 const MIN_FOLLOW_FRACTION = 0.4;
 /** The finger stays this far inside the element's visible box, so it never lands on a neighbour or the screen edge. */
 const EDGE_INSET_PX = 12;
+/** How finely the finger's starting height is searched up the element's visible box, CSS pixels: finer than any row a finger could land on. */
+const START_STEP_PX = 8;
 
 /**
  * @typedef {Object} DragReport
@@ -47,22 +49,38 @@ const EDGE_INSET_PX = 12;
  */
 
 /**
- * Runs in the page: where to put the finger, and everything worth knowing before it lands.
+ * Runs in the page: where to put the finger, and everything worth knowing before it lands. The finger lands inside the
+ * part of the element a person can see (the window and every box that clips it), as low as it can while the element is
+ * the nearest scroller under it: a pane of its own under the finger would take the drag, as it would from a person.
  * @param {string} selector
- * @param {{distance: number, inset: number}} drag
+ * @param {{distance: number, inset: number, step: number}} drag CSS pixels: the finger's travel, how far it stays inside
+ *   the visible box, and how finely its starting height is searched
  */
-const planDrag = (selector, { distance, inset }) => {
+const planDrag = (selector, { distance, inset, step }) => {
   const element = document.querySelector(selector);
   if (!element) return null;
   const describe = (node) => node.tagName.toLowerCase() + (node.id ? '#' + node.id : '') + (typeof node.className === 'string' && node.className ? '.' + node.className.split(' ')[0] : '');
+  const clips = (node) => getComputedStyle(node).overflowY !== 'visible' || getComputedStyle(node).overflowX !== 'visible';
+  const isScroller = (node) => ['auto', 'scroll'].includes(getComputedStyle(node).overflowY) && node.scrollHeight > node.clientHeight;
   // The document's scroller reports its box as the whole page; a finger can only use the part on screen.
   const isPageScroller = element === document.scrollingElement;
-  const box = isPageScroller ? { left: 0, top: 0, right: innerWidth, bottom: innerHeight } : element.getBoundingClientRect();
-  const top = Math.max(box.top, 0) + inset;
-  const bottom = Math.min(box.bottom, innerHeight) - inset;
-  const x = (Math.max(box.left, 0) + Math.min(box.right, innerWidth)) / 2;
-  const travel = Math.min(distance, bottom - top);
-  const startY = bottom;
+  const screenBox = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+  const ownBox = isPageScroller ? screenBox : element.getBoundingClientRect();
+  const clippers = [];
+  for (let node = isPageScroller ? null : element.parentElement; node && node !== document.documentElement; node = node.parentElement) if (clips(node)) clippers.push(node.getBoundingClientRect());
+  const box = [screenBox, ...clippers].reduce((seen, clip) => ({ left: Math.max(seen.left, clip.left), top: Math.max(seen.top, clip.top), right: Math.min(seen.right, clip.right), bottom: Math.min(seen.bottom, clip.bottom) }), ownBox);
+  const top = box.top + inset;
+  const bottom = box.bottom - inset;
+  const x = (box.left + box.right) / 2;
+  // The nearest scroller over a point: the element itself when nothing between it and the finger scrolls.
+  const nearestScrollerAt = (y) => {
+    let node = document.elementFromPoint(x, y);
+    while (node && node !== element && !isScroller(node)) node = node.parentElement;
+    return node;
+  };
+  const heights = Array.from({ length: Math.max(0, Math.floor((bottom - top) / step)) + 1 }, (_, index) => bottom - index * step);
+  const startY = heights.find((y) => nearestScrollerAt(y) === element) ?? bottom;
+  const travel = Math.min(distance, startY - top);
   const landed = document.elementFromPoint(x, startY);
   const chain = [];
   for (let node = landed; node; node = node.parentElement) {
@@ -103,7 +121,7 @@ const readScroll = (selector) => ({
  * @example const report = await touchDrag(page, '.sheet-body'); // report.moved is 0 when the finger did nothing
  */
 async function touchDrag(page, selector, { distance = DRAG_DISTANCE_PX, steps = DRAG_STEPS } = {}) {
-  const plan = await page.evaluate(`(${planDrag})(${JSON.stringify(selector)}, ${JSON.stringify({ distance, inset: EDGE_INSET_PX })})`);
+  const plan = await page.evaluate(`(${planDrag})(${JSON.stringify(selector)}, ${JSON.stringify({ distance, inset: EDGE_INSET_PX, step: START_STEP_PX })})`);
   if (!plan) return { found: false, room: 0, moved: 0, pageMoved: 0, travel: 0, underFinger: 'nothing', touchActions: '', prevented: false };
   const devtools = await page.context().newCDPSession(page);
   const finger = (type, y) => devtools.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: plan.x, y }] });
@@ -168,6 +186,15 @@ async function expectTouchScroll(page, selector, options) {
 const FILLER = Array.from({ length: 40 }, (_, index) => `<p style="height:40px;margin:0">row ${index}</p>`).join('');
 const pageWith = (style, script = '') =>
   `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="margin:0"><div id="pane" style="height:400px;${style}">${FILLER}</div><script>${script}</script>`;
+/**
+ * A page that scrolls inside a 300px box half the window wide, its pane starting 200px down and three times the box's
+ * width: the pane runs past the box's bottom and right edges, where the window still shows but the box clips, as a
+ * gallery's pane does on a short screen. The pane's own middle is outside the box, so the finger must find the part
+ * the box shows.
+ */
+const CLIPPED_PANE = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="margin:0"><div id="outer" style="height:300px;width:50%;overflow:auto"><div style="height:200px"></div><div id="pane" style="height:400px;width:300%;overflow-y:auto">${FILLER}</div><div style="height:600px"></div></div>`;
+/** A 400px scroller whose lower part is filled by a pane of its own: a finger on that pane scrolls the pane, not the page. */
+const PANE_AT_THE_BOTTOM = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="margin:0"><div id="pane" style="height:400px;overflow-y:auto"><div style="height:160px"></div><div style="height:300px;overflow-y:auto">${FILLER}</div>${FILLER}</div>`;
 
 /** Control pages: the same tall content in a 400px box, differing only in the one thing that decides scrolling. */
 const CONTROLS = [
@@ -179,6 +206,8 @@ const CONTROLS = [
     html: pageWith('overflow-y:auto', `document.getElementById('pane').addEventListener('touchmove', (event) => event.preventDefault(), { passive: false });`),
     shouldScroll: false,
   },
+  { name: 'a pane running past the edge of the box that scrolls it (must scroll)', html: CLIPPED_PANE, shouldScroll: true },
+  { name: 'a scroller whose lower part is a pane of its own (must scroll)', html: PANE_AT_THE_BOTTOM, shouldScroll: true },
 ];
 
 /**

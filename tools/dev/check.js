@@ -25,12 +25,15 @@ const SMOKE_TIMEOUT_MS_PER_TARGET = 150000;
 /**
  * The browser tests of one screen each: a script that opens the screen in a headless browser, drives it as a
  * person would and reads what it drew. Each is a row beside the smoke rows (both need the browser), run when
- * everything is checked or when its screen is named. `timeoutMs`: real time before the run is abandoned.
- * @type {Array<{script: string, screen: string, timeoutMs: number}>}
+ * everything is checked or when its screen is named. `timeoutMs`: real time before the run is abandoned; `args`: what
+ * the script is handed, when it is run more than one way.
+ * @type {Array<{script: string, screen: string, timeoutMs: number, args?: string[]}>}
  */
 const PAGE_TESTS = [
   { script: 'test-board.js', screen: 'board', timeoutMs: 900000 },
   { script: 'test-ui.js', screen: 'gallery', timeoutMs: 900000 },
+  // Desktop first: the components again on a wide screen, where a pane can run past the box that scrolls it.
+  { script: 'test-ui.js', screen: 'gallery', timeoutMs: 900000, args: ['--landscape'] },
   // One browser for every screen that has a file in tools/pages/ (plan, viewers, walk, areas, mapmaker). To run one of them alone: node tools/test-pages.js --only <screen>.
   // Five screens at two sizes in one browser take 8 to 12 minutes on a loaded machine, so this row gets twice the others' time.
   { script: 'test-pages.js', screen: 'pages', timeoutMs: 1800000 },
@@ -288,7 +291,7 @@ const smokeRows = (ids, seconds, { allowMissing = [], isInstalled = isPlaywright
  * One row per browser test of a screen (PAGE_TESTS): its exit code decides, and a failure names the first check
  * that failed. Without the browser library each is a missing-tool row, as the smoke row is.
  * @param {string[]} ids  the screens asked for; none: all
- * @param {{allowMissing?: string[], isInstalled?: function(): boolean, run?: function(string, string[], number): {status: (number|null), output: string}, tests?: Array<{script: string, screen: string, timeoutMs: number}>}} [options]
+ * @param {{allowMissing?: string[], isInstalled?: function(): boolean, run?: function(string, string[], number): {status: (number|null), output: string}, tests?: Array<{script: string, screen: string, timeoutMs: number, args?: string[]}>}} [options]
  *   `run` and `tests` are for this function's own test
  * @returns {CheckRow[]}
  */
@@ -296,9 +299,10 @@ const pageTestRows = (ids, { allowMissing = [], isInstalled = isPlaywrightInstal
   tests
     .filter((row) => (!ids.length || ids.includes(row.screen)) && (run !== runTool || fs.existsSync(path.join(ROOT, 'tools', row.script))))
     .map((row) => {
-      const name = `page tests (${row.script})`;
+      const args = row.args || [];
+      const name = `page tests (${[row.script, ...args].join(' ')})`;
       if (!isInstalled()) return missingToolRow(name, 'playwright', allowMissing);
-      const { status, output } = run(row.script, [], row.timeoutMs);
+      const { status, output } = run(row.script, args, row.timeoutMs);
       const lines = output.split('\n').map((line) => line.trim());
       const passed = lines.filter((line) => line.startsWith('ok ')).length, firstFailure = lines.find((line) => line.startsWith('FAIL '));
       if (status === 0) return { name, status: 'PASS', detail: `${passed} checks: ${lastLine(output)}` };
