@@ -17,12 +17,13 @@
  * Needs the DOM and kit/ui/, so it is exercised in the browser (tools/test-creator-ui.js).
  *
  * @layer adapters
- * @needs core ui ui/logic ui/core ui/scroll ui/button ui/layout ui/tabs ui/collection ui/field creator-rows creator-icons
+ * @needs core ui ui/logic ui/core ui/icon ui/scroll ui/button ui/layout ui/tabs ui/collection ui/field creator-rows creator-icons
  */
 (() => {
-  if (!Kit.ui || !Kit.ui.html || !Kit.creator || !Kit.creator.Icon) return;
+  if (!Kit.ui || !Kit.ui.html || !Kit.creator || !Kit.creator.ICONS) return;
   const { html, signal, batch, css, useRef, useEffect, Button, ScrollPane, Tabs, Grid, Slider, Empty } = Kit.ui;
-  const { Icon } = Kit.creator;
+  const { Icon } = Kit.ui;
+  const { ICONS, ICON_SIZES, drawingOf } = Kit.creator;
   const { dialReadout, isAtDefault, swatchGradient, isDoubleTap, valuesOf, structureKey } = Kit.creator.rows;
   const { rovingIndex } = Kit.uiLogic;
 
@@ -137,7 +138,7 @@
     const isLocked = row.lockKeys.every((key) => host.lock(key).value);
     return html`<div class="cr-tools">
       ${row.kind === 'dial'
-        ? html`<${Button} class="cr-tool" variant="quiet" label=${`Reset ${row.label.toLowerCase()} to default`} disabled=${!canReset} onClick=${() => host.resetRow(row)}><${Icon} name="reset" /><//>`
+        ? html`<${Button} class="cr-tool" variant="quiet" label=${`Reset ${row.label.toLowerCase()} to default`} disabled=${!canReset} onClick=${() => host.resetRow(row)}><${Icon} class=${ICON_SIZES.button.className} name="reset" icons=${ICONS} /><//>`
         : null}
       ${row.isSided
         ? html`<${Button}
@@ -146,10 +147,10 @@
             pressed=${row.isLinked}
             label=${row.isLinked ? `Let left and right ${row.label.toLowerCase()} differ` : `Link left and right ${row.label.toLowerCase()}`}
             onClick=${() => host.toggleLink(row)}
-            ><${Icon} name=${row.isLinked ? 'link' : 'unlink'} /><//
+            ><${Icon} class=${ICON_SIZES.button.className} path=${drawingOf(row.isLinked ? 'link' : 'unlink')} /><//
           >`
         : null}
-      <${Button} class="cr-tool" variant="quiet" pressed=${isLocked} label=${`Keep ${row.label.toLowerCase()} when randomising`} onClick=${() => host.toggleLock(row)}><${Icon} name=${isLocked ? 'lock' : 'unlock'} /><//>
+      <${Button} class="cr-tool" variant="quiet" pressed=${isLocked} label=${`Keep ${row.label.toLowerCase()} when randomising`} onClick=${() => host.toggleLock(row)}><${Icon} class=${ICON_SIZES.button.className} path=${drawingOf(isLocked ? 'lock' : 'unlock')} /><//>
     </div>`;
   };
 
@@ -281,7 +282,7 @@
             title=${choice.hint || undefined}
             onClick=${() => onPick(choice.id)}
           >
-            <${Icon} name=${choice.id === null ? 'none' : choice.icon || fallbackIcon} size=${24} />
+            <${Icon} class=${ICON_SIZES.choice.className} path=${drawingOf(choice.id === null ? 'none' : choice.icon || fallbackIcon)} />
             <span>${choice.label}</span>
           </button>`;
         })}
@@ -325,7 +326,7 @@
       <div class="cr-pane-inner" data-group=${group.id}>
         <div class="cr-pane-head">
           <h2>${group.label}</h2>
-          <${Button} id="cr-randomize-group" class="cr-wide" onClick=${() => onRandomize(group.id)}><${Icon} name="dice" /> <span>Randomise ${group.label.toLowerCase()}</span><//>
+          <${Button} id="cr-randomize-group" class="cr-wide" onClick=${() => onRandomize(group.id)}><${Icon} class=${ICON_SIZES.button.className} name="dice" icons=${ICONS} /> <span>Randomise ${group.label.toLowerCase()}</span><//>
         </div>
         ${rows.length
           ? rows.map((row) => {
@@ -338,7 +339,7 @@
   };
 
   /** A tab's label: its icon above its name. */
-  const tabLabel = (icon, text) => html`<${Icon} name=${icon} size=${20} /><span>${text}</span>`;
+  const tabLabel = (icon, text) => html`<${Icon} class=${ICON_SIZES.tab.className} path=${drawingOf(icon)} /><span>${text}</span>`;
 
   /**
    * The tab strip and the open tab's panel: the Setup tab first, then one tab per group of the schema.

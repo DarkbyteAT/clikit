@@ -11,12 +11,13 @@
  * Needs the DOM and kit/ui/, so it is exercised in the browser (tools/test-creator-ui.js).
  *
  * @layer adapters
- * @needs core ui ui/core ui/button look-settings creator-camera creator-icons creator-perform
+ * @needs core ui ui/core ui/icon ui/button look-settings creator-camera creator-icons creator-perform
  */
 (() => {
-  if (!Kit.ui || !Kit.ui.html || !Kit.creator || !Kit.creator.Icon) return;
+  if (!Kit.ui || !Kit.ui.html || !Kit.creator || !Kit.creator.ICONS) return;
   const { html, css, useRef, Button } = Kit.ui;
-  const { Icon } = Kit.creator;
+  const { Icon } = Kit.ui;
+  const { ICONS, ICON_SIZES, drawingOf } = Kit.creator;
   const { pinchFactor, yawFromDrag, ZOOM_STEP, TURN_STEP } = Kit.creator.camera;
 
   /** Keys the stage answers to when it has focus, by `event.key`: what each does to the camera. */
@@ -132,7 +133,7 @@
       onBlur=${release}
       onContextMenu=${(event) => event.preventDefault()}
     >
-      <span class="ui-button-text"><${Icon} name=${icon} />${children}</span>
+      <span class="ui-button-text"><${Icon} class=${ICON_SIZES.button.className} path=${drawingOf(icon)} />${children}</span>
     </button>`;
   };
 
@@ -147,12 +148,12 @@
     const { canUndo, canRedo } = status.value;
     return html`
       <div class="cr-rail cr-rail-left">
-        <${Button} id="cr-undo" class="cr-tool" label="Undo" disabled=${!canUndo} onClick=${onUndo}><${Icon} name="undo" /><//>
-        <${Button} id="cr-redo" class="cr-tool" label="Redo" disabled=${!canRedo} onClick=${onRedo}><${Icon} name="redo" /><//>
+        <${Button} id="cr-undo" class="cr-tool" label="Undo" disabled=${!canUndo} onClick=${onUndo}><${Icon} class=${ICON_SIZES.button.className} name="undo" icons=${ICONS} /><//>
+        <${Button} id="cr-redo" class="cr-tool" label="Redo" disabled=${!canRedo} onClick=${onRedo}><${Icon} class=${ICON_SIZES.button.className} name="redo" icons=${ICONS} /><//>
       </div>
       <div class="cr-rail cr-rail-right">
-        <${Button} id="cr-zoom-in" class="cr-tool" label="Zoom in" onClick=${() => director.zoomBy(ZOOM_STEP)}><${Icon} name="plus" /><//>
-        <${Button} id="cr-zoom-out" class="cr-tool" label="Zoom out" onClick=${() => director.zoomBy(1 / ZOOM_STEP)}><${Icon} name="minus" /><//>
+        <${Button} id="cr-zoom-in" class="cr-tool" label="Zoom in" onClick=${() => director.zoomBy(ZOOM_STEP)}><${Icon} class=${ICON_SIZES.button.className} name="plus" icons=${ICONS} /><//>
+        <${Button} id="cr-zoom-out" class="cr-tool" label="Zoom out" onClick=${() => director.zoomBy(1 / ZOOM_STEP)}><${Icon} class=${ICON_SIZES.button.className} name="minus" icons=${ICONS} /><//>
         <${HoldButton} id="cr-compare" held=${held} label="Hold to see the character as this session began" icon="eye" />
         ${performance ? html`<${Kit.creator.PerformPicker} choice=${performance} choices=${choices} />` : null}
       </div>`;

@@ -13,7 +13,7 @@
  * The two pure parts are unit-tested in tools/test-act.js; the picker in the browser (tools/test-creator-ui.js).
  *
  * @layer adapters
- * @needs core ui ui/logic ui/core ui/collection motion gait act act-life creator-icons
+ * @needs core ui ui/logic ui/core ui/icon ui/collection motion gait act act-life creator-icons
  * @optional act-moves
  */
 (() => {
@@ -144,9 +144,10 @@
   Kit.creator = Object.assign(Kit.creator || {}, { performanceChoices, stagePlayer, IDLE_PERFORMANCE: IDLE });
 
   // ---- the picker (DOM) ------------------------------------------------------------------------------------------------
-  if (!Kit.ui || !Kit.ui.html || !Kit.creator.Icon) return;
+  if (!Kit.ui || !Kit.ui.html || !Kit.creator.ICONS) return;
   const { html, css, useRef, useSignal, List } = Kit.ui;
-  const { Icon } = Kit.creator;
+  const { Icon } = Kit.ui;
+  const { ICONS, ICON_SIZES } = Kit.creator;
   const { placePanel } = Kit.uiLogic;
 
   // --muted is a token no table and no skin defines, so the two rules that read it have always inherited the panel's
@@ -196,7 +197,7 @@
         ref=${button}
         onClick=${(event) => event.stopPropagation()}
       >
-        <span class="ui-button-text"><${Icon} name="walk" /></span>
+        <span class="ui-button-text"><${Icon} class=${ICON_SIZES.button.className} name="walk" icons=${ICONS} /></span>
       </button>
       <div class="cr-perform-panel" id="cr-perform-list" popover="auto" ref=${panel} onToggle=${onToggle}>
         <h3>Performance</h3>

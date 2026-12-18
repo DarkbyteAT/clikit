@@ -1,24 +1,36 @@
 /**
- * Kit creator icons: a small set of line icons as data, and the component that draws one. Group, action and
+ * Kit creator icons: the creator's own line drawings as data, and the sizes it draws them at. Group, action and
  * part icons in the catalogue are names; this table is what turns a name into a drawing, so a name the table
  * does not know still shows something (a dot) instead of nothing.
  *
- * Owns:  `Kit.creator.ICONS` (name -> SVG path data in a 24 x 24 box) and `Kit.creator.Icon`.
- * Does not own: the names (the catalogue's `icon` fields and the creator's own buttons) or any layout.
+ * Owns:  `Kit.creator.ICONS` (name -> SVG path data on Kit.ui.Icon's 24-unit square), `Kit.creator.drawingOf`
+ *        (a name to its drawing, a dot for a name the table lacks) and `Kit.creator.ICON_SIZES` (the classes that
+ *        set the icon's size and stroke through Kit.ui.Icon's tokens).
+ * Does not own: the names (the catalogue's `icon` fields and the creator's own buttons), the drawing of an icon
+ *        (Kit.ui.Icon) or any layout.
  *
- * Every icon is an original, simple stroke drawing. Needs the DOM (kit/ui/), so it is exercised in the browser.
+ * Every icon is an original, simple stroke drawing.
  *
  * @layer presentation
  * @needs core ui ui/core
  */
 (() => {
   if (!Kit.ui || !Kit.ui.html) return;
-  const { html, css } = Kit.ui;
+  const { css } = Kit.ui;
 
-  /** The size of the drawing box the paths are written in. */
-  const BOX = 24;
-  /** Stroke width in the 24-unit box. */
+  /** Stroke width on the 24-unit square: a little finer than the kit's default line, as the creator was drawn. */
   const STROKE = 1.8;
+
+  /**
+   * The sizes the creator draws an icon at, CSS pixels, by the class that asks for each: a button's icon, a tab's
+   * (a little smaller, beside its word) and a choice's (a little larger, as the whole face of the choice).
+   * @type {Readonly<Record<string, {className: string, sizePx: number}>>}
+   */
+  const ICON_SIZES = Object.freeze({
+    button: Object.freeze({ className: 'cr-icon', sizePx: 22 }),
+    tab: Object.freeze({ className: 'cr-icon cr-icon-tab', sizePx: 20 }),
+    choice: Object.freeze({ className: 'cr-icon cr-icon-choice', sizePx: 24 }),
+  });
 
   /**
    * Icon name -> path data (several subpaths in one string). Strokes only, drawn with round ends.
@@ -63,17 +75,24 @@
     check: 'M5 12.5l4.5 4.5L19 7.5',
     dot: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
   };
+  /** The table's own names, so a name every object inherits (such as "toString") is not taken for a drawing. */
+  const ICON_NAMES = new Set(Object.keys(ICONS));
 
   /**
-   * A line icon that takes its colour from the text around it.
-   * @param {{name: ?string, size?: number}} props `name` a key of `ICONS` (an unknown or missing name draws a dot); `size` in CSS pixels (default 22)
-   * @returns {Object} a vnode
-   * @example html`<${Icon} name="dice" />`
+   * The drawing for an icon name, for Kit.ui.Icon's `path`: a catalogue may name an icon this table lacks, and
+   * that still draws a dot instead of nothing or an error.
+   * @param {?string} name a key of ICONS, or anything else
+   * @returns {string} SVG path data on the 24-unit square
+   * @complexity O(1)
+   * @example html`<${Kit.ui.Icon} class=${ICON_SIZES.button.className} path=${drawingOf('dice')} />`
    */
-  const Icon = ({ name, size = 22 }) =>
-    html`<svg class="cr-icon" width=${size} height=${size} viewBox=${`0 0 ${BOX} ${BOX}`} fill="none" stroke="currentColor" stroke-width=${STROKE} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d=${ICONS[name] || ICONS.dot} /></svg>`;
+  const drawingOf = (name) => (ICON_NAMES.has(name) ? ICONS[name] : ICONS.dot);
 
-  css('.cr-icon { flex: none; display: block; }');
+  // Kit.ui.Icon reads its size and stroke from two tokens, so each size is a class that sets them.
+  const sizeRules = Object.values(ICON_SIZES)
+    .map(({ className, sizePx }) => `.${className.split(' ').join('.')} { --ui-icon-size: ${sizePx}px; }`)
+    .join('\n');
+  css(`.cr-icon { --ui-icon-stroke: ${STROKE}; display: block; }\n${sizeRules}`);
 
-  Kit.creator = Object.assign(Kit.creator || {}, { ICONS, Icon });
+  Kit.creator = Object.assign(Kit.creator || {}, { ICONS, ICON_SIZES, drawingOf });
 })();

@@ -12,12 +12,13 @@
  * DOM and kit/ui/, so it is exercised in the browser (tools/test-creator-ui.js).
  *
  * @layer adapters
- * @needs core ui ui/core ui/scroll ui/button ui/layout ui/field look-panel creator-session creator-icons creator-controls
+ * @needs core ui ui/core ui/icon ui/scroll ui/button ui/layout ui/field look-panel creator-session creator-icons creator-controls
  */
 (() => {
   if (!Kit.ui || !Kit.ui.html || !Kit.creator || !Kit.creator.ChoiceStrip) return;
   const { html, useSignal, css, Button, Cluster, Empty, TextField } = Kit.ui;
-  const { Icon, ChoiceStrip } = Kit.creator;
+  const { Icon } = Kit.ui;
+  const { ICONS, ICON_SIZES, ChoiceStrip } = Kit.creator;
 
   /** A line about each body type of the wardrobe, for its tooltip. A body type the table lacks simply has none. */
   const SPECIES_NOTES = Object.freeze({
@@ -55,17 +56,17 @@
         <div class="cr-row">
           <div class="cr-row-head"><span class="ui-label">Whole character</span></div>
           <${Cluster}>
-            <${Button} id="cr-randomize-all" variant="primary" class="cr-wide" onClick=${actions.randomizeAll}><${Icon} name="dice" /> <span>Randomise all</span><//>
-            <${Button} id="cr-mirror-left" class="cr-wide" onClick=${() => actions.mirror('left')}><${Icon} name="mirror" /> <span>Left to right</span><//>
-            <${Button} id="cr-mirror-right" class="cr-wide" onClick=${() => actions.mirror('right')}><${Icon} name="mirror" /> <span>Right to left</span><//>
+            <${Button} id="cr-randomize-all" variant="primary" class="cr-wide" onClick=${actions.randomizeAll}><${Icon} class=${ICON_SIZES.button.className} name="dice" icons=${ICONS} /> <span>Randomise all</span><//>
+            <${Button} id="cr-mirror-left" class="cr-wide" onClick=${() => actions.mirror('left')}><${Icon} class=${ICON_SIZES.button.className} name="mirror" icons=${ICONS} /> <span>Left to right</span><//>
+            <${Button} id="cr-mirror-right" class="cr-wide" onClick=${() => actions.mirror('right')}><${Icon} class=${ICON_SIZES.button.className} name="mirror" icons=${ICONS} /> <span>Right to left</span><//>
           <//>
           <p class="cr-note">Lock a control with the padlock beside it and a randomise keeps it.</p>
         </div>
         <div class="cr-row">
           <div class="cr-row-head"><span class="ui-label">Keep and share</span></div>
           <${Cluster}>
-            <${Button} id="cr-open-saves" class="cr-wide" onClick=${actions.openSaves}><${Icon} name="save" /> <span>Saved characters</span><//>
-            <${Button} id="cr-open-share" class="cr-wide" onClick=${actions.openShare}><${Icon} name="share" /> <span>Share code</span><//>
+            <${Button} id="cr-open-saves" class="cr-wide" onClick=${actions.openSaves}><${Icon} class=${ICON_SIZES.button.className} name="save" icons=${ICONS} /> <span>Saved characters</span><//>
+            <${Button} id="cr-open-share" class="cr-wide" onClick=${actions.openShare}><${Icon} class=${ICON_SIZES.button.className} name="share" icons=${ICONS} /> <span>Share code</span><//>
           <//>
         </div>
         <details class="cr-look" id="cr-look-details">
@@ -182,7 +183,7 @@
         <label class="ui-label" for="cr-code-out">Your code</label>
         <div class="cr-code-row">
           <input id="cr-code-out" class="ui-input cr-code" readonly value=${yours} onFocus=${(event) => event.target.select()} onKeyDown=${(event) => event.stopPropagation()} />
-          <${Button} id="cr-copy" class="cr-wide" onClick=${copy}><${Icon} name="copy" /> <span>Copy</span><//>
+          <${Button} id="cr-copy" class="cr-wide" onClick=${copy}><${Icon} class=${ICON_SIZES.button.className} name="copy" icons=${ICONS} /> <span>Copy</span><//>
         </div>
         <small class="ui-field-note" role="status" id="cr-copy-note">${copied.value || 'Anyone with this code can open this character.'}</small>
       </div>
