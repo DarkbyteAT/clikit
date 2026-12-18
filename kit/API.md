@@ -6870,14 +6870,15 @@ html`<${Chip} tone="warn">Tight<//>`
 > Kit ui button: the one pressable control.
 >
 > Owns:  `Kit.ui.Button`: a native <button> with variants (default, primary, quiet, danger) and the states a
->        button can be in: pressed (a toggle), disabled, busy; a leading icon slot, a trailing key cap (Keycap),
->        and a hover line (`hint`, drawn with Tooltip).
+>        button can be in: pressed (a toggle), disabled, busy, unavailable; a leading icon slot, a trailing key
+>        cap (Keycap) whose space can be kept while it hides, a hover line (`hint`, drawn with Tooltip), and the
+>        pointer and focus hooks a page uses to explain the button elsewhere.
 > Does not own: what a press does. Menus of buttons are a `Cluster` (layout.js); a row of exclusive choices is `Tabs`.
 >
 > @layer presentation
 > @needs core sfx ui ui/core ui/keycap ui/popover
 
-### `Kit.ui.Button({ type = 'button', variant = 'default', pressed, disabled, busy, sub, icon, keys, hint, onClick, sound = 'click', label, id, class: className, children })`
+### `Kit.ui.Button({ type = 'button', variant = 'default', pressed, disabled, unavailable, busy, expanded, sub, icon, keys, hideKeycap = false, keepKeycapSpace = false, keyShortcuts, hint, onClick, onPointerEnter, onPointerLeave, onFocus, onBlur, sound = 'click', label, id, class: className, children })`
 
 A button. Any prop may be a signal.
 
@@ -6886,12 +6887,21 @@ A button. Any prop may be a signal.
 - `[props.variant='default']` *'default'\|'primary'\|'quiet'\|'danger'*
 - `[props.pressed]` *boolean* - makes it a toggle and shows it held down (aria-pressed)
 - `[props.disabled]` *boolean*
+- `[props.unavailable]` *boolean* - dimmed and marked aria-disabled="true", but still focusable and pressable so `onClick` fires and a page can say why; unlike `disabled`, which is a native disabled button
 - `[props.busy]` *boolean* - work is under way: a spinner leads the words (in place of the icon) and presses are ignored
+- `[props.expanded]` *boolean* - the open state of a button that opens a panel (aria-expanded)
 - `[props.sub]` *string* - a small second line (a price, a shortcut)
 - `[props.icon]` *\** - drawn before the words, as decoration only (hidden from assistive technology); usually an Icon
 - `[props.keys]` *string* - the key that does the same as the button, drawn as a Keycap after the words ("Enter")
+- `[props.hideKeycap=false]` *boolean* - hide the key cap drawn from `keys`, as `hideLabel` hides a field's label
+- `[props.keepKeycapSpace=false]` *boolean* - while `hideKeycap` is true, keep the key cap's width in place hidden so the button does not change width when the cap shows and hides; needs `keys`
+- `[props.keyShortcuts]` *string* - the shortcut that activates the button, announced as aria-keyshortcuts and separate from the drawn key cap `keys`
 - `[props.hint]` *string* - a short explanation on hover and keyboard focus, drawn with Tooltip; never a sentence under the label
 - `[props.onClick]` *function(MouseEvent): void*
+- `[props.onPointerEnter]` *function(PointerEvent): void* - called when the pointer enters the button
+- `[props.onPointerLeave]` *function(PointerEvent): void* - called when the pointer leaves the button
+- `[props.onFocus]` *function(FocusEvent): void* - called when the button takes focus
+- `[props.onBlur]` *function(FocusEvent): void* - called when the button loses focus
 - `[props.sound='click']` *?string* - Kit.sfx name played on a press; null for silence
 - `[props.label]` *string* - accessible name, for a button whose content is not text
 - `[props.id]` *string*
@@ -7450,7 +7460,7 @@ failure is a refusal, because a person who picked the wrong file needs a sentenc
 > @layer presentation
 > @needs core sfx ui ui/form-logic ui/core
 
-### `Kit.ui.TextField({ label, value, onInput, onChange, type = 'text', placeholder, hint, error, maxLength, min, max, step, inputMode, required, disabled, hideLabel = false, id, class: className })`
+### `Kit.ui.TextField({ label, value, onInput, onChange, type = 'text', placeholder, hint, error, maxLength, min, max, step, inputMode, required, disabled, inputRef, onFocus, onBlur, hideLabel = false, id, class: className })`
 
 A labelled text input.
 
@@ -7470,12 +7480,20 @@ A labelled text input.
 - `[props.required]` *boolean*
 - `[props.disabled]` *boolean*
 - `[props.onChange]` *function(string): void* - called with the text when the browser reports a finished edit (blur or Enter), beside onInput
+- `[props.inputRef]` *{current: ?HTMLInputElement}\|function(?HTMLInputElement): void* - a ref given the `<input>` itself, so a page can focus it and move the cursor to the end of its text; named `inputRef` because Preact keeps a component's own `ref` for the component
+- `[props.onFocus]` *function(FocusEvent): void* - called when the input takes focus
+- `[props.onBlur]` *function(FocusEvent): void* - called when the input loses focus
 - `[props.hideLabel=false]` *boolean* - keep the label for screen readers only
 - `[props.id]` *string*
 - `[props.class]` *string* - extra CSS classes
 
 ```js
 html`<${TextField} label="Find a game" type="search" value=${query} placeholder="Search" hideLabel />`
+```
+
+```js
+const nameBox = Kit.ui.useRef(null);
+html`<${TextField} label="Name" inputRef=${nameBox} onFocus=${showHint} onBlur=${hideHint} />`
 ```
 
 ### `Kit.ui.TextArea({ label, value, onInput, rows, placeholder, hint, error, maxLength, hideLabel = false, disabled, id, class: className })`
@@ -23147,7 +23165,8 @@ The bytes one looker was sent in Play, as numbers, so a check can compare two of
 > Kit ui inline form: one line of fields and a submit button.
 >
 > Owns:  `Kit.ui.InlineForm`: a native <form> whose children are fields or controls, followed by a submit Button
->        (`submitLabel`); Enter in a field or a press of the button calls `onSubmit`, unless `canSubmit` is false.
+>        (`submitLabel`, with an optional key cap `submitKeys`); Enter in a field or a press of the button calls
+>        `onSubmit`, unless `canSubmit` is false.
 > Does not own: the fields (TextField, Select and the others in field.js), what the submit does, or validation of
 >        the fields' values (the caller's rule decides `canSubmit`).
 >
@@ -23157,20 +23176,21 @@ The bytes one looker was sent in Play, as numbers, so a check can compare two of
 > @layer presentation
 > @needs core ui ui/core ui/button
 
-### `Kit.ui.InlineForm({ onSubmit, submitLabel, canSubmit, children, class: className, id })`
+### `Kit.ui.InlineForm({ onSubmit, submitLabel, submitKeys, canSubmit, children, class: className, id })`
 
 One line of fields and a submit button. Any prop may be a plain value or a signal.
 
 - `props` *Object*
 - `props.onSubmit` *function(Event): void* - called when the form submits and `canSubmit` is not false
 - `props.submitLabel` *string* - the submit button's words
+- `[props.submitKeys]` *string* - the key that does the same as the submit button, drawn as a key cap after its words (Button's `keys`); may be a signal
 - `[props.canSubmit=true]` *boolean* - false disables the button and ignores a submit that still arrives
 - `[props.children]` *\** - the fields or controls; kit fields grow to share the line, others keep their width
 - `[props.class]` *string* - extra CSS classes
 - `[props.id]` *string*
 
 ```js
-html`<${InlineForm} submitLabel="Add item" canSubmit=${name.value.trim() !== ''} onSubmit=${addItem}>
+html`<${InlineForm} submitLabel="Add item" submitKeys="Enter" canSubmit=${name.value.trim() !== ''} onSubmit=${addItem}>
   <${TextField} label="Item name" value=${name} />
 <//>`
 ```

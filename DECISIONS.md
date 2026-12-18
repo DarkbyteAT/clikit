@@ -3054,3 +3054,11 @@ declarations of the maker and fragment as JSX factories, and the quiet loading o
   that failed there failed in the test tool, not the kit: `touch-scroll.js` started a drag at a point clipped only to
   the screen, so in a scrolled gallery the finger landed past the scroll pane's visible bottom, on the game canvas.
   It now clips to every clipping ancestor and starts where the element itself is the nearest scroller.
+
+## Kit UI gaps: passed-through events, an unavailable Button, a ref on TextField and a key cap that keeps its width
+
+- **Button passes pointer and focus through.** Options: mouse enter and leave only (misses pen and touch pointers); pointer enter and leave plus focus and blur on the native button. Chosen: the pointer and focus events, so a page explains the pointed or focused button elsewhere.
+- **Unavailable is not disabled.** Options: the native `disabled` button (not focusable, no press, so a page cannot say why); `aria-disabled="true"` on a button that still takes focus and calls `onClick`. Chosen: the second, dimmed by a little less than a disabled button, with a dashed edge and without its blocked cursor, so the two states stay distinct (text contrast in the default skin: 16.8 enabled, 7.4 unavailable, 4.8 disabled) and the press can explain itself.
+- **TextField takes an `inputRef` prop, not `ref`.** Preact keeps a function component's `ref` for the component instead of putting it in props; `inputRef` reaches the input itself so a page can focus it and move the cursor to the end. `onFocus` and `onBlur` pass through beside it.
+- **A key cap can hide without changing the button's width.** Options: drop the Keycap from the tree (the button narrows under the pointer); reserve a fixed CSS width (wrong for keys of different widths); draw the same Keycap hidden with `visibility: hidden` while `keepKeycapSpace` is true and `hideKeycap` hides it (named like `hideLabel`). Chosen: the hidden Keycap, so the box and width are exactly the shown cap's. `InlineForm` forwards `submitKeys` to the submit Button's `keys`.
+- **Evidence.** `tools/test-kit.js` reads every new prop through `readView` (a small hook shim calls TextField without a page); `tools/test-ui.js` holds the focus, cursor, key cap and width behaviour in the browser; the gallery draws each case.
