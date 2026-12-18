@@ -2,15 +2,16 @@
  * Kit ui button: the one pressable control.
  *
  * Owns:  `Kit.ui.Button`: a native <button> with variants (default, primary, quiet, danger) and the states a
- *        button can be in: pressed (a toggle), disabled, busy.
+ *        button can be in: pressed (a toggle), disabled, busy; a leading icon slot, a trailing key cap (Keycap),
+ *        and a hover line (`hint`, drawn with Tooltip).
  * Does not own: what a press does. Menus of buttons are a `Cluster` (layout.js); a row of exclusive choices is `Tabs`.
  *
  * @layer presentation
- * @needs core sfx ui/core
+ * @needs core sfx ui ui/core ui/keycap ui/popover
  */
 (() => {
   if (!Kit.ui.html) return;
-  const { html, read, classes, css } = Kit.ui;
+  const { html, read, classes, css, Tooltip, Keycap } = Kit.ui;
 
   /**
    * A button. Any prop may be a signal.
@@ -20,6 +21,9 @@
    * @param {boolean} [props.disabled]
    * @param {boolean} [props.busy] work is under way: shows a spinner and ignores presses
    * @param {string} [props.sub] a small second line (a price, a shortcut)
+   * @param {*} [props.icon] drawn before the words, as decoration only (hidden from assistive technology); usually an Icon
+   * @param {string} [props.keys] the key that does the same as the button, drawn as a Keycap after the words ("Enter")
+   * @param {string} [props.hint] a short explanation on hover and keyboard focus, drawn with Tooltip; never a sentence under the label
    * @param {function(MouseEvent): void} [props.onClick]
    * @param {?string} [props.sound='click'] Kit.sfx name played on a press; null for silence
    * @param {string} [props.label] accessible name, for a button whose content is not text
@@ -29,10 +33,14 @@
    * @example
    * html`<${Button} variant="primary" onClick=${save} busy=${isSaving}>Save<//>`
    * html`<${Button} pressed=${isMuted} onClick=${toggleMute}>Mute<//>`
+   * html`<${Button} hint="Saves the current draft" keys="S">Save<//>`
    */
-  const Button = ({ variant = 'default', pressed, disabled, busy, sub, onClick, sound = 'click', label, id, class: className, children }) => {
+  const Button = ({ variant = 'default', pressed, disabled, busy, sub, icon, keys, hint, onClick, sound = 'click', label, id, class: className, children }) => {
     const isBusy = Boolean(read(busy));
     const isPressed = read(pressed);
+    const hintText = read(hint);
+    const iconView = read(icon);
+    const keyLabel = read(keys);
     const press = (event) => {
       // Presses stay out of the game's canvas input.
       event.stopPropagation();
@@ -40,7 +48,7 @@
       if (sound) Kit.sfx.play(sound);
       if (onClick) onClick(event);
     };
-    return html`<button
+    const button = html`<button
       type="button"
       id=${id}
       class=${classes('ui-button', className)}
@@ -51,9 +59,14 @@
       disabled=${Boolean(read(disabled))}
       onClick=${press}
     >
-      <span class="ui-button-text">${children}</span>
+      <span class="ui-button-body">
+        ${iconView ? html`<span class="ui-button-icon" aria-hidden="true">${iconView}</span>` : null}
+        <span class="ui-button-text">${children}</span>
+        ${keyLabel ? html`<${Keycap} keys=${keyLabel} class="ui-button-key" />` : null}
+      </span>
       ${read(sub) ? html`<small>${read(sub)}</small>` : null}
     </button>`;
+    return hintText ? html`<${Tooltip} text=${hintText}>${button}<//>` : button;
   };
 
   css(`
@@ -63,6 +76,9 @@
       border: var(--border) solid var(--line); border-bottom-width: calc(var(--border) + 2px); border-radius: var(--radius-lg);
       box-shadow: var(--shadow); font: 700 var(--ui-button-size) var(--display); transition: transform var(--ui-speed), opacity var(--ui-speed), background var(--ui-speed);
     }
+    .ui-button-body { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 0; }
+    .ui-button-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; }
+    .ui-button-key { margin-left: 2px; }
     .ui-button small { font: 600 11px var(--body); color: var(--accent); font-variant-numeric: tabular-nums; }
     .ui-button:active:not(:disabled), .ui-button[aria-pressed="true"] { transform: translateY(2px); border-bottom-width: var(--border); margin-bottom: 2px; }
     .ui-button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }

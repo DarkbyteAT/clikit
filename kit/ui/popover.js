@@ -11,7 +11,7 @@
  */
 (() => {
   if (!Kit.ui.html) return;
-  const { html, classes, css, uid, useRef } = Kit.ui;
+  const { html, read, classes, css, uid, useRef, createElement } = Kit.ui;
   const { placePanel } = Kit.uiLogic;
 
   /**
@@ -45,9 +45,15 @@
    */
   const Tooltip = ({ text, focusable = false, children }) => {
     const tipId = useRef(uid('tip')).current;
-    return html`<span class="ui-tooltip" aria-describedby=${tipId} tabindex=${focusable ? 0 : undefined}>
-      ${children}
-      <span class="ui-tip" role="tooltip" id=${tipId}>${text}</span>
+    // A single native child carries its own description, so a screen reader announces it on the focused control
+    // rather than on the wrapper around it.
+    const single = Array.isArray(children) ? (children.length === 1 ? children[0] : null) : children;
+    const isNativeChild = Boolean(single) && typeof single === 'object' && typeof single.type === 'string';
+    // createElement takes key and ref out of props, so they are handed back or the child would lose them.
+    const content = isNativeChild ? createElement(single.type, { ...single.props, key: single.key, ref: single.ref, 'aria-describedby': tipId }) : children;
+    return html`<span class="ui-tooltip" aria-describedby=${isNativeChild ? undefined : tipId} tabindex=${focusable ? 0 : undefined}>
+      ${content}
+      <span class="ui-tip" role="tooltip" id=${tipId}>${read(text)}</span>
     </span>`;
   };
 
