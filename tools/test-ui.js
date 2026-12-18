@@ -304,33 +304,47 @@ async function main() {
   const boardLayout = `(() => {
     const board = document.getElementById('gallery-board').getBoundingClientRect();
     const boxOf = (element) => { const box = element.getBoundingClientRect(); return { left: box.left - board.left, top: box.top - board.top, width: box.width, height: box.height }; };
-    const said = (id) => { const surface = document.getElementById('gallery-said-' + id); if (!surface) return null; const bubble = surface.querySelector('.ui-bubble'); const words = bubble.querySelector('.ui-bubble-words'); return { placed: surface.dataset.placed, seen: getComputedStyle(surface).visibility === 'visible', side: surface.dataset.side, box: boxOf(bubble), token: boxOf(document.getElementById('gallery-piece-' + id)), cut: words.scrollHeight > words.clientHeight + 1, lines: Math.round(words.clientHeight / parseFloat(getComputedStyle(words).lineHeight)) }; };
-    return { board: { width: board.width, height: board.height }, control: boxOf(document.getElementById('gallery-board-control')), archer: said('archer'), knight: said('knight'), rem: parseFloat(getComputedStyle(document.documentElement).fontSize) };
+    const said = (id) => {
+      const surface = document.getElementById('gallery-said-' + id);
+      if (!surface) return null;
+      const bubble = surface.querySelector('.ui-bubble');
+      const words = bubble.querySelector('.ui-bubble-words');
+      const dots = bubble.querySelector('.ui-bubble-dots i');
+      return { placed: surface.dataset.placed, small: surface.dataset.smaller === 'true' && bubble.dataset.small === 'true', seen: getComputedStyle(surface).visibility === 'visible', side: surface.dataset.side, box: boxOf(bubble), token: boxOf(document.getElementById('gallery-piece-' + id)),
+        cut: Boolean(words) && words.scrollHeight > words.clientHeight + 1, lines: words ? Math.round(words.clientHeight / parseFloat(getComputedStyle(words).lineHeight)) : 0, said: bubble.textContent.trim(), pulse: dots ? getComputedStyle(dots).animationName : null, dotStrength: dots ? getComputedStyle(dots).opacity : null };
+    };
+    const speakers = ['archer', 'knight', 'scout', 'warden'];
+    return { board: { width: board.width, height: board.height }, control: boxOf(document.getElementById('gallery-board-control')), ...Object.fromEntries(speakers.map((id) => [id, said(id)])), tokens: [...document.querySelectorAll('#gallery-board .gallery-piece')].map((piece) => boxOf(piece)), rem: parseFloat(getComputedStyle(document.documentElement).fontSize) };
   })()`;
   const overlaps = (one, other) => Math.min(one.left + one.width, other.left + other.width) > Math.max(one.left, other.left) && Math.min(one.top + one.height, other.top + other.height) > Math.max(one.top, other.top);
   const withinBoard = (box, board) => box.left >= 0 && box.top >= 0 && box.left + box.width <= board.width && box.top + box.height <= board.height;
-  // A bubble with no free place is not drawn at all (a phone's board may have room for only one): every drawn one is clear.
-  const drawnOf = (layout) => ['archer', 'knight'].filter((id) => layout[id] && layout[id].placed === 'true');
+  // A bubble with no free place for its words stands small, and with none for that either is not drawn: every drawn one
+  // stands inside the board, clear of every piece, of the board's control and of every other bubble.
+  const SPEAKERS = ['archer', 'knight', 'scout', 'warden'];
+  const drawnOf = (layout) => SPEAKERS.filter((id) => layout[id] && layout[id].placed === 'true');
   const clearOfAll = (layout) =>
-    ['archer', 'knight'].every((id) => !layout[id] || layout[id].placed === 'true' || !layout[id].seen) &&
-    drawnOf(layout).every((id) => layout[id].seen && withinBoard(layout[id].box, layout.board) && !overlaps(layout[id].box, layout[id].token) && !overlaps(layout[id].box, layout.control)) &&
-    (drawnOf(layout).length < 2 || !overlaps(layout.archer.box, layout.knight.box));
+    SPEAKERS.every((id) => !layout[id] || layout[id].placed === 'true' || !layout[id].seen) &&
+    drawnOf(layout).every((id) => layout[id].seen && withinBoard(layout[id].box, layout.board) && layout.tokens.every((token) => !overlaps(layout[id].box, token)) && !overlaps(layout[id].box, layout.control)) &&
+    drawnOf(layout).every((id, index, drawn) => drawn.slice(index + 1).every((other) => !overlaps(layout[id].box, layout[other].box)));
   const shortSaid = await read(boardLayout);
   check('bubble: each stands inside the board, clear of its own speaker, of the other bubble and of the board\'s control', drawnOf(shortSaid).length === 2 && clearOfAll(shortSaid), shortSaid);
   await press('#gallery-said-next');
   await press('#gallery-said-next');
   const longSaid = await read(boardLayout);
   const mostWidth = Math.min(BUBBLE_MOST_REM * longSaid.rem, BUBBLE_MOST_SHARE * longSaid.board.width);
-  check('bubble: long words are cut to three lines, and a bubble is no wider than 16rem or 70% of the board', longSaid.archer.cut && longSaid.archer.lines === BUBBLE_MOST_LINES && ['archer', 'knight'].every((id) => longSaid[id].box.width <= mostWidth + 1), { longSaid, mostWidth });
-  check('bubble: long words still stand clear of everything, and one with no free place is not drawn', drawnOf(longSaid).length >= 1 && clearOfAll(longSaid), longSaid);
+  const wholeLong = ['archer', 'knight'].filter((id) => !longSaid[id].small);
+  check('bubble: long words are cut to three lines, and a bubble is no wider than 16rem or 70% of the board', wholeLong.length >= 1 && wholeLong.every((id) => longSaid[id].box.width <= mostWidth + 1) && (longSaid.archer.small || (longSaid.archer.cut && longSaid.archer.lines === BUBBLE_MOST_LINES)), { longSaid, mostWidth });
+  check('bubble: long words still stand clear of everything, and one with no room for its words stands small instead of vanishing', drawnOf(longSaid).length === 2 && clearOfAll(longSaid), longSaid);
   await press('#gallery-said-walk');
   const walkedSaid = await read(boardLayout);
   check('bubble: when its speaker walks it moves with it and keeps its side', walkedSaid.archer.side === longSaid.archer.side && walkedSaid.archer.box.left > longSaid.archer.box.left, { before: longSaid.archer, after: walkedSaid.archer });
   // A listener on the board hears every press that reaches it; a press on a bubble must reach nothing under it.
   await read(`(window.__boardHeard = 0, ['pointerdown', 'pointerup', 'click', 'contextmenu'].forEach((type) => document.getElementById('gallery-board').addEventListener(type, () => (window.__boardHeard += 1))), true)`);
-  await page.click('#gallery-said-archer .ui-bubble');
+  // A press on a whole bubble takes it off (a small one is pressed to be read, below).
+  const pressedOff = ['archer', 'knight'].find((id) => !walkedSaid[id].small);
+  await page.click(`#gallery-said-${pressedOff} .ui-bubble`);
   await settle();
-  check('bubble: a press takes it off and reaches nothing under it', (await read(`!document.getElementById('gallery-said-archer') && window.__boardHeard === 0`)), await read(`window.__boardHeard`));
+  check('bubble: a press takes it off and reaches nothing under it', (await read(`!document.getElementById('gallery-said-${pressedOff}') && window.__boardHeard === 0`)), await read(`window.__boardHeard`));
   await shot('over-a-board');
 
   const menuState = `(() => {
@@ -374,6 +388,52 @@ async function main() {
   await settle();
   check('context menu: a press outside it closes it', !(await read(menuState)).open, await read(menuState));
 
+  // a crowd: words with no room stand as a small pulsing ellipsis beside their speaker; a press says them whole and lets
+  // that speaker go first, so its words stand whole wherever they then fit
+  await press('#gallery-said-next');
+  await press('#gallery-said-next');
+  await press('#gallery-said-next');
+  await press('#gallery-said-crowd');
+  const crowded = await read(boardLayout);
+  const smallOnes = drawnOf(crowded).filter((id) => crowded[id].small);
+  check('bubble: in a crowd, words with no room stand as a small bubble beside their speaker, clear of every piece, of the control and of the other bubbles', smallOnes.length >= 1 && drawnOf(crowded).length === SPEAKERS.length && clearOfAll(crowded), crowded);
+  const firstSmall = smallOnes[0];
+  check('bubble: a small one is a finger-sized ellipsis whose dots pulse, its words kept whole for a screen reader', Boolean(firstSmall) && crowded[firstSmall].pulse === 'ui-bubble-dot' && crowded[firstSmall].said.length > 0 && crowded[firstSmall].box.width >= MIN_HIT_PX && crowded[firstSmall].box.height >= MIN_HIT_PX, firstSmall && crowded[firstSmall]);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const stillDots = await read(boardLayout);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  check('reduced motion: a small bubble\'s ellipsis stands still, at full strength', Boolean(firstSmall) && stillDots[firstSmall].pulse === 'none' && stillDots[firstSmall].dotStrength === '1', firstSmall && stillDots[firstSmall]);
+  await shot('bubble-crowd');
+  const boardReadout = `document.getElementById('gallery-board-readout').textContent`;
+  // A pointer's click scrolls whatever holds its target until the target shows, the board too, though it hides its
+  // overflow: put the board back so boxes are read from its own corner.
+  const unscrollBoard = () => read(`(() => { const board = document.getElementById('gallery-board'); board.scrollLeft = 0; board.scrollTop = 0; return true; })()`);
+  await read(`(window.__boardHeard = 0, true)`);
+  if (firstSmall) await page.click(`#gallery-said-${firstSmall} .ui-bubble`);
+  await unscrollBoard();
+  await settle();
+  const heard = await read(boardReadout);
+  const afterPress = await read(boardLayout);
+  check('bubble: a press on a small one says its whole line where the page reads it whole, and reaches nothing under it', Boolean(firstSmall) && heard.endsWith(': ' + crowded[firstSmall].said) && (await read('window.__boardHeard')) === 0 && clearOfAll(afterPress), { heard, said: firstSmall && crowded[firstSmall].said, afterPress });
+  await press('#gallery-said-crowd');
+  await unscrollBoard();
+  // Without the crowd, the speaker with no room for its words (a narrow board has one) is pressed: going first, its words stand whole.
+  await press('#gallery-said-next');
+  await press('#gallery-said-next');
+  await press('#gallery-said-next');
+  const pair = await read(boardLayout);
+  const shortOfRoom = ['archer', 'knight'].find((id) => pair[id] && pair[id].small);
+  if (shortOfRoom) {
+    await page.click(`#gallery-said-${shortOfRoom} .ui-bubble`);
+    await unscrollBoard();
+    await settle();
+    const promoted = await read(boardLayout);
+    check('bubble: pressed, a small one\'s speaker goes first, and its words stand whole beside it, still clear of everything', !promoted[shortOfRoom].small && promoted[shortOfRoom].placed === 'true' && clearOfAll(promoted), { before: pair[shortOfRoom], after: promoted[shortOfRoom], promoted });
+    await shot('bubble-promoted');
+  } else {
+    check('bubble: on a board wide enough for both long lines, neither is drawn small', ['archer', 'knight'].every((id) => pair[id] && pair[id].placed === 'true' && !pair[id].small) && clearOfAll(pair), pair);
+  }
+
   const cutBanner = `(() => { const words = document.querySelector('#gallery-banner-cut .ui-banner-text'); return { cut: words.scrollHeight > words.clientHeight + 1, whole: words.getAttribute('title') }; })()`;
   await read(`document.getElementById('gallery-banner-cut').scrollIntoView({ block: 'center' })`);
   const bannerBefore = await read(cutBanner);
@@ -381,6 +441,9 @@ async function main() {
   await settle();
   const bannerFocused = await read(cutBanner);
   check('banner: with mostLines its words are cut, carry the whole words, and read whole once focused', bannerBefore.cut && /folder you chose/.test(bannerBefore.whole) && !bannerFocused.cut, { bannerBefore, bannerFocused });
+  // The focus leaves the banner here, so its words are cut again now and not under the next press: in the gallery's flow a
+  // banner shrinking on a press elsewhere moves what was pressed between the pointer's down and up.
+  await read(`(document.activeElement.blur(), true)`);
 
   // windows: a floating window over a pretend desk, opened, kept, moved and closed by mouse and keys
   await read(`document.getElementById('gallery-desk').scrollIntoView({ block: 'center' })`);
@@ -495,13 +558,20 @@ async function main() {
       tabHeights: [...sheet.querySelectorAll('[role=tab]')].map((tab) => Math.round(tab.getBoundingClientRect().height)),
       handle: sheet.querySelector('.ui-bottom-sheet-handle').getAttribute('aria-label'),
       most: parseFloat(getComputedStyle(sheet).maxHeight),
+      fit: (() => { const fit = document.getElementById('gallery-sheet-fit').getBoundingClientRect(); return { left: fit.left, top: fit.top, right: fit.right, bottom: fit.bottom }; })(),
+      sheetBox: { left: box.left, top: box.top, right: box.right, bottom: box.bottom },
+      phoneBox: { left: phone.left, top: phone.top, right: phone.right, bottom: phone.bottom },
     };
   })()`;
+  // The page's control on the sheet stands above its top edge: the two never overlap, and the control stays inside the phone.
+  const fitClear = (state) => (state.fit.bottom <= state.sheetBox.top || state.fit.top >= state.sheetBox.bottom || state.fit.right <= state.sheetBox.left || state.fit.left >= state.sheetBox.right) && state.fit.bottom <= state.sheetBox.top && state.fit.top >= state.phoneBox.top && state.fit.left >= state.phoneBox.left;
   const sheetDown = await read(sheetState);
+  check('bottom sheet: hidden, the page\'s control stands just above its top edge, clear of it', fitClear(sheetDown), sheetDown);
   check('bottom sheet: hidden, it is its handle and its tabs on the bottom edge, each tab a finger high', sheetDown.open === 'false' && sheetDown.shown.length === 0 && sheetDown.bottomGap === 0 && sheetDown.height <= MIN_HIT_PX * 3 && sheetDown.tabHeights.every((height) => height >= MIN_HIT_PX), sheetDown);
   await page.click('#gallery-sheet [role=tab][aria-controls$="-panel-chat"]');
   await settle();
   const sheetChat = await read(sheetState);
+  check('bottom sheet: open, the page\'s control rises with it and still stands clear of it', fitClear(sheetChat) && sheetChat.fit.bottom < sheetDown.fit.bottom, { sheetDown: sheetDown.fit, sheetChat });
   check('bottom sheet: a tab opens the panel on that tab, and the board above keeps two fifths of its height', sheetChat.open === 'true' && sheetChat.shown.join() === 'chat' && sheetChat.height <= sheetChat.phoneHeight * 0.6 + 1 && sheetChat.most <= sheetChat.phoneHeight * 0.6 + 1, sheetChat);
   await page.click('#gallery-sheet [role=tab][aria-controls$="-panel-notes"]');
   await page.fill('#gallery-sheet-note', 'Rope by the well');
@@ -678,6 +748,16 @@ async function main() {
   const bannerFacts = await read(`(() => { const banners = [...document.querySelectorAll('.gallery-section .ui-banner')]; return { count: banners.length, positions: [...new Set(banners.map((banner) => getComputedStyle(banner).position))], roles: banners.map((banner) => banner.getAttribute('role')).join(), insidePage: banners.every((banner) => banner.closest('.gallery-inner')), wide: banners.every((banner) => banner.getBoundingClientRect().right <= innerWidth + 1) }; })()`);
   check('banner: drawn in the page where it is put, within the screen width, announced as a status (an alert when bad)', bannerFacts.count === 12 && bannerFacts.positions.join() === 'static' && bannerFacts.roles === 'status,status,alert,status,status,status,status,status,alert,status,status,status' && bannerFacts.insidePage && bannerFacts.wide, bannerFacts);
   await press('#gallery-inline-banner button');
+  const toneFacts = await read(`(() => {
+    const banners = [...document.querySelectorAll('.gallery-section .ui-banner')];
+    const neutral = banners.find((banner) => !banner.dataset.tone);
+    const ofTone = (tone) => banners.find((banner) => banner.dataset.tone === tone && !banner.querySelector('.gallery-icon'));
+    const factsOf = (banner) => ({ edge: getComputedStyle(banner).borderTopColor, wash: getComputedStyle(banner).backgroundImage, sign: banner.querySelector('.ui-banner-icon path') ? banner.querySelector('.ui-banner-icon path').getAttribute('d') : null, signHidden: banner.querySelector('.ui-banner-icon') ? banner.querySelector('.ui-banner-icon').getAttribute('aria-hidden') : null });
+    return { neutral: factsOf(neutral), bad: factsOf(ofTone('bad')), warn: factsOf(ofTone('warn')), good: factsOf(ofTone('good')) };
+  })()`);
+  const TONES = ['bad', 'warn', 'good'];
+  check('banner: a tone tints the surface and keeps the quiet edge every banner has (no bright border)', TONES.every((tone) => toneFacts[tone].edge === toneFacts.neutral.edge && toneFacts[tone].wash.includes('gradient')) && new Set(TONES.map((tone) => toneFacts[tone].wash)).size === 3 && toneFacts.neutral.wash === 'none', toneFacts);
+  check('banner: each tone leads with a sign of its own shape, hidden from a screen reader, so colour is not all that tells them apart', new Set(TONES.map((tone) => toneFacts[tone].sign)).size === 3 && TONES.every((tone) => toneFacts[tone].sign && toneFacts[tone].signHidden === 'true') && toneFacts.neutral.sign === null, toneFacts);
   check('banner: dismissing removes it and the page offers it again', !(await read(`Boolean(document.getElementById('gallery-inline-banner'))`)) && (await read(`Boolean(document.getElementById('gallery-banner-again'))`)));
   await press('#gallery-banner-again');
 
@@ -766,13 +846,13 @@ async function main() {
   // restyling: one class of the page beats a component's tone and part rules; tokens change sizes; the promised classes are drawn
   const restyled = await read(`(() => {
     const banner = document.querySelector('.gallery-section .ui-banner[data-tone="warn"]');
-    const before = { edge: getComputedStyle(banner).borderTopColor, title: getComputedStyle(banner.querySelector('b')).fontSize };
+    const before = { tint: getComputedStyle(banner).backgroundColor, wash: getComputedStyle(banner).backgroundImage, title: getComputedStyle(banner.querySelector('b')).fontSize };
     const style = document.createElement('style');
     style.id = 'test-restyle';
-    style.textContent = '.page-said { border-color: rgb(1, 2, 3); } .page-said b { font-size: 31px; } .page-sized { --ui-title-size: 27px; }';
+    style.textContent = '.page-said { background: rgb(1, 2, 3); } .page-said b { font-size: 31px; } .page-sized { --ui-title-size: 27px; }';
     document.head.append(style);
     banner.classList.add('page-said');
-    const said = { edge: getComputedStyle(banner).borderTopColor, title: getComputedStyle(banner.querySelector('b')).fontSize };
+    const said = { tint: getComputedStyle(banner).backgroundColor, wash: getComputedStyle(banner).backgroundImage, title: getComputedStyle(banner.querySelector('b')).fontSize };
     banner.classList.remove('page-said');
     banner.classList.add('page-sized');
     const sized = getComputedStyle(banner.querySelector('b')).fontSize;
@@ -780,7 +860,7 @@ async function main() {
     style.remove();
     return { before, said, sized, after: getComputedStyle(banner.querySelector('b')).fontSize };
   })()`);
-  check('restyle: a page\'s one class beats the warn edge and the title size of a banner', restyled.said.edge === 'rgb(1, 2, 3)' && restyled.said.title === '31px' && restyled.before.edge !== 'rgb(1, 2, 3)', restyled);
+  check('restyle: a page\'s one class beats the warn tint and the title size of a banner', restyled.said.tint === 'rgb(1, 2, 3)' && restyled.said.wash === 'none' && restyled.said.title === '31px' && restyled.before.tint !== 'rgb(1, 2, 3)', restyled);
   const underReset = await read(`(() => {
     const style = document.createElement('style');
     style.textContent = 'button { border: 0; background: none; } input, select, textarea { border: 0; }';
@@ -805,9 +885,22 @@ async function main() {
   await press('#gallery-piece-crate');
   // A window's classes are drawn only while it is open.
   await press('#gallery-open-journal');
+  // A small bubble's are drawn only while words have no room: the crowd leaves some without.
+  await press('#gallery-said-crowd');
+  // Every surface that floats over the page stands on an opaque floor under its panel, so nothing behind it can be read.
+  const floors = await read(`(() => {
+    const alphaOf = (color) => { const parts = color.match(/[\\d.]+/g).map(Number); return parts.length > 3 ? parts[3] : 1; };
+    return ['#gallery-crate-menu .ui-context-menu', '#gallery-window-journal', '#gallery-sheet'].map((selector) => {
+      const surface = document.querySelector(selector);
+      if (!surface) return { selector, missing: true };
+      return { selector, floor: getComputedStyle(surface).backgroundColor, floorAlpha: alphaOf(getComputedStyle(surface).backgroundColor), panel: getComputedStyle(surface, '::before').backgroundColor, under: getComputedStyle(surface, '::before').zIndex };
+    });
+  })()`);
+  check('floating surfaces: a context menu, a window and a bottom sheet each stand on an opaque floor, their panel laid between it and their words', floors.every((surface) => !surface.missing && surface.floorAlpha === 1 && surface.panel !== 'rgba(0, 0, 0, 0)' && surface.under === '-1'), floors);
   const absentClasses = await page.evaluate((rows) => rows.flatMap((row) => row.classes.filter((name) => !document.querySelector('.gallery .' + name)).map((name) => row.component + ' ' + name)), promised);
   await page.mouse.move(0, 0);
   await read(`(document.querySelector('#gallery-crate-menu .ui-menu-close').click(), true)`);
+  await press('#gallery-said-crowd');
   check('promised surface: every class kit/README.md promises for every component that installs rules through ui.css is drawn by the gallery', promised.length === 40 && absentClasses.length === 0, absentClasses);
   check('banner: the dismiss word is the caller\'s when given and Dismiss when not', await read(`(() => { const label = (id) => document.querySelector('#' + id + ' .ui-button').textContent.trim(); return label('gallery-inline-banner') === 'Dismiss' && label('gallery-spoken-banner') === 'Fermer'; })()`));
 

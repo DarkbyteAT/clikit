@@ -213,11 +213,23 @@
     { id: 'knight', mark: 'K', name: 'Knight', left: 118, top: 190 },
     { id: 'crate', mark: 'C', name: 'Crate', left: 160, top: 40 },
   ]);
+  /** Two more pieces that join the board when the crowd comes, hemmed in among the others so their words have no room. */
+  const DEMO_CROWD = Object.freeze([
+    { id: 'scout', mark: 'S', name: 'Scout', left: 64, top: 120 },
+    { id: 'warden', mark: 'W', name: 'Warden', left: 118, top: 120 },
+  ]);
   /** What the two speakers say, in turn: short lines and one long enough to be cut to three lines. */
   const DEMO_LINES = Object.freeze({
     archer: ['Hold the bridge!', 'Two on the left, behind the cart.', 'If the gate falls before the bells ring, we fall back to the mill and hold the stairs until the river rises.'],
     knight: ['On me.', 'Shields up!', 'I will keep them busy; you find the lever.'],
   });
+  /** What the crowd says, all at once and at length, so the later speakers are left with no room for their words. */
+  const DEMO_CROWD_LINES = Object.freeze({
+    scout: 'Riders on the north road, six of them, with a wagon and two dogs; they will reach the ford before dusk.',
+    warden: 'Nobody crosses the bridge until the mayor says so, and the mayor is asleep, so nobody crosses at all.',
+  });
+  /** Who speaks first: a later speaker keeps clear of every earlier one, never the other way (two would chase each other). */
+  const DEMO_SPEAKING_ORDER = Object.freeze(['archer', 'knight', 'scout', 'warden']);
 
   /** @param {{left: number, top: number}} piece @returns {{left: number, top: number, width: number, height: number}} its box on the board */
   const tokenBoxOf = (piece) => ({ left: piece.left, top: piece.top, width: DEMO_TOKEN_PX, height: DEMO_TOKEN_PX });
@@ -234,26 +246,40 @@
     const controlSize = useMeasured(controlSlot);
     const walked = Kit.ui.useSignal(0);
     const lineAt = Kit.ui.useSignal(0);
+    const isCrowded = Kit.ui.useSignal(false);
     const shown = Kit.ui.useSignal({ archer: true, knight: true });
-    const places = Kit.ui.useSignal({ archer: null, knight: null });
+    const firstSpeaker = Kit.ui.useSignal(null);
+    const places = Kit.ui.useSignal({});
     const menuOn = Kit.ui.useSignal(null);
     const readout = Kit.ui.useSignal('Nothing chosen yet');
-    const pieces = DEMO_PIECES.map((piece) => (piece.id === 'archer' ? { ...piece, left: piece.left + walked.value } : piece));
+    const allPieces = isCrowded.value ? [...DEMO_PIECES, ...DEMO_CROWD] : DEMO_PIECES;
+    const pieces = allPieces.map((piece) => (piece.id === 'archer' ? { ...piece, left: piece.left + walked.value } : piece));
     const roomBox = { left: DEMO_ROOM_INSET_PX, top: DEMO_ROOM_INSET_PX, width: room.value.width - DEMO_ROOM_INSET_PX * 2, height: room.value.height - DEMO_ROOM_INSET_PX * 2 };
     // The control's box is measured, not assumed: its width is its word's, which a theme or a language changes.
     const control = { left: room.value.width - DEMO_CONTROL_INSET_PX - controlSize.value.width, top: DEMO_CONTROL_INSET_PX, width: controlSize.value.width, height: controlSize.value.height };
     const otherTokens = (id) => pieces.filter((piece) => piece.id !== id).map(tokenBoxOf);
     const placed = (id) => (place) => (places.value = { ...places.value, [id]: place });
+    const wordsOf = (id) => (id in DEMO_CROWD_LINES ? DEMO_CROWD_LINES[id] : DEMO_LINES[id][lineAt.value % DEMO_LINES[id].length]);
+    // Who speaks first: the one whose small bubble was pressed last, then the usual order.
+    const speakingOrder = firstSpeaker.value ? [firstSpeaker.value, ...DEMO_SPEAKING_ORDER.filter((id) => id !== firstSpeaker.value)] : DEMO_SPEAKING_ORDER;
+    const takeOff = (id) => () => (shown.value = { ...shown.value, [id]: false });
+    // A press on a small bubble asks to read its words. They are said whole in the page's own line, as a log would say
+    // them, and the speaker goes first, so its words stand whole beside it wherever they then fit, never over a piece.
+    const readWhole = (id) => () => {
+      firstSpeaker.value = id;
+      readout.value = allPieces.find((piece) => piece.id === id).name + ': ' + wordsOf(id);
+    };
     const bubbleOf = (id) => {
       const piece = pieces.find((each) => each.id === id);
-      // The first speaker keeps its place and the second gives way: two surfaces that each kept clear of the other would
-      // chase each other round their tokens.
-      const earlier = id === 'knight' && shown.value.archer ? places.value.archer : null;
-      const taken = earlier ? [control, earlier] : [control];
-      const words = DEMO_LINES[id][lineAt.value % DEMO_LINES[id].length];
+      // Words never cover a piece: with no room clear of them they stand as a small ellipsis instead. Earlier speakers keep
+      // their places and later ones give way: two surfaces that each kept clear of the other would chase each other round
+      // their tokens.
+      const earlier = speakingOrder.slice(0, speakingOrder.indexOf(id)).filter((each) => shown.value[each] && places.value[each]).map((each) => places.value[each]);
+      const words = wordsOf(id);
       // Keyed by the line: a new line is a new bubble, placed afresh; the same line keeps its side while its speaker walks.
-      return html`<${Anchored} key=${id + lineAt.value} id=${'gallery-said-' + id} box=${tokenBoxOf(piece)} room=${roomBox} taken=${taken} avoid=${[otherTokens(id)]} onPlace=${placed(id)}>
-        ${(place) => html`<${Bubble} tailToward=${place.tail} onPress=${() => (shown.value = { ...shown.value, [id]: false })}>${words}<//>`}
+      return html`<${Anchored} key=${id + lineAt.value} id=${'gallery-said-' + id} box=${tokenBoxOf(piece)} room=${roomBox} taken=${[control, ...otherTokens(id), ...earlier]} onPlace=${placed(id)}
+        smaller=${(place) => html`<${Bubble} small tailToward=${place.tail} onPress=${readWhole(id)}>${words}<//>`}>
+        ${(place) => html`<${Bubble} tailToward=${place.tail} onPress=${takeOff(id)}>${words}<//>`}
       <//>`;
     };
     const closeMenu = () => (menuOn.value = null);
@@ -266,14 +292,14 @@
       if (piece.id === 'crate') menuOn.value = piece.id;
     };
     const crate = pieces.find((piece) => piece.id === 'crate');
-    const bubblesShown = Object.keys(DEMO_LINES).filter((id) => shown.value[id]);
+    const bubblesShown = speakingOrder.filter((id) => shown.value[id]);
     return html`<div class="gallery-demo">
       <div ref=${board} id="gallery-board" class="gallery-board">
         ${pieces.map((piece) => html`<button key=${piece.id} type="button" id=${'gallery-piece-' + piece.id} class="gallery-piece" aria-label=${piece.name} style=${{ left: piece.left + 'px', top: piece.top + 'px' }} onClick=${(event) => openMenu(event, piece)} onContextMenu=${(event) => openMenu(event, piece)}>${piece.mark}</button>`)}
         <span ref=${controlSlot} class="gallery-board-control" style=${{ top: DEMO_CONTROL_INSET_PX + 'px', right: DEMO_CONTROL_INSET_PX + 'px' }}><${Button} id="gallery-board-control" hint="Fit the board">Fit<//></span>
         ${room.value.width > 0 ? bubblesShown.map(bubbleOf) : null}
         ${menuOn.value && room.value.width > 0
-          ? html`<${Anchored} id="gallery-crate-menu" box=${tokenBoxOf(crate)} room=${roomBox} side="right" whenFull="cover" taken=${[control]} avoid=${[Object.keys(DEMO_LINES).filter((id) => shown.value[id] && places.value[id]).map((id) => places.value[id])]}>
+          ? html`<${Anchored} id="gallery-crate-menu" box=${tokenBoxOf(crate)} room=${roomBox} side="right" whenFull="cover" taken=${[control]} avoid=${[speakingOrder.filter((id) => shown.value[id] && places.value[id]).map((id) => places.value[id])]}>
               <${ContextMenu} title="Crate" about="Wooden, nailed shut" onClose=${closeMenu}>
                 <${MenuRow} label="Open" keycap="O" onPress=${chose('Open')} />
                 <${MenuRow} label="Push" note="5 ft" keycap="P" onPress=${chose('Push')} />
@@ -286,9 +312,14 @@
       <${Cluster}>
         <${Button} id="gallery-said-next" onClick=${() => {
           lineAt.value += 1;
-          shown.value = { archer: true, knight: true };
+          shown.value = { archer: true, knight: true, scout: isCrowded.value, warden: isCrowded.value };
+          firstSpeaker.value = null;
         }}>Next line<//>
         <${Button} id="gallery-said-walk" onClick=${() => (walked.value += DEMO_WALK_PX)}>Walk<//>
+        <${Button} id="gallery-said-crowd" pressed=${isCrowded.value} onClick=${() => {
+          isCrowded.value = !isCrowded.value;
+          shown.value = { ...shown.value, scout: isCrowded.value, warden: isCrowded.value };
+        }}>Crowd<//>
         <span class="gallery-note" id="gallery-board-readout">${readout.value}</span>
       <//>
     </div>`;
@@ -859,7 +890,7 @@
             <${MeasuredDemo} />
           <//>
 
-          <${GallerySection} title="Over a board" note="A surface stood beside a thing, clear of the board's control and of other words: speech with a tail, and a short menu on a thing (press or right-click the crate). A press on a bubble takes it off.">
+          <${GallerySection} title="Over a board" note="A surface stood beside a thing, clear of the board's control and of other words: speech with a tail, and a short menu on a thing (press or right-click the crate). A press on a bubble takes it off. Words with no room clear of the pieces stand as a small pulsing ellipsis (try Crowd): a press says them whole in the line under the board, and lets that speaker speak first.">
             <${OverBoardDemo} />
           <//>
 

@@ -43,7 +43,7 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [ui/core.js](#uicorejs) (30) - Kit ui core: the foundation every component in kit/ui/ stands on.
 - [ui/parts-logic.js](#uiparts-logicjs) (7) - Kit ui parts logic: the pure decisions shared by the small parts of the component library.
 - [ui/scroll.js](#uiscrolljs) (2) - Kit ui scroll: the scrollable pane.
-- [ui/anchor-logic.js](#uianchor-logicjs) (7) - Kit ui anchor logic: where a small surface stands beside a box, inside a room, clear of what it must not cover.
+- [ui/anchor-logic.js](#uianchor-logicjs) (8) - Kit ui anchor logic: where a small surface stands beside a box, inside a room, clear of what it must not cover.
 - [ui/popover.js](#uipopoverjs) (3) - Kit ui popover: a little more, on request, next to the thing it is about.
 - [ui/keycap.js](#uikeycapjs) (1) - Kit ui keycap: the key that does the same as a control, drawn as a small key cap.
 - [ui/icon.js](#uiiconjs) (1) - Kit ui icon: a line drawing from a path or from a product's own table of drawings.
@@ -6600,7 +6600,8 @@ const stop = Kit.ui.scrollable(listElement, { snap: 'start', label: 'Recipes' })
 > Kit ui anchor logic: where a small surface stands beside a box, inside a room, clear of what it must not cover.
 >
 > Owns:  `Kit.uiLogic.placeBeside` (the clearest place beside a box: a side, a corner and where a tail meets the box,
->        or null when no place is free, or with `whenFull: 'cover'` the place that covers least), `spaceBeside` (how much room each side of a box has), `sharedArea` (how
+>        or null when no place is free, or with `whenFull: 'cover'` the place that covers least), `placeBesideOrSmaller`
+>        (the whole surface where it fits, else a smaller stand-in of it, else nothing), `spaceBeside` (how much room each side of a box has), `sharedArea` (how
 >        much two boxes overlap), `tailChecked` (a tail's edge and offset, checked) and `ANCHOR_SIDES`.
 > Does not own: drawing or measuring (`Kit.ui.Anchored` measures its child and stands it where this says), or which
 >        boxes a product counts as taken or would rather keep clear (the caller hands them in).
@@ -6651,6 +6652,23 @@ chosen anew.
 ```js
 placeBeside({ box: { left: 100, top: 100, width: 40, height: 40 }, size: { width: 80, height: 30 }, room: { left: 0, top: 0, width: 400, height: 300 } });
 // { side: 'above', left: 80, top: 60, width: 80, height: 30, tail: { edge: 'bottom', at: 40 }, along: 0 }
+```
+
+### `Kit.uiLogic.placeBesideOrSmaller(placing)`
+
+The place for a surface or, when the whole of it has no free place, for a smaller stand-in of it (a bubble's
+ellipsis in place of its words): the whole surface first, then the stand-in, each through placeBeside with the same
+room, taken boxes, tiers and held side. Only when neither has a free place is nothing drawn.
+
+- `placing` *Parameters\<typeof placeBeside\>[0] & {smaller?: ?{width: number, height: number}}* - what placeBeside takes, `size` being the whole surface's, and `smaller`: the stand-in's size, CSS pixels; left out when there is no stand-in, null while it has not been measured yet
+
+**Returns** *{place: ?AnchorPlace, isSmaller: boolean}* `isSmaller`: the stand-in is what is drawn, at `place`; with no place it is drawn unseen (to be measured, or because it has no free place either)
+
+**Complexity** twice placeBeside's at most: O(S·K·n) time and O(S·K) space
+
+```js
+placeBesideOrSmaller({ box: token, size: words, smaller: dots, room: board, taken: controls });
+// { place: { side: 'above', ... }, isSmaller: true } when only the dots fit
 ```
 
 ### `Kit.uiLogic.spaceBeside(box, room, gap = ANCHOR_GAP_PX)`
@@ -7637,7 +7655,7 @@ Closes every dialog opened through openDialog (the HUD's dispose() calls this wh
 >        results (`ui.banner`). The queue's rules are pure (kit/ui/logic.js) and unit-tested.
 >
 > @layer presentation
-> @needs core ui ui/logic ui/parts-logic ui/core ui/button
+> @needs core ui ui/logic ui/parts-logic ui/core ui/icon ui/button
 
 ### `Kit.ui.Banner({ tone, urgency, ...rest })`
 
@@ -7649,9 +7667,9 @@ what is being read out unless you say `urgency="polite"`; any other banner waits
 - `props.title` *string* - the first line
 - `[props.text]` *string* - a second line of detail
 - `[props.mostLines]` *number* - cut the words to this many lines with an ellipsis, for a banner floating over something on a small screen; the whole words stay a tap away (they take the focus and show whole) and are the title for a pointer. Left out, the words are never cut
-- `[props.tone]` *'good'\|'warn'\|'bad'* - colours the edge; leave out for a neutral banner
+- `[props.tone]` *'good'\|'warn'\|'bad'* - tints the surface with the tone's colour and leads with its sign (a cross in a ring, a triangle, a tick), so the tones differ in shape as well as colour; leave out for a neutral banner
 - `[props.urgency]` *'polite'\|'assertive'* - how hard it is read out, apart from how it looks: `assertive` interrupts (role alert), `polite` waits (role status). Left out it follows the tone, so a "bad" banner is assertive and the others polite
-- `[props.icon]` *\** - drawn before the text, as decoration only (hidden from assistive technology): put the meaning in the title
+- `[props.icon]` *\** - drawn before the text in place of the tone's sign, as decoration only (hidden from assistive technology): put the meaning in the title
 - `[props.action]` *{label: string, onClick: function(): void}* - a button on the banner
 - `[props.onDismiss]` *function(): void* - shows a dismiss button that calls this; you stop drawing the banner
 - `[props.dismissLabel='Dismiss']` *string* - the word on that button
@@ -23235,7 +23253,7 @@ html`<${Row} label="Torch" value="3" note="Burns for one hour"><${Button} onClic
 > Kit ui anchored: a small surface stood beside a box, inside a room, clear of what it must not cover.
 >
 > Owns:  `Kit.ui.Anchored` (measures its child and stands it at the clearest place beside a box, holding the side
->        it first chose while the box moves) and `Kit.ui.AnchoredAt` (stands its child at a place already found,
+>        it first chose while the box moves, or stands a smaller stand-in there when the child has no free place) and `Kit.ui.AnchoredAt` (stands its child at a place already found,
 >        for a caller that places several surfaces in one pass).
 > Does not own: the choice of a place (`Kit.uiLogic.placeBeside`, pure, in ui/anchor-logic.js), what is drawn there
 >        (a Bubble, a ContextMenu, a label), or which boxes count as taken: the caller hands them in.
@@ -23246,14 +23264,16 @@ html`<${Row} label="Torch" value="3" note="Burns for one hour"><${Button} onClic
 > @layer presentation
 > @needs core ui ui/anchor-logic ui/core
 
-### `Kit.ui.Anchored({ box, room, taken = [], avoid = [], side, gap, whenFull, onPlace, children, class: className, id })`
+### `Kit.ui.Anchored({ box, room, taken = [], avoid = [], side, gap, whenFull, smaller, onPlace, children, class: className, id })`
 
 A small surface beside a box: over it first, then under, right and left, inside `room`, touching none of `taken`
 and never the box itself, and of the free places the one covering least of `avoid`, tier by tier. The side it first
 takes is held while it is up, so it follows its box and does not jump when something walks under it; it is chosen
-anew only when its side has no free place left. When no place is free it is not shown (`onPlace(null)`): say the
+anew only when its side has no free place left. When no place is free, a `smaller` stand-in is drawn in its stead
+where one is free (a bubble's ellipsis for its words), and with none it is not shown (`onPlace(null)`): say the
 same thing elsewhere, as a log does for speech. A surface that must open, as a menu the person asked for, says
-`whenFull="cover"` and stands where it covers least instead. It measures its child after every drawing.
+`whenFull="cover"` and stands where it covers least instead. It measures what it draws after every drawing; the
+whole child is measured while it is drawn, so key the part by its words when they change.
 
 - `props` *Object*
 - `props.box` *PlaceBox* - what it stands beside, in CSS pixels of the element it is drawn in
@@ -23262,8 +23282,9 @@ same thing elsewhere, as a log does for speech. A surface that must open, as a m
 - `[props.avoid]` *PlaceBox[][]* - boxes it had best not cover, in tiers, most important first
 - `[props.side]` *'above'\|'below'\|'right'\|'left'* - the side tried first
 - `[props.gap]` *number* - room between the box and the surface, CSS pixels (`Kit.uiLogic.ANCHOR_GAP_PX`, 10, by default)
-- `[props.whenFull='hide']` *'hide'\|'cover'* - when no place is free: not shown, or shown where it covers least
-- `[props.onPlace]` *function(?Object): void* - told each new place, null when it has none: what a caller needs to keep later surfaces clear of this one. Hand a place on to the surfaces drawn after it only, never back: two surfaces that each kept clear of the other would chase each other round their boxes
+- `[props.whenFull='hide']` *'hide'\|'cover'* - when no place is free: not shown (or its `smaller` shown), or shown where it covers least
+- `[props.smaller]` *\*\|function(Object): \** - what stands in for the child when the child has no free place: a function is handed its place, as `children` is. Placed the same way; when it has no free place either, nothing is shown. Give it a press that says the whole where it is read whole (a log), and let that surface go first, so the whole stands wherever it then fits
+- `[props.onPlace]` *function(?Object): void* - told each new place, null when it has none: what a caller needs to keep later surfaces clear of this one. Hand a place on to the surfaces drawn after it only, never back: two surfaces that each kept clear of the other would chase each other round their boxes. A stand-in's place is told too
 - `props.children` *\*\|function(Object): \** - what stands there; a function is handed the place, whose `tail` a Bubble points with
 - `[props.class]` *string* - extra CSS classes
 - `[props.id]` *string*
@@ -23274,7 +23295,14 @@ html`<${Anchored} box=${tokenBox} room=${boardBox} taken=${controls}>
 <//>`
 ```
 
-### `Kit.ui.AnchoredAt({ place, children, elementRef, class: className, id })`
+```js
+html`<${Anchored} box=${tokenBox} room=${boardBox} taken=${[...controls, ...otherTokens]}
+  smaller=${(place) => html`<${Bubble} small tailToward=${place.tail} onPress=${sayInLog}>${words}<//>`}>
+  ${(place) => html`<${Bubble} tailToward=${place.tail}>${words}<//>`}
+<//>`
+```
+
+### `Kit.ui.AnchoredAt({ place, children, elementRef, isSmaller = false, class: className, id })`
 
 A child stood at a place already found. With no place it is drawn unseen (so it can still be measured), takes no
 press and is not read out.
@@ -23283,6 +23311,7 @@ press and is not read out.
 - `props.place` *?AnchorPlace* - where it stands, from `Kit.uiLogic.placeBeside`; null for nowhere
 - `props.children` *\*\|function(Object): \** - what stands there; a function is handed the place (or, with none, a stand-in on the first side so a tail can be drawn while it is measured)
 - `[props.elementRef]` *\** - a ref given the element, for measuring
+- `[props.isSmaller]` *boolean* - what stands there is a stand-in for something larger (said as `data-smaller`)
 - `[props.class]` *string* - extra CSS classes
 - `[props.id]` *string*
 
@@ -23364,7 +23393,8 @@ html`<${MenuRow} label="Move" note="30 ft" keycap="M" onPress=${move} />`
 > Kit ui bubble: words in a rounded surface with a tail toward who or what said them.
 >
 > Owns:  `Kit.ui.Bubble` (the words, cut to a number of lines with an ellipsis, on a surface of their own with a tail
->        leaving one edge; it appears with a short rise, and still under reduced motion; with `onPress`, a press takes
+>        leaving one edge; or, `small`, an ellipsis standing for words that have no room, its dots pulsing (held still
+>        under reduced motion); it appears with a short rise, and still under reduced motion; with `onPress`, a press takes
 >        the press, calls back and reaches nothing under it, and without one every press passes through it).
 > Does not own: where it stands (put it in `Kit.ui.Anchored`, whose place gives the tail), how long it stays or who
 >        sees it (the caller's), or the whole of long words (say them where they can be read whole too, as a log does:
@@ -23373,7 +23403,7 @@ html`<${MenuRow} label="Move" note="30 ft" keycap="M" onPress=${move} />`
 > @layer presentation
 > @needs core ui ui/parts-logic ui/anchor-logic ui/core
 
-### `Kit.ui.Bubble({ children, tailToward = 'bottom', mostLines = BUBBLE_MOST_LINES, onPress, class: className, id })`
+### `Kit.ui.Bubble({ children, tailToward = 'bottom', mostLines = BUBBLE_MOST_LINES, small = false, onPress, class: className, id })`
 
 Words in a rounded surface with a tail toward a point: speech over a token, a label on a pin. Its surface, ink,
 width and text size are tokens (`--ui-bubble-surface`, `--ui-bubble-ink`, `--ui-bubble-width`,
@@ -23384,6 +23414,7 @@ itself for a keyboard.
 - `props.children` *\** - the words
 - `[props.tailToward='bottom']` *AnchorTail\|'top'\|'bottom'\|'left'\|'right'* - the edge the tail leaves from, and how far along it in CSS pixels (the `tail` of an Anchored place); an edge alone puts it in the middle
 - `[props.mostLines=3]` *number* - lines shown before the words are cut with an ellipsis
+- `[props.small=false]` *boolean* - a small bubble with a pulsing ellipsis, for words that have no room (the stand-in `Kit.ui.Anchored` draws through its `smaller`); the words stay in it for a screen reader, and as its title when they are text. Give it an `onPress` that shows the whole line (in a log, and by letting its speaker speak first): a small bubble is a promise of words
 - `[props.onPress]` *function(Event): void* - makes it pressable: a press calls this and goes no further
 - `[props.class]` *string* - extra CSS classes
 - `[props.id]` *string*
@@ -23558,7 +23589,7 @@ bottomSheetToggled(false, tabs) // the selected tab's id
 > Kit ui bottom sheet: a phone's panel along the bottom edge that stays open beside the content, with its tabs.
 >
 > Owns:  `Kit.ui.BottomSheet` (a handle that hides the panel down to its tabs and shows it again, controls of the
->        page's riding its top edge beside the handle, the chosen tab's panel, and a row of up to five tabs with an
+>        page's standing just above its top edge (so they rise and fall with it and never cover it), the chosen tab's panel, and a row of up to five tabs with an
 >        icon, a word and a mark; every tab's panel is drawn and all but the shown one hidden, so what was typed in
 >        one is still there when it is chosen again; Escape hides it and the focus goes to its tab; the arrows,
 >        Home and End move along the tabs).
@@ -23582,7 +23613,7 @@ more than its handle and its tabs, so the content above it is always one press a
 - `props.tabs` *Array\<{id: string, label: string, icon?: \*, content?: \*, selected?: boolean, mark?: string\|number, markTone?: 'good'\|'warn'\|'bad'}\>* - one to five tabs; `selected` is the one shown while open (the first when none is), `content` what it shows
 - `props.open` *boolean* - whether a tab's panel is showing
 - `props.onOpen` *function(?string): void* - called with the tab to show, or null to hide the panel down to its tabs
-- `[props.head]` *\** - the page's controls riding the panel's top edge beside the handle, there whether it is open or not
+- `[props.head]` *\** - the page's controls (a board's Fit, say), standing just above the panel's top edge at its left, over the content: they rise and fall with the panel, are there whether it is open or not, and never cover it
 - `[props.words]` *Partial\<typeof BOTTOM\_SHEET\_WORDS\>* - the handle's spoken words, over the kit's
 - `[props.class]` *string* - extra CSS classes
 - `[props.id]` *string*

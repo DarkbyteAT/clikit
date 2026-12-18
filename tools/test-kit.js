@@ -5756,6 +5756,36 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
       assert.deepStrictEqual([Array.from(whole.attributesOf('data-cut')).filter(Boolean), Array.from(whole.attributesOf('tabindex')).filter((value) => value !== undefined)], [[], []], 'control: uncut, nothing is added');
       assert.match(refusalOf(() => ui.Banner({ title: 'x', mostLines: 0 })), /mostLines is 0/);
     });
+
+    test('Bubble small: a pulsing ellipsis in place of the words, the words kept whole for a reader and a pointer', () => {
+      // Given a line with no room for its words; when it is drawn small; then three dots stand for it and the words stay.
+      const { ui } = overBoardContext().Kit;
+      const small = ui.readView(ui.Bubble({ children: 'Hold the stairs until the river rises.', small: true, onPress: () => {} }));
+      assert.deepStrictEqual(Array.from(small.attributesOf('data-small')).filter(Boolean), ['true']);
+      assert.deepStrictEqual(Array.from(small.attributesOf('class')).filter((name) => /ui-bubble-dots|ui-visually-hidden|ui-bubble-words/.test(name || '')), ['ui-bubble-dots', 'ui-visually-hidden'], 'dots for the eye, the words for a screen reader, no cut words');
+      assert.ok(Array.from(small.attributesOf('aria-hidden')).includes('true'), 'the dots are not read out');
+      assert.ok(small.text.includes('Hold the stairs until the river rises.'), 'the whole line is still in it');
+      assert.deepStrictEqual(Array.from(small.attributesOf('title')).filter(Boolean), ['Hold the stairs until the river rises.'], 'and is its title for a pointer');
+      const whole = ui.readView(ui.Bubble({ children: 'Hold the stairs.' }));
+      assert.deepStrictEqual([Array.from(whole.attributesOf('data-small')).filter(Boolean), Array.from(whole.attributesOf('title')).filter(Boolean)], [[], []], 'control: a bubble is whole unless asked');
+      assert.match(refusalOf(() => ui.Bubble({ children: 'Hm.', small: 'yes' })), /small is "yes"; fix: true or false/);
+    });
+
+    test('Banner tone: a tinted surface and a sign of its own for each tone, so colour is not all that tells them apart', () => {
+      // Given the three tones and none; when each is drawn with no icon of the caller's; then each has its own sign.
+      const { ui } = overBoardContext().Kit;
+      const signOf = (tone) => {
+        const drawn = ui.readView(ui.Banner({ title: 'Said', tone }));
+        return Array.from(drawn.propsOf(ui.Icon), (props) => props.path);
+      };
+      const signs = ['bad', 'warn', 'good'].map(signOf);
+      assert.ok(signs.every((paths) => paths.length === 1), 'one sign each');
+      assert.strictEqual(new Set(signs.flat()).size, 3, 'three different signs');
+      assert.deepStrictEqual(signOf(undefined), [], 'a neutral banner has none');
+      const own = ui.readView(ui.Banner({ title: 'Paused', tone: 'warn', icon: 'hourglass' }));
+      assert.deepStrictEqual([Array.from(own.propsOf(ui.Icon)).length, own.text.includes('hourglass')], [0, true], 'the caller\'s icon replaces the sign');
+      assert.deepStrictEqual(Array.from(ui.readView(ui.Banner({ title: 'Said', tone: 'bad' })).attributesOf('aria-hidden')).filter(Boolean), ['true'], 'the sign is decoration: the words carry the meaning');
+    });
   // ---- kit/ui windows: Window and BottomSheet, and the pure rules under them, read with no browser ----
   {
     const windowsContext = () => componentContext(['ui/parts-logic', 'ui/icon', 'ui/scroll', 'ui/window-logic', 'ui/window', 'ui/bottom-sheet']);
@@ -5934,6 +5964,9 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
       const tabs = [{ id: 'bag', label: 'Bag', content: 'Rope' }];
       const drawn = ui.readView(ui.BottomSheet({ label: 'Panels', tabs, open: false, onOpen: noop, head: 'Fit' }));
       assert.ok(drawn.text.includes('Fit'), 'the head is drawn');
+      const parts = given(drawn, 'class').filter((name) => /^ui-bottom-sheet-(above|head)$/.test(name));
+      assert.deepStrictEqual(parts, ['ui-bottom-sheet-above', 'ui-bottom-sheet-head'], 'the head stands above the panel\'s top edge, apart from the handle\'s row');
+      assert.deepStrictEqual(given(ui.readView(ui.BottomSheet({ label: 'Panels', tabs, open: false, onOpen: noop })), 'class').filter((name) => name === 'ui-bottom-sheet-above'), [], 'control: no head, nothing above');
       const own = ui.readView(ui.BottomSheet({ label: 'Panels', tabs, open: false, onOpen: noop, words: { show: 'Montrer' } }));
       assert.ok(given(own, 'aria-label').includes('Montrer'));
       assert.match(refusalOf(() => ui.BottomSheet({ tabs, open: false, onOpen: noop })), /Kit\.ui\.BottomSheet: label is undefined; fix/);
@@ -6314,6 +6347,28 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     assert.strictEqual(under({ left: 0, top: 100, width: 50, height: 44 }).left, 8, 'kept on screen at the left edge');
     assert.strictEqual(under({ left: 340, top: 100, width: 50, height: 44 }).left, 182, 'kept on screen at the right edge');
     assert.deepStrictEqual([under({ left: 150, top: 700, width: 90, height: 44 }).side, under({ left: 150, top: 700, width: 90, height: 44 }).top], ['above', 592], 'flips above when there is no room below');
+  });
+
+  test('placeBesideOrSmaller: the whole surface where it fits, else its smaller stand-in, else nothing', () => {
+    const { placeBesideOrSmaller } = Kit.uiLogic;
+    const DOTS = { width: 44, height: 30 };
+    // Given room over the token for the dots but not the words (a band taken from the token's top down past its other sides).
+    const tightAbove = { left: 0, top: 0, width: 400, height: 175 };
+    const roomy = placeBesideOrSmaller({ box: TOKEN, size: WORDS, room: ROOM, smaller: DOTS });
+    assert.deepStrictEqual([roomy.isSmaller, plain(roomy.place)], [false, plain(placeBeside({ box: TOKEN, size: WORDS, room: ROOM }))], 'room for the words: the words');
+    const sidesTaken = [{ left: 0, top: 140, width: 400, height: 35 }, { left: 0, top: 0, width: 95, height: 175 }, { left: 145, top: 0, width: 255, height: 175 }];
+    const squeezed = placeBesideOrSmaller({ box: TOKEN, size: { width: 80, height: 60 }, room: tightAbove, taken: sidesTaken, smaller: { width: 30, height: 30 } });
+    assert.strictEqual(squeezed.isSmaller, true, 'no room for the words: the stand-in');
+    assert.ok(squeezed.place && squeezed.place.width === 30 && sidesTaken.every((kept) => !touches(squeezed.place, kept)) && !touches(squeezed.place, TOKEN), 'placed through placeBeside, clear of what is taken and of its box');
+    assert.strictEqual(placeBeside({ box: TOKEN, size: { width: 80, height: 60 }, room: tightAbove, taken: sidesTaken }), null, 'control: the words alone have no place there');
+    const unmeasured = placeBesideOrSmaller({ box: TOKEN, size: { width: 80, height: 60 }, room: tightAbove, taken: sidesTaken, smaller: null });
+    assert.deepStrictEqual([unmeasured.isSmaller, unmeasured.place], [true, null], 'a stand-in not measured yet is drawn unplaced, so it can be measured');
+    const nowhere = placeBesideOrSmaller({ box: TOKEN, size: WORDS, room: { left: 90, top: 90, width: 60, height: 60 }, smaller: DOTS });
+    assert.deepStrictEqual([nowhere.isSmaller, nowhere.place], [true, null], 'no room even for the stand-in: nothing is drawn');
+    const none = placeBesideOrSmaller({ box: TOKEN, size: { width: 80, height: 60 }, room: tightAbove, taken: sidesTaken });
+    assert.deepStrictEqual([none.isSmaller, none.place], [false, null], 'without a stand-in: what placeBeside says, nothing');
+    const asked = placeBesideOrSmaller({ box: TOKEN, size: { width: 80, height: 60 }, room: tightAbove, taken: sidesTaken, smaller: DOTS, whenFull: 'cover' });
+    assert.deepStrictEqual([asked.isSmaller, asked.place && asked.place.covers], [false, true], 'whenFull cover (the person asked to read it): the whole words, where they cover least');
   });
 
   test('spaceBeside and sharedArea: the room on each side of a box, and the overlap of two', () => {
