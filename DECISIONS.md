@@ -2981,3 +2981,41 @@ declarations of the maker and fragment as JSX factories, and the quiet loading o
 - **`AnchoredAt` is exported** for a caller that places several surfaces in one pass with `placeBeside` itself.
 - **Revisit if** a page needs a surface that keeps clear of later ones too (then place them together in one pass), or
   a menu taller than its room (it scrolls inside today).
+
+## Windows: a floating window that is not modal, and a phone's bottom panel kept open, each a part of its own
+
+- **Window is not the kit's `Dialog`.** Options: `Dialog` without `showModal` (the native element's non-modal `show()`
+  gives no Escape, no focus return and keeps the dialog's centred card); a new part. Chosen: a new part on a `<section
+  role="dialog">`, as tabletop tools draw their sheets and journals (a title bar with icon buttons over a body that
+  scrolls). It takes the focus as it opens, closes on Escape and on its close button, gives the focus back to what
+  had it, and keeps Tab inside while the focus is in it (`focusWrapped`); a pointer still reaches the page around it,
+  so it never traps the person. Cost: a page with two windows decides which is on top itself (`onRaise` says which
+  was pressed); the gallery does it with a class, so no element is moved and no focus is lost.
+- **A window's place is an offset from the home the page's layout gives it**, `{ dx, dy }` in CSS pixels, controlled
+  (`offset`, `onMove`). Options: the window placing itself absolutely (two rules for one place, and a page's grid
+  of homes would be lost); an offset drawn with the `translate` property. Chosen: the offset, so the page's own
+  `transform` is untouched. A drag or a nudge is kept inside the element the window stands in: its left and top edges
+  and its bar always stay in, and where both ends cannot hold, the left edge and the bar win, since the title and
+  the close button are there. A window left past an edge when its area shrinks is moved back in.
+- **Dragged by its whole bar; moved by the keyboard from its grip.** Options: the grip alone (a small target, and
+  not how tabletop windows move); the whole bar with no keyboard way. Chosen: a press anywhere on the bar that is
+  not one of its buttons drags it, and the grip is a button whose arrows move it `WINDOW_NUDGE_PX` (16px, a line of
+  text).
+- **BottomSheet is not the kit's `Sheet`.** `Sheet` is modal; a phone's panel of tabs stays open beside the board.
+  It is controlled the way `ChoiceRow` is: each tab says whether it is `selected`, `open` says whether its panel
+  shows, and one callback, `onOpen(id)` or `onOpen(null)`, carries both a press on a tab and the handle. Each tab
+  carries its `content`, as `Tabs`' tabs do, rather than one `children` for all; unlike `Tabs`, every tab's panel
+  is drawn and the others hidden, so what was typed in one is there when it is chosen again. At most five tabs, as
+  the platform conventions have, and a mark of at most three characters ("99+"), each refused with the fix. Escape
+  hides it and the focus goes to its tab; Tab is not kept inside it, since it is the page's own panel and the board
+  must stay reachable from the keyboard. A `head` carries the page's controls along its top edge, beside the handle,
+  so they are there when it is hidden. Its open height is a token, `--ui-sheet-most` (55dvh).
+- **A field lets Escape and Tab go on.** Every kit field stopped every key from reaching the page, so a game's keys
+  were not steered by typing; it also kept a window or a panel around the field from closing on Escape and from keeping
+  Tab inside. Neither key is a game key (`kit/input.js` reads directions, Space and Enter), so both now go on; every
+  other key is still stopped. Found by the browser checks, which a Node test of the window alone could not see.
+- **No older copy moved.** No draggable window or tabbed bottom panel existed in the kit. `Kit.look.panel.Panel` is
+  a single scrollable dock, at the bottom in portrait and at the side in landscape, hidden whole by a button: not a
+  tabbed phone panel, so its callers stay on it.
+- **Revisit if** a page needs a window resized by a corner, or a panel dragged up and down by its handle as well as
+  pressed.

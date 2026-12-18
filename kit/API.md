@@ -170,6 +170,9 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [ui/anchored.js](#uianchoredjs) (2) - Kit ui anchored: a small surface stood beside a box, inside a room, clear of what it must not cover.
 - [ui/context-menu.js](#uicontext-menujs) (2) - Kit ui context menu: the short menu that opens on a thing, as a right click or a long press opens one.
 - [ui/bubble.js](#uibubblejs) (1) - Kit ui bubble: words in a rounded surface with a tail toward who or what said them.
+- [ui/window-logic.js](#uiwindow-logicjs) (10) - Kit ui window logic: the pure decisions behind the kit's windows, a floating window and a phone's bottom panel.
+- [ui/bottom-sheet.js](#uibottom-sheetjs) (2) - Kit ui bottom sheet: a phone's panel along the bottom edge that stays open beside the content, with its tabs.
+- [ui/window.js](#uiwindowjs) (2) - Kit ui window: a floating window over a page's play, moved by its bar, as a tabletop's sheets and journals are.
 - [ui/gallery.js](#uigalleryjs) (0) - Kit ui gallery: every component of kit/ui/ in every state, on one screen, under any skin.
 - [shell.js](#shelljs) (3) - Kit shell: the renderer, the frame loop, the game lifecycle and the menu.
 - [ui/menu.js](#uimenujs) (0) - Kit ui menu: the main menu's list of games, built from the component library (its first real consumer).
@@ -23393,6 +23396,255 @@ html`<${Anchored} box=${token} room=${board}>${(at) => html`<${Bubble} tailTowar
 
 - **AnchorTail** - where a tail leaves a surface (ui/anchor-logic.js)
 
+## ui/window-logic.js
+
+> Kit ui window logic: the pure decisions behind the kit's windows, a floating window and a phone's bottom panel.
+>
+> Owns:  `Kit.uiLogic` members for windows: how far a window may move each way inside its area (windowRoomOf), where a
+>        move or a drag leaves it (windowMoved), how far an arrow key moves it (windowNudgeOf, WINDOW_NUDGE_PX), where
+>        Tab goes at either end of the controls inside it (focusWrapped), and a bottom panel's tabs checked
+>        (bottomSheetChecked, BOTTOM_SHEET_MOST_TABS, TAB_MARK_MOST_CHARACTERS), the tab it shows (bottomSheetTabOf)
+>        and what its handle asks for (bottomSheetToggled).
+> Does not own: any element, event or measurement (ui/window.js and ui/bottom-sheet.js measure boxes and apply these
+>        answers), or where a window stands at first (the page's layout puts it; a move is an offset from there).
+>
+> Pure: runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core ui/logic ui/parts-logic
+
+### `Kit.uiLogic.WINDOW_NUDGE_PX`
+
+How far one press of an arrow key moves a window, CSS pixels: about a line of text, so a few presses clear a token.
+
+### `Kit.uiLogic.BOTTOM_SHEET_MOST_TABS`
+
+The most tabs along a phone's bottom panel: the platform conventions stop at five, past which a tab's words are cut.
+
+### `Kit.uiLogic.TAB_MARK_MOST_CHARACTERS`
+
+The longest mark on a tab, in characters: room for "99+" on the corner of an icon, and no sentence.
+
+### `Kit.uiLogic.windowRoomOf(windowBox, areaBox, barHeight)`
+
+How far a window may move each way before it leaves its area. Its bar must stay inside at the bottom, so a window
+can be pulled low and still be taken by its bar.
+
+- `windowBox` *{left: number, top: number, right: number, bottom: number}* - the window's box, as getBoundingClientRect gives it
+- `areaBox` *{left: number, top: number, right: number, bottom: number}* - the box it must stay inside
+- `barHeight` *number* - the height of its bar, CSS pixels
+
+**Returns** *WindowRoom*
+
+**Complexity** O(1) time and space
+
+```js
+windowRoomOf({ left: 100, top: 50, right: 400, bottom: 450 }, { left: 0, top: 0, right: 800, bottom: 600 }, 44) // { left: 100, right: 400, up: 50, down: 506 }
+```
+
+### `Kit.uiLogic.windowMoved(start, moved, room)`
+
+Where a window stands after a move from `start`, kept inside its room. A move of nothing brings back a window
+that is already past an edge (after its area shrank).
+
+- `start` *WindowOffset* - where it stood when the move began
+- `moved` *WindowOffset* - how far the move asks, CSS pixels
+- `room` *WindowRoom* - measured when the move began
+
+**Returns** *WindowOffset*
+
+**Complexity** O(1) time and space
+
+```js
+windowMoved({ dx: 0, dy: 0 }, { dx: 900, dy: 0 }, { left: 100, right: 400, up: 50, down: 506 }) // { dx: 400, dy: 0 }
+```
+
+### `Kit.uiLogic.windowNudgeOf(key)`
+
+How far an arrow key moves a window.
+
+- `key` *string* - a KeyboardEvent.key
+
+**Returns** *?WindowOffset* null for any key that is not an arrow
+
+**Complexity** O(1) time and space
+
+```js
+windowNudgeOf('ArrowLeft') // { dx: -16, dy: 0 }
+```
+
+### `Kit.uiLogic.focusWrapped(index, count, backwards)`
+
+Where Tab takes the focus inside a window, which keeps it while it is open: past the last control back to the
+first, and with Shift past the first to the last. Between them the browser's own order is kept.
+
+- `index` *number* - the focused control among the window's controls; -1 when the window itself has the focus
+- `count` *number* - how many controls the window holds
+- `backwards` *boolean* - whether Shift is held
+
+**Returns** *number* the control to focus, or -1 to let the browser move the focus
+
+**Complexity** O(1) time and space
+
+```js
+focusWrapped(3, 4, false) // 0
+```
+
+### `Kit.uiLogic.bottomSheetChecked(tabs)`
+
+A bottom panel's tabs checked: handed back as they are, or refused with an error naming the tab and the fix.
+
+- `tabs` *SheetTab[]*
+
+**Returns** *SheetTab[]* the same tabs
+
+**Complexity** O(tabs) time and space
+
+```js
+Kit.uiLogic.bottomSheetChecked([{ id: 'bag', label: 'Bag' }, { id: 'chat', label: 'Chat', mark: 2 }])
+```
+
+### `Kit.uiLogic.bottomSheetTabOf(tabs)`
+
+The tab a bottom panel shows when it is open: the selected one, or the first when none is.
+
+- `tabs` *SheetTab[]* - checked tabs
+
+**Returns** *string* its id
+
+**Complexity** O(tabs) time, O(1) space
+
+```js
+bottomSheetTabOf([{ id: 'bag', label: 'Bag' }, { id: 'chat', label: 'Chat', selected: true }]) // 'chat'
+```
+
+### `Kit.uiLogic.bottomSheetToggled(isOpen, tabs)`
+
+What a press of a bottom panel's handle asks for: an open panel hides down to its tabs (null), and a hidden one
+shows its selected tab again.
+
+- `isOpen` *boolean* - whether the panel is open now
+- `tabs` *SheetTab[]* - checked tabs
+
+**Returns** *?string* the tab to show, or null to hide the panel
+
+**Complexity** O(tabs) time, O(1) space
+
+```js
+bottomSheetToggled(false, tabs) // the selected tab's id
+```
+
+### Types
+
+- **WindowOffset** - how far a window stands from its home, in CSS pixels
+  - `dx` *number* - to the right
+  - `dy` *number* - down
+- **WindowRoom** - how far a window may move each way before it leaves its area, in CSS pixels; negative when it is already past that edge
+  - `left` *number*
+  - `right` *number*
+  - `up` *number*
+  - `down` *number* - measured to the window's bar, so its body may go below the area but its bar never does
+- **SheetTab** - one tab of a BottomSheet
+  - `id` *string* - unique in the panel: what onOpen receives
+  - `label` *string* - one or two words under its icon
+  - `[icon]` *\** - its drawing (a Kit.ui.Icon)
+  - `[content]` *\** - what the panel shows while this tab is chosen
+  - `[selected]` *boolean* - the tab the panel shows when it is open; the first when none is
+  - `[mark]` *string\|number* - a count or a short word on the tab, said with its name
+  - `[markTone]` *'good'\|'warn'\|'bad'* - the mark's colour
+
+## ui/bottom-sheet.js
+
+> Kit ui bottom sheet: a phone's panel along the bottom edge that stays open beside the content, with its tabs.
+>
+> Owns:  `Kit.ui.BottomSheet` (a handle that hides the panel down to its tabs and shows it again, controls of the
+>        page's riding its top edge beside the handle, the chosen tab's panel, and a row of up to five tabs with an
+>        icon, a word and a mark; every tab's panel is drawn and all but the shown one hidden, so what was typed in
+>        one is still there when it is chosen again; Escape hides it and the focus goes to its tab; the arrows,
+>        Home and End move along the tabs).
+> Does not own: which tab is chosen or whether the panel is open (the page's state, told through `onOpen`), where
+>        it stands (the page puts it at the bottom of its layer), or what the panels hold. The kit's `Sheet` is modal
+>        and is another thing: this panel leaves the content above it in reach. The decisions are `Kit.uiLogic`'s
+>        (ui/window-logic.js).
+>
+> @layer presentation
+> @needs core ui ui/logic ui/window-logic ui/core
+
+### `Kit.ui.BottomSheet({ label, tabs, open, onOpen, head, words, class: className, id })`
+
+A phone's panel along the bottom edge that stays open beside the content: a handle, the chosen tab's panel and a
+row of tabs. Pressing a tab shows it (`onOpen(id)`); the handle hides the panel down to its tabs (`onOpen(null)`)
+and shows the selected tab again; Escape inside it hides it and puts the focus on its tab. Hidden, it covers no
+more than its handle and its tabs, so the content above it is always one press away.
+
+- `props` *Object*
+- `props.label` *string* - its name for a screen reader, such as "Panels"
+- `props.tabs` *Array\<{id: string, label: string, icon?: \*, content?: \*, selected?: boolean, mark?: string\|number, markTone?: 'good'\|'warn'\|'bad'}\>* - one to five tabs; `selected` is the one shown while open (the first when none is), `content` what it shows
+- `props.open` *boolean* - whether a tab's panel is showing
+- `props.onOpen` *function(?string): void* - called with the tab to show, or null to hide the panel down to its tabs
+- `[props.head]` *\** - the page's controls riding the panel's top edge beside the handle, there whether it is open or not
+- `[props.words]` *Partial\<typeof BOTTOM\_SHEET\_WORDS\>* - the handle's spoken words, over the kit's
+- `[props.class]` *string* - extra CSS classes
+- `[props.id]` *string*
+
+```js
+html`<${BottomSheet} label="Panels" open=${isOpen.value} onOpen=${(id) => { if (id) chosen.value = id; isOpen.value = id !== null; }}
+  tabs=${[{ id: 'bag', label: 'Bag', icon: bagIcon, content: bag, selected: chosen.value === 'bag' }]} />`
+```
+
+### `Kit.ui.BOTTOM_SHEET_WORDS`
+
+The words a bottom panel says until the caller gives its own: the handle's spoken name, open and hidden.
+
+## ui/window.js
+
+> Kit ui window: a floating window over a page's play, moved by its bar, as a tabletop's sheets and journals are.
+>
+> Owns:  `Kit.ui.Window` (a bar of a grip, an icon, the title, a minimize button and a close button over a body that
+>        scrolls; it takes the focus as it opens and keeps Tab inside while the focus is in it, Escape and the close
+>        button close it, and the focus goes back to what had it; dragged by its bar, or moved by the arrow keys on its
+>        grip, and kept inside the element it stands in, its bar always reachable).
+> Does not own: where a window stands at first (the page's layout puts it; `offset` is how far it was moved from
+>        there), which window is on top (`onRaise` says it was pressed; the page orders them), whether it is open
+>        or minimized (the page's state: stop drawing it on onClose). The kit's `Dialog` is modal and is another thing:
+>        a window leaves the rest of the page in reach of the pointer. The decisions are `Kit.uiLogic`'s
+>        (ui/window-logic.js).
+>
+> @layer presentation
+> @needs core ui ui/window-logic ui/core ui/icon
+
+### `Kit.ui.Window({ title, icon, onClose, onMinimize, minimized = false, offset = NOT_MOVED, onMove, onRaise, words, children, class: className, id })`
+
+A floating window: a bar of a grip, an icon, its title, a minimize button and a close button, over a body that
+scrolls. Put it in the element it may move inside (a layer over a board); the page's layout gives it its home and
+`offset` how far it was moved from there. It takes the focus as it opens, keeps Tab inside while the focus is in
+it, closes on Escape and on its close button (calling `onClose` with `'escape'` or `'close'`; stop drawing it
+then), and gives the focus back to what had it. A pointer stays free to press anything outside it.
+
+- `props` *Object*
+- `props.title` *string* - what the window is, on its bar
+- `[props.icon]` *\** - a drawing before the title (a Kit.ui.Icon)
+- `props.onClose` *function(string): void* - called with why it closes; you stop drawing it
+- `[props.onMinimize]` *function(): void* - draws a minimize button, called on a press; you flip `minimized`
+- `[props.minimized=false]` *boolean* - only the bar shows
+- `[props.offset={dx: 0, dy: 0}]` *{dx: number, dy: number}* - how far it stands from its home, CSS pixels
+- `[props.onMove]` *function({dx: number, dy: number}): void* - makes it movable: called with the new offset as its bar is dragged or an arrow is pressed on its grip, and when its area shrinks past it; you store it
+- `[props.onRaise]` *function(): void* - called on any press in it, so the page can put it on top
+- `[props.words]` *Partial\<typeof WINDOW\_WORDS\>* - its spoken words, over the kit's (another language)
+- `[props.children]` *\** - the body
+- `[props.class]` *string* - extra CSS classes
+- `[props.id]` *string*
+
+```js
+html`<${Window} title="Journal" onClose=${close} offset=${moved.value} onMove=${(to) => (moved.value = to)}>
+  <${Rows}>...<//>
+<//>`
+```
+
+### `Kit.ui.WINDOW_WORDS`
+
+The words a window says until the caller gives its own: each button's spoken name, and the grip's verb before the title.
+
 ## ui/gallery.js
 
 > Kit ui gallery: every component of kit/ui/ in every state, on one screen, under any skin.
@@ -23406,7 +23658,7 @@ html`<${Anchored} box=${token} room=${board}>${(at) => html`<${Bubble} tailTowar
 > `bun tools/smoke.js gallery` and the play tools reach it like any other.
 >
 > @layer screens
-> @needs core theme tiling ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover ui/plan ui/grid-view ui/tile-palette ui/icon ui/keycap ui/chip ui/choice-row ui/action-row ui/section ui/inline-form ui/rows ui/measure ui/anchored ui/context-menu ui/bubble
+> @needs core theme tiling ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover ui/plan ui/grid-view ui/tile-palette ui/icon ui/keycap ui/chip ui/choice-row ui/action-row ui/section ui/inline-form ui/rows ui/measure ui/anchored ui/context-menu ui/bubble ui/window ui/bottom-sheet
 
 ## shell.js
 
