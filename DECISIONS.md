@@ -2854,3 +2854,28 @@ is placed by a box estimate, and two lines change its height and its place besid
 **Trade-offs, not verified:** corners of seen ground are rounded and ground within a cell of the edge is dimmer; the first texel beside a one cell hole is about a third lit
 (a faint rim); only fog drawn on squares and hexagons by the node painter and a headless browser were seen, not a phone's GPU or a large hex map's look; a name cut at 3.4 cells
 is cut by an estimate of its letters' width, as before.
+
+## Views without a page: Preact's maker and fragment from the kit, libraries given to Node, and a reader of vnodes
+
+**Decision.** `kit/ui/core.js` hands out Preact's element maker as `Kit.ui.createElement` and its fragment as `Kit.ui.Fragment`,
+beside Preact's hooks, so a JSX file compiles with `jsxFactory: "Kit.ui.createElement"` and `jsxFragmentFactory:
+"Kit.ui.Fragment"` (checked with TypeScript 5.9.3 and the generated declarations). `Kit.ui.h` stays the legacy element
+builder. `ui/core` and the components load where there is no page: in a page a missing library is still warned of,
+while without a document the interface is simply not defined; `css` and the base rules wait for a document, and `sfx`
+adds its two unlock listeners only where `window.addEventListener` exists. A bundle's no-page `window` holds only the
+library globals its selection declares, read from the process's `globalThis`, where a Node test puts them; nothing else
+from the process reaches the kit. `Kit.ui.readView(view)` reads a Preact node tree without calling components: `text` (every
+string and number in props and children, in order), `propsOf(component)` and `attributesOf(name)`.
+**Why.** Generic component parts live in clikit, and clikit's Node tests and the product's need the same interface and
+components where there is no page. `Kit.ui.h` is used by games and themes, so Preact's `h` takes a new name; a template-tag
+stand-in is the private copy the product's owner ruled out. Reading without calling components keeps hooks from needing a
+renderer and matches what the template helper read: every value in order, each component's props and each attribute's values.
+**Rejected.** Renaming the legacy `ui.h` (breaks every game and theme that draws a plain element); reading all of the Node
+global object as `window` (would expose process globals to kit files and change what they see without a page); `load` taking
+libraries as an argument only (an imported bundle has no place to pass one); calling components while reading (a hook throws
+outside a renderer, and a component's own words were never part of the view's template).
+**Cost.** A component's own drawn words are not in `readView(...).text`; `@page` is now only `shell`; the bundle preamble is
+one line longer.
+**Evidence.** `tools/test-kit.js` covers the maker, fragment, hooks, a component loaded without a page, the three readings
+and `sfx`'s guarded listeners; `tools/test-modules.js` covers Node loading, an imported bundle with libraries, the
+declarations of the maker and fragment as JSX factories, and the quiet loading of every file without a page.
