@@ -2970,8 +2970,8 @@ declarations of the maker and fragment as JSX factories, and the quiet loading o
 - **ContextMenu: disabled rows stay focusable (`aria-disabled`) and a row's keycap presses it while the menu has
   focus; a press does not close the menu, the caller does.** As in Foundry and BG3, an unavailable act is listed and
   says why in its note. The hooks (first-row focus, outside press, Escape and Tab, focus back to the opener) live in
-  `MenuHold`, so the drawing reads through `readView` in Node. The first row is focused on the next frames until it
-  can take focus, because the menu is hidden while `Anchored` measures it.
+  `MenuHold`, so the drawing reads through `readView` in Node. By the time the menu's effect runs, `Anchored` has
+  placed it, so its first row can take focus; a menu that must open says `whenFull="cover"`, since a hidden one cannot.
 - **Bubble colours are the theme's ink and panel swapped** (`--ui-bubble-surface`, `--ui-bubble-ink`), so speech
   reads as apart from the page's own panels in every theme without a new colour. Width `min(16rem, 70cqi)`.
 - **Banner gains `mostLines`** for the floating lines of a small screen: the words are cut, carry the whole text in

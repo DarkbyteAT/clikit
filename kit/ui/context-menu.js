@@ -35,9 +35,6 @@
    * drawing reads without a page.
    * @param {{onClose: function(string): void, children: *, id?: string, class?: string}} props
    */
-  /** How many frames the menu tries to focus its first row while it may still be hidden, measuring: a sixth of a second at 60 frames a second, longer than any measure takes. */
-  const FOCUS_TRIES_FRAMES = 10;
-
   const MenuHold = ({ onClose, children, id, class: className }) => {
     const root = useRef(null);
     const latestClose = useRef(onClose);
@@ -45,25 +42,14 @@
     useEffect(() => {
       const node = root.current;
       const opener = /** @type {?HTMLElement} */ (document.activeElement);
-      // The menu may still be hidden while its surface measures where it goes, and a hidden row cannot take focus: so
-      // focus is tried again on the next few frames until it lands.
-      let triesLeft = FOCUS_TRIES_FRAMES;
-      let frame = 0;
-      const focusFirstRow = () => {
-        const first = rowsOf(node)[0];
-        if (!first || node.contains(document.activeElement)) return;
-        first.focus({ preventScroll: true });
-        triesLeft -= 1;
-        if (document.activeElement !== first && triesLeft > 0) frame = requestAnimationFrame(focusFirstRow);
-      };
-      focusFirstRow();
+      const first = rowsOf(node)[0];
+      if (first) first.focus({ preventScroll: true });
       // Caught before the page sees it, so a press on the board under the menu closes the menu and does nothing else first.
       const onOutside = (event) => {
         if (!node.contains(event.target)) latestClose.current('outside');
       };
       document.addEventListener('pointerdown', onOutside, true);
       return () => {
-        cancelAnimationFrame(frame);
         document.removeEventListener('pointerdown', onOutside, true);
         const focusWasInside = node.contains(document.activeElement) || document.activeElement === document.body;
         if (focusWasInside && opener && typeof opener.focus === 'function' && opener.isConnected) opener.focus({ preventScroll: true });
