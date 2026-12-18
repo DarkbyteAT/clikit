@@ -5958,7 +5958,7 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
 // ---- kit/ui/anchor-logic.js: where a surface stands beside a box ----
 {
   loadKitFile('kit/ui/anchor-logic.js');
-  const { placeBeside, spaceBeside, sharedArea, tailChecked, ANCHOR_SIDES } = Kit.uiLogic;
+  const { placeBeside, spaceBeside, sharedArea, tailChecked, ANCHOR_SIDES, ANCHOR_GAP_PX } = Kit.uiLogic;
   const plain = (value) => JSON.parse(JSON.stringify(value));
   const ROOM = { left: 0, top: 0, width: 400, height: 300 };
   const TOKEN = { left: 100, top: 100, width: 40, height: 40 };
@@ -5976,7 +5976,7 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     const nearTop = { ...TOKEN, top: 20 };
     const below = placeBeside({ box: nearTop, size: WORDS, room: ROOM });
     assert.strictEqual(below.side, 'below', 'no room above a token at the top');
-    assert.strictEqual(below.top, 70, 'below it by the gap');
+    assert.strictEqual(below.top, nearTop.top + nearTop.height + ANCHOR_GAP_PX, 'below it by the gap');
     assert.deepStrictEqual(plain(below.tail), { edge: 'top', at: 40 });
     const right = placeBeside({ box: TOKEN, size: WORDS, room: ROOM, side: 'right' });
     assert.deepStrictEqual(plain(right), { side: 'right', left: 150, top: 105, width: 80, height: 30, tail: { edge: 'left', at: 15 }, along: 0 });
@@ -6041,6 +6041,27 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     assert.ok(sharedArea(onlyRight, control) > 0, 'control: where every place covers the control, one is still given');
   });
 
+  test('placeBeside: a place whose tail cannot reach the box is no place', () => {
+    // Given the other three sides taken, and a box taken over the token's place above that leaves free only the places slid
+    // so far left that a tail could not reach the token from them.
+    const sidesTaken = [{ left: 0, top: 145, width: 400, height: 40 }, { left: 55, top: 95, width: 40, height: 50 }, { left: 145, top: 95, width: 40, height: 50 }];
+    const overRight = { left: 104, top: 55, width: 120, height: 40 };
+    assert.strictEqual(placeBeside({ box: TOKEN, size: WORDS, room: ROOM, taken: [...sidesTaken, overRight] }), null);
+    const control = placeBeside({ box: TOKEN, size: WORDS, room: ROOM, taken: sidesTaken });
+    assert.strictEqual(control.side, 'above', 'control: without the box over its place it stands above');
+  });
+
+  test('placeBeside: what it covers is weighed in quarters, so a sliver less covered does not change the side', () => {
+    // Given ground along the top of the place above (9 of its 30 pixels) and along the top of the place below (7.8 of 30),
+    // both in the second quarter, and both sides beside the token taken.
+    const sidesTaken = [{ left: 55, top: 95, width: 40, height: 50 }, { left: 145, top: 95, width: 40, height: 50 }];
+    const groundAbove = { left: 0, top: 60, width: 400, height: 9 };
+    const groundBelow = { left: 0, top: 150, width: 400, height: 7.8 };
+    assert.strictEqual(placeBeside({ box: TOKEN, size: WORDS, room: ROOM, taken: sidesTaken, avoid: [[groundAbove, groundBelow]] }).side, 'above', 'the same quarter: the first side wins');
+    const thinBelow = { ...groundBelow, height: 4 };
+    assert.strictEqual(placeBeside({ box: TOKEN, size: WORDS, room: ROOM, taken: sidesTaken, avoid: [[groundAbove, thinBelow]] }).side, 'below', 'control: a quarter less below moves it there');
+  });
+
   test('placeBeside: null when no place is free, or when a length is not a number', () => {
     const tight = { left: 90, top: 90, width: 60, height: 60 };
     assert.strictEqual(placeBeside({ box: TOKEN, size: WORDS, room: tight }), null, 'a room only a little larger than the box holds nothing beside it');
@@ -6101,7 +6122,9 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     const viewport = { left: 8, top: 8, width: 374, height: 764 };
     const panel = { width: 200, height: 100 };
     const under = (button) => placeBeside({ box: button, size: panel, room: viewport, side: 'below', gap: 8 });
-    assert.deepStrictEqual([under({ left: 150, top: 100, width: 90, height: 44 }).left, under({ left: 150, top: 100, width: 90, height: 44 }).top], [95, 152], 'centred under its anchor');
+    const button = { left: 150, top: 100, width: 90, height: 44 };
+    const centred = under(button);
+    assert.deepStrictEqual([centred.left, centred.top], [button.left + button.width / 2 - panel.width / 2, button.top + button.height + 8], 'centred under its anchor, the gap below it');
     assert.strictEqual(under({ left: 0, top: 100, width: 50, height: 44 }).left, 8, 'kept on screen at the left edge');
     assert.strictEqual(under({ left: 340, top: 100, width: 50, height: 44 }).left, 182, 'kept on screen at the right edge');
     assert.deepStrictEqual([under({ left: 150, top: 700, width: 90, height: 44 }).side, under({ left: 150, top: 700, width: 90, height: 44 }).top], ['above', 592], 'flips above when there is no room below');

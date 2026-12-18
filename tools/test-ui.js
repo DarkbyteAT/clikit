@@ -467,8 +467,10 @@ async function main() {
   await read(`document.querySelector('.gallery [popovertarget]').scrollIntoView({ block: 'center' })`);
   await page.click('.gallery [popovertarget]');
   await settle();
-  const popoverBox = await read(`(() => { const panel = document.querySelector('.ui-popover:popover-open'); if (!panel) return null; const box = panel.getBoundingClientRect(); return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: innerWidth, height: innerHeight }; })()`);
+  const popoverBox = await read(`(() => { const panel = document.querySelector('.ui-popover:popover-open'); if (!panel) return null; const box = panel.getBoundingClientRect(); const button = document.querySelector('.gallery [popovertarget]').getBoundingClientRect(); return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: innerWidth, height: innerHeight, buttonTop: button.top, buttonBottom: button.bottom }; })()`);
   check('popover: opens on screen next to its button', Boolean(popoverBox) && popoverBox.left >= 0 && popoverBox.right <= popoverBox.width && popoverBox.top >= 0 && popoverBox.bottom <= popoverBox.height, popoverBox);
+  const roomUnder = popoverBox && popoverBox.height - popoverBox.buttonBottom >= popoverBox.bottom - popoverBox.top;
+  check('popover: under its button when there is room under it, else over it', Boolean(popoverBox) && (roomUnder ? popoverBox.top >= popoverBox.buttonBottom : popoverBox.bottom <= popoverBox.buttonTop), { popoverBox, roomUnder });
   await shot('popover');
   await page.keyboard.press('Escape');
   await settle();
