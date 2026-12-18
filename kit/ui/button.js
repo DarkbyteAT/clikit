@@ -2,8 +2,9 @@
  * Kit ui button: the one pressable control.
  *
  * Owns:  `Kit.ui.Button`: a native <button> with variants (default, primary, quiet, danger) and the states a
- *        button can be in: pressed (a toggle), disabled, busy; a leading icon slot, a trailing key cap (Keycap),
- *        and a hover line (`hint`, drawn with Tooltip).
+ *        button can be in: pressed (a toggle), disabled, busy, unavailable; a leading icon slot, a trailing key
+ *        cap (Keycap) whose space can be kept while it hides, a hover line (`hint`, drawn with Tooltip), and the
+ *        pointer and focus hooks a page uses to explain the button elsewhere.
  * Does not own: what a press does. Menus of buttons are a `Cluster` (layout.js); a row of exclusive choices is `Tabs`.
  *
  * @layer presentation
@@ -14,18 +15,37 @@
   const { html, read, classes, css, Tooltip, Keycap } = Kit.ui;
 
   /**
+   * An ARIA boolean prop as its attribute text, or undefined when the caller left it out.
+   * @param {*} value the prop's plain value or signal
+   * @returns {string|undefined}
+   */
+  const ariaBoolean = (value) => {
+    const plain = read(value);
+    return plain === undefined ? undefined : String(Boolean(plain));
+  };
+
+  /**
    * A button. Any prop may be a signal.
    * @param {Object} props
    * @param {'button'|'submit'|'reset'} [props.type='button'] the native button type; `submit` lets a form take the press and Enter
    * @param {'default'|'primary'|'quiet'|'danger'} [props.variant='default']
    * @param {boolean} [props.pressed] makes it a toggle and shows it held down (aria-pressed)
    * @param {boolean} [props.disabled]
+   * @param {boolean} [props.unavailable] dimmed and marked aria-disabled="true", but still focusable and pressable so `onClick` fires and a page can say why; unlike `disabled`, which is a native disabled button
    * @param {boolean} [props.busy] work is under way: a spinner leads the words (in place of the icon) and presses are ignored
+   * @param {boolean} [props.expanded] the open state of a button that opens a panel (aria-expanded)
    * @param {string} [props.sub] a small second line (a price, a shortcut)
    * @param {*} [props.icon] drawn before the words, as decoration only (hidden from assistive technology); usually an Icon
    * @param {string} [props.keys] the key that does the same as the button, drawn as a Keycap after the words ("Enter")
+   * @param {boolean} [props.hideKeycap=false] hide the key cap drawn from `keys`, as `hideLabel` hides a field's label
+   * @param {boolean} [props.keepKeycapSpace=false] while `hideKeycap` is true, keep the key cap's width in place hidden so the button does not change width when the cap shows and hides; needs `keys`
+   * @param {string} [props.keyShortcuts] the shortcut that activates the button, announced as aria-keyshortcuts and separate from the drawn key cap `keys`
    * @param {string} [props.hint] a short explanation on hover and keyboard focus, drawn with Tooltip; never a sentence under the label
    * @param {function(MouseEvent): void} [props.onClick]
+   * @param {function(PointerEvent): void} [props.onPointerEnter] called when the pointer enters the button
+   * @param {function(PointerEvent): void} [props.onPointerLeave] called when the pointer leaves the button
+   * @param {function(FocusEvent): void} [props.onFocus] called when the button takes focus
+   * @param {function(FocusEvent): void} [props.onBlur] called when the button loses focus
    * @param {?string} [props.sound='click'] Kit.sfx name played on a press; null for silence
    * @param {string} [props.label] accessible name, for a button whose content is not text
    * @param {string} [props.id]
@@ -36,12 +56,17 @@
    * html`<${Button} pressed=${isMuted} onClick=${toggleMute}>Mute<//>`
    * html`<${Button} hint="Saves the current draft" keys="S">Save<//>`
    */
-  const Button = ({ type = 'button', variant = 'default', pressed, disabled, busy, sub, icon, keys, hint, onClick, sound = 'click', label, id, class: className, children }) => {
+  const Button = ({ type = 'button', variant = 'default', pressed, disabled, unavailable, busy, expanded, sub, icon, keys, hideKeycap = false, keepKeycapSpace = false, keyShortcuts, hint, onClick, onPointerEnter, onPointerLeave, onFocus, onBlur, sound = 'click', label, id, class: className, children }) => {
     const isBusy = Boolean(read(busy));
-    const isPressed = read(pressed);
+    const isUnavailable = Boolean(read(unavailable));
+    const isKeycapShown = !read(hideKeycap);
+    const keepsKeycapSpace = Boolean(read(keepKeycapSpace));
     const hintText = read(hint);
     const iconView = read(icon);
     const keyLabel = read(keys);
+    const hasKeycap = Boolean(keyLabel);
+    const drawsKeycap = hasKeycap && (isKeycapShown || keepsKeycapSpace);
+    const hidesKeycapInPlace = hasKeycap && !isKeycapShown && keepsKeycapSpace;
     const press = (event) => {
       // Presses stay out of the game's canvas input.
       event.stopPropagation();
@@ -54,17 +79,25 @@
       id=${id}
       class=${classes('ui-button', className)}
       data-variant=${variant}
-      aria-pressed=${isPressed === undefined ? undefined : String(Boolean(isPressed))}
+      data-keycap-hidden=${hidesKeycapInPlace ? 'true' : undefined}
+      aria-pressed=${ariaBoolean(pressed)}
+      aria-expanded=${ariaBoolean(expanded)}
+      aria-disabled=${isUnavailable ? 'true' : undefined}
+      aria-keyshortcuts=${read(keyShortcuts)}
       aria-busy=${isBusy ? 'true' : undefined}
       aria-label=${label}
       disabled=${Boolean(read(disabled))}
       onClick=${press}
+      onPointerEnter=${onPointerEnter}
+      onPointerLeave=${onPointerLeave}
+      onFocus=${onFocus}
+      onBlur=${onBlur}
     >
       <span class="ui-button-body">
         ${isBusy ? html`<span class="ui-button-spinner" aria-hidden="true"></span>` : null}
         ${iconView && !isBusy ? html`<span class="ui-button-icon" aria-hidden="true">${iconView}</span>` : null}
         <span class="ui-button-text">${children}</span>
-        ${keyLabel ? html`<${Keycap} keys=${keyLabel} class="ui-button-key" />` : null}
+        ${drawsKeycap ? html`<${Keycap} keys=${keyLabel} class="ui-button-key" />` : null}
       </span>
       ${read(sub) ? html`<small>${read(sub)}</small>` : null}
     </button>`;
@@ -89,6 +122,11 @@
     .ui-button[data-variant="quiet"] { background: transparent; border-color: transparent; box-shadow: none; text-decoration: underline; text-underline-offset: 3px; }
     .ui-button[data-variant="danger"] { border-color: var(--hot); color: var(--hot); }
     .ui-button:disabled { opacity: .5; filter: saturate(.4); cursor: not-allowed; }
+    /* Unavailable is not disabled: it stays focusable and pressable so a page can say why, so it is dimmed less, without the disabled cursor,
+       and its edge is dashed so it reads apart from a disabled button without relying on how dim either is. */
+    .ui-button[aria-disabled="true"]:not(:disabled) { opacity: .65; filter: saturate(.45); border-style: dashed; }
+    /* A hidden key cap keeps its box so the button does not change width under the pointer. */
+    .ui-button[data-keycap-hidden="true"] .ui-button-key { visibility: hidden; }
     .ui-button[aria-busy="true"] { cursor: progress; }
     /* The spinner stands in the flow before the words, where an icon would, so it never covers the label. */
     .ui-button-spinner {
