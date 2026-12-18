@@ -16,10 +16,11 @@
   /**
    * A button. Any prop may be a signal.
    * @param {Object} props
+   * @param {'button'|'submit'|'reset'} [props.type='button'] the native button type; `submit` lets a form take the press and Enter
    * @param {'default'|'primary'|'quiet'|'danger'} [props.variant='default']
    * @param {boolean} [props.pressed] makes it a toggle and shows it held down (aria-pressed)
    * @param {boolean} [props.disabled]
-   * @param {boolean} [props.busy] work is under way: shows a spinner and ignores presses
+   * @param {boolean} [props.busy] work is under way: a spinner leads the words (in place of the icon) and presses are ignored
    * @param {string} [props.sub] a small second line (a price, a shortcut)
    * @param {*} [props.icon] drawn before the words, as decoration only (hidden from assistive technology); usually an Icon
    * @param {string} [props.keys] the key that does the same as the button, drawn as a Keycap after the words ("Enter")
@@ -35,7 +36,7 @@
    * html`<${Button} pressed=${isMuted} onClick=${toggleMute}>Mute<//>`
    * html`<${Button} hint="Saves the current draft" keys="S">Save<//>`
    */
-  const Button = ({ variant = 'default', pressed, disabled, busy, sub, icon, keys, hint, onClick, sound = 'click', label, id, class: className, children }) => {
+  const Button = ({ type = 'button', variant = 'default', pressed, disabled, busy, sub, icon, keys, hint, onClick, sound = 'click', label, id, class: className, children }) => {
     const isBusy = Boolean(read(busy));
     const isPressed = read(pressed);
     const hintText = read(hint);
@@ -49,7 +50,7 @@
       if (onClick) onClick(event);
     };
     const button = html`<button
-      type="button"
+      type=${type}
       id=${id}
       class=${classes('ui-button', className)}
       data-variant=${variant}
@@ -60,7 +61,8 @@
       onClick=${press}
     >
       <span class="ui-button-body">
-        ${iconView ? html`<span class="ui-button-icon" aria-hidden="true">${iconView}</span>` : null}
+        ${isBusy ? html`<span class="ui-button-spinner" aria-hidden="true"></span>` : null}
+        ${iconView && !isBusy ? html`<span class="ui-button-icon" aria-hidden="true">${iconView}</span>` : null}
         <span class="ui-button-text">${children}</span>
         ${keyLabel ? html`<${Keycap} keys=${keyLabel} class="ui-button-key" />` : null}
       </span>
@@ -88,10 +90,10 @@
     .ui-button[data-variant="danger"] { border-color: var(--hot); color: var(--hot); }
     .ui-button:disabled { opacity: .5; filter: saturate(.4); cursor: not-allowed; }
     .ui-button[aria-busy="true"] { cursor: progress; }
-    .ui-button[aria-busy="true"] .ui-button-text { opacity: .35; }
-    .ui-button[aria-busy="true"]::after {
-      content: ""; position: absolute; width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent;
-      animation: ui-spin .7s linear infinite;
+    /* The spinner stands in the flow before the words, where an icon would, so it never covers the label. */
+    .ui-button-spinner {
+      flex: none; box-sizing: border-box; width: calc(var(--ui-icon-size) * .8); height: calc(var(--ui-icon-size) * .8); border-radius: 50%;
+      border: 2px solid currentColor; border-right-color: transparent; animation: ui-spin .7s linear infinite;
     }
     @keyframes ui-spin { to { transform: rotate(1turn); } }
   `, { lowSpecificity: true });
