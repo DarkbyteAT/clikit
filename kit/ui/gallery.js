@@ -10,12 +10,12 @@
  * `bun tools/smoke.js gallery` and the play tools reach it like any other.
  *
  * @layer screens
- * @needs core theme tiling ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover ui/plan ui/grid-view ui/tile-palette ui/icon ui/keycap ui/chip ui/choice-row ui/action-row ui/section ui/inline-form ui/rows ui/measure ui/anchored ui/context-menu ui/bubble
+ * @needs core theme tiling ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover ui/plan ui/grid-view ui/tile-palette ui/icon ui/keycap ui/chip ui/choice-row ui/action-row ui/section ui/inline-form ui/rows ui/measure ui/anchored ui/context-menu ui/bubble ui/window ui/bottom-sheet
  */
 (() => {
   if (!Kit.ui.html) return;
   const { html, signal, computed, css } = Kit.ui;
-  const { ScrollPane, Button, Stack, Cluster, Empty, Meter, Progress, Stat, Pips, Tabs, Card, List, Grid, TextField, TextArea, Select, FileField, Toggle, Slider, Banner, Disclosure, Dialog, Sheet, Popover, Tooltip, ConfirmPanel, AmountStepper, GridView, TilePalette, Icon, Keycap, Chip, ChoiceRow, ActionRow, Section, Heading, Note, InlineForm, Rows, Row, Anchored, Bubble, ContextMenu, MenuRow } = Kit.ui;
+  const { ScrollPane, Button, Stack, Cluster, Empty, Meter, Progress, Stat, Pips, Tabs, Card, List, Grid, TextField, TextArea, Select, FileField, Toggle, Slider, Banner, Disclosure, Dialog, Sheet, Popover, Tooltip, ConfirmPanel, AmountStepper, GridView, TilePalette, Icon, Keycap, Chip, ChoiceRow, ActionRow, Section, Heading, Note, InlineForm, Rows, Row, Anchored, Bubble, ContextMenu, MenuRow, Window, BottomSheet } = Kit.ui;
   const { useRef, useMeasured } = Kit.ui;
 
   const BACKDROP_COLOR = 0x1b2440;
@@ -155,6 +155,11 @@
     plus: 'M12 5v14M5 12h14',
     dot: 'M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6z',
     wait: 'M7 4h10M7 20h10M8 4c0 5 8 5 8 8s-8 3-8 8M16 4c0 5-8 5-8 8s8 3 8 8',
+    book: 'M6 4h10a2 2 0 0 1 2 2v14H8a2 2 0 0 1-2-2zM6 18a2 2 0 0 1 2-2h10',
+    bag: 'M6 8h12l-1 12H7zM9 8V6a3 3 0 0 1 6 0v2',
+    note: 'M6 4h12v16H6zM9 9h6M9 13h6M9 17h3',
+    chat: 'M4 5h16v11H9l-5 4z',
+    people: 'M9 11a3 3 0 1 0 0-6a3 3 0 0 0 0 6zM3 20a6 6 0 0 1 12 0M16 5a3 3 0 0 1 0 6M17 14a6 6 0 0 1 4 6',
   });
   /** The gallery's choice row: a chosen option, an unchosen one, a hint, and one disabled option. */
   const DEMO_SORTS = [
@@ -304,6 +309,113 @@
       ${isUp('quiet') ? html`<${Banner} id="gallery-banner-quiet" title="Your marks were cleared." onDismiss=${dismiss('quiet')} />` : null}
       ${isUp('cut') ? html`<div class="gallery-narrow"><${Banner} id="gallery-banner-cut" tone="warn" mostLines=${1} title="The map could not be read" text="Its tiles name a picture that is not in the folder you chose." onDismiss=${dismiss('cut')} /></div>` : null}
       ${gone.value.length ? html`<${Button} id="gallery-banners-again" onClick=${() => (gone.value = [])}>Show them again<//>` : null}
+    </div>`;
+  };
+
+  /** The window demo's light choices: one row of three, as a lantern's settings might be. */
+  const DEMO_LIGHTS = Object.freeze([{ id: 'dim', label: 'Dim' }, { id: 'bright', label: 'Bright' }, { id: 'out', label: 'Out' }]);
+  /** A pretend journal's entries. Made-up places, no product's. */
+  const DEMO_ENTRIES = Object.freeze([
+    { id: 'one', label: 'Day one', value: 'The bridge' },
+    { id: 'two', label: 'Day two', value: 'The mill' },
+    { id: 'three', label: 'Day three', value: 'The river' },
+  ]);
+  /** Where the demo's windows stand before anyone moves them: at the homes their classes give. */
+  const WINDOWS_AT_HOME = Object.freeze({ journal: { dx: 0, dy: 0 }, lantern: { dx: 0, dy: 0 } });
+
+  /**
+   * A pretend desk with a piece on it and two windows a person opens from the buttons under it: a journal (an icon,
+   * minimize, a field) and a lantern's settings. The one pressed last is on top; the piece stays in reach of the pointer.
+   * A component of its own, because it holds which windows are open, where they were moved and how each was closed.
+   */
+  const WindowsDemo = () => {
+    const open = Kit.ui.useSignal([]);
+    const offsets = Kit.ui.useSignal(WINDOWS_AT_HOME);
+    const isMinimized = Kit.ui.useSignal(false);
+    const light = Kit.ui.useSignal('dim');
+    const readout = Kit.ui.useSignal('No window closed yet');
+    const isOpen = (id) => open.value.includes(id);
+    // The open list is the order of the windows from the bottom up: the last is on top.
+    const toTop = (id) => {
+      if (open.value[open.value.length - 1] !== id) open.value = [...open.value.filter((each) => each !== id), id];
+    };
+    const closeOne = (id) => (why) => {
+      open.value = open.value.filter((each) => each !== id);
+      readout.value = 'Closed by: ' + why;
+    };
+    const moveOne = (id) => (to) => (offsets.value = { ...offsets.value, [id]: to });
+    // A class for each place in the open list, so the page orders the windows without moving their elements.
+    const layerOf = (id) => 'gallery-window-layer-' + (open.value.indexOf(id) + 1);
+    const journal = html`<${Window}
+      id="gallery-window-journal"
+      class=${'gallery-window-journal ' + layerOf('journal')}
+      title="Journal"
+      icon=${html`<${Icon} path=${DEMO_ICONS.book} />`}
+      offset=${offsets.value.journal}
+      onMove=${moveOne('journal')}
+      onRaise=${() => toTop('journal')}
+      minimized=${isMinimized.value}
+      onMinimize=${() => (isMinimized.value = !isMinimized.value)}
+      onClose=${closeOne('journal')}
+    >
+      <${Rows} label="Entries">${DEMO_ENTRIES.map((entry) => html`<${Row} key=${entry.id} label=${entry.label} value=${entry.value} />`)}<//>
+      <${TextField} id="gallery-journal-note" label="Note" />
+    <//>`;
+    const lantern = html`<${Window}
+      id="gallery-window-lantern"
+      class=${'gallery-window-lantern ' + layerOf('lantern')}
+      title="Lantern"
+      offset=${offsets.value.lantern}
+      onMove=${moveOne('lantern')}
+      onRaise=${() => toTop('lantern')}
+      onClose=${closeOne('lantern')}
+    >
+      <${ChoiceRow} label="Light" options=${DEMO_LIGHTS.map((option) => ({ ...option, selected: option.id === light.value }))} onChoose=${(id) => (light.value = id)} />
+    <//>`;
+    return html`<div class="gallery-demo">
+      <div id="gallery-desk" class="gallery-desk">
+        <button type="button" id="gallery-desk-piece" class="gallery-piece gallery-desk-piece" aria-label="Archer" onClick=${() => (readout.value = 'Piece pressed')}>A</button>
+        ${isOpen('journal') ? journal : null}
+        ${isOpen('lantern') ? lantern : null}
+      </div>
+      <${Cluster}>
+        <${Button} id="gallery-open-journal" onClick=${() => toTop('journal')}>Journal<//>
+        <${Button} id="gallery-open-lantern" onClick=${() => toTop('lantern')}>Lantern<//>
+        <span class="gallery-note" id="gallery-windows-readout">${readout.value}</span>
+      <//>
+    </div>`;
+  };
+
+  /** What the bottom sheet demo's tabs list. Made-up things and people, no product's. */
+  const DEMO_SHEET_ROWS = Object.freeze({
+    bag: [{ id: 'rope', label: 'Rope', value: '50 ft' }, { id: 'lamp', label: 'Lantern', value: 'Lit' }, { id: 'food', label: 'Rations', value: '3 days' }],
+    chat: [{ id: 'one', label: 'Wren', value: 'Left at the mill?' }, { id: 'two', label: 'Ash', value: 'Yes, then the bridge.' }],
+    party: [{ id: 'wren', label: 'Wren', value: 'Scout' }, { id: 'ash', label: 'Ash', value: 'Healer' }],
+  });
+
+  /**
+   * A pretend phone screen: a piece on a board and, along its bottom, a panel with four tabs and a board control riding
+   * its top edge. The note under Notes is not held by the demo, so it is kept only because the panel keeps every tab.
+   * A component of its own, because it holds which tab is chosen and whether the panel is open.
+   */
+  const BottomSheetDemo = () => {
+    const isOpen = Kit.ui.useSignal(false);
+    const chosen = Kit.ui.useSignal('bag');
+    const onOpen = (id) => {
+      if (id !== null) chosen.value = id;
+      isOpen.value = id !== null;
+    };
+    const rowsOf = (label, rows) => html`<${Rows} label=${label}>${rows.map((row) => html`<${Row} key=${row.id} label=${row.label} value=${row.value} />`)}<//>`;
+    const iconOf = (name) => html`<${Icon} path=${DEMO_ICONS[name]} />`;
+    const tabs = [
+      { id: 'bag', label: 'Bag', icon: iconOf('bag'), content: rowsOf('Bag', DEMO_SHEET_ROWS.bag) },
+      { id: 'notes', label: 'Notes', icon: iconOf('note'), content: html`<${TextField} id="gallery-sheet-note" label="Note" />` },
+      { id: 'chat', label: 'Chat', icon: iconOf('chat'), mark: DEMO_SHEET_ROWS.chat.length, content: rowsOf('Chat', DEMO_SHEET_ROWS.chat) },
+      { id: 'party', label: 'Party', icon: iconOf('people'), content: rowsOf('Party', DEMO_SHEET_ROWS.party) },
+    ].map((tab) => ({ ...tab, selected: tab.id === chosen.value }));
+    return html`<div id="gallery-phone" class="gallery-phone">
+      <button type="button" class="gallery-piece gallery-phone-piece" aria-label="Knight">K</button>
+      <${BottomSheet} id="gallery-sheet" class="gallery-sheet" label="Panels" tabs=${tabs} open=${isOpen.value} onOpen=${onOpen} head=${html`<${Button} id="gallery-sheet-fit" hint="Fit the board">Fit<//>`} />
     </div>`;
   };
 
@@ -754,6 +866,14 @@
           <${GallerySection} title="Banner, four ways" note="A refusal, a line that stands while something waits, a quiet line, and one cut to a line for a small screen: tap its words to read them whole.">
             <${BannerKindsDemo} />
           <//>
+
+          <${GallerySection} title="Windows" note="A window floats over the play and moves by its bar, or by the arrows on its grip. Escape or its cross closes it, and the focus goes back to what opened it.">
+            <${WindowsDemo} />
+          <//>
+
+          <${GallerySection} title="Bottom sheet" note="A phone's panel that stays open beside the board. A tab opens it; its handle or Escape hides it down to its tabs; what was typed in a tab is kept.">
+            <${BottomSheetDemo} />
+          <//>
         </div>
       <//>
     </div>`;
@@ -793,6 +913,19 @@
     }
     .gallery-board-control { position: absolute; display: flex; }
     .gallery-narrow { max-width: 320px; }
+    .gallery-desk, .gallery-phone {
+      position: relative; overflow: hidden; border-radius: var(--radius);
+      background: radial-gradient(circle at 30% 70%, color-mix(in srgb, var(--ui-good) 14%, transparent), transparent 60%), var(--accent-soft);
+    }
+    .gallery-desk { height: 400px; }
+    .gallery-desk-piece { left: 8px; bottom: 8px; }
+    .gallery-window-journal { position: absolute; left: 8px; top: 8px; --ui-window-width: 18rem; max-width: calc(100% - 16px); max-height: calc(100% - 16px); }
+    .gallery-window-lantern { position: absolute; right: 8px; top: 56px; --ui-window-width: 15rem; max-width: calc(100% - 16px); }
+    .gallery-window-layer-1 { z-index: 1; }
+    .gallery-window-layer-2 { z-index: 2; }
+    .gallery-phone { height: 440px; width: 100%; max-width: 390px; }
+    .gallery-phone-piece { left: calc(50% - 22px); top: 72px; }
+    .gallery-sheet { position: absolute; left: 0; right: 0; bottom: 0; --ui-sheet-most: 60%; }
   `);
 
   Kit.register({
