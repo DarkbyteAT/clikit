@@ -276,9 +276,8 @@
     if (held !== null && held !== undefined) sidesInOrder(held.side);
     const measuredSize = size && { left: 0, top: 0, width: size.width, height: size.height };
     if (![box, room, measuredSize, ...taken, ...avoid.flat()].every(isMeasured) || !Number.isFinite(gap)) return null;
-    // The surface never covers its own box: that is what it points at.
-    const blocking = [box, ...taken];
-    const isFree = (place) => blocking.every((kept) => sharedArea(place, kept) === 0);
+    // A place beside the box stands a gap off it, so it never covers its own box: only what is taken can block it.
+    const isFree = (place) => taken.every((kept) => sharedArea(place, kept) === 0);
     const placing = { box, size, room, gap };
     if (held) {
       const heldPlaces = placesOnSide(held.side, placing).filter(isFree);
