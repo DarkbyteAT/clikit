@@ -5494,15 +5494,60 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     assert.deepStrictEqual(Array.from(ui.readView(ui.Button({ type: 'submit', children: 'Send' })).attributesOf('type')), ['submit'], 'a form can ask for a submit button');
   });
 
+  test('Button: pointer and focus handlers pass through; unavailable, expanded and keyShortcuts reach the native button', () => {
+    const { ui } = smallPartsContext().Kit;
+    const handler = () => {};
+    const drawn = ui.readView(ui.Button({ children: 'Explain', onPointerEnter: handler, onPointerLeave: handler, onFocus: handler, onBlur: handler }));
+    ['onPointerEnter', 'onPointerLeave', 'onFocus', 'onBlur'].forEach((name) => {
+      assert.strictEqual(drawn.attributesOf(name)[0], handler, `the button passes ${name} through`);
+    });
+    const pressed = [];
+    const unavailable = ui.readView(ui.Button({ unavailable: true, onClick: () => pressed.push('press'), children: 'Unavailable' }));
+    assert.deepStrictEqual(Array.from(unavailable.attributesOf('aria-disabled')).filter((value) => value !== undefined), ['true'], 'unavailable says aria-disabled');
+    assert.deepStrictEqual(Array.from(unavailable.attributesOf('disabled')).filter(Boolean), [], 'unavailable is not a native disabled button');
+    unavailable.attributesOf('onClick')[0]({ stopPropagation: () => {} });
+    assert.deepStrictEqual(pressed, ['press'], 'a press of an unavailable button still reaches onClick');
+    const disabled = ui.readView(ui.Button({ disabled: true, children: 'Disabled' }));
+    assert.deepStrictEqual(Array.from(disabled.attributesOf('disabled')).filter(Boolean), [true], 'disabled is a native disabled button');
+    assert.deepStrictEqual(Array.from(disabled.attributesOf('aria-disabled')).filter((value) => value !== undefined), [], 'disabled is not marked unavailable');
+    assert.deepStrictEqual(Array.from(ui.readView(ui.Button({ expanded: true, children: 'Open' })).attributesOf('aria-expanded')), ['true']);
+    assert.deepStrictEqual(Array.from(ui.readView(ui.Button({ expanded: false, children: 'Shut' })).attributesOf('aria-expanded')), ['false']);
+    assert.deepStrictEqual(Array.from(ui.readView(ui.Button({ children: 'Plain' })).attributesOf('aria-expanded')).filter((value) => value !== undefined), [], 'expanded is left out when not given');
+    assert.deepStrictEqual(Array.from(ui.readView(ui.Button({ keyShortcuts: 'Alt+K', children: 'Shortcut' })).attributesOf('aria-keyshortcuts')), ['Alt+K'], 'keyShortcuts is announced as aria-keyshortcuts');
+  });
+
+  test('Button: a hidden key cap can keep its space so the button does not change width', () => {
+    const { ui } = smallPartsContext().Kit;
+    const shown = ui.readView(ui.Button({ keys: 'K', children: 'Hold' }));
+    assert.strictEqual(shown.propsOf(ui.Keycap).length, 1, 'a key cap is drawn by default');
+    assert.deepStrictEqual(Array.from(shown.attributesOf('data-keycap-hidden')).filter((value) => value !== undefined), [], 'a shown key cap is not marked hidden');
+    const idle = ui.readView(ui.Button({ keys: 'K', hideKeycap: true, keepKeycapSpace: true, children: 'Hold' }));
+    assert.strictEqual(idle.propsOf(ui.Keycap).length, 1, 'an idle key cap stays drawn to keep its space');
+    assert.deepStrictEqual(Array.from(idle.attributesOf('data-keycap-hidden')), ['true'], 'the button marks the key cap hidden');
+    const gone = ui.readView(ui.Button({ keys: 'K', hideKeycap: true, children: 'Hold' }));
+    assert.strictEqual(gone.propsOf(ui.Keycap).length, 0, 'without keepKeycapSpace a hidden key cap is not drawn');
+    assert.strictEqual(ui.readView(ui.Button({ keys: 'K', hideKeycap: ui.signal(true), keepKeycapSpace: true, children: 'Hold' })).propsOf(ui.Keycap).length, 1, 'hideKeycap may be a signal');
+  });
+
   // ---- kit/ui forms and lists: InlineForm, Rows, Row, Empty line, Card head and foot, TextField ----
   /** The forms and lists parts, with every file they load. */
-  const formsContext = () => componentContext(['ui/parts-logic', 'ui/popover', 'ui/keycap', 'ui/icon', 'ui/chip', 'ui/button', 'ui/action-row', 'ui/section', 'ui/layout', 'ui/collection', 'ui/inline-form', 'ui/rows', 'ui/measure']);
+  const formsContext = () => componentContext(['ui/parts-logic', 'ui/popover', 'ui/keycap', 'ui/icon', 'ui/chip', 'ui/button', 'ui/action-row', 'ui/section', 'ui/layout', 'ui/collection', 'ui/form-logic', 'ui/field', 'ui/inline-form', 'ui/rows', 'ui/measure']);
   const formsRefusalOf = (call) => {
     try {
       call();
       return '';
     } catch (error) {
       return error.message;
+    }
+  };
+  /** Calls a component that uses hooks the way a renderer does, so its view reads through readView without a page. */
+  const componentWithHooks = (context, call) => {
+    const component = { __H: { __: [], __h: [] }, __h: [] };
+    context.preact.options.__r({ __c: component });
+    try {
+      return call();
+    } finally {
+      context.preact.options.__b({});
     }
   };
 
@@ -5517,6 +5562,9 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     assert.strictEqual(drawn.propsOf(ui.Button).length, 1, 'the submit button is the kit\'s Button');
     assert.strictEqual(drawn.propsOf(ui.Button)[0].type, 'submit', 'the button submits the form');
     assert.strictEqual(drawn.propsOf(ui.Button)[0].disabled, false, 'a form can submit by default');
+    assert.strictEqual(drawn.propsOf(ui.Button)[0].keys, undefined, 'no key cap is drawn unless the form names one');
+    const keyed = ui.InlineForm({ onSubmit: () => sent.push('keyed'), submitLabel: 'Add item', submitKeys: 'Enter', children: ui.createElement('input', { id: 'keyed-item' }) });
+    assert.strictEqual(ui.readView(keyed).propsOf(ui.Button)[0].keys, 'Enter', 'the submit button carries the form\'s key cap');
     let prevented = 0;
     const handler = drawn.attributesOf('onSubmit')[0];
     handler({ preventDefault: () => (prevented += 1), stopPropagation: () => {} });
@@ -5530,6 +5578,22 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     assert.match(formsRefusalOf(() => ui.InlineForm({ submitLabel: 'Go' })), /onSubmit/, 'onSubmit is required');
     assert.match(formsRefusalOf(() => ui.InlineForm({ onSubmit: () => {} })), /submitLabel/, 'submitLabel is required');
     assert.match(formsRefusalOf(() => ui.InlineForm({ onSubmit: () => {}, submitLabel: '  ' })), /submitLabel/, 'blank submit words are refused');
+  });
+
+  test('TextField: inputRef reaches the input, and onFocus and onBlur pass through', () => {
+    const context = formsContext();
+    const { ui } = context.Kit;
+    const field = { current: null };
+    const onFocus = () => {};
+    const onBlur = () => {};
+    const drawn = ui.readView(componentWithHooks(context, () => ui.TextField({ label: 'Name', value: 'Rook', inputRef: field, onFocus, onBlur })));
+    assert.strictEqual(drawn.attributesOf('ref')[0], field, 'the ref is given to the input itself');
+    assert.strictEqual(drawn.attributesOf('onFocus')[0], onFocus, 'onFocus reaches the input');
+    assert.strictEqual(drawn.attributesOf('onBlur')[0], onBlur, 'onBlur reaches the input');
+    const plain = ui.readView(componentWithHooks(context, () => ui.TextField({ label: 'Plain' })));
+    assert.deepStrictEqual(Array.from(plain.attributesOf('ref')).filter((value) => value !== undefined), [], 'no ref is invented');
+    assert.deepStrictEqual(Array.from(plain.attributesOf('onFocus')).filter((value) => value !== undefined), [], 'no focus handler is invented');
+    assert.deepStrictEqual(Array.from(plain.attributesOf('onBlur')).filter((value) => value !== undefined), [], 'no blur handler is invented');
   });
 
   test('Rows and Row: a list of rows with a label, a value, a note and its controls', () => {

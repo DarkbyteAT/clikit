@@ -474,11 +474,18 @@
     const isAnimated = signal(true);
     const isMuted = signal(false);
     const isBusy = signal(false);
+    const isExpanded = signal(false);
+    const isKeycapHidden = signal(false);
+    const buttonPressed = signal('none');
+    const pointedButton = signal('');
+    const focusedButton = signal('');
     const isDialogOpen = signal(false);
     const isSheetOpen = signal(false);
     const isRequiredOpen = signal(false);
     const lastAnswer = signal('nothing yet');
     const playerName = signal('Wren');
+    const refFieldText = signal('Rook');
+    const refFieldState = signal('not focused');
     const nameError = computed(() => (playerName.value.trim() ? '' : 'A name is needed to join a table.'));
     const volume = signal(0.6);
     const chosenOre = signal('copper');
@@ -531,6 +538,25 @@
         ? html`<${Banner} id="gallery-inline-banner" title="You can dismiss this one" tone="warn" onDismiss=${() => (isBannerShown.value = false)} />`
         : html`<${Button} id="gallery-banner-again" onClick=${() => (isBannerShown.value = true)}>Show the banner again<//>`;
 
+    /** A field the page focuses through its ref and moves the cursor to the end of, reporting focus and blur. */
+    const RefFieldDemo = () => {
+      const field = useRef(null);
+      const focusAtEnd = () => {
+        const input = field.current;
+        if (!input) return;
+        input.focus();
+        const end = input.value.length;
+        input.setSelectionRange(end, end);
+      };
+      return html`<div class="gallery-demo">
+        <${TextField} id="gallery-ref-field" label="Focus from a ref" value=${refFieldText} inputRef=${field} onFocus=${() => (refFieldState.value = 'focused')} onBlur=${() => (refFieldState.value = 'blurred')} />
+        <${Cluster}>
+          <${Button} id="gallery-ref-focus" onClick=${focusAtEnd}>Focus at end<//>
+          <span class="gallery-note" id="gallery-ref-readout">${refFieldState}</span>
+        <//>
+      </div>`;
+    };
+
     const view = html`<div class="gallery">
       <${ScrollPane} fill id="gallery-scroll" label="Component gallery" safe>
         <div class="gallery-inner">
@@ -571,6 +597,20 @@
             <${Cluster}>
               <${Button} id="gallery-key-button" icon=${html`<${Icon} name="check" icons=${DEMO_ICONS} />`} keys="Enter" onClick=${() => {}}>Confirm<//>
               <${Button} id="gallery-hint-button" hint="Saves the current draft" onClick=${() => Kit.ui.notify('Saved')}>Save<//>
+            <//>
+            <${Cluster}>
+              <${Button} id="gallery-unavailable" unavailable onClick=${() => (buttonPressed.value = 'unavailable')}>Unavailable<//>
+              <${Button} id="gallery-expanded" expanded=${isExpanded} onClick=${() => (isExpanded.value = !isExpanded.value)}>${computed(() => (isExpanded.value ? 'Panel open' : 'Panel shut'))}<//>
+              <${Button} id="gallery-shortcut" keyShortcuts="Alt+K" onClick=${() => (buttonPressed.value = 'shortcut')}>Shortcut<//>
+            <//>
+            <${Cluster}>
+              <${Button} id="gallery-events-button" onPointerEnter=${() => (pointedButton.value = 'events')} onPointerLeave=${() => (pointedButton.value = '')} onFocus=${() => (focusedButton.value = 'events')} onBlur=${() => (focusedButton.value = '')} onClick=${() => (buttonPressed.value = 'events')}>Hover or focus<//>
+              <span class="gallery-note" id="gallery-button-readout">${computed(() => `Pressed: ${buttonPressed.value}; pointed: ${pointedButton.value || 'none'}; focused: ${focusedButton.value || 'none'}`)}</span>
+            <//>
+            <${Cluster}>
+              <${Button} id="gallery-keep-keycap" keys="K" hideKeycap=${isKeycapHidden} keepKeycapSpace onClick=${() => (buttonPressed.value = 'keep')}>Keep key width<//>
+              <${Button} id="gallery-lose-keycap" keys="K" hideKeycap=${isKeycapHidden} onClick=${() => (buttonPressed.value = 'lose')}>Lose key width<//>
+              <${Button} id="gallery-keycap-toggle" onClick=${() => (isKeycapHidden.value = !isKeycapHidden.value)}>Toggle key cap<//>
             <//>
           <//>
 
@@ -682,6 +722,7 @@
               <${Slider} label="Bet" value=${3} min=${1} max=${10} step=${1} format=${(amount) => `${amount} coins`} />
               <${Slider} label="Disabled" value=${0.3} disabled />
             <//>
+            <${RefFieldDemo} />
           <//>
 
           <${GallerySection} title="Many-line text, select, file" note="A statblock pasted here keeps its line ends; the select is the system's own; a file that cannot be read is said in words.">
@@ -868,7 +909,7 @@
           <//>
 
           <${GallerySection} title="Inline form" note="Fields and one button on a line. Enter in a field submits; the button waits until the form can be sent.">
-            <${InlineForm} id="gallery-inline-form" submitLabel="Add" canSubmit=${computed(() => itemName.value.trim() !== '')} onSubmit=${addItem}>
+            <${InlineForm} id="gallery-inline-form" submitLabel="Add" submitKeys="Enter" canSubmit=${computed(() => itemName.value.trim() !== '')} onSubmit=${addItem}>
               <${TextField} id="gallery-inline-name" label="Item" hideLabel placeholder="Item name" value=${itemName} />
               <${TextField} id="gallery-inline-count" class="gallery-count" label="Count" hideLabel type="number" min=${1} inputMode="numeric" value=${itemCount} />
             <//>

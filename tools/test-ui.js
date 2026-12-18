@@ -138,6 +138,60 @@ async function main() {
   })()`);
   check('button: the busy spinner sits beside the words, not over them, and the words stay legible', busyBoxes.spinner && busyBoxes.overlap === 0 && busyBoxes.textOpacity === '1' && busyBoxes.inside, busyBoxes);
 
+  // button: pointer and focus pass-through, unavailable, expanded, keyShortcuts, key cap space
+  const buttonReadout = `document.getElementById('gallery-button-readout').textContent`;
+  const unavailableFacts = await read(`(() => {
+    const button = document.getElementById('gallery-unavailable');
+    const native = [...document.querySelectorAll('.gallery .ui-button')].find((each) => each.disabled && each.textContent.trim() === 'Disabled');
+    const styleOf = (element) => ({ opacity: Number(getComputedStyle(element).opacity), cursor: getComputedStyle(element).cursor, edge: getComputedStyle(element).borderTopStyle });
+    return { ariaDisabled: button.getAttribute('aria-disabled'), nativeDisabled: button.disabled, unavailable: styleOf(button), disabled: native ? styleOf(native) : null };
+  })()`);
+  check('button: unavailable is dimmed, dashed and says aria-disabled without being a native disabled button', unavailableFacts.ariaDisabled === 'true' && unavailableFacts.nativeDisabled === false && unavailableFacts.unavailable.opacity < 1 && unavailableFacts.disabled !== null && unavailableFacts.unavailable.opacity !== unavailableFacts.disabled.opacity && unavailableFacts.unavailable.cursor !== unavailableFacts.disabled.cursor && unavailableFacts.unavailable.edge === 'dashed' && unavailableFacts.disabled.edge !== 'dashed', unavailableFacts);
+  await read(`document.getElementById('gallery-unavailable').scrollIntoView({ block: 'center' })`);
+  await read(`document.getElementById('gallery-unavailable').focus()`);
+  await page.keyboard.press('Enter');
+  await settle();
+  const unavailablePressed = await read(`({ focused: document.activeElement.id, readout: ${buttonReadout} })`);
+  check('button: unavailable takes focus and its press still calls onClick', unavailablePressed.focused === 'gallery-unavailable' && unavailablePressed.readout.includes('Pressed: unavailable'), unavailablePressed);
+  const expandedBefore = await read(`document.getElementById('gallery-expanded').getAttribute('aria-expanded')`);
+  await press('#gallery-expanded');
+  const expandedAfter = await read(`document.getElementById('gallery-expanded').getAttribute('aria-expanded')`);
+  check('button: expanded reports aria-expanded and follows a press', expandedBefore === 'false' && expandedAfter === 'true', { expandedBefore, expandedAfter });
+  check('button: keyShortcuts is announced separately from the drawn key cap', (await read(`document.getElementById('gallery-shortcut').getAttribute('aria-keyshortcuts')`)) === 'Alt+K' && (await read(`Boolean(document.querySelector('#gallery-shortcut .ui-button-key'))`)) === false, await read(`document.getElementById('gallery-shortcut').getAttribute('aria-keyshortcuts')`));
+  await read(`document.getElementById('gallery-events-button').scrollIntoView({ block: 'center' })`);
+  await settle();
+  await page.hover('#gallery-events-button');
+  await settle();
+  const pointedReadout = await read(buttonReadout);
+  await page.mouse.move(0, 0);
+  await settle();
+  const leftReadout = await read(buttonReadout);
+  await read(`document.getElementById('gallery-events-button').focus()`);
+  await settle();
+  const focusedReadout = await read(buttonReadout);
+  await read(`document.getElementById('gallery-events-button').blur()`);
+  await settle();
+  const blurredReadout = await read(buttonReadout);
+  check('button: pointer enter and leave reach the caller', pointedReadout.includes('pointed: events') && leftReadout.includes('pointed: none'), { pointedReadout, leftReadout });
+  check('button: focus and blur reach the caller', focusedReadout.includes('focused: events') && blurredReadout.includes('focused: none'), { focusedReadout, blurredReadout });
+  const keycapWidths = async () => read(`(() => {
+    const width = (id) => document.getElementById(id).getBoundingClientRect().width;
+    const cap = (id) => {
+      const element = document.querySelector('#' + id + ' .ui-button-key');
+      return element ? { visibility: getComputedStyle(element).visibility, width: element.getBoundingClientRect().width } : null;
+    };
+    return { keep: width('gallery-keep-keycap'), lose: width('gallery-lose-keycap'), keepCap: cap('gallery-keep-keycap'), loseCap: cap('gallery-lose-keycap'), hidden: document.getElementById('gallery-keep-keycap').getAttribute('data-keycap-hidden') };
+  })()`);
+  const keycapShown = await keycapWidths();
+  await press('#gallery-keycap-toggle');
+  const keycapHidden = await keycapWidths();
+  await press('#gallery-keep-keycap');
+  const keptPress = await read(buttonReadout);
+  await press('#gallery-keycap-toggle');
+  const keycapBack = await keycapWidths();
+  check('button: keepKeycapSpace keeps one width while the key cap is hidden, and shows it again', Math.abs(keycapHidden.keep - keycapShown.keep) <= 0.5 && Math.abs(keycapBack.keep - keycapShown.keep) <= 0.5 && keycapHidden.keepCap !== null && keycapHidden.keepCap.visibility === 'hidden' && Math.abs(keycapHidden.keepCap.width - keycapShown.keepCap.width) <= 0.5 && keycapHidden.hidden === 'true' && keycapBack.hidden === null && keycapBack.keepCap.visibility === 'visible' && keptPress.includes('Pressed: keep'), { keycapShown, keycapHidden, keycapBack, keptPress });
+  check('control: without keepKeycapSpace the key cap leaves the layout and the button narrows', keycapShown.loseCap !== null && keycapHidden.loseCap === null && keycapHidden.lose < keycapShown.lose - 1, { shown: keycapShown.lose, hidden: keycapHidden.lose });
+
   // small parts: icon, key cap, chip, choice row, action row, section/heading/note, and the button's three extra slots
   const iconFacts = await read(`(() => {
     const byPath = document.getElementById('gallery-icon-path');
@@ -234,8 +288,23 @@ async function main() {
   const optionalFacts = await read(`(() => { const input = document.getElementById('gallery-name'); const locked = document.getElementById('gallery-number-locked'); return { required: input.required, inputMode: input.getAttribute('inputmode'), disabled: input.disabled, lockedDisabled: locked.disabled }; })()`);
   check('text field: required, an input mode and disabled are left out unless asked for, and disabled is drawn when asked', optionalFacts.required === false && optionalFacts.inputMode === null && optionalFacts.disabled === false && optionalFacts.lockedDisabled === true, optionalFacts);
 
+  // text field: a ref reaches the input, and focus and blur report back
+  await read(`document.getElementById('gallery-ref-field').scrollIntoView({ block: 'center' })`);
+  await settle();
+  check('text field: focus and blur are reported to the caller at first', (await read(`document.getElementById('gallery-ref-readout').textContent`)) === 'not focused');
+  await page.click('#gallery-ref-focus');
+  await page.keyboard.type('!');
+  await settle();
+  const refFieldFacts = await read(`(() => { const field = document.getElementById('gallery-ref-field'); return { focused: document.activeElement.id, value: field.value, start: field.selectionStart, end: field.selectionEnd, readout: document.getElementById('gallery-ref-readout').textContent }; })()`);
+  check('text field: inputRef moves the focus into its input with the cursor at the end of its text, and onFocus reaches the caller', refFieldFacts.focused === 'gallery-ref-field' && refFieldFacts.value === 'Rook!' && refFieldFacts.start === 'Rook!'.length && refFieldFacts.end === 'Rook!'.length && refFieldFacts.readout === 'focused', refFieldFacts);
+  await read(`document.getElementById('gallery-ref-field').blur()`);
+  await settle();
+  check('text field: onBlur reaches the caller', (await read(`document.getElementById('gallery-ref-readout').textContent`)) === 'blurred');
+
   const inlineReadout = `document.getElementById('gallery-inline-readout').textContent`;
   const inlineInitial = await read(inlineReadout);
+  const submitKeycap = await read(`(() => { const button = document.querySelector('#gallery-inline-form button[type=submit]'); const cap = button?.querySelector('.ui-button-key'); return { text: cap?.textContent, after: cap ? button.querySelector('.ui-button-text')?.nextElementSibling === cap : false }; })()`);
+  check('inline form: the send button carries the key cap it names, after its words', submitKeycap.text === 'Enter' && submitKeycap.after, submitKeycap);
   const emptyFacts = await read(`(() => ({ disabled: document.querySelector('#gallery-inline-form button[type=submit]').disabled, tag: document.getElementById('gallery-inline-form').tagName.toLowerCase() }))()`);
   await page.locator('#gallery-inline-name').focus();
   await page.keyboard.press('Enter');
