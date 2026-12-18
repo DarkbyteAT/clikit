@@ -68,6 +68,8 @@
     '--ui-bubble-ink': 'var(--panel)', // the words of a speech bubble
     '--ui-bubble-width': 'min(16rem, 70cqi)', // the most width of a bubble: 16rem, and never more than 70 in 100 of the nearest size container (the window where there is none)
     '--ui-bubble-size': '1rem', // the words of a bubble: the page's body size, never smaller
+    '--ui-window-width': '22rem', // the width of a floating window: a column of rows and fields, never wider than where it stands
+    '--ui-sheet-most': '55dvh', // the most height of a phone's bottom panel, open: the content above it keeps nearly half the screen
   };
 
   const libraries = { preact: window.preact, preactHooks: window.preactHooks, htm: window.htm, preactSignals: window.preactSignals };
