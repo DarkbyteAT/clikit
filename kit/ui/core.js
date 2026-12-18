@@ -54,6 +54,10 @@
     '--ui-panel-size': '14px', // the text of a disclosure's panel and of a popover
     '--ui-note-size': '12px', // the line of help, error or count under a field
     '--ui-button-size': '15px', // the label of a button
+    '--ui-icon-size': '18px', // width and height of an icon beside text
+    '--ui-icon-stroke': '2', // line width in the icon's 24-unit square
+    '--ui-keycap-size': '11px', // the label of a key cap
+    '--ui-chip-size': '12px', // the label of a chip
     '--ui-tab-size': '14px', // the label of a tab
     '--ui-heading-size': '22px', // the title of a dialog or sheet
     '--ui-subtitle-size': '17px', // the title line of a card and of an empty state
