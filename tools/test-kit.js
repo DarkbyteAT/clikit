@@ -5262,14 +5262,15 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
 {
   const readFile = (relative) => fs.readFileSync(path.join(__dirname, '..', relative), 'utf8');
   /** A context holding the kit and the component libraries a page would have loaded, with no document: a Node test. */
-  const componentContext = () => {
+  const componentContext = (componentFiles = ['ui/button']) => {
     const context = { console, performance, localStorage: { getItem: () => null, setItem: () => {} } };
     context.window = context;
     vm.createContext(context);
     ['preact.umd.min.js', 'hooks.umd.js', 'htm.umd.js', 'signals-core.min.js', 'signals.min.js'].forEach((file) => vm.runInContext(readFile(`vendor/ui/${file}`), context, { filename: file }));
     vm.runInContext(readFile('kit/core.js'), context, { filename: 'core.js' });
     vm.runInContext('Kit.ui = {};', context);
-    ['theme', 'ui/logic', 'ui/core', 'sfx', 'ui/button'].forEach((name) => vm.runInContext(readFile(`kit/${name}.js`), context, { filename: `${name}.js` }));
+    ['theme', 'ui/logic', 'ui/core', 'sfx'].forEach((name) => vm.runInContext(readFile(`kit/${name}.js`), context, { filename: `${name}.js` }));
+    componentFiles.forEach((name) => vm.runInContext(readFile(`kit/${name}.js`), context, { filename: `${name}.js` }));
     return context;
   };
 
@@ -5330,6 +5331,170 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     vm.runInContext(readFile('kit/sfx.js'), page, { filename: 'sfx.js' });
     assert.deepStrictEqual(listeners, ['pointerdown', 'keydown']);
     assert.strictEqual(typeof page.Kit.sfx.play, 'function');
+  });
+
+  // ---- kit/ui small parts: the same tests with no browser, through readView ----
+  /** The small parts, with every file they load. */
+  const smallPartsContext = () => componentContext(['ui/parts-logic', 'ui/popover', 'ui/keycap', 'ui/icon', 'ui/chip', 'ui/button', 'ui/choice-row', 'ui/action-row', 'ui/section']);
+  /** The error a call throws, as text ('' when it does not throw). */
+  const refusalOf = (call) => {
+    try {
+      call();
+      return '';
+    } catch (error) {
+      return error.message;
+    }
+  };
+
+  test('Icon: draws a path or a name from the caller\'s table, hidden from screen readers', () => {
+    const { ui } = smallPartsContext().Kit;
+    const icons = { check: 'M5 12.5l4.5 4.5L19 7' };
+    const direct = ui.readView(ui.Icon({ path: icons.check }));
+    assert.deepStrictEqual(Array.from(direct.attributesOf('viewBox')), ['0 0 24 24'], 'the 24-unit square is the icon\'s box');
+    assert.deepStrictEqual(Array.from(direct.attributesOf('d')), [icons.check], 'the path is drawn as given');
+    assert.deepStrictEqual(Array.from(direct.attributesOf('aria-hidden')), ['true'], 'an icon is decoration; its control is named in words');
+    const named = ui.readView(ui.Icon({ name: 'check', icons }));
+    assert.deepStrictEqual(Array.from(named.attributesOf('d')), [icons.check], 'a name looks up the caller\'s table');
+    assert.match(refusalOf(() => ui.Icon({ name: 'nope', icons })), /there is no icon "nope".*check/, 'a missing name lists the names the table has');
+    assert.match(refusalOf(() => ui.Icon({ name: 'check' })), /icons/, 'a name without a table is refused with the fix');
+    assert.match(refusalOf(() => ui.Icon({ name: 'toString', icons })), /there is no icon "toString"/, 'only the table\'s own names count, not what every object inherits');
+    assert.match(refusalOf(() => ui.Icon({})), /path/, 'an icon with neither path nor name is refused');
+    assert.match(refusalOf(() => ui.Icon({ path: icons.check, name: 'check', icons })), /either path or name/, 'giving both is refused rather than silently picking one');
+  });
+
+  test('Keycap: draws the key as a kbd with its own class', () => {
+    const { ui } = smallPartsContext().Kit;
+    const drawn = ui.readView(ui.Keycap({ keys: 'Enter' }));
+    assert.deepStrictEqual(Array.from(drawn.attributesOf('class')), ['ui-keycap']);
+    assert.ok(drawn.text.includes('Enter'));
+    assert.deepStrictEqual(Array.from(ui.readView(ui.Keycap({ keys: 'Esc', class: 'mine' })).attributesOf('class')), ['ui-keycap mine']);
+    assert.match(refusalOf(() => ui.Keycap({ keys: '  ' })), /keys/, 'blank key text is refused');
+    assert.match(refusalOf(() => ui.Keycap({})), /keys/);
+  });
+
+  test('Chip: a pill with an optional semantic tone', () => {
+    const { ui } = smallPartsContext().Kit;
+    const plain = ui.readView(ui.Chip({ children: 'Steady' }));
+    assert.deepStrictEqual(Array.from(plain.attributesOf('class')), ['ui-chip']);
+    assert.ok(Array.from(plain.attributesOf('data-tone')).every((tone) => tone === undefined), 'no tone leaves the attribute out');
+    assert.ok(plain.text.includes('Steady'));
+    const good = ui.Chip({ tone: 'good', children: 'Ready' });
+    assert.strictEqual(good.props['data-tone'], 'good');
+    const signalTone = ui.Chip({ tone: ui.signal('bad'), children: 'Blocked' });
+    assert.strictEqual(signalTone.props['data-tone'], 'bad', 'a signal tone is read');
+    assert.match(refusalOf(() => ui.Chip({ tone: 'loud', children: 'X' })), /good.*warn.*bad/, 'an unknown tone is refused naming the tones');
+  });
+
+  test('uiLogic choiceRowChecked: takes a labelled row, refuses duplicate ids, two chosen choices and malformed rows', () => {
+    const { uiLogic } = smallPartsContext().Kit;
+    const options = [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }];
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(uiLogic.choiceRowChecked({ label: 'Pick', options }))), { label: 'Pick', options });
+    assert.match(refusalOf(() => uiLogic.choiceRowChecked({ label: '', options })), /label/, 'an unnamed row is refused');
+    assert.match(refusalOf(() => uiLogic.choiceRowChecked({ label: 'Pick', options: [{ id: 'a', label: 'A' }, { id: 'a', label: 'B' }] })), /id "a".*used twice/, 'an id used twice is named');
+    assert.match(refusalOf(() => uiLogic.choiceRowChecked({ label: 'Pick', options: [{ id: 'a', label: 'A', selected: true }, { id: 'b', label: 'B', selected: true }] })), /one option|at most one|selected/, 'two chosen choices are refused');
+    assert.match(refusalOf(() => uiLogic.choiceRowChecked({ label: 'Pick', options: [{ id: 'a', label: 'A', hint: 7 }] })), /hint/, 'a hint that is not text is refused');
+    assert.match(refusalOf(() => uiLogic.choiceRowChecked({ label: 'Pick', options: 'nope' })), /options/, 'options that are not a list are refused');
+  });
+
+  test('uiLogic choiceRowMoved: arrows step and wrap, skip disabled choices, Home and End jump', () => {
+    const { uiLogic } = smallPartsContext().Kit;
+    const options = [{ id: 'a', label: 'A', selected: true }, { id: 'b', label: 'B' }, { id: 'c', label: 'C', disabled: true }, { id: 'd', label: 'D' }];
+    assert.strictEqual(uiLogic.choiceRowMoved(options, 'a', 'ArrowRight'), 'b');
+    assert.strictEqual(uiLogic.choiceRowMoved(options, 'b', 'ArrowRight'), 'd', 'skips the disabled choice');
+    assert.strictEqual(uiLogic.choiceRowMoved(options, 'd', 'ArrowRight'), 'a', 'wraps to the first enabled choice');
+    assert.strictEqual(uiLogic.choiceRowMoved(options, 'a', 'ArrowLeft'), 'd', 'wraps backwards past the disabled choice');
+    assert.strictEqual(uiLogic.choiceRowMoved(options, 'a', 'End'), 'd', 'End lands on the last choice that can be chosen');
+    assert.strictEqual(uiLogic.choiceRowMoved(options, 'd', 'Home'), 'a');
+    assert.strictEqual(uiLogic.choiceRowMoved(options, 'a', 'x'), null, 'other keys do not move');
+    assert.strictEqual(uiLogic.choiceRowMoved(options, undefined, 'ArrowLeft'), 'd', 'from no choice a backward arrow starts at the last enabled choice');
+  });
+
+  test('ChoiceRow: one radio group, one tab stop, hints and disabled options', () => {
+    const { ui } = smallPartsContext().Kit;
+    const options = [{ id: 'name', label: 'Name', hint: 'A to Z', selected: true }, { id: 'size', label: 'Size' }, { id: 'locked', label: 'Manual', disabled: true }];
+    const drawn = ui.readView(ui.ChoiceRow({ label: 'Sort order', options, onChoose: () => {} }));
+    assert.deepStrictEqual(Array.from(drawn.attributesOf('role')), ['radiogroup', 'radio', 'radio', 'radio'], 'the row is a radio group of radio choices');
+    assert.strictEqual(Array.from(drawn.attributesOf('aria-labelledby')).length, 1, 'the group is named by its label');
+    assert.ok(drawn.text.includes('Sort order'));
+    assert.deepStrictEqual(Array.from(drawn.attributesOf('aria-checked')), ['true', 'false', 'false']);
+    assert.deepStrictEqual(Array.from(drawn.attributesOf('aria-disabled')).filter((value) => value !== undefined), ['true'], 'disabled is said, not hidden from focus moves');
+    assert.deepStrictEqual(Array.from(drawn.attributesOf('tabindex')), [0, -1, -1], 'only the chosen choice is in the Tab order');
+    const secondChosen = options.map((option) => ({ ...option, selected: option.id === 'size' }));
+    assert.deepStrictEqual(Array.from(ui.readView(ui.ChoiceRow({ label: 'Sort order', options: secondChosen })).attributesOf('tabindex')), [-1, 0, -1], 'the Tab stop follows the chosen choice, not the first');
+    const noneChosen = options.map((option) => ({ ...option, selected: false }));
+    assert.deepStrictEqual(Array.from(ui.readView(ui.ChoiceRow({ label: 'Sort order', options: noneChosen })).attributesOf('tabindex')), [0, -1, -1], 'with nothing chosen the first enabled choice is the Tab stop');
+    assert.deepStrictEqual(Array.from(drawn.attributesOf('title')).filter((value) => value !== undefined), ['A to Z'], 'an option hint is its hover title');
+    assert.throws(() => ui.ChoiceRow({ label: 'Sort', options: [{ id: 'a', label: 'A', selected: true }, { id: 'b', label: 'B', selected: true }], onChoose: () => {} }), /one option|at most one|selected/, 'two chosen options are refused');
+  });
+
+  test('ChoiceRow: a press plays the click unless the caller silences it, and a disabled choice is not chosen', () => {
+    const page = smallPartsContext();
+    const { ui } = page.Kit;
+    const played = [];
+    page.Kit.sfx.play = (name) => played.push(name);
+    const options = [{ id: 'name', label: 'Name', selected: true }, { id: 'size', label: 'Size' }, { id: 'locked', label: 'Manual', disabled: true }];
+    const pressOption = (props, index) => {
+      const chosen = [];
+      const radios = ui.readView(ui.ChoiceRow({ ...props, options, onChoose: (id) => chosen.push(id) })).attributesOf('onClick');
+      radios[index]({ stopPropagation: () => {} });
+      return chosen;
+    };
+    assert.deepStrictEqual(pressOption({ label: 'Sort' }, 1), ['size'], 'a press hands back the id');
+    assert.deepStrictEqual(played, ['click'], 'the click is played by default');
+    played.length = 0;
+    assert.deepStrictEqual(pressOption({ label: 'Sort', sound: null }, 1), ['size']);
+    assert.deepStrictEqual(played, [], 'sound null keeps the press silent');
+    assert.deepStrictEqual(pressOption({ label: 'Sort', sound: 'tick' }, 2), [], 'a disabled choice is not chosen');
+    assert.deepStrictEqual(pressOption({ label: 'Sort', sound: 'tick' }, 0), ['name']);
+    assert.deepStrictEqual(played, ['tick'], 'a named sound is the one played');
+  });
+
+  test('ActionRow: lays buttons in a row and refuses two primary buttons', () => {
+    const { ui } = smallPartsContext().Kit;
+    const html = ui.html;
+    const row = ui.ActionRow({ children: [html`<${ui.Button}>Cancel<//>`, html`<${ui.Button} variant="primary">Save<//>`] });
+    const drawn = ui.readView(row);
+    assert.deepStrictEqual(Array.from(drawn.attributesOf('class')), ['ui-action-row']);
+    assert.strictEqual(drawn.propsOf(ui.Button).length, 2, 'the row keeps its buttons as given');
+    assert.match(refusalOf(() => ui.ActionRow({ children: [html`<${ui.Button} variant="primary">A<//>`, html`<${ui.Button} variant="primary">B<//>`] })), /primary/, 'two primary buttons are refused');
+    assert.doesNotThrow(() => ui.ActionRow({ children: html`<${ui.Fragment}><${ui.Button} variant="quiet">A<//><${ui.Button} variant="primary">B<//><//>` }), 'a primary inside a fragment counts once');
+    assert.match(refusalOf(() => ui.ActionRow({ children: html`<${ui.Fragment}><${ui.Button} variant="primary">A<//><${ui.Button} variant="primary">B<//><//>` })), /primary/, 'two inside a fragment are refused too');
+  });
+
+  test('Section, Heading and Note: a group, its heading level and one quiet note', () => {
+    const { ui } = smallPartsContext().Kit;
+    const section = ui.readView(ui.Section({ heading: 'Loadout', children: ui.Note({ children: 'One quiet line.' }) }));
+    assert.ok(Array.from(section.attributesOf('class')).includes('ui-section'), 'the group is a section with its own class');
+    assert.ok(section.text.includes('Loadout'));
+    assert.strictEqual(ui.Heading({ level: 4, children: 'Gear' }).type, 'h4', 'level picks the heading tag');
+    assert.deepStrictEqual(Array.from(ui.readView(ui.Heading({ children: 'Default' })).attributesOf('class')), ['ui-heading']);
+    assert.strictEqual(ui.Heading({ children: 'Default' }).type, 'h3', 'a group heading defaults to level three');
+    assert.strictEqual(ui.readView(ui.Section({ heading: 'Level', level: 4 })).propsOf(ui.Heading)[0].level, 4, 'a section hands its level to its heading');
+    assert.match(refusalOf(() => ui.Heading({ level: 7, children: 'Too deep' })), /1 to 6/, 'a level outside 1 to 6 is refused');
+    assert.match(refusalOf(() => ui.Heading({ level: 2.5, children: 'Half' })), /whole number|1 to 6/, 'a level that is not whole is refused');
+    const note = ui.Note({ tone: 'warn', children: 'Check this.' });
+    assert.deepStrictEqual(Array.from(ui.readView(note).attributesOf('data-tone')), ['warn']);
+    assert.match(refusalOf(() => ui.Note({ tone: 'loud', children: 'X' })), /good.*warn.*bad/, 'an unknown tone is refused');
+  });
+
+  test('Button: an icon before the words, a key cap after them, and a hint drawn with Tooltip', () => {
+    const { ui } = smallPartsContext().Kit;
+    const icon = ui.createElement(ui.Icon, { path: 'M5 12l5 5l9-10' });
+    const withExtras = ui.Button({ keys: 'Enter', icon, children: 'Save' });
+    const drawn = ui.readView(withExtras);
+    assert.ok(Array.from(drawn.attributesOf('class')).includes('ui-button'));
+    assert.ok(Array.from(drawn.attributesOf('class')).includes('ui-button-body'));
+    assert.ok(Array.from(drawn.attributesOf('class')).includes('ui-button-icon'));
+    assert.strictEqual(drawn.propsOf(ui.Keycap).length, 1, 'a key cap is drawn after the words');
+    assert.strictEqual(drawn.propsOf(ui.Keycap)[0].keys, 'Enter');
+    assert.strictEqual(drawn.propsOf(ui.Icon).length, 1, 'the icon slot is drawn');
+    assert.ok(drawn.text.includes('Save'));
+    const hinted = ui.Button({ hint: 'Saves the current draft', children: 'Save' });
+    assert.strictEqual(hinted.type, ui.Tooltip, 'a hint is drawn with the kit\'s Tooltip');
+    const tip = ui.readView(hinted);
+    assert.strictEqual(tip.propsOf(ui.Tooltip)[0].text, 'Saves the current draft');
+    assert.ok(tip.text.includes('Saves the current draft'));
+    assert.strictEqual(ui.Button({ children: 'Plain' }).type, 'button', 'a button with none of the three is still the native button');
   });
 }
 // ---- kit/ui/form-logic.js: the pure decisions behind the form controls (TextArea, Select, FileField) ----

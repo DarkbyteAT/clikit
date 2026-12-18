@@ -122,6 +122,88 @@ async function main() {
   await press('#gallery-busy');
   check('button: busy is announced and shown', (await read(`document.getElementById('gallery-busy').getAttribute('aria-busy')`)) === 'true');
 
+  // small parts: icon, key cap, chip, choice row, action row, section/heading/note, and the button's three extra slots
+  const iconFacts = await read(`(() => {
+    const byPath = document.getElementById('gallery-icon-path');
+    const byName = document.getElementById('gallery-icon-name');
+    return { tag: byPath?.tagName.toLowerCase(), cls: byPath?.classList.contains('ui-icon'), viewBox: byPath?.getAttribute('viewBox'), hidden: byPath?.getAttribute('aria-hidden'), focusable: byPath?.getAttribute('focusable'), pathD: byPath?.querySelector('path')?.getAttribute('d'), namedD: byName?.querySelector('path')?.getAttribute('d') };
+  })()`);
+  check('icon: draws a path or a name from the caller\'s table on the 24-unit square, hidden from screen readers', iconFacts.tag === 'svg' && iconFacts.cls && iconFacts.viewBox === '0 0 24 24' && iconFacts.hidden === 'true' && iconFacts.focusable === 'false' && iconFacts.pathD === 'M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14zM16 16l4 4' && iconFacts.namedD === 'M5 12l5 5L20 7', iconFacts);
+  const keycapFacts = await read(`(() => {
+    const caps = [...document.querySelectorAll('.gallery .ui-keycap')];
+    return { count: caps.length, tags: [...new Set(caps.map((cap) => cap.tagName.toLowerCase()))], texts: caps.map((cap) => cap.textContent), nowrap: caps.every((cap) => getComputedStyle(cap).whiteSpace === 'nowrap'), inButton: Boolean(document.querySelector('#gallery-key-button .ui-keycap')) };
+  })()`);
+  check('key cap: a no-wrap kbd with its own class, inside a button too', ['Enter', 'Esc', 'Shift'].every((key) => keycapFacts.texts.includes(key)) && keycapFacts.tags.join() === 'kbd' && keycapFacts.nowrap && keycapFacts.inButton, keycapFacts);
+  const chipFacts = await read(`[...document.querySelectorAll('.gallery .ui-chip')].map((chip) => ({ text: chip.textContent.trim(), tone: chip.getAttribute('data-tone') }))`);
+  check('chip: each tone is drawn and the neutral one has no tone attribute', chipFacts.some((chip) => chip.tone === null) && chipFacts.some((chip) => chip.text === 'Ready' && chip.tone === 'good') && chipFacts.some((chip) => chip.tone === 'warn') && chipFacts.some((chip) => chip.text === 'Blocked' && chip.tone === 'bad'), chipFacts);
+
+  const choiceState = await read(`(() => {
+    const row = document.getElementById('gallery-choice');
+    const options = [...row.querySelectorAll('.ui-choice-option')];
+    return { group: row.querySelector('[role="radiogroup"]') !== null, checked: options.map((option) => option.getAttribute('aria-checked')), tab: options.map((option) => option.getAttribute('tabindex')), disabled: options.map((option) => option.getAttribute('aria-disabled') === 'true'), titles: options.map((option) => option.getAttribute('title')), readout: document.getElementById('gallery-choice-readout').textContent };
+  })()`);
+  check('choice row: a radio group with one tab stop, a hint title and a disabled choice said', choiceState.group && choiceState.checked.join() === 'true,false,false,false' && choiceState.tab.join() === '0,-1,-1,-1' && choiceState.disabled.join() === 'false,false,false,true' && choiceState.titles[0] === 'Alphabetical' && choiceState.readout.includes('name'), choiceState);
+  await read(`document.querySelectorAll('#gallery-choice .ui-choice-option')[1].click()`);
+  await settle();
+  const chosenByClick = await read(`(() => { const options = [...document.querySelectorAll('#gallery-choice .ui-choice-option')]; return { checked: options.map((option) => option.getAttribute('aria-checked')), readout: document.getElementById('gallery-choice-readout').textContent }; })()`);
+  check('choice row: a click chooses one option', chosenByClick.checked.join() === 'false,true,false,false' && chosenByClick.readout.includes('size'), chosenByClick);
+  await read(`document.querySelectorAll('#gallery-choice .ui-choice-option')[3].click()`);
+  await settle();
+  check('choice row: a disabled option cannot be chosen', (await read(`document.getElementById('gallery-choice-readout').textContent`)).includes('size'));
+  await read(`document.querySelectorAll('#gallery-choice .ui-choice-option')[1].focus()`);
+  await page.keyboard.press('ArrowRight');
+  await settle();
+  const afterArrow = await read(`(() => { const options = [...document.querySelectorAll('#gallery-choice .ui-choice-option')]; return { checked: options.map((option) => option.getAttribute('aria-checked')), focused: document.activeElement.textContent, readout: document.getElementById('gallery-choice-readout').textContent }; })()`);
+  check('choice row: an arrow moves the choice and the focus', afterArrow.checked.join() === 'false,false,true,false' && afterArrow.focused === 'Recent' && afterArrow.readout.includes('recent'), afterArrow);
+  await page.keyboard.press('ArrowRight');
+  await settle();
+  const afterWrap = await read(`(() => { const options = [...document.querySelectorAll('#gallery-choice .ui-choice-option')]; return { checked: options.map((option) => option.getAttribute('aria-checked')), focused: document.activeElement.textContent }; })()`);
+  check('choice row: an arrow wraps past the disabled option to the first', afterWrap.checked.join() === 'true,false,false,false' && afterWrap.focused === 'Name', afterWrap);
+
+  const actionFacts = await read(`(() => {
+    const row = document.getElementById('gallery-action-row');
+    const primaries = (id) => document.querySelectorAll('#' + id + ' .ui-button[data-variant="primary"]').length;
+    return { primary: primaries('gallery-action-row'), quietPrimary: primaries('gallery-action-row-quiet'), display: getComputedStyle(row).display, children: row.querySelectorAll('.ui-button').length };
+  })()`);
+  check('action row: lays buttons in a row and holds at most one primary', actionFacts.primary === 1 && actionFacts.quietPrimary === 0 && actionFacts.display === 'flex' && actionFacts.children >= 2, actionFacts);
+
+  const textFacts = await read(`(() => {
+    const section = document.getElementById('gallery-section');
+    const headings = [...section.querySelectorAll('.ui-heading')];
+    const notes = [...section.querySelectorAll('.ui-note')];
+    return { tag: section.tagName.toLowerCase(), sectionHeading: section.querySelector('.ui-heading')?.tagName.toLowerCase(), headingLevels: headings.map((heading) => heading.tagName.toLowerCase()), headingText: section.querySelector('.ui-heading')?.textContent, noteTones: notes.map((note) => note.getAttribute('data-tone')) };
+  })()`);
+  check('section, heading and note: a group with a heading, heading levels and notes with tones', textFacts.tag === 'section' && textFacts.sectionHeading === 'h3' && textFacts.headingLevels.includes('h2') && textFacts.headingText === 'Loadout' && textFacts.noteTones.includes('good') && textFacts.noteTones.includes('warn') && textFacts.noteTones.includes('bad') && textFacts.noteTones.includes(null), textFacts);
+
+  const hintFacts = await read(`(() => {
+    const button = document.getElementById('gallery-hint-button');
+    const id = button.getAttribute('aria-describedby');
+    const tip = id ? document.getElementById(id) : null;
+    return { id, text: tip?.textContent, role: tip?.getAttribute('role'), visibility: tip ? getComputedStyle(tip).visibility : null };
+  })()`);
+  check('button: a hint describes the button through a tooltip, hidden until shown', hintFacts.text === 'Saves the current draft' && hintFacts.role === 'tooltip' && hintFacts.visibility === 'hidden', hintFacts);
+  await read(`document.getElementById('gallery-hint-button')?.focus()`);
+  await settle();
+  const shownHint = await read(`(() => { const id = document.getElementById('gallery-hint-button')?.getAttribute('aria-describedby'); const tip = id ? document.getElementById(id) : null; return { visibility: tip ? getComputedStyle(tip).visibility : null, opacity: tip ? getComputedStyle(tip).opacity : null }; })()`);
+  check('button: focus shows its hint', shownHint.visibility === 'visible' && Number(shownHint.opacity) > 0.5, shownHint);
+  await read(`document.getElementById('gallery-hint-button')?.blur()`);
+  const tooltipChildFacts = await read(`(() => {
+    const { html, mount, Tooltip } = Kit.ui;
+    const held = { current: null };
+    const view = mount(html\`<\${Tooltip} text="A tip"><button type="button" ref=\${held}>Go</button><//>\`, document.body);
+    const button = view.el.querySelector('button');
+    const facts = { kept: held.current === button && button !== null, describedBy: button?.getAttribute('aria-describedby'), tipId: view.el.querySelector('.ui-tip')?.id, wrapperDescribed: view.el.querySelector('.ui-tooltip')?.hasAttribute('aria-describedby') };
+    view.dispose();
+    return facts;
+  })()`);
+  check('tooltip: a single native child keeps its ref and carries the description itself', tooltipChildFacts.kept && Boolean(tooltipChildFacts.tipId) && tooltipChildFacts.describedBy === tooltipChildFacts.tipId && tooltipChildFacts.wrapperDescribed === false, tooltipChildFacts);
+  const keyButtonFacts = await read(`(() => {
+    const button = document.getElementById('gallery-key-button');
+    const body = button.querySelector('.ui-button-body');
+    return { hasBody: Boolean(body), first: body?.firstElementChild?.className, iconHidden: button.querySelector('.ui-button-icon')?.getAttribute('aria-hidden'), key: button.querySelector('.ui-keycap')?.textContent, keyClass: button.querySelector('.ui-keycap')?.classList.contains('ui-button-key'), text: button.querySelector('.ui-button-text')?.textContent };
+  })()`);
+  check('button: an icon leads the words and a key cap follows them', keyButtonFacts.hasBody && keyButtonFacts.first === 'ui-button-icon' && keyButtonFacts.iconHidden === 'true' && keyButtonFacts.key === 'Enter' && keyButtonFacts.keyClass && keyButtonFacts.text === 'Confirm', keyButtonFacts);
+
   // meters bound to signals
   const meterNow = `document.querySelector('.gallery [role="meter"]').getAttribute('aria-valuenow')`;
   const firstLevel = await read(meterNow);
@@ -390,7 +472,7 @@ async function main() {
   await page.hover('.gallery .ui-grid-board', { position: GRID_POINT });
   const absentClasses = await page.evaluate((rows) => rows.flatMap((row) => row.classes.filter((name) => !document.querySelector('.gallery .' + name)).map((name) => row.component + ' ' + name)), promised);
   await page.mouse.move(0, 0);
-  check('promised surface: every class kit/README.md promises for every component that installs rules through ui.css is drawn by the gallery', promised.length === 23 && absentClasses.length === 0, absentClasses);
+  check('promised surface: every class kit/README.md promises for every component that installs rules through ui.css is drawn by the gallery', promised.length === 31 && absentClasses.length === 0, absentClasses);
   check('banner: the dismiss word is the caller\'s when given and Dismiss when not', await read(`(() => { const label = (id) => document.querySelector('#' + id + ' .ui-button').textContent.trim(); return label('gallery-inline-banner') === 'Dismiss' && label('gallery-spoken-banner') === 'Fermer'; })()`));
 
   // skins and reduced motion
