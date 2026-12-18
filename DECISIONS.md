@@ -2912,3 +2912,37 @@ declarations of the maker and fragment as JSX factories, and the quiet loading o
 - **Sizes of the small parts are tokens.** `--ui-keycap-size` (11px) and `--ui-chip-size` (12px) join the two icon
   tokens in `ui/core.js`. Rejected: hard-coded sizes (a page cannot restyle them without copying the rule) and
   sharing the note size across chips and headings (one token with three meanings).
+
+## Forms and lists: a native one-line form, a list of rows, the empty state as a variant, a framed card, a leaping stepper, and one icon part
+
+- **InlineForm is a native `<form>` with a submit Button.** Options: a row of fields and a Button whose press the
+  caller wires, with its own Enter handling on each field (every caller repeats the key code); a native form (Enter in
+  any field submits through the browser, a screen reader hears a form). Chosen: the form; `Button` gained a native
+  `type` (default `button`, so no existing button submits anything). `canSubmit` false disables the button and ignores
+  a submit that still arrives. Cost: `onSubmit` is called with the event already stopped.
+- **Rows and Row are a `<ul>` of `<li>`.** Options: `List` (a listbox with selection; a row of controls inside an
+  option is wrong to assistive technology); plain divs (no count of items for a screen reader). Chosen: a native list;
+  a row is a label, a value, at most one note, and its controls as children, with no borders between rows.
+- **The one-line empty state is `Empty variant="line"`, not a new part.** Options: a second component (two names for
+  one job); a class on the boxed state (the box's title, text and action would still be drawn). Chosen: a variant that
+  draws one `<p>`; an unknown variant is refused by name.
+- **Card takes `head` and `foot` only when it is not pressable.** A pressable card is a `<button>`, which cannot hold
+  another control, so it throws naming the fix. A card with either is marked `data-framed`, and only such a card wraps:
+  wrapping every card put a long body under its mark.
+- **AmountStepper's `leap`.** Options: a second stepper for large moves; PageUp and PageDown alone (no pointer way);
+  outer buttons and the keys. Chosen: both, landing on the first choosable row at or past the target and stopping at
+  the ends (`amountStepped(rows, amount, direction, by)`); the button words count the leap (`stepUpBy`, `stepDownBy`).
+- **useMeasured returns a signal of `{ width, height }`.** Options: a callback per resize (the caller keeps its own
+  state); a signal (a component that reads it redraws only when a side changes). Chosen: the signal, from one
+  ResizeObserver per mounted component, with a window resize listener where there is no observer.
+- **TextField keeps its `useRef` label id.** DeepSeek's draft dropped the hook so a Node test could call the field;
+  that gave the input a new id on every keystroke's redraw. Chosen: the hook, and the field's new attributes are held
+  in the browser (`tools/test-ui.js`), as hooks throw outside a renderer.
+- **Button's busy spinner stands in the flow, in the icon's place.** Before, an absolutely placed spinner drew over
+  the middle of the label, which was faded to a third. Options: keep the overlay and hide the label (the button's
+  words vanish while it works); a spinner before the words. Chosen: before the words, the words at full strength.
+  Cost: a busy button is about one icon wider while busy.
+- **The creator draws its icons with `Kit.ui.Icon`.** `Kit.creator.Icon` was a private copy of a generic part.
+  The creator keeps its table (`Kit.creator.ICONS`), `drawingOf` (a name the table lacks still draws a dot, where
+  `Kit.ui.Icon` would refuse it) and its three sizes as classes that set `--ui-icon-size` and `--ui-icon-stroke`.
+  Evidence: landscape pictures of the creator before and after differ in no pixel outside the turning figure.

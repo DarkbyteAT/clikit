@@ -39,7 +39,7 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [make.js](#makejs) (1) - Kit make: scene-building helpers.
 - [theme.js](#themejs) (10) - Kit theme: the customisation layer that lets each game's HUD look native to that game.
 - [ui.js](#uijs) (2) - Kit ui: the HUD, built from a few primitives.
-- [ui/logic.js](#uilogicjs) (13) - Kit ui logic: the decisions the components make, as pure functions.
+- [ui/logic.js](#uilogicjs) (14) - Kit ui logic: the decisions the components make, as pure functions.
 - [ui/core.js](#uicorejs) (30) - Kit ui core: the foundation every component in kit/ui/ stands on.
 - [ui/parts-logic.js](#uiparts-logicjs) (5) - Kit ui parts logic: the pure decisions shared by the small parts of the component library.
 - [ui/scroll.js](#uiscrolljs) (2) - Kit ui scroll: the scrollable pane.
@@ -121,7 +121,7 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [creator-session.js](#creator-sessionjs) (8) - Kit creator session: the state and every editing action of a character creator, with no interface in it.
 - [creator-slots.js](#creator-slotsjs) (3) - Kit creator slots: several named characters kept between visits, as plain data over any key-value store.
 - [creator-camera.js](#creator-camerajs) (0) - Kit creator camera: where the stage camera looks and how it gets there, as plain numbers.
-- [creator-icons.js](#creator-iconsjs) (2) - Kit creator icons: a small set of line icons as data, and the component that draws one.
+- [creator-icons.js](#creator-iconsjs) (3) - Kit creator icons: the creator's own line drawings as data, and the sizes it draws them at.
 - [creator-perform.js](#creator-performjs) (2) - Kit creator perform: what the character on the stage is doing, and the picker that chooses it.
 - [creator-controls.js](#creator-controlsjs) (10) - Kit creator controls: the interface generated from the rows of a schema.
 - [creator-stage.js](#creator-stagejs) (5) - Kit creator stage: the part of the screen the character stands in, as components.
@@ -152,7 +152,7 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [light.js](#lightjs) (0) - Kit light: lights on a square board, how brightly each cell is lit, and what each viewer sees by that light.
 - [viewer-view.js](#viewer-viewjs) (11) - Kit viewer view: what one viewer is sent of a scene, made only from what that viewer may see.
 - [map-make.js](#map-makejs) (0) - Kit map make: a map as plain data, the pure edits that make one, the rooms it holds, and the ground that Kit.ui.Board, Kit.sight and Kit.mea
-- [ui/plan-logic.js](#uiplan-logicjs) (25) - Kit ui plan logic: the rules of the confirm panel and the amount stepper, as pure functions.
+- [ui/plan-logic.js](#uiplan-logicjs) (26) - Kit ui plan logic: the rules of the confirm panel and the amount stepper, as pure functions.
 - [ui/plan.js](#uiplanjs) (2) - Kit ui plan: the confirm panel and the amount stepper.
 - [ui/grid-logic.js](#uigrid-logicjs) (18) - Kit ui grid logic: the sums a drawn grid needs, as pure functions, so they run in node and are tested there.
 - [ui/grid-view.js](#uigrid-viewjs) (5) - Kit grid view: a small drawing of any tiling (squares or hexagons) that a page hands rows to, and that reports what the person pointed at an
@@ -163,6 +163,9 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [area-show.js](#area-showjs) (0) - Kit area show: the screen that lays an area on a grid and shows which cells it covers, under a counting rule the person changes.
 - [map-make-show.js](#map-make-showjs) (5) - Kit map make show: the screen where a person makes a map and then plays on it.
 - [viewer-show.js](#viewer-showjs) (0) - Kit viewer show: the screen that shows Kit.viewerView at work, each viewer sent only what it may see.
+- [ui/inline-form.js](#uiinline-formjs) (1) - Kit ui inline form: one line of fields and a submit button.
+- [ui/measure.js](#uimeasurejs) (1) - Kit ui measure: the hook that reports a box's size as it changes.
+- [ui/rows.js](#uirowsjs) (2) - Kit ui rows: a list of one-line-of-meaning rows, each a label, an optional value, an optional note and optional controls.
 - [ui/gallery.js](#uigalleryjs) (0) - Kit ui gallery: every component of kit/ui/ in every state, on one screen, under any skin.
 - [shell.js](#shelljs) (3) - Kit shell: the renderer, the frame loop, the game lifecycle and the menu.
 - [ui/menu.js](#uimenujs) (0) - Kit ui menu: the main menu's list of games, built from the component library (its first real consumer).
@@ -5934,9 +5937,10 @@ The element builder is also available without a HUD instance (the shell builds t
 > Kit ui logic: the decisions the components make, as pure functions.
 >
 > Owns:  `Kit.uiLogic`: the notice queue (what is showing, what waits), roving focus (which item an arrow key
->        lands on), selection (single and multiple), text search over rows, fraction clamping, where a popover goes,
->        which ends of a scroll pane have more beyond them, a stylesheet turned into one that one class beats, and
->        whether a colour handed in is one of the plain forms that may be set in a style (plainColourOf).
+>        lands on), selection (single and multiple), text search over rows, fraction clamping, the inner size of a
+>        measured box (boxSizeOf), where a popover goes, which ends of a scroll pane have more beyond them, a
+>        stylesheet turned into one that one class beats, and whether a colour handed in is one of the plain forms
+>        that may be set in a style (plainColourOf).
 >        The form controls' own decisions are in ui/form-logic.js.
 > Does not own: any element or event (the component files beside this one apply these decisions to the DOM).
 >
@@ -6030,6 +6034,21 @@ searchRows(games, 'neon run', ['name', 'tagline'])
 ### `Kit.uiLogic.clampFraction(value)`
 
 A meter's value as a fraction 0..1; anything that is not a finite number counts as empty.
+
+### `Kit.uiLogic.boxSizeOf(box)`
+
+The inner size of a box in CSS pixels: what `clientWidth` and `clientHeight` report. A box that is not there yet
+has no size.
+
+- `box` *?{clientWidth: number, clientHeight: number}* - an element, or anything with those two numbers
+
+**Returns** *{width: number, height: number}*
+
+**Complexity** O(1) time and space
+
+```js
+boxSizeOf({ clientWidth: 240, clientHeight: 96 }) // { width: 240, height: 96 }
+```
 
 ### `Kit.uiLogic.placePanel(anchor, panel, viewport)`
 
@@ -6670,15 +6689,16 @@ html`<${Chip} tone="warn">Tight<//>`
 > @layer presentation
 > @needs core sfx ui ui/core ui/keycap ui/popover
 
-### `Kit.ui.Button({ variant = 'default', pressed, disabled, busy, sub, icon, keys, hint, onClick, sound = 'click', label, id, class: className, children })`
+### `Kit.ui.Button({ type = 'button', variant = 'default', pressed, disabled, busy, sub, icon, keys, hint, onClick, sound = 'click', label, id, class: className, children })`
 
 A button. Any prop may be a signal.
 
 - `props` *Object*
+- `[props.type='button']` *'button'\|'submit'\|'reset'* - the native button type; `submit` lets a form take the press and Enter
 - `[props.variant='default']` *'default'\|'primary'\|'quiet'\|'danger'*
 - `[props.pressed]` *boolean* - makes it a toggle and shows it held down (aria-pressed)
 - `[props.disabled]` *boolean*
-- `[props.busy]` *boolean* - work is under way: shows a spinner and ignores presses
+- `[props.busy]` *boolean* - work is under way: a spinner leads the words (in place of the icon) and presses are ignored
 - `[props.sub]` *string* - a small second line (a price, a shortcut)
 - `[props.icon]` *\** - drawn before the words, as decoration only (hidden from assistive technology); usually an Icon
 - `[props.keys]` *string* - the key that does the same as the button, drawn as a Keycap after the words ("Enter")
@@ -6816,7 +6836,7 @@ html`<${Note} tone="warn">Check this before saving.<//>`
 >
 > Owns:  `Kit.ui.Stack` (a column that can become a row when its own container is wide enough; a container
 >        query, so it responds to the space it is given, not to the screen), `Kit.ui.Cluster` (a row that wraps),
->        and `Kit.ui.Empty` (the empty state of a list, search or inventory).
+>        and `Kit.ui.Empty` (the empty state of a list, search or inventory, boxed or as one quiet line).
 > Does not own: scrolling (scroll.js) or surfaces (collection.js).
 >
 > @layer presentation
@@ -6842,14 +6862,25 @@ A row that wraps onto more lines when it runs out of width: tags, filters, a row
 html`<${Cluster} justify="space-between"><${Button}>Back<//><${Button} variant="primary">Next<//><//>`
 ```
 
-### `Kit.ui.Empty({ title, text, children })`
+### `Kit.ui.Empty({ title, text, children, variant = 'boxed', class: className, id })`
 
-What a list shows when it has nothing in it: what would be here, and the way to get the first one.
+What a list shows when it has nothing in it: what would be here, and the way to get the first one; or, with
+`variant="line"`, one quiet line for a tab or list that is simply empty. Any prop may be a signal.
 
-- `props` *{title: string, text?: string, children?: \*}* - children are the action(s), usually one Button
+- `props` *Object*
+- `props.title` *string* - what is missing; the whole line in the one-line form
+- `[props.text]` *string* - one short line under the title, boxed form only
+- `[props.children]` *\** - the action(s), usually one Button, boxed form only
+- `[props.variant='boxed']` *'boxed'\|'line'* - `line` draws one quiet paragraph, never a box or a picture
+- `[props.class]` *string* - extra CSS classes
+- `[props.id]` *string*
 
 ```js
 html`<${Empty} title="No fish yet" text="Cast from the pier to catch your first."><${Button} onClick=${goFish}>Go fishing<//><//>`
+```
+
+```js
+html`<${Empty} variant="line" title="Nothing here yet" />`
 ```
 
 ### `Kit.ui.ROW_BREAKPOINTS`
@@ -6953,15 +6984,16 @@ html`<${Tabs} label="Backpack" tabs=${[{ id: 'bag', label: 'Bag', content: bagVi
 
 > Kit ui collection: things in a row, a column or a grid, and the surface each one sits on.
 >
-> Owns:  `Kit.ui.Card` (a surface with a title, text, a mark and a tag; a real <button> when it can be pressed),
->        `Kit.ui.List` and `Kit.ui.Grid` (items with single or multiple selection, a listbox to assistive
+> Owns:  `Kit.ui.Card` (a surface with a title, text, a mark and a tag; a head for its tools and a foot for its
+>        buttons; a real <button> when it can be pressed), `Kit.ui.List` and `Kit.ui.Grid` (items with single or
+>        multiple selection, a listbox to assistive
 >        technology: arrows move, Home and End jump, Enter or Space selects).
 > Does not own: scrolling (wrap a long list in a ScrollPane) or where the items come from.
 >
 > @layer presentation
 > @needs core sfx ui ui/logic ui/core
 
-### `Kit.ui.Card({ title, text, tag, mark, color, onClick, disabled, sound = 'tap', id, class: className, children })`
+### `Kit.ui.Card({ title, text, tag, mark, color, onClick, disabled, sound = 'tap', id, class: className, children, head, foot })`
 
 A surface for one thing: a game, an item, an upgrade. With `onClick` it is a button; without, an article.
 
@@ -6977,6 +7009,8 @@ A surface for one thing: a game, an item, an upgrade. With `onClick` it is a but
 - `[props.id]` *string*
 - `[props.class]` *string* - extra CSS classes
 - `[props.children]` *\** - extra content inside the card
+- `[props.head]` *\** - a row above the card's body, for its title's tools and state (not with `onClick`)
+- `[props.foot]` *\** - a row below the card's body, for its buttons (not with `onClick`)
 
 ```js
 html`<${Card} mark="3" title="Deep Vein" text="Break ore, pick a shaft" tag="Relics change the rules" onClick=${play} />`
@@ -7228,7 +7262,7 @@ failure is a refusal, because a person who picked the wrong file needs a sentenc
 > @layer presentation
 > @needs core sfx ui ui/form-logic ui/core
 
-### `Kit.ui.TextField({ label, value, onInput, type = 'text', placeholder, hint, error, maxLength, hideLabel = false, id, class: className })`
+### `Kit.ui.TextField({ label, value, onInput, onChange, type = 'text', placeholder, hint, error, maxLength, min, max, step, inputMode, required, disabled, hideLabel = false, id, class: className })`
 
 A labelled text input.
 
@@ -7241,6 +7275,13 @@ A labelled text input.
 - `[props.hint]` *string* - a line of help under the field
 - `[props.error]` *string\|Object* - a problem to show instead of the hint (marks the field invalid)
 - `[props.maxLength]` *number*
+- `[props.min]` *number* - least value of a number field
+- `[props.max]` *number* - most value of a number field
+- `[props.step]` *number* - step of a number field
+- `[props.inputMode]` *string* - what kind of keyboard a phone shows: 'numeric', 'decimal', 'email', 'search', and so on
+- `[props.required]` *boolean*
+- `[props.disabled]` *boolean*
+- `[props.onChange]` *function(string): void* - called with the text when the browser reports a finished edit (blur or Enter), beside onInput
 - `[props.hideLabel=false]` *boolean* - keep the label for screen readers only
 - `[props.id]` *string*
 - `[props.class]` *string* - extra CSS classes
@@ -16959,14 +17000,17 @@ The most characters kept.
 
 ## creator-icons.js
 
-> Kit creator icons: a small set of line icons as data, and the component that draws one. Group, action and
+> Kit creator icons: the creator's own line drawings as data, and the sizes it draws them at. Group, action and
 > part icons in the catalogue are names; this table is what turns a name into a drawing, so a name the table
 > does not know still shows something (a dot) instead of nothing.
 >
-> Owns:  `Kit.creator.ICONS` (name -> SVG path data in a 24 x 24 box) and `Kit.creator.Icon`.
-> Does not own: the names (the catalogue's `icon` fields and the creator's own buttons) or any layout.
+> Owns:  `Kit.creator.ICONS` (name -> SVG path data on Kit.ui.Icon's 24-unit square), `Kit.creator.drawingOf`
+>        (a name to its drawing, a dot for a name the table lacks) and `Kit.creator.ICON_SIZES` (the classes that
+>        set the icon's size and stroke through Kit.ui.Icon's tokens).
+> Does not own: the names (the catalogue's `icon` fields and the creator's own buttons), the drawing of an icon
+>        (Kit.ui.Icon) or any layout.
 >
-> Every icon is an original, simple stroke drawing. Needs the DOM (kit/ui/), so it is exercised in the browser.
+> Every icon is an original, simple stroke drawing.
 >
 > @layer presentation
 > @needs core ui ui/core
@@ -16975,16 +17019,24 @@ The most characters kept.
 
 Icon name -> path data (several subpaths in one string). Strokes only, drawn with round ends.
 
-### `Kit.creator.Icon({ name, size = 22 })`
+### `Kit.creator.ICON_SIZES`
 
-A line icon that takes its colour from the text around it.
+The sizes the creator draws an icon at, CSS pixels, by the class that asks for each: a button's icon, a tab's
+(a little smaller, beside its word) and a choice's (a little larger, as the whole face of the choice).
 
-- `props` *{name: ?string, size?: number}* - `name` a key of `ICONS` (an unknown or missing name draws a dot); `size` in CSS pixels (default 22)
+### `Kit.creator.drawingOf(name)`
 
-**Returns** *Object* a vnode
+The drawing for an icon name, for Kit.ui.Icon's `path`: a catalogue may name an icon this table lacks, and
+that still draws a dot instead of nothing or an error.
+
+- `name` *?string* - a key of ICONS, or anything else
+
+**Returns** *string* SVG path data on the 24-unit square
+
+**Complexity** O(1)
 
 ```js
-html`<${Icon} name="dice" />`
+html`<${Kit.ui.Icon} class=${ICON_SIZES.button.className} path=${drawingOf('dice')} />`
 ```
 
 ## creator-perform.js
@@ -17003,7 +17055,7 @@ html`<${Icon} name="dice" />`
 > The two pure parts are unit-tested in tools/test-act.js; the picker in the browser (tools/test-creator-ui.js).
 >
 > @layer adapters
-> @needs core ui ui/logic ui/core ui/collection motion gait act act-life creator-icons
+> @needs core ui ui/logic ui/core ui/icon ui/collection motion gait act act-life creator-icons
 > @optional act-moves
 
 ### `Kit.creator.performanceChoices(bake)`
@@ -17071,7 +17123,7 @@ _Undocumented: add a JSDoc block in the source._
 > Needs the DOM and kit/ui/, so it is exercised in the browser (tools/test-creator-ui.js).
 >
 > @layer adapters
-> @needs core ui ui/logic ui/core ui/scroll ui/button ui/layout ui/tabs ui/collection ui/field creator-rows creator-icons
+> @needs core ui ui/logic ui/core ui/icon ui/scroll ui/button ui/layout ui/tabs ui/collection ui/field creator-rows creator-icons
 
 ### `Kit.creator.controlHost({ session, onEdit = () => {}, onInput = () => {} })`
 
@@ -17228,7 +17280,7 @@ The tab that is not a group of the catalogue: body type, name, whole-character a
 > Needs the DOM and kit/ui/, so it is exercised in the browser (tools/test-creator-ui.js).
 >
 > @layer adapters
-> @needs core ui ui/core ui/button look-settings creator-camera creator-icons creator-perform
+> @needs core ui ui/core ui/icon ui/button look-settings creator-camera creator-icons creator-perform
 
 ### `Kit.creator.StageGestures({ director, label })`
 
@@ -17290,7 +17342,7 @@ The quick look presets under the character: three buttons that reuse `Kit.look.p
 > DOM and kit/ui/, so it is exercised in the browser (tools/test-creator-ui.js).
 >
 > @layer adapters
-> @needs core ui ui/core ui/scroll ui/button ui/layout ui/field look-panel creator-session creator-icons creator-controls
+> @needs core ui ui/core ui/icon ui/scroll ui/button ui/layout ui/field look-panel creator-session creator-icons creator-controls
 
 ### `Kit.creator.SetupView({ app })`
 
@@ -21822,6 +21874,22 @@ The words a stepper shows when it left rows out.
 amountsLeftOut(2) // '2 more amounts are not shown.'
 ```
 
+### `Kit.uiLogic.planCounted`
+
+A word that counts something, with the count put in where `{count}` is. Use it for a word from PLAN_WORDS or
+planWords; a word that does not count simply comes back unchanged.
+
+- `word` *string* - a word from planWords, such as words.moreAmounts
+- `count` *number* - what goes where `{count}` is
+
+**Returns** *string*
+
+**Complexity** O(word length) time and space
+
+```js
+planCounted('{count} more amounts are not shown.', 3) // '3 more amounts are not shown.'
+```
+
 ### `Kit.uiLogic.amountStart(rows)`
 
 The lowest amount that can be chosen: where a stepper starts, and where Home goes.
@@ -21846,15 +21914,17 @@ The highest amount that can be chosen: where End goes.
 
 **Complexity** O(rows) time
 
-### `Kit.uiLogic.amountStepped(rows, amount, direction)`
+### `Kit.uiLogic.amountStepped(rows, amount, direction, by = 1)`
 
 The amount one step lands on: the next that can be chosen in that direction, passing over rows that cannot. At an
 end it stays. An amount that can no longer be chosen (it was spent while the stepper was open) moves to the
-nearest that can, in the direction asked.
+nearest that can, in the direction asked. With a `by`, it is a leap of that many units: it lands on the first
+choosable row at or past the target, or on the farthest choosable row in that direction when the leap overshoots.
 
 - `rows` *AmountRow[]* - lowest amount first
 - `amount` *number* - the amount shown now
 - `direction` *1\|-1* - +1 for up, -1 for down
+- `[by=1]` *number* - how far to move: a whole number of 1 or more, in the rows' own units
 
 **Returns** *number*
 
@@ -21862,6 +21932,10 @@ nearest that can, in the direction asked.
 
 ```js
 amountStepped(rows, 1, 1) // 3, when level 2 cannot be chosen
+```
+
+```js
+amountStepped(rows, 10, 1, 5) // 15
 ```
 
 ### `Kit.uiLogic.amountForKey(rows, key)`
@@ -22127,7 +22201,7 @@ html`<${ConfirmPanel} plan=${plan} onConfirm=${confirm} onCancel=${cancel}>
 <//>`
 ```
 
-### `Kit.ui.AmountStepper({ rows, amount, onAmount, label, words: ownWords, limits, class: className })`
+### `Kit.ui.AmountStepper({ rows, amount, onAmount, label, words: ownWords, limits, leap, hideLabel = false, class: className, id })`
 
 Picks an amount from rows the caller hands in: a minus button, the amount's label and cost, a plus button.
 
@@ -22145,7 +22219,10 @@ many, and long texts are cut.
 - `props.label` *string* - what the amount is, for the stepper's name: "Points", "Level"
 - `[props.words]` *Object\<string, string\>* - a game's own words for what the stepper adds (stepDown, stepUp, noWhy, cannotBeChosen, nothingToChoose, oneMoreAmount, moreAmounts), laid over Kit.uiLogic.PLAN_WORDS
 - `[props.limits]` *Object\<string, number\>* - lower limits for this stepper (mostRows and the row texts), laid over Kit.uiLogic.PLAN_LIMITS
+- `[props.leap]` *number* - a whole number of 2 or more: adds outer buttons that step by that many rows, and makes PageUp and PageDown leap too
+- `[props.hideLabel=false]` *boolean* - keep the label for screen readers only, for a stepper named by its surroundings
 - `[props.class]` *string* - extra CSS classes
+- `[props.id]` *string*
 
 **Complexity** O(rows) per render
 
@@ -22876,6 +22953,112 @@ The bytes one looker was sent in Play, as numbers, so a check can compare two of
   - `memory` *Object* - everything this viewer has been sent so far (Kit.viewerView.remembered)
   - `before` *{view: Object, bytes: Uint8Array}\|null* - what it was sent before the last change
 
+## ui/inline-form.js
+
+> Kit ui inline form: one line of fields and a submit button.
+>
+> Owns:  `Kit.ui.InlineForm`: a native <form> whose children are fields or controls, followed by a submit Button
+>        (`submitLabel`); Enter in a field or a press of the button calls `onSubmit`, unless `canSubmit` is false.
+> Does not own: the fields (TextField, Select and the others in field.js), what the submit does, or validation of
+>        the fields' values (the caller's rule decides `canSubmit`).
+>
+> Native form semantics mean Enter in a text field submits through the browser's own path, and the button is a
+> `type="submit"` Button rather than a second button implementation.
+>
+> @layer presentation
+> @needs core ui ui/core ui/button
+
+### `Kit.ui.InlineForm({ onSubmit, submitLabel, canSubmit, children, class: className, id })`
+
+One line of fields and a submit button. Any prop may be a plain value or a signal.
+
+- `props` *Object*
+- `props.onSubmit` *function(Event): void* - called when the form submits and `canSubmit` is not false
+- `props.submitLabel` *string* - the submit button's words
+- `[props.canSubmit=true]` *boolean* - false disables the button and ignores a submit that still arrives
+- `[props.children]` *\** - the fields or controls; kit fields grow to share the line, others keep their width
+- `[props.class]` *string* - extra CSS classes
+- `[props.id]` *string*
+
+```js
+html`<${InlineForm} submitLabel="Add item" canSubmit=${name.value.trim() !== ''} onSubmit=${addItem}>
+  <${TextField} label="Item name" value=${name} />
+<//>`
+```
+
+## ui/measure.js
+
+> Kit ui measure: the hook that reports a box's size as it changes.
+>
+> Owns:  `Kit.ui.useMeasured`: a ref to a box in, a signal of its inner size in CSS pixels out, kept current by a
+>        ResizeObserver (or a window resize listener where the browser has none).
+> Does not own: what the box draws, or any layout rule (the caller sizes the box). The pure size reading is
+>        `Kit.uiLogic.boxSizeOf` in ui/logic.js.
+>
+> @layer presentation
+> @needs core ui ui/logic ui/core
+
+### `Kit.ui.useMeasured(holder, dependencies = [])`
+
+The inner size of a box (its `clientWidth` and `clientHeight`, CSS pixels) as a signal that follows the box.
+Put the ref on the element to measure; the hook starts observing when the component mounts and stops when it
+unmounts. A new size is written only when the width or height changed, so a matching resize draws nothing.
+
+- `holder` *{current: ?Element}* - a ref whose `current` is the box, such as Kit.ui.useRef(null)
+- `[dependencies=[]` *readonly unknown[]* - ] re-observe when one of these changes (for a box that is replaced)
+
+**Returns** *Object* a Signal of `{width, height}`, 0 by 0 until the box is in the page
+
+**Complexity** O(1) per resize callback; one observer per mounted component
+
+```js
+const box = Kit.ui.useRef(null);
+const size = Kit.ui.useMeasured(box);
+return html`<div ref=${box}>${size.value.width} by ${size.value.height}</div>`;
+```
+
+## ui/rows.js
+
+> Kit ui rows: a list of one-line-of-meaning rows, each a label, an optional value, an optional note and optional
+> controls.
+>
+> Owns:  `Kit.ui.Rows` (a native list of rows) and `Kit.ui.Row` (one row: label, value, note and its controls).
+> Does not own: the controls a row holds (Buttons, a ChoiceRow, a Chip and so on), or what a list of rows means.
+>
+> @layer presentation
+> @needs core ui ui/core
+
+### `Kit.ui.Rows({ label, children, class: className, id })`
+
+A list of rows. Any prop may be a plain value or a signal.
+
+- `props` *Object*
+- `[props.label]` *string* - accessible name of the list
+- `[props.children]` *\** - the Row elements (or anything else as list items)
+- `[props.class]` *string* - extra CSS classes
+- `[props.id]` *string*
+
+```js
+html`<${Rows} label="Gear"><${Row} label="Torch" value="3" note="Burns for one hour" /><//>`
+```
+
+### `Kit.ui.Row({ label, value, note, children, class: className, id })`
+
+One row of a list: its name, an optional value beside it, a quiet note under it and any controls at its end.
+Any prop may be a plain value or a signal. Use it inside Rows.
+
+- `props` *Object*
+- `[props.label]` *\** - the row's name (a name like "Torch", or a small group of words)
+- `[props.value]` *\** - a short value shown on the label's line, such as a count or a distance
+- `[props.note]` *\** - one quiet line under the label and value
+- `[props.children]` *\** - the row's controls (Buttons, a ChoiceRow, a Chip); they wrap under the label when the row is narrow
+- `[props.class]` *string* - extra CSS classes
+- `[props.id]` *string*
+
+```js
+html`<${Row} label="Torch" value="3" note="Burns for one hour"><${Button} onClick=${useTorch}>Use<//><//>`
+```
+
 ## ui/gallery.js
 
 > Kit ui gallery: every component of kit/ui/ in every state, on one screen, under any skin.
@@ -22889,7 +23072,7 @@ The bytes one looker was sent in Play, as numbers, so a check can compare two of
 > `bun tools/smoke.js gallery` and the play tools reach it like any other.
 >
 > @layer screens
-> @needs core theme tiling ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover ui/plan ui/grid-view ui/tile-palette ui/icon ui/keycap ui/chip ui/choice-row ui/action-row ui/section
+> @needs core theme tiling ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover ui/plan ui/grid-view ui/tile-palette ui/icon ui/keycap ui/chip ui/choice-row ui/action-row ui/section ui/inline-form ui/rows ui/measure
 
 ## shell.js
 
