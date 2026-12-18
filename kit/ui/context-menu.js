@@ -62,7 +62,7 @@
       event.stopPropagation();
       latestClose.current(action.close);
     };
-    return html`<div id=${id} ref=${root} class=${classes('ui-context-menu', className)} onKeyDown=${onKeyDown}>${children}</div>`;
+    return html`<div id=${id} ref=${root} class=${classes('ui-context-menu ui-floating', className)} onKeyDown=${onKeyDown}>${children}</div>`;
   };
 
   /**
@@ -166,10 +166,11 @@
 
   css(`
     .ui-context-menu {
-      display: flex; flex-direction: column; gap: 2px; width: max-content; min-width: var(--ui-menu-width); max-width: min(var(--ui-menu-width-most), calc(100vw - 16px));
+      position: relative; display: flex; flex-direction: column; gap: 2px; width: max-content; min-width: var(--ui-menu-width); max-width: min(var(--ui-menu-width-most), calc(100vw - 16px));
       max-height: 100%; overflow-y: auto; overscroll-behavior: contain; padding: 4px; pointer-events: auto;
-      color: var(--ink); background: var(--panel); border-radius: var(--radius-lg); box-shadow: var(--shadow), 0 8px 24px rgba(0, 0, 0, .35); backdrop-filter: blur(var(--blur));
+      color: var(--ink); background: var(--ui-float-floor); border-radius: var(--radius-lg); box-shadow: var(--shadow), 0 8px 24px rgba(0, 0, 0, .35);
     }
+    .ui-context-menu::before { background: var(--panel); }
     .ui-menu-head { display: flex; align-items: flex-start; gap: var(--ui-gap); padding: 6px 4px 4px 10px; }
     .ui-menu-heading { display: flex; flex-direction: column; gap: 1px; flex: 1 1 auto; min-width: 0; }
     .ui-menu-title { font: 700 var(--ui-title-size) var(--display); overflow-wrap: anywhere; }

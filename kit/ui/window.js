@@ -222,7 +222,7 @@
     };
     return html`<${WindowHold}
       id=${id}
-      class=${classes('ui-window', className)}
+      class=${classes('ui-window ui-floating', className)}
       role="dialog"
       aria-labelledby=${titleId}
       data-minimized=${isMinimized ? 'true' : undefined}
@@ -250,11 +250,12 @@
   // surface and a soft shadow.
   css(`
     .ui-window {
-      display: flex; flex-direction: column; width: var(--ui-window-width); max-width: 100%; max-height: 100%; min-height: 0;
-      pointer-events: auto; color: var(--ink); background: var(--panel); border-radius: var(--radius-lg);
-      box-shadow: var(--shadow), 0 8px 24px rgba(0, 0, 0, .35); backdrop-filter: blur(var(--blur)); outline: none;
+      position: relative; display: flex; flex-direction: column; width: var(--ui-window-width); max-width: 100%; max-height: 100%; min-height: 0;
+      pointer-events: auto; color: var(--ink); background: var(--ui-float-floor); border-radius: var(--radius-lg);
+      box-shadow: var(--shadow), 0 8px 24px rgba(0, 0, 0, .35); outline: none;
       animation: ui-window-in .16s ease-out;
     }
+    .ui-window::before { background: var(--panel); }
     .ui-window:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .ui-window-bar { flex: none; display: flex; align-items: center; gap: 2px; min-height: var(--ui-hit); padding: 0 2px; user-select: none; -webkit-user-select: none; }
     .ui-window[data-movable="true"] > .ui-window-bar { cursor: grab; touch-action: none; }

@@ -55,7 +55,7 @@
     };
     return html`<span class=${classes('ui-popover-anchor', className)}>
       <button type="button" class="ui-button" data-variant="default" popovertarget=${panelId} ref=${button} onClick=${(event) => event.stopPropagation()}><span class="ui-button-text">${label}</span></button>
-      <div class="ui-popover" id=${panelId} popover="auto" ref=${panel} onToggle=${onToggle}>${children}</div>
+      <div class="ui-popover ui-floating" id=${panelId} popover="auto" ref=${panel} onToggle=${onToggle}>${children}</div>
     </span>`;
   };
 
@@ -83,8 +83,9 @@
     .ui-popover-anchor { display: inline-flex; pointer-events: auto; }
     .ui-popover {
       position: fixed; inset: auto; margin: 0; max-width: min(300px, calc(100vw - 16px)); overflow-y: auto; overscroll-behavior: contain; padding: var(--ui-pad); color: var(--ink); font: 400 var(--ui-panel-size) var(--body);
-      background: var(--panel); border: var(--border) solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow), 0 8px 24px rgba(0, 0, 0, .35); backdrop-filter: blur(var(--blur));
+      background: var(--ui-float-floor); border: var(--border) solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow), 0 8px 24px rgba(0, 0, 0, .35);
     }
+    .ui-popover::before { background: var(--panel); }
     .ui-popover p { margin: 0; }
     .ui-tooltip { position: relative; display: inline-flex; pointer-events: auto; border-radius: var(--radius); }
     .ui-tooltip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

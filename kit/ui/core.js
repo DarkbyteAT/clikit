@@ -69,6 +69,8 @@
     '--ui-bubble-width': 'min(16rem, 70cqi)', // the most width of a bubble: 16rem, and never more than 70 in 100 of the nearest size container (the window where there is none)
     '--ui-bubble-size': '1rem', // the words of a bubble: the page's body size, never smaller
     '--ui-window-width': '22rem', // the width of a floating window: a column of rows and fields, never wider than where it stands
+    // Opaque, so a menu or a window over the board shows nothing of what is under it; the default panel's own colour.
+    '--ui-float-floor': 'rgb(13, 18, 40)', // the solid ground under a surface that floats over the page (a menu, a window, a bottom panel, a popover); its panel is drawn over it
     '--ui-sheet-most': '55dvh', // the most height of a phone's bottom panel, open: the content above it keeps nearly half the screen
   };
 
@@ -419,6 +421,12 @@
     /* Words cut to --ui-most-lines, with an ellipsis. Weightless, so a part's own rule (a cut banner shown whole on focus) wins. */
     :where(.ui-lines-cut) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--ui-most-lines, 3); overflow: hidden; }
     .ui-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    /* A surface that floats over the page (a menu, a window, a bottom panel, a popover) has two grounds: its own background
+       is a solid floor (--ui-float-floor) and its ::before, laid here between that floor and its content, carries its panel,
+       whatever a skin makes it (a colour, a gradient, glass), so the words behind it are never read through it. Each part
+       sets the two colours and positions itself. Weightless, so a part's or a page's own rule wins. */
+    :where(.ui-floating) { isolation: isolate; }
+    :where(.ui-floating)::before { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none; }
   `;
   css(BASE_RULES);
 
