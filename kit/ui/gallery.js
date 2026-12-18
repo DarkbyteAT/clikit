@@ -10,12 +10,12 @@
  * `bun tools/smoke.js gallery` and the play tools reach it like any other.
  *
  * @layer screens
- * @needs core theme tiling ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover ui/plan ui/grid-view ui/tile-palette ui/icon ui/keycap ui/chip ui/choice-row ui/action-row ui/section ui/inline-form ui/rows ui/measure
+ * @needs core theme tiling ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover ui/plan ui/grid-view ui/tile-palette ui/icon ui/keycap ui/chip ui/choice-row ui/action-row ui/section ui/inline-form ui/rows ui/measure ui/anchored ui/context-menu ui/bubble
  */
 (() => {
   if (!Kit.ui.html) return;
   const { html, signal, computed, css } = Kit.ui;
-  const { ScrollPane, Button, Stack, Cluster, Empty, Meter, Progress, Stat, Pips, Tabs, Card, List, Grid, TextField, TextArea, Select, FileField, Toggle, Slider, Banner, Disclosure, Dialog, Sheet, Popover, Tooltip, ConfirmPanel, AmountStepper, GridView, TilePalette, Icon, Keycap, Chip, ChoiceRow, ActionRow, Section, Heading, Note, InlineForm, Rows, Row } = Kit.ui;
+  const { ScrollPane, Button, Stack, Cluster, Empty, Meter, Progress, Stat, Pips, Tabs, Card, List, Grid, TextField, TextArea, Select, FileField, Toggle, Slider, Banner, Disclosure, Dialog, Sheet, Popover, Tooltip, ConfirmPanel, AmountStepper, GridView, TilePalette, Icon, Keycap, Chip, ChoiceRow, ActionRow, Section, Heading, Note, InlineForm, Rows, Row, Anchored, Bubble, ContextMenu, MenuRow } = Kit.ui;
   const { useRef, useMeasured } = Kit.ui;
 
   const BACKDROP_COLOR = 0x1b2440;
@@ -154,6 +154,7 @@
     search: 'M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14zM16 16l4 4',
     plus: 'M12 5v14M5 12h14',
     dot: 'M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6z',
+    wait: 'M7 4h10M7 20h10M8 4c0 5 8 5 8 8s-8 3-8 8M16 4c0 5-8 5-8 8s8 3 8 8',
   });
   /** The gallery's choice row: a chosen option, an unchosen one, a hint, and one disabled option. */
   const DEMO_SORTS = [
@@ -187,6 +188,122 @@
         <span class="gallery-note" id="gallery-measure-readout">${size.value.width + ' × ' + size.value.height}</span>
         <${Button} id="gallery-measure-toggle" onClick=${() => (isWide.value = !isWide.value)}>${isWide.value ? 'Narrower' : 'Wider'}<//>
       <//>
+    </div>`;
+  };
+
+/** The size of a pretend token on the gallery's board, CSS pixels: a finger's width. */
+  const DEMO_TOKEN_PX = 44;
+  /** How far the pretend board's own control (kept clear by every surface) stands in from the board's top right corner, CSS pixels. */
+  const DEMO_CONTROL_INSET_PX = 8;
+  /** How far every surface stays from the board's edge, CSS pixels: the board's own rounded corner and a little air. */
+  const DEMO_ROOM_INSET_PX = 8;
+  /** How far one press of Walk moves the archer, CSS pixels. */
+  const DEMO_WALK_PX = 24;
+  /**
+   * Pieces on the pretend board, placed in CSS pixels from its top left, near enough that their words must make room for each
+   * other. Made-up people and a crate: generic marks, not any product's.
+   */
+  const DEMO_PIECES = Object.freeze([
+    { id: 'archer', mark: 'A', name: 'Archer', left: 64, top: 190 },
+    { id: 'knight', mark: 'K', name: 'Knight', left: 118, top: 190 },
+    { id: 'crate', mark: 'C', name: 'Crate', left: 160, top: 40 },
+  ]);
+  /** What the two speakers say, in turn: short lines and one long enough to be cut to three lines. */
+  const DEMO_LINES = Object.freeze({
+    archer: ['Hold the bridge!', 'Two on the left, behind the cart.', 'If the gate falls before the bells ring, we fall back to the mill and hold the stairs until the river rises.'],
+    knight: ['On me.', 'Shields up!', 'I will keep them busy; you find the lever.'],
+  });
+
+  /** @param {{left: number, top: number}} piece @returns {{left: number, top: number, width: number, height: number}} its box on the board */
+  const tokenBoxOf = (piece) => ({ left: piece.left, top: piece.top, width: DEMO_TOKEN_PX, height: DEMO_TOKEN_PX });
+
+  /**
+   * A pretend board with three pieces: two speak in bubbles that stand clear of each other, of the board's control and,
+   * where they can, of the other pieces; the crate opens a short menu beside it on a press or a right click.
+   * A component of its own, because it measures the board and holds what is open.
+   */
+  const OverBoardDemo = () => {
+    const board = useRef(null);
+    const room = useMeasured(board);
+    const controlSlot = useRef(null);
+    const controlSize = useMeasured(controlSlot);
+    const walked = Kit.ui.useSignal(0);
+    const lineAt = Kit.ui.useSignal(0);
+    const shown = Kit.ui.useSignal({ archer: true, knight: true });
+    const places = Kit.ui.useSignal({ archer: null, knight: null });
+    const menuOn = Kit.ui.useSignal(null);
+    const readout = Kit.ui.useSignal('Nothing chosen yet');
+    const pieces = DEMO_PIECES.map((piece) => (piece.id === 'archer' ? { ...piece, left: piece.left + walked.value } : piece));
+    const roomBox = { left: DEMO_ROOM_INSET_PX, top: DEMO_ROOM_INSET_PX, width: room.value.width - DEMO_ROOM_INSET_PX * 2, height: room.value.height - DEMO_ROOM_INSET_PX * 2 };
+    // The control's box is measured, not assumed: its width is its word's, which a theme or a language changes.
+    const control = { left: room.value.width - DEMO_CONTROL_INSET_PX - controlSize.value.width, top: DEMO_CONTROL_INSET_PX, width: controlSize.value.width, height: controlSize.value.height };
+    const otherTokens = (id) => pieces.filter((piece) => piece.id !== id).map(tokenBoxOf);
+    const placed = (id) => (place) => (places.value = { ...places.value, [id]: place });
+    const bubbleOf = (id) => {
+      const piece = pieces.find((each) => each.id === id);
+      // The first speaker keeps its place and the second gives way: two surfaces that each kept clear of the other would
+      // chase each other round their tokens.
+      const earlier = id === 'knight' && shown.value.archer ? places.value.archer : null;
+      const taken = earlier ? [control, earlier] : [control];
+      const words = DEMO_LINES[id][lineAt.value % DEMO_LINES[id].length];
+      // Keyed by the line: a new line is a new bubble, placed afresh; the same line keeps its side while its speaker walks.
+      return html`<${Anchored} key=${id + lineAt.value} id=${'gallery-said-' + id} box=${tokenBoxOf(piece)} room=${roomBox} taken=${taken} avoid=${[otherTokens(id)]} onPlace=${placed(id)}>
+        ${(place) => html`<${Bubble} tailToward=${place.tail} onPress=${() => (shown.value = { ...shown.value, [id]: false })}>${words}<//>`}
+      <//>`;
+    };
+    const closeMenu = () => (menuOn.value = null);
+    const chose = (verb) => () => {
+      readout.value = 'Chose: ' + verb;
+      closeMenu();
+    };
+    const openMenu = (event, piece) => {
+      event.preventDefault();
+      if (piece.id === 'crate') menuOn.value = piece.id;
+    };
+    const crate = pieces.find((piece) => piece.id === 'crate');
+    const bubblesShown = Object.keys(DEMO_LINES).filter((id) => shown.value[id]);
+    return html`<div class="gallery-demo">
+      <div ref=${board} id="gallery-board" class="gallery-board">
+        ${pieces.map((piece) => html`<button key=${piece.id} type="button" id=${'gallery-piece-' + piece.id} class="gallery-piece" aria-label=${piece.name} style=${{ left: piece.left + 'px', top: piece.top + 'px' }} onClick=${(event) => openMenu(event, piece)} onContextMenu=${(event) => openMenu(event, piece)}>${piece.mark}</button>`)}
+        <span ref=${controlSlot} class="gallery-board-control" style=${{ top: DEMO_CONTROL_INSET_PX + 'px', right: DEMO_CONTROL_INSET_PX + 'px' }}><${Button} id="gallery-board-control" hint="Fit the board">Fit<//></span>
+        ${room.value.width > 0 ? bubblesShown.map(bubbleOf) : null}
+        ${menuOn.value && room.value.width > 0
+          ? html`<${Anchored} id="gallery-crate-menu" box=${tokenBoxOf(crate)} room=${roomBox} side="right" whenFull="cover" taken=${[control]} avoid=${[Object.keys(DEMO_LINES).filter((id) => shown.value[id] && places.value[id]).map((id) => places.value[id])]}>
+              <${ContextMenu} title="Crate" about="Wooden, nailed shut" onClose=${closeMenu}>
+                <${MenuRow} label="Open" keycap="O" onPress=${chose('Open')} />
+                <${MenuRow} label="Push" note="5 ft" keycap="P" onPress=${chose('Push')} />
+                <${MenuRow} label="Pick the lock" note="Needs a pick" disabled onPress=${chose('Pick the lock')} />
+                <${MenuRow} label="Burn" keycap="B" onPress=${chose('Burn')} />
+              <//>
+            <//>`
+          : null}
+      </div>
+      <${Cluster}>
+        <${Button} id="gallery-said-next" onClick=${() => {
+          lineAt.value += 1;
+          shown.value = { archer: true, knight: true };
+        }}>Next line<//>
+        <${Button} id="gallery-said-walk" onClick=${() => (walked.value += DEMO_WALK_PX)}>Walk<//>
+        <span class="gallery-note" id="gallery-board-readout">${readout.value}</span>
+      <//>
+    </div>`;
+  };
+
+  /**
+   * The four kinds of line a page shows over its play: each Dismiss takes its line away, the standing line's button
+   * says it was pressed, and one button brings them all back. A component of its own, because it holds which are gone.
+   */
+  const BannerKindsDemo = () => {
+    const gone = Kit.ui.useSignal([]);
+    const said = Kit.ui.useSignal('');
+    const dismiss = (id) => () => (gone.value = [...gone.value, id]);
+    const isUp = (id) => !gone.value.includes(id);
+    return html`<div class="gallery-demo">
+      ${isUp('refusal') ? html`<${Banner} id="gallery-banner-refusal" tone="bad" title="That move was refused" text="The way is blocked." onDismiss=${dismiss('refusal')} />` : null}
+      <${Banner} id="gallery-banner-standing" icon=${html`<${Icon} path=${DEMO_ICONS.wait} />`} title="Waiting for the host" text=${said.value} action=${{ label: 'Open', onClick: () => (said.value = 'Opened') }} />
+      ${isUp('quiet') ? html`<${Banner} id="gallery-banner-quiet" title="Your marks were cleared." onDismiss=${dismiss('quiet')} />` : null}
+      ${isUp('cut') ? html`<div class="gallery-narrow"><${Banner} id="gallery-banner-cut" tone="warn" mostLines=${1} title="The map could not be read" text="Its tiles name a picture that is not in the folder you chose." onDismiss=${dismiss('cut')} /></div>` : null}
+      ${gone.value.length ? html`<${Button} id="gallery-banners-again" onClick=${() => (gone.value = [])}>Show them again<//>` : null}
     </div>`;
   };
 
@@ -629,6 +746,14 @@
           <${GallerySection} title="Measured box" note="useMeasured reads a box's size and follows it as it changes, for drawing that has to fit its box.">
             <${MeasuredDemo} />
           <//>
+
+          <${GallerySection} title="Over a board" note="A surface stood beside a thing, clear of the board's control and of other words: speech with a tail, and a short menu on a thing (press or right-click the crate). A press on a bubble takes it off.">
+            <${OverBoardDemo} />
+          <//>
+
+          <${GallerySection} title="Banner, four ways" note="A refusal, a line that stands while something waits, a quiet line, and one cut to a line for a small screen: tap its words to read them whole.">
+            <${BannerKindsDemo} />
+          <//>
         </div>
       <//>
     </div>`;
@@ -658,6 +783,16 @@
     .gallery-page { flex: 0 0 76%; }
     .gallery-count { flex: 0 0 calc(var(--ui-hit) * 2); }
     .gallery-measure-box { height: 48px; border-radius: var(--radius); background: var(--accent-soft); }
+    .gallery-board {
+      position: relative; height: 280px; container-type: inline-size; overflow: hidden; border-radius: var(--radius);
+      background: radial-gradient(circle at 30% 70%, color-mix(in srgb, var(--ui-good) 14%, transparent), transparent 60%), var(--accent-soft);
+    }
+    .gallery-piece {
+      position: absolute; width: 44px; height: 44px; border-radius: 50%; color: var(--ink); background: var(--panel);
+      box-shadow: inset 0 0 0 2px var(--accent), var(--shadow); font: 700 16px var(--display);
+    }
+    .gallery-board-control { position: absolute; display: flex; }
+    .gallery-narrow { max-width: 320px; }
   `);
 
   Kit.register({
