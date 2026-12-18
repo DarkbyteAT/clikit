@@ -1,8 +1,9 @@
 /**
  * Kit ui collection: things in a row, a column or a grid, and the surface each one sits on.
  *
- * Owns:  `Kit.ui.Card` (a surface with a title, text, a mark and a tag; a real <button> when it can be pressed),
- *        `Kit.ui.List` and `Kit.ui.Grid` (items with single or multiple selection, a listbox to assistive
+ * Owns:  `Kit.ui.Card` (a surface with a title, text, a mark and a tag; a head for its tools and a foot for its
+ *        buttons; a real <button> when it can be pressed), `Kit.ui.List` and `Kit.ui.Grid` (items with single or
+ *        multiple selection, a listbox to assistive
  *        technology: arrows move, Home and End jump, Enter or Space selects).
  * Does not own: scrolling (wrap a long list in a ScrollPane) or where the items come from.
  *
@@ -29,18 +30,30 @@
    * @param {string} [props.id]
    * @param {string} [props.class] extra CSS classes
    * @param {*} [props.children] extra content inside the card
+   * @param {*} [props.head] a row above the card's body, for its title's tools and state (not with `onClick`)
+   * @param {*} [props.foot] a row below the card's body, for its buttons (not with `onClick`)
+   * @throws when a pressable card (with `onClick`) is given `head` or `foot`: a button cannot hold another control
    * @example html`<${Card} mark="3" title="Deep Vein" text="Break ore, pick a shaft" tag="Relics change the rules" onClick=${play} />`
    */
-  const Card = ({ title, text, tag, mark, color, onClick, disabled, sound = 'tap', id, class: className, children }) => {
-    const body = html`${mark !== undefined ? html`<i class="ui-card-mark">${mark}</i>` : null}
+  const Card = ({ title, text, tag, mark, color, onClick, disabled, sound = 'tap', id, class: className, children, head, foot }) => {
+    const headView = read(head);
+    const footView = read(foot);
+    if (onClick && (headView || footView)) {
+      throw new Error('Kit.ui.Card: a pressable card cannot take `head` or `foot`, because a button cannot hold another control; fix: draw a plain Card and place its buttons in `foot`, or put the tool beside it.');
+    }
+    const body = html`${headView ? html`<div class="ui-card-head">${headView}</div>` : null}
+      ${mark !== undefined ? html`<i class="ui-card-mark">${mark}</i>` : null}
       <span class="ui-card-body">
-        <b>${title}</b>
+        ${title !== undefined && title !== null ? html`<b>${title}</b>` : null}
         ${text ? html`<span>${text}</span>` : null}
         ${tag ? html`<em>${tag}</em>` : null}
         ${children}
-      </span>`;
+      </span>
+      ${footView ? html`<div class="ui-card-foot">${footView}</div>` : null}`;
     const style = color ? `--ui-card-color: ${color}` : undefined;
-    if (!onClick) return html`<article id=${id} class=${classes('ui-card', className)} style=${style}>${body}</article>`;
+    // A head or a foot takes a line of its own, so only a card that has one lets its parts wrap.
+    const isFramed = Boolean(headView || footView);
+    if (!onClick) return html`<article id=${id} class=${classes('ui-card', className)} style=${style} data-framed=${isFramed ? '' : undefined}>${body}</article>`;
     const press = (event) => {
       event.stopPropagation();
       if (sound) Kit.sfx.play(sound);
@@ -154,6 +167,10 @@
     .ui-card-body b { font: 700 var(--ui-subtitle-size)/1.2 var(--display); }
     .ui-card-body span { color: var(--dim); font-size: 13px; line-height: 1.3; }
     .ui-card-body em { font-style: normal; font-size: 11px; letter-spacing: .04em; color: var(--ui-card-color); }
+    .ui-card[data-framed] { flex-wrap: wrap; }
+    .ui-card[data-framed] > .ui-card-body { flex: 1 1 0; }
+    .ui-card-head, .ui-card-foot { flex: 1 1 100%; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-gap); }
+    .ui-card-foot { justify-content: flex-end; }
     .ui-collection { display: flex; flex-direction: column; gap: 4px; min-width: 0; pointer-events: auto; }
     .ui-collection[data-layout="grid"] { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(var(--ui-cell, 96px), 100%), 1fr)); gap: var(--ui-gap); }
     .ui-option {

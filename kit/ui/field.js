@@ -40,15 +40,23 @@
    * @param {string} [props.hint] a line of help under the field
    * @param {string|Object} [props.error] a problem to show instead of the hint (marks the field invalid)
    * @param {number} [props.maxLength]
+   * @param {number} [props.min] least value of a number field
+   * @param {number} [props.max] most value of a number field
+   * @param {number} [props.step] step of a number field
+   * @param {string} [props.inputMode] what kind of keyboard a phone shows: 'numeric', 'decimal', 'email', 'search', and so on
+   * @param {boolean} [props.required]
+   * @param {boolean} [props.disabled]
+   * @param {function(string): void} [props.onChange] called with the text when the browser reports a finished edit (blur or Enter), beside onInput
    * @param {boolean} [props.hideLabel=false] keep the label for screen readers only
    * @param {string} [props.id]
    * @param {string} [props.class] extra CSS classes
    * @example html`<${TextField} label="Find a game" type="search" value=${query} placeholder="Search" hideLabel />`
    */
-  const TextField = ({ label, value, onInput, type = 'text', placeholder, hint, error, maxLength, hideLabel = false, id, class: className }) => {
+  const TextField = ({ label, value, onInput, onChange, type = 'text', placeholder, hint, error, maxLength, min, max, step, inputMode, required, disabled, hideLabel = false, id, class: className }) => {
     const fieldId = useRef(id || uid('field')).current;
     const problem = read(error);
     const note = problem || hint;
+    const isRequired = Boolean(read(required));
     return html`<div class=${classes('ui-field', className)}>
       <label class=${classes('ui-label', { 'ui-visually-hidden': hideLabel })} for=${fieldId}>${label}</label>
       <input
@@ -57,12 +65,19 @@
         type=${type}
         value=${read(value)}
         placeholder=${placeholder}
-        maxlength=${maxLength}
+        maxlength=${read(maxLength)}
+        min=${read(min)}
+        max=${read(max)}
+        step=${read(step)}
+        inputmode=${read(inputMode)}
+        required=${isRequired ? true : undefined}
+        disabled=${Boolean(read(disabled))}
         autocomplete="off"
         enterkeyhint=${type === 'search' ? 'search' : undefined}
         aria-invalid=${problem ? 'true' : undefined}
         aria-describedby=${note ? `${fieldId}-note` : undefined}
         onInput=${(event) => report(value, event.target.value, onInput)}
+        onChange=${onChange ? (event) => onChange(event.target.value) : undefined}
         onKeyDown=${keepFromGame}
         onKeyUp=${keepFromGame}
       />

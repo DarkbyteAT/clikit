@@ -146,6 +146,8 @@
     blockedHeading: 'Cannot confirm yet', // the heading over the reasons a plan cannot be confirmed
     stepDown: 'step down', // the minus button's name, after the stepper's label
     stepUp: 'step up', // the plus button's name, after the stepper's label
+    stepDownBy: 'lower by {count}', // the leap button down, after the stepper's label
+    stepUpBy: 'raise by {count}', // the leap button up, after the stepper's label
     noWhy: 'cannot be chosen now', // the reason shown for a row that cannot be chosen and gives none
     cannotBeChosen: 'cannot be chosen', // what a screen reader is told before that reason
     nothingToChoose: 'Nothing can be chosen.', // shown when no row can be chosen
@@ -165,7 +167,7 @@
   });
 
   /** The words that count what was left out, so each must hold COUNT_PLACEHOLDER. */
-  const COUNT_WORDS = Object.freeze(['moreLines', 'moreReasons', 'moreAmounts']);
+  const COUNT_WORDS = Object.freeze(['moreLines', 'moreReasons', 'moreAmounts', 'stepDownBy', 'stepUpBy']);
 
   /** The longest a game's word may be, characters: as long as a reason, which is the longest text the kit bounds. */
   const PLAN_WORDS_LONGEST = PLAN_LIMITS.longestReason;
@@ -316,6 +318,17 @@
   const counted = (word, count) => word.split(COUNT_PLACEHOLDER).join(String(count));
 
   /**
+   * A word that counts something, with the count put in where `{count}` is. Use it for a word from PLAN_WORDS or
+   * planWords; a word that does not count simply comes back unchanged.
+   * @param {string} word a word from planWords, such as words.moreAmounts
+   * @param {number} count what goes where `{count}` is
+   * @returns {string}
+   * @complexity O(word length) time and space
+   * @example planCounted('{count} more amounts are not shown.', 3) // '3 more amounts are not shown.'
+   */
+  const planCounted = counted;
+
+  /**
    * The words a stepper shows when it left rows out.
    * @param {number} count how many rows were left out, 1 or more
    * @param {Object<string, string>} [words] a table from planWords; the kit's when left out
@@ -419,21 +432,29 @@
   /**
    * The amount one step lands on: the next that can be chosen in that direction, passing over rows that cannot. At an
    * end it stays. An amount that can no longer be chosen (it was spent while the stepper was open) moves to the
-   * nearest that can, in the direction asked.
+   * nearest that can, in the direction asked. With a `by`, it is a leap of that many units: it lands on the first
+   * choosable row at or past the target, or on the farthest choosable row in that direction when the leap overshoots.
    * @param {AmountRow[]} rows lowest amount first
    * @param {number} amount the amount shown now
    * @param {1|-1} direction +1 for up, -1 for down
+   * @param {number} [by=1] how far to move: a whole number of 1 or more, in the rows' own units
    * @returns {number}
-   * @throws when the direction is not +1 or -1, or the amount is not a number
+   * @throws when the direction is not +1 or -1, the amount is not a number, or `by` is not a whole number of 1 or more
    * @complexity O(rows) time
    * @example amountStepped(rows, 1, 1) // 3, when level 2 cannot be chosen
+   * @example amountStepped(rows, 10, 1, 5) // 15
    */
-  const amountStepped = (rows, amount, direction) => {
+  const amountStepped = (rows, amount, direction, by = 1) => {
     const checked = checkedRows(rows, 'amountStepped');
     checkAmount(amount, 'amountStepped');
     if (direction !== 1 && direction !== -1) throw new Error('Kit.uiLogic.amountStepped: `direction` must be +1 (up) or -1 (down) but got ' + quoted(direction) + '; fix: pass +1 or -1');
+    if (!Number.isInteger(by) || by < 1) throw new Error('Kit.uiLogic.amountStepped: `by` must be a whole number of 1 or more but got ' + quoted(by) + '; fix: pass a whole number such as 1 or 5, or leave it out for one row');
     const beyond = amountsBeyond(checked, amount, direction);
-    return beyond.length ? beyond[0] : amount;
+    if (!beyond.length) return amount;
+    if (by === 1) return beyond[0];
+    const target = amount + direction * by;
+    const within = beyond.find((each) => (direction > 0 ? each >= target : each <= target));
+    return within === undefined ? beyond[beyond.length - 1] : within;
   };
 
   /**
@@ -765,6 +786,7 @@
     planWords,
     planLimits,
     amountsLeftOut,
+    planCounted,
     amountStart,
     amountLast,
     amountStepped,

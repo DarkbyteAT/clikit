@@ -3,7 +3,7 @@
  *
  * Owns:  `Kit.ui.Stack` (a column that can become a row when its own container is wide enough; a container
  *        query, so it responds to the space it is given, not to the screen), `Kit.ui.Cluster` (a row that wraps),
- *        and `Kit.ui.Empty` (the empty state of a list, search or inventory).
+ *        and `Kit.ui.Empty` (the empty state of a list, search or inventory, boxed or as one quiet line).
  * Does not own: scrolling (scroll.js) or surfaces (collection.js).
  *
  * @layer presentation
@@ -11,7 +11,7 @@
  */
 (() => {
   if (!Kit.ui.html) return;
-  const { html, classes, css } = Kit.ui;
+  const { html, read, classes, css } = Kit.ui;
 
   /**
    * Container widths at which a Stack turns into a row. Container queries cannot read custom properties, so the
@@ -19,6 +19,8 @@
    * @type {Record<string, string>}
    */
   const ROW_BREAKPOINTS = { narrow: '360px', medium: '520px', wide: '720px' };
+  /** The shapes an empty state may take: a boxed state with a title, or one quiet line. */
+  const EMPTY_VARIANTS = Object.freeze(['boxed', 'line']);
 
   /**
    * A vertical stack with even gaps. With `rowAt` it lays its children in a row once its container is that wide.
@@ -38,16 +40,35 @@
     html`<div class=${classes('ui-cluster', className)} style=${{ justifyContent: justify, alignItems: align, gap }}>${children}</div>`;
 
   /**
-   * What a list shows when it has nothing in it: what would be here, and the way to get the first one.
-   * @param {{title: string, text?: string, children?: *}} props children are the action(s), usually one Button
+   * What a list shows when it has nothing in it: what would be here, and the way to get the first one; or, with
+   * `variant="line"`, one quiet line for a tab or list that is simply empty. Any prop may be a signal.
+   * @param {Object} props
+   * @param {string} props.title what is missing; the whole line in the one-line form
+   * @param {string} [props.text] one short line under the title, boxed form only
+   * @param {*} [props.children] the action(s), usually one Button, boxed form only
+   * @param {'boxed'|'line'} [props.variant='boxed'] `line` draws one quiet paragraph, never a box or a picture
+   * @param {string} [props.class] extra CSS classes
+   * @param {string} [props.id]
+   * @throws when `variant` is not `boxed` or `line`
    * @example html`<${Empty} title="No fish yet" text="Cast from the pier to catch your first."><${Button} onClick=${goFish}>Go fishing<//><//>`
+   * @example html`<${Empty} variant="line" title="Nothing here yet" />`
    */
-  const Empty = ({ title, text, children }) =>
-    html`<div class="ui-empty" role="status">
-      <b>${title}</b>
-      ${text ? html`<p>${text}</p>` : null}
+  const Empty = ({ title, text, children, variant = 'boxed', class: className, id }) => {
+    const shape = read(variant);
+    const heading = read(title);
+    if (!EMPTY_VARIANTS.includes(shape)) {
+      throw new Error('Kit.ui.Empty: `variant` is ' + JSON.stringify(shape) + '; fix: pass one of ' + EMPTY_VARIANTS.join(', ') + ', or leave it out for the boxed state.');
+    }
+    if (shape === 'line') {
+      return html`<p id=${id} class=${classes('ui-empty', className)} data-variant="line" role="status">${heading}</p>`;
+    }
+    const line = read(text);
+    return html`<div id=${id} class=${classes('ui-empty', className)} role="status">
+      <b>${heading}</b>
+      ${line ? html`<p>${line}</p>` : null}
       ${children}
     </div>`;
+  };
 
   css(`
     .ui-flow { container-type: inline-size; min-width: 0; }
@@ -63,6 +84,7 @@
     }
     .ui-empty b { font: 700 var(--ui-subtitle-size) var(--display); color: var(--ink); }
     .ui-empty p { margin: 0; max-width: 34ch; }
+    .ui-empty[data-variant="line"] { display: block; padding: 0; border: 0; border-radius: 0; text-align: start; font-size: var(--ui-note-size); line-height: 1.35; }
   `, { lowSpecificity: true });
 
   Object.assign(Kit.ui, { Stack, Cluster, Empty, ROW_BREAKPOINTS });

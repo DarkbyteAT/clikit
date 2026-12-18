@@ -31,7 +31,7 @@
   if (!Kit.ui.html) return;
   const { html, read, classes, css, uid, useRef, useEffect, useSignal } = Kit.ui;
   const { Button } = Kit.ui;
-  const { planDrawn, planSpoken, planWords, amountsLeftOut, amountRowsDrawn, amountStart, amountLast, amountStepped, amountForKey, amountEnds, amountRowOf, amountReasons } = Kit.uiLogic;
+  const { planDrawn, planSpoken, planWords, planCounted, amountsLeftOut, amountRowsDrawn, amountStart, amountLast, amountStepped, amountForKey, amountEnds, amountRowOf, amountReasons } = Kit.uiLogic;
 
     /**
    * Elements that do their own thing with Enter, so the panel leaves it to them: a button presses itself (Confirm
@@ -197,14 +197,18 @@
       : null;
 
   /**
-   * The amount a key asks for.
+   * The amount a key asks for: arrows and + and - step one, PageUp and PageDown leap when the stepper has a leap,
+   * a digit names its row, and Home and End jump to the ends.
    * @param {Object[]} rows AmountRow[], lowest amount first
    * @param {number} current the amount shown now
    * @param {string} key a KeyboardEvent's key
+   * @param {number} [leap] the leap's size, when the stepper has one
    * @returns {?number|undefined} undefined when the key is not the stepper's; null when it names nothing that can be chosen
    */
-  const amountOfKey = (rows, current, key) => {
+  const amountOfKey = (rows, current, key, leap) => {
     if (Object.keys(STEP_KEYS).includes(key)) return amountStepped(rows, current, STEP_KEYS[key]);
+    if (leap !== undefined && key === 'PageUp') return amountStepped(rows, current, 1, leap);
+    if (leap !== undefined && key === 'PageDown') return amountStepped(rows, current, -1, leap);
     if (Object.keys(END_KEYS).includes(key)) return END_KEYS[key](rows);
     return /^[0-9]$/.test(key) ? amountForKey(rows, key) : undefined;
   };
@@ -262,18 +266,28 @@
    *   cannotBeChosen, nothingToChoose, oneMoreAmount, moreAmounts), laid over Kit.uiLogic.PLAN_WORDS
    * @param {Object<string, number>} [props.limits] lower limits for this stepper (mostRows and the row texts), laid
    *   over Kit.uiLogic.PLAN_LIMITS
+   * @param {number} [props.leap] a whole number of 2 or more: adds outer buttons that step by that many rows, and
+   *   makes PageUp and PageDown leap too
+   * @param {boolean} [props.hideLabel=false] keep the label for screen readers only, for a stepper named by its surroundings
    * @param {string} [props.class] extra CSS classes
+   * @param {string} [props.id]
    * @throws as the amount rules of Kit.uiLogic do, naming a malformed row and the fix, or for bad `words` or `limits`
    *   (the page's own); never for too many rows
    * @complexity O(rows) per render
    * @example html`<${AmountStepper} label="Points" rows=${rows} amount=${amount} onAmount=${(next) => (amount.value = next)} />`
    */
-  const AmountStepper = ({ rows, amount, onAmount, label, words: ownWords, limits, class: className }) => {
+  const AmountStepper = ({ rows, amount, onAmount, label, words: ownWords, limits, leap, hideLabel = false, class: className, id }) => {
     const words = planWords(read(ownWords));
     const drawn = amountRowsDrawn(read(rows), { limits: read(limits) });
     const rowList = drawn.rows;
     const current = read(amount);
     const name = read(label);
+    const givenLeap = read(leap);
+    const hasLeap = givenLeap !== undefined && givenLeap !== null;
+    if (hasLeap && (!Number.isInteger(givenLeap) || givenLeap < 2)) {
+      throw new Error('Kit.ui.AmountStepper: `leap` must be a whole number of 2 or more but got ' + JSON.stringify(givenLeap) + '; fix: pass e.g. leap=5, or leave it out for one step.');
+    }
+    const leapBy = hasLeap ? givenLeap : undefined;
     const ids = useRef({ label: uid('ui-stepper'), why: uid('ui-stepper-why') }).current;
     const stepper = useRef(null);
     const valueBox = useRef(null);
@@ -286,9 +300,9 @@
     const choose = (next) => {
       if (next !== null && next !== current && onAmount) onAmount(next);
     };
-    /** A button press: one step, and the focus kept in the stepper when that button is about to be disabled. */
-    const pressStep = (direction) => {
-      const next = amountStepped(rowList, current, direction);
+    /** A button press: one step (or a leap), and the focus kept in the stepper when that button is about to be disabled. */
+    const pressStep = (direction, by = 1) => {
+      const next = amountStepped(rowList, current, direction, by);
       const after = amountEnds(rowList, next);
       const isEndReached = direction > 0 ? !after.canStepUp : !after.canStepDown;
       const hasFocus = stepper.current.contains(document.activeElement);
@@ -297,7 +311,7 @@
     };
     const onKeyDown = (event) => {
       if (isModified(event)) return;
-      const next = amountOfKey(rowList, current, event.key);
+      const next = amountOfKey(rowList, current, event.key, leapBy);
       if (next === undefined) return;
       // The key is the stepper's: keep it from scrolling the page or moving a game's piece. Enter is not one of
       // them, so it reaches a ConfirmPanel around the stepper.
@@ -308,18 +322,18 @@
 
     const single = html`<div class="ui-stepper-value" role="group" aria-labelledby=${ids.label} aria-describedby=${describedBy}><${AmountShown} row=${row} words=${words} /></div>`;
     const spin = html`<${SpinValue} box=${valueBox} rows=${rowList} current=${current} row=${row} ids=${ids} describedBy=${describedBy} words=${words} onKeyDown=${onKeyDown} />`;
-    const stepButton = (direction, isOpen) =>
+    const stepButton = (direction, isOpen, by = 1, isLeap = false) =>
       html`<${Button}
-        class=${direction > 0 ? 'ui-stepper-up' : 'ui-stepper-down'}
-        label=${name + ': ' + (direction > 0 ? words.stepUp : words.stepDown)}
+        class=${classes(direction > 0 ? 'ui-stepper-up' : 'ui-stepper-down', { 'ui-stepper-leap': isLeap, 'ui-stepper-leap-up': isLeap && direction > 0, 'ui-stepper-leap-down': isLeap && direction < 0 })}
+        label=${name + ': ' + (isLeap ? planCounted(direction > 0 ? words.stepUpBy : words.stepDownBy, by) : direction > 0 ? words.stepUp : words.stepDown)}
         disabled=${!isOpen}
-        onClick=${() => pressStep(direction)}
-      >${direction > 0 ? '+' : '−'}<//>`;
+        onClick=${() => pressStep(direction, by)}
+      >${direction > 0 ? '+' : '−'}${isLeap ? by : ''}<//>`;
 
-    return html`<div ref=${stepper} class=${classes('ui-stepper', className)} data-single=${isSingle ? '' : undefined}>
-      <span class="ui-label" id=${ids.label}>${name}</span>
+    return html`<div ref=${stepper} id=${id} class=${classes('ui-stepper', className)} data-single=${isSingle ? '' : undefined}>
+      <span class=${classes('ui-label', { 'ui-visually-hidden': Boolean(read(hideLabel)) })} id=${ids.label}>${name}</span>
       <div class="ui-stepper-row">
-        ${isSingle ? single : [stepButton(-1, ends.canStepDown), spin, stepButton(1, ends.canStepUp)]}
+        ${isSingle ? single : [leapBy === undefined ? null : stepButton(-1, ends.canStepDown, leapBy, true), stepButton(-1, ends.canStepDown), spin, stepButton(1, ends.canStepUp), leapBy === undefined ? null : stepButton(1, ends.canStepUp, leapBy, true)]}
       </div>
       <${Reasons} id=${ids.why} reasons=${reasons} words=${words} />
       ${drawn.leftOut ? html`<p class="ui-stepper-left-out">${amountsLeftOut(drawn.leftOut, words)}</p>` : null}
