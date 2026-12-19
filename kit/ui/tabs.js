@@ -10,7 +10,7 @@
  */
 (() => {
   if (!Kit.ui.html) return;
-  const { html, read, isSignal, classes, css, uid, useSignal, useRef } = Kit.ui;
+  const { html, classes, css, uid, useRef, useKeptValue } = Kit.ui;
   const { rovingIndex } = Kit.uiLogic;
 
   /**
@@ -25,7 +25,7 @@
    * Tabs with their panel.
    * @param {Object} props
    * @param {TabSpec[]} props.tabs
-   * @param {string|Object} [props.selected] the selected tab's id: a signal you own (two-way), or an initial value
+   * @param {string|Object} [props.selected] the selected tab's id: a signal you own (two-way), or a plain value the tabs keep and follow at once when you pass another
    * @param {function(string): void} [props.onSelect] called with the id when the selection changes
    * @param {string} [props.label] accessible name of the tab list
    * @param {boolean} [props.fill] let the panel take the remaining height of a flex column
@@ -33,14 +33,13 @@
    * @example html`<${Tabs} label="Backpack" tabs=${[{ id: 'bag', label: 'Bag', content: bagView }, { id: 'gear', label: 'Gear', content: gearView }]} />`
    */
   const Tabs = ({ tabs, selected, onSelect, label, fill = false, class: className }) => {
-    const own = useSignal(isSignal(selected) ? undefined : selected);
-    const state = isSignal(selected) ? selected : own;
+    const [selectedId, setSelectedId] = useKeptValue(selected);
     const groupId = useRef(uid('tabs')).current;
     const list = useRef(null);
     const fallback = tabs.find((tab) => !tab.disabled);
-    const current = tabs.find((tab) => tab.id === read(state) && !tab.disabled) || fallback;
+    const current = tabs.find((tab) => tab.id === selectedId && !tab.disabled) || fallback;
     const select = (tab) => {
-      state.value = tab.id;
+      setSelectedId(tab.id);
       if (onSelect) onSelect(tab.id);
     };
     const onKeyDown = (event) => {

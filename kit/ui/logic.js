@@ -97,6 +97,36 @@
   const isSelected = (selected, id) => (Array.isArray(selected) ? selected.includes(id) : selected === id);
 
   /**
+   * Is a plain prop the same as the one a control last followed? Two arrays are the same when they hold the same
+   * items in the same order, since a parent that rebuilds a selection of ids on every redraw has not changed it;
+   * anything else compares by `Object.is`, so NaN is the same prop and -0 and 0 are not.
+   * @param {*} followed the plain prop last followed
+   * @param {*} prop the plain prop given now
+   * @returns {boolean}
+   * @complexity O(n) time for two arrays of n items, O(1) otherwise; O(1) space
+   * @example sameFollowedProp(['a', 'b'], ['a', 'b']) // true
+   */
+  const sameFollowedProp = (followed, prop) => {
+    if (Object.is(followed, prop)) return true;
+    if (!Array.isArray(followed) || !Array.isArray(prop)) return false;
+    return followed.length === prop.length && followed.every((item, index) => Object.is(item, prop[index]));
+  };
+
+  /**
+   * The value a control that keeps its own copy shows for a plain prop: a prop that changed from the one last
+   * followed replaces the copy at once, before any rule checks it against new choices; the same prop leaves the
+   * copy as the person left it. `sameFollowedProp` compares, so a fresh array of the same ids is the same prop.
+   * @param {{value: *, followed: *}} kept the copy and the plain prop it last followed
+   * @param {*} prop the plain prop given now
+   * @param {function(*): *} [normalise] applied to a replacement before it is kept
+   * @returns {{value: *, followed: *}} the copy and the prop it now follows
+   * @complexity O(1) time and space, plus normalise
+   * @example followedValueOf({ value: 'a', followed: 'a' }, 'a') // { value: 'a', followed: 'a' }
+   */
+  const followedValueOf = ({ value, followed }, prop, normalise = (plain) => plain) =>
+    sameFollowedProp(followed, prop) ? { value, followed } : { value: normalise(prop), followed: prop };
+
+  /**
    * Rows whose text contains every word of a query, ignoring case. An empty query keeps every row.
    * @param {Object[]} rows
    * @param {string} query what the person typed
@@ -275,5 +305,5 @@
     return [hashColour, colourName, numberColour].some((form) => form.test(value)) ? value : null;
   };
 
-  Kit.uiLogic = { createQueue, enqueue, dismiss, rovingIndex, toggleSelection, isSelected, searchRows, clampFraction, boxSizeOf, edgesBeyond, lowSpecificityCss, bannerRole, plainColourOf };
+  Kit.uiLogic = { createQueue, enqueue, dismiss, rovingIndex, toggleSelection, isSelected, sameFollowedProp, followedValueOf, searchRows, clampFraction, boxSizeOf, edgesBeyond, lowSpecificityCss, bannerRole, plainColourOf };
 })();

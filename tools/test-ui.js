@@ -1106,6 +1106,29 @@ async function main() {
   check('select: choosing an option reports its id to the caller', (await read(`document.getElementById('gallery-roll-readout').textContent`)) === 'Chosen: attack');
   check('select: a disabled option is shown and cannot be picked', await read(`(() => { const option = document.querySelector('#gallery-roll option[value="secret"]'); return Boolean(option) && option.disabled; })()`));
   check('select: with nothing chosen the placeholder shows and is not an option to pick', await read(`(() => { const select = [...document.querySelectorAll('.gallery select')].find((each) => each.closest('.ui-field').querySelector('label').textContent === 'Nothing chosen yet'); return select.selectedOptions[0].textContent === 'Choose a roll' && select.selectedOptions[0].disabled; })()`));
+  // A parent handing Select new plain choices and a new plain value together in one redraw.
+  const selectSwapErrorsBefore = session.errors.length;
+  await read(`(() => {
+    const host = document.createElement('div');
+    host.id = 'gallery-select-swap-probe';
+    document.body.appendChild(host);
+    const firstChoices = [{ id: 'p-1', label: 'One' }, { id: 'p-2', label: 'Two' }];
+    const nextChoices = [{ id: 'p-3', label: 'Three' }, { id: 'p-4', label: 'Four' }];
+    const snapshot = Kit.ui.signal({ choices: firstChoices, value: 'p-2' });
+    const Swap = () => {
+      const shown = snapshot.value;
+      return Kit.ui.createElement(Kit.ui.Select, { id: 'gallery-select-swap', label: 'Creature', options: shown.choices, value: shown.value });
+    };
+    window.__selectSwapProbe = { mount: Kit.ui.mount(Kit.ui.createElement(Swap, null), host), snapshot, nextChoices };
+    return true;
+  })()`);
+  await settle();
+  const selectSwapBefore = await read(`document.getElementById('gallery-select-swap').value`);
+  await read(`(window.__selectSwapProbe.snapshot.value = { choices: window.__selectSwapProbe.nextChoices, value: 'p-4' }, true)`);
+  await settle();
+  const selectSwapAfter = await read(`(() => { const select = document.getElementById('gallery-select-swap'); return select ? { value: select.value, labels: [...select.options].map((option) => option.label) } : null; })()`);
+  check('select: new choices and a new plain value together in one redraw are taken at once, with no page error', selectSwapBefore === 'p-2' && Boolean(selectSwapAfter) && selectSwapAfter.value === 'p-4' && selectSwapAfter.labels.join() === 'Three,Four' && session.errors.length === selectSwapErrorsBefore, { selectSwapBefore, selectSwapAfter, errors: session.errors.slice(selectSwapErrorsBefore) });
+  await read(`(window.__selectSwapProbe.mount.dispose(), document.getElementById('gallery-select-swap-probe').remove(), true)`);
 
   // file field
   const fileReadout = `document.getElementById('gallery-file-readout').textContent`;

@@ -3210,3 +3210,46 @@ declarations of the maker and fragment as JSX factories, and the quiet loading o
   a window's body, Chromium's computed names, and a row's controls at its end. Each claim was broken in a throwaway
   copy and its check went red, except an explicit `aria-expanded`: Chromium already reports a popover button's state.
 - **Revisit if.** A sheet makes a press on a figure roll dice: the explanation then needs its own control.
+
+## A control's plain value follows its prop in the same redraw (`kit/ui/core.js`, `kit/ui/logic.js`, `kit/ui/field.js`, `kit/ui/tabs.js`, `kit/ui/collection.js`, `kit/ui/reading-list.js`, `kit/ui/disclosure.js`)
+
+- **Problem.** `Select` kept a plain `value` in its own signal and synced the prop in `useEffect`, after drawing. A
+  parent that changed its choices and its value together (Hearthside's creature select switching a piece `p-...`)
+  drew once with the old value checked against the new choices and threw `Kit.ui.Select: value is ..., which is not
+  the id of any option`. `Tabs`, `List`/`Grid`, `ReadingList`, `Disclosure`, `TextArea` and `Slider` kept the same
+  kind of private copy: some ignored a new plain prop entirely, `ReadingList` could throw the same way, and all
+  lagged behind a redraw.
+- **Options.** Read every prop directly and keep no copy (loses the person's own choice when a plain prop has no
+  signal to write); write the own signal during drawing (notifies readers in the middle of a render); keep the copy
+  but reconcile it before any check and only redraw when the person sets it. Chosen: the third. `useKeptValue` keeps
+  a plain prop's copy in a ref, compares the prop with the last prop it followed (never with the copy) through
+  `Kit.uiLogic.followedValueOf`, adopts a new prop in the same drawing before any rule runs, keeps the copy when a
+  redraw hands the same prop, writes a caller's signal
+  directly, and forces one redraw when the setter changes the copy. `useEffect` is gone from the controls. A value
+  that names no option or row is still refused by `selectRules` / `readingListChecked` as before.
+- **Other parts checked.** `ChoiceRow` carries `selected` inside each option; `TilePalette` and `StepRail` read
+  `value` / `current` directly every drawing; `BottomSheet` tabs carry `selected` inline. None of them kept a copy,
+  so all already take new choices and a new selection together.
+- **Owner rules.** No new control was invented, no hard border was added, and no layout changed: only the timing of
+  the existing controls' own copy, following desktop-first and the BG3, Solasta and Foundry conventions already in
+  the components.
+- **A rebuilt selection is the same prop.** Callers build their props afresh on every redraw: Hearthside's builder,
+  table and tray panels do, and a `selected={['a']}` written inline is a new array each time. With `Object.is` alone,
+  a multiple `List` or `ReadingList` given such an array would drop the person's pick on every redraw. Options: tell
+  callers to keep one array; compare arrays by their items; compare every prop deeply. Chosen: the second, in
+  `Kit.uiLogic.sameFollowedProp`: two arrays with the same items in the same order are the same prop, anything else
+  compares by `Object.is`. Selections are arrays of ids, so no deeper comparison is needed.
+- **Cost.** One new `Kit.ui` hook and two pure helpers. A plain object prop is still compared by `Object.is`; no
+  control takes one as its kept value today. A new plain prop now takes effect in the drawing
+  where it arrives rather than after the next one; a caller that relied on a new plain value being ignored until
+  after a draw sees it at once.
+- **Evidence.** `tools/test-kit.js` covers `followedValueOf` (arrays by their items included), a `List` whose parent
+  rebuilds the same items and the same selection on every redraw and keeps the pick, a rebuilt `List` with no selection
+  that keeps the pick and then takes a changed selection, and repeated renders with new props for `Select`
+  (choices and value together, loud refusal, same prop keeps the local choice), `Tabs`, `List`, `ReadingList`,
+  `Disclosure`, `TextArea` and `Slider`; `tools/test-ui.js` mounts a `Select` whose parent swaps plain choices and
+  plain value in one redraw and checks its DOM and that the page logs no error. Each fix was broken in a throwaway
+  git archive export to turn its test red.
+- **Revisit if.** A control comes to keep a plain object as its value (then `sameFollowedProp` needs a rule for it),
+  a caller needs to reset a control to the same plain value it already passed after the person changed it (it must
+  then own a signal), or a component needs to follow two plain props at once.

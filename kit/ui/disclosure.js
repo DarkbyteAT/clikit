@@ -14,13 +14,13 @@
  */
 (() => {
   if (!Kit.ui.html) return;
-  const { html, read, isSignal, classes, css, uid, useRef, useSignal, useEffect } = Kit.ui;
+  const { html, read, classes, css, uid, useRef, useKeptValue } = Kit.ui;
 
   /**
    * A summary line that opens and shuts a panel beneath it.
    * @param {Object} props
    * @param {*} props.summary the line that is always shown: text or a template
-   * @param {boolean|Object} [props.open=false] whether the panel is open: a signal you own (two-way), or the starting state, which the disclosure then keeps and follows when you pass another
+   * @param {boolean|Object} [props.open=false] whether the panel is open: a signal you own (two-way), or a plain state the disclosure keeps and follows at once when you pass another
    * @param {function(boolean): void} [props.onToggle] called with the new state when a person opens or shuts it
    * @param {boolean} [props.disabled] the line cannot be pressed
    * @param {'boxed'|'plain'} [props.variant='boxed'] `plain` draws the summary as a bare line: no border, no fill, no side padding, only the arrow and the words
@@ -31,18 +31,13 @@
    * @example html`<${Disclosure} variant="plain" summary="Earlier moves">...<//>`
    */
   const Disclosure = ({ summary, open = false, onToggle, disabled, variant = 'boxed', id, class: className, children }) => {
-    const own = useSignal(isSignal(open) ? undefined : Boolean(open));
-    useEffect(() => {
-      if (!isSignal(open)) own.value = Boolean(open);
-    }, [open]);
-    const state = isSignal(open) ? open : own;
+    const [isOpen, setIsOpen] = useKeptValue(open, Boolean);
     const partId = useRef(id || uid('disclosure')).current;
-    const isOpen = Boolean(read(state));
     const toggle = (event) => {
       // A press stays out of the game's canvas input, as every control's does.
       event.stopPropagation();
       Kit.sfx.play('click');
-      state.value = !isOpen;
+      setIsOpen(!isOpen);
       if (onToggle) onToggle(!isOpen);
     };
     return html`<div class=${classes('ui-disclosure', className)} data-variant=${variant} data-open=${isOpen ? '' : undefined}>

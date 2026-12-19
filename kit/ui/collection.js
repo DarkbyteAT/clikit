@@ -12,7 +12,7 @@
  */
 (() => {
   if (!Kit.ui.html) return;
-  const { html, read, isSignal, classes, css, useSignal, useRef } = Kit.ui;
+  const { html, read, classes, css, useSignal, useRef, useKeptValue } = Kit.ui;
   const { rovingIndex, toggleSelection, isSelected } = Kit.uiLogic;
   const SELECT_KEYS = ['Enter', ' '];
 
@@ -80,16 +80,19 @@
    * @param {CollectionProps & {layout: string, minWidth?: string, class?: string}} props
    */
   const Collection = ({ layout, items, render = (item) => item.label || item.name, selected, multiple = false, onSelect, onFocusItem, idOf = (item) => item.id, isDisabled = () => false, label, minWidth, class: className }) => {
-    const own = useSignal(isSignal(selected) ? undefined : selected);
-    const state = isSignal(selected) ? selected : own;
+    const [selection, setSelection] = useKeptValue(selected);
     const focusIndex = useSignal(0);
     const box = useRef(null);
-    const selection = read(state);
+    // Two picks before a redraw still toggle both, as reading the latest signal value did before the copy followed its prop.
+    const latest = useRef(selection);
+    latest.current = selection;
     const pick = (item) => {
       if (isDisabled(item)) return;
       Kit.sfx.play('click');
-      state.value = toggleSelection(state.peek(), idOf(item), multiple);
-      if (onSelect) onSelect(state.peek(), item);
+      const next = toggleSelection(latest.current, idOf(item), multiple);
+      latest.current = next;
+      setSelection(next);
+      if (onSelect) onSelect(next, item);
     };
     const onKeyDown = (event) => {
       const index = [...box.current.children].indexOf(event.target);

@@ -17,7 +17,7 @@
  */
 (() => {
   if (!Kit.ui.html) return;
-  const { html, read, isSignal, classes, css, uid, useRef, useSignal, useEffect } = Kit.ui;
+  const { html, read, isSignal, classes, css, uid, useRef, useSignal, useKeptValue } = Kit.ui;
   const { textAreaRules, lineEndsAsNewlines, limitText, lengthNotes, selectRules, optionOfText, fileRules, takeFile } = Kit.uiLogic;
 
   /** Writes a control's new value into the caller's signal (when there is one) and tells the caller. */
@@ -102,21 +102,6 @@
   };
 
   /**
-   * The signal a control keeps its value in: yours when `value` is a signal, otherwise its own, which follows
-   * `value` whenever the caller passes a different one (a statblock loaded from a file replaces what was typed).
-   * @param {*|Object} value the caller's plain value or signal
-   * @param {function(*): *} [normalise] applied to a plain value before it is kept
-   * @returns {Object} a signal holding the current value
-   */
-  const useValueState = (value, normalise = (plain) => plain) => {
-    const own = useSignal(isSignal(value) ? undefined : normalise(value));
-    useEffect(() => {
-      if (!isSignal(value)) own.value = normalise(value);
-    }, [value]);
-    return isSignal(value) ? value : own;
-  };
-
-  /**
    * A labelled field for many lines of text: line ends are kept as pasted (a statblock, a list of notes), and a
    * limit is counted and said in words rather than cut silently.
    * @param {Object} props
@@ -139,10 +124,10 @@
   const TextArea = ({ label, value, onInput, rows, placeholder, hint, error, maxLength, hideLabel = false, disabled, id, class: className }) => {
     const { rows: rowCount, maxLength: limit } = textAreaRules({ rows, maxLength });
     const fieldId = useRef(id || uid('field')).current;
-    const state = useValueState(value, lineEndsAsNewlines);
+    const [valueState, setValue] = useKeptValue(value, lineEndsAsNewlines);
     // Units the last edit lost to the limit; kept so the notice can say how much did not fit.
     const droppedByLastEdit = useSignal(0);
-    const text = lineEndsAsNewlines(read(state));
+    const text = lineEndsAsNewlines(valueState);
     const problem = read(error);
     const note = problem || hint;
     const { count, notice } = lengthNotes({ length: text.length, maxLength: limit, dropped: droppedByLastEdit.value });
@@ -151,7 +136,8 @@
       // The box shows what is kept, so what is said and what is seen agree.
       if (kept !== event.target.value) event.target.value = kept;
       droppedByLastEdit.value = dropped;
-      report(state, kept, onInput);
+      setValue(kept);
+      if (onInput) onInput(kept);
     };
     const describedBy = [note ? `${fieldId}-note` : null, count ? `${fieldId}-count` : null].filter(Boolean).join(' ');
     return html`<div class=${classes('ui-field', className)}>
@@ -199,13 +185,17 @@
    */
   const Select = ({ label, options, value, onChange, placeholder = 'Choose one', hint, error, hideLabel = false, disabled, id, class: className }) => {
     const fieldId = useRef(id || uid('field')).current;
-    const state = useValueState(value);
-    const { chosen } = selectRules(options, read(state));
+    const [chosenId, setChosenId] = useKeptValue(value);
+    const checkedOptions = read(options);
+    const { chosen } = selectRules(checkedOptions, chosenId);
     const problem = read(error);
     const note = problem || hint;
     const choose = (event) => {
-      const option = optionOfText(options, event.target.value);
-      if (option) report(state, option.id, onChange);
+      const option = optionOfText(checkedOptions, event.target.value);
+      if (option) {
+        setChosenId(option.id);
+        if (onChange) onChange(option.id);
+      }
     };
     return html`<div class=${classes('ui-field', className)}>
       <label class=${classes('ui-label', { 'ui-visually-hidden': hideLabel })} for=${fieldId}>${label}</label>
@@ -222,7 +212,7 @@
           onKeyUp=${keepFromGame}
         >
           ${chosen ? null : html`<option value="" disabled hidden>${placeholder}</option>`}
-          ${options.map((option) => html`<option key=${option.id} value=${String(option.id)} disabled=${Boolean(option.disabled)}>${option.label}</option>`)}
+          ${checkedOptions.map((option) => html`<option key=${option.id} value=${String(option.id)} disabled=${Boolean(option.disabled)}>${option.label}</option>`)}
         </select>
       </div>
       ${note ? html`<small id=${`${fieldId}-note`} class="ui-field-note" data-error=${problem ? '' : undefined}>${note}</small>` : null}
@@ -340,10 +330,9 @@
    */
   const Slider = ({ label, value, min = 0, max = 1, step = 0.01, onInput, format, disabled, id, class: className }) => {
     const fieldId = useRef(id || uid('slider')).current;
-    // A plain `value` is only the starting point: the slider then keeps its own state, so its readout follows the thumb.
-    const own = useSignal(isSignal(value) ? undefined : value);
-    const state = isSignal(value) ? value : own;
-    const current = Number(read(state));
+    // A plain `value` is kept by the slider and follows a new one at once, so its readout follows both the thumb and the caller.
+    const [spoken, setValue] = useKeptValue(value);
+    const current = Number(spoken);
     const fraction = (current - min) / (max - min || 1);
     const shown = format ? format(current) : `${Math.round(fraction * 100)}%`;
     return html`<div class=${classes('ui-field ui-slider', className)}>
@@ -357,7 +346,11 @@
         value=${current}
         disabled=${Boolean(read(disabled))}
         style=${`--ui-value: ${fraction}`}
-        onInput=${(event) => report(state, Number(event.target.value), onInput)}
+        onInput=${(event) => {
+          const next = Number(event.target.value);
+          setValue(next);
+          if (onInput) onInput(next);
+        }}
         onKeyDown=${keepFromGame}
       />
     </div>`;

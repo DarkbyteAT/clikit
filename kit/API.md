@@ -39,8 +39,8 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [make.js](#makejs) (1) - Kit make: scene-building helpers.
 - [theme.js](#themejs) (10) - Kit theme: the customisation layer that lets each game's HUD look native to that game.
 - [ui.js](#uijs) (2) - Kit ui: the HUD, built from a few primitives.
-- [ui/logic.js](#uilogicjs) (13) - Kit ui logic: the decisions the components make, as pure functions.
-- [ui/core.js](#uicorejs) (30) - Kit ui core: the foundation every component in kit/ui/ stands on.
+- [ui/logic.js](#uilogicjs) (15) - Kit ui logic: the decisions the components make, as pure functions.
+- [ui/core.js](#uicorejs) (31) - Kit ui core: the foundation every component in kit/ui/ stands on.
 - [ui/parts-logic.js](#uiparts-logicjs) (9) - Kit ui parts logic: the pure decisions shared by the small parts of the component library.
 - [ui/scroll.js](#uiscrolljs) (2) - Kit ui scroll: the scrollable pane.
 - [ui/anchor-logic.js](#uianchor-logicjs) (8) - Kit ui anchor logic: where a small surface stands beside a box, inside a room, clear of what it must not cover.
@@ -6044,6 +6044,41 @@ toggleSelection(['a'], 'b', true) // ['a', 'b'];  toggleSelection('a', 'b') // '
 
 Is this id part of the selection (either shape)?
 
+### `Kit.uiLogic.sameFollowedProp(followed, prop)`
+
+Is a plain prop the same as the one a control last followed? Two arrays are the same when they hold the same
+items in the same order, since a parent that rebuilds a selection of ids on every redraw has not changed it;
+anything else compares by `Object.is`, so NaN is the same prop and -0 and 0 are not.
+
+- `followed` *\** - the plain prop last followed
+- `prop` *\** - the plain prop given now
+
+**Returns** *boolean*
+
+**Complexity** O(n) time for two arrays of n items, O(1) otherwise; O(1) space
+
+```js
+sameFollowedProp(['a', 'b'], ['a', 'b']) // true
+```
+
+### `Kit.uiLogic.followedValueOf({ value, followed }, prop, normalise = (plain) => plain)`
+
+The value a control that keeps its own copy shows for a plain prop: a prop that changed from the one last
+followed replaces the copy at once, before any rule checks it against new choices; the same prop leaves the
+copy as the person left it. `sameFollowedProp` compares, so a fresh array of the same ids is the same prop.
+
+- `kept` *{value: \*, followed: \*}* - the copy and the plain prop it last followed
+- `prop` *\** - the plain prop given now
+- `[normalise]` *function(\*): \** - applied to a replacement before it is kept
+
+**Returns** *{value: \*, followed: \*}* the copy and the prop it now follows
+
+**Complexity** O(1) time and space, plus normalise
+
+```js
+followedValueOf({ value: 'a', followed: 'a' }, 'a') // { value: 'a', followed: 'a' }
+```
+
 ### `Kit.uiLogic.searchRows(rows, query, fields)`
 
 Rows whose text contains every word of a query, ignoring case. An empty query keeps every row.
@@ -6169,7 +6204,7 @@ plainColourOf('red; transform: scale(9)')   // null
 >        `mount` (a view into the page, with a dispose handle), the reader of what a view drew (`readView`),
 >        the one stylesheet the components share (`css`), the base rules every component stands on (the
 >        `--ui-*` tokens, box sizing, the reset of a native button, the text of a mounted view), and small
->        helpers (`read`, `classes`, `uid`).
+>        helpers (`read`, `useKeptValue`, `classes`, `uid`).
 > Does not own: any component (one file per concern beside this one), the theme tokens (kit/theme.js, whose
 >        defaults this file has put on the page before its own rules), the page's own text, background and
 >        buttons (a page's rule always beats a base rule here), the legacy element builder `Kit.ui.h`, or the
@@ -6307,6 +6342,24 @@ Inside a component: a signal that lives as long as the component does.
 ### `Kit.ui.useComputed`
 
 Inside a component: a signal worked out from others, kept for the component's life.
+
+### `Kit.ui.useKeptValue(prop, normalise = (plain) => plain)`
+
+The value and setter a control uses when its prop may be a plain value or a signal. A signal is the caller's
+own copy, read and written directly. A plain prop is followed during the same drawing, before any rule checks
+it against new choices; a redraw handing the same plain prop keeps what the person chose. Writing redraws.
+
+- `prop` *\** - the plain value or signal (`value`, `selected`, `open` ...)
+- `[normalise]` *function(\*): \** - applied to a plain prop before it is kept
+
+**Returns** *[\*, function(\*): void]* `[value, setValue]`
+
+**Complexity** O(1) time and space, plus normalise
+
+```js
+const [chosen, setChosen] = useKeptValue(value);
+// setChosen(id) writes the caller's signal, or keeps id and redraws
+```
 
 ### `Kit.ui.isSignal(value)`
 
@@ -7265,7 +7318,7 @@ Tabs with their panel.
 
 - `props` *Object*
 - `props.tabs` *TabSpec[]*
-- `[props.selected]` *string\|Object* - the selected tab's id: a signal you own (two-way), or an initial value
+- `[props.selected]` *string\|Object* - the selected tab's id: a signal you own (two-way), or a plain value the tabs keep and follow at once when you pass another
 - `[props.onSelect]` *function(string): void* - called with the id when the selection changes
 - `[props.label]` *string* - accessible name of the tab list
 - `[props.fill]` *boolean* - let the panel take the remaining height of a flex column
@@ -18719,7 +18772,7 @@ A summary line that opens and shuts a panel beneath it.
 
 - `props` *Object*
 - `props.summary` *\** - the line that is always shown: text or a template
-- `[props.open=false]` *boolean\|Object* - whether the panel is open: a signal you own (two-way), or the starting state, which the disclosure then keeps and follows when you pass another
+- `[props.open=false]` *boolean\|Object* - whether the panel is open: a signal you own (two-way), or a plain state the disclosure keeps and follows at once when you pass another
 - `[props.onToggle]` *function(boolean): void* - called with the new state when a person opens or shuts it
 - `[props.disabled]` *boolean* - the line cannot be pressed
 - `[props.variant='boxed']` *'boxed'\|'plain'* - `plain` draws the summary as a bare line: no border, no fill, no side padding, only the arrow and the words
@@ -24208,7 +24261,7 @@ The list with its reading pane. Any prop may be a plain value or a signal.
 - `props.label` *string\|Object* - the list's name ("Seeds"), said by a screen reader
 - `props.rows` *Array\<{id: string, label: string, line?: string, keywords?: string, disabled?: boolean, why?: string}\>\|Object* - the rows in order; a disabled row must say why (Kit.uiLogic.readingListChecked refuses one that does not)
 - `props.reading` *function(Object): \** - what the pane shows for a row: text or a template
-- `[props.selected]` *string\|string[]\|Object* - the chosen id (or ids, with `multiple`): a signal you own (two-way), or a first value
+- `[props.selected]` *string\|string[]\|Object* - the chosen id (or ids, with `multiple`): a signal you own (two-way), or a plain value the list keeps and follows at once when you pass another
 - `[props.onSelect]` *function(\*, Object): void* - called with the new selection and the row picked
 - `[props.multiple=false]` *boolean* - several rows may be chosen; a press toggles a row in and out
 - `[props.most]` *number* - with `multiple`, how many may be chosen; the count is shown and the rest refuse with a reason

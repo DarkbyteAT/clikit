@@ -4525,6 +4525,25 @@ for (const file of ['games/arena-data.js', 'games/arena-sim.js', 'games/arena-bo
     same(toggleSelection(undefined, 'a', true), ['a'], 'no selection yet');
     assert.strictEqual(isSelected('a', 'a'), true); assert.strictEqual(isSelected(['a', 'b'], 'b'), true); assert.strictEqual(isSelected(['a'], 'b'), false); assert.strictEqual(isSelected(null, 'a'), false);
   });
+  test('uiLogic followedValueOf: a changed plain prop replaces the kept copy at once; an unchanged prop keeps it', () => {
+    const followedValueOf = Kit.uiLogic.followedValueOf;
+    // Given a control's own copy that last followed a plain prop
+    const kept = { value: 'chosen', followed: 'first' };
+    // When the prop is the same, the person's choice stands
+    same(followedValueOf(kept, 'first'), { value: 'chosen', followed: 'first' });
+    // When a different prop arrives, the copy takes it at once, through normalise
+    same(followedValueOf(kept, 'second', (text) => text.trim()), { value: 'second', followed: 'second' });
+    same(followedValueOf({ value: 'old', followed: undefined }, ' old\r\n', (text) => text.trim()), { value: 'old', followed: ' old\r\n' });
+    // A NaN prop is the same prop, so a local edit is not lost on an unrelated redraw
+    const nanKept = followedValueOf({ value: 'local', followed: NaN }, NaN);
+    assert.strictEqual(nanKept.value, 'local');
+    assert.ok(Object.is(nanKept.followed, NaN));
+    // An array of ids is compared by its contents: a fresh array of the same ids is the same prop
+    same(followedValueOf({ value: ['a', 'b'], followed: ['a'] }, ['a']), { value: ['a', 'b'], followed: ['a'] });
+    same(followedValueOf({ value: ['a', 'b'], followed: ['a'] }, ['c']), { value: ['c'], followed: ['c'] });
+    same(followedValueOf({ value: ['a', 'b'], followed: ['a'] }, ['a', 'c']), { value: ['a', 'c'], followed: ['a', 'c'] });
+    same(followedValueOf({ value: 'b', followed: ['a'] }, 'a'), { value: 'a', followed: 'a' });
+  });
   test('uiLogic searchRows: every word must appear in some field, any case; empty keeps all', () => {
     const rows = [{ id: 1, name: 'Neon Run', tagline: 'Swipe to dodge' }, { id: 2, name: 'Core Miner', tagline: 'Tap the ore' }, { id: 3, name: 'Run Aground' }];
     const found = (query) => searchRows(rows, query, ['name', 'tagline']).map((row) => row.id).join();
@@ -5645,6 +5664,22 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
       context.preact.options.__b({});
     }
   };
+  /**
+   * Draws one component again with the same hook state, the way a parent's redraw does in a page, with no page.
+   * @param {Object} context from componentContext
+   * @returns {function(function(): *): *} draws the component body
+   */
+  const componentRenderer = (context) => {
+    const component = { __H: { __: [], __h: [] }, __h: [], setState() {}, shouldComponentUpdate() { return true; } };
+    return (call) => {
+      context.preact.options.__r({ __c: component });
+      try {
+        return call();
+      } finally {
+        context.preact.options.__b({});
+      }
+    };
+  };
 
   test('InlineForm: one line of fields and a submit button; Enter or a press submits unless canSubmit is false', () => {
     const { ui } = formsContext().Kit;
@@ -5689,6 +5724,178 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     assert.deepStrictEqual(Array.from(plain.attributesOf('ref')).filter((value) => value !== undefined), [], 'no ref is invented');
     assert.deepStrictEqual(Array.from(plain.attributesOf('onFocus')).filter((value) => value !== undefined), [], 'no focus handler is invented');
     assert.deepStrictEqual(Array.from(plain.attributesOf('onBlur')).filter((value) => value !== undefined), [], 'no blur handler is invented');
+  });
+
+  test('Select: new options and a new plain value in one redraw are taken together; an unknown value is refused loudly', () => {
+    // Given one Select drawn with a plain value among its options
+    const context = formsContext();
+    const { ui } = context.Kit;
+    const render = componentRenderer(context);
+    const firstOptions = [{ id: 'p-1', label: 'One' }, { id: 'p-2', label: 'Two' }];
+    const nextOptions = [{ id: 'p-3', label: 'Three' }, { id: 'p-4', label: 'Four' }];
+    const before = ui.readView(render(() => ui.Select({ label: 'Creature', options: firstOptions, value: 'p-2' })));
+    assert.strictEqual(before.attributesOf('value')[0], 'p-2', 'control: the first choice is shown');
+    // When its options and its plain value change in the same redraw
+    const after = ui.readView(render(() => ui.Select({ label: 'Creature', options: nextOptions, value: 'p-4' })));
+    // Then the new value is chosen at once, never checked as the old one against the new options
+    assert.strictEqual(after.attributesOf('value')[0], 'p-4');
+    assert.ok(after.text.includes('Four'));
+    // And when the value is not among the options it is given, it is still refused by name
+    assert.throws(
+      () => render(() => ui.Select({ label: 'Creature', options: [{ id: 'p-5', label: 'Five' }], value: 'p-4' })),
+      /^Error: Kit\.ui\.Select: `value` is "p-4", which is not the id of any option \(p-5\)\. Pass one of those ids/,
+    );
+  });
+
+  test('Select: a redraw with the same plain value keeps what the person chose; a new plain value replaces it', () => {
+    // Given a Select with no value yet; when the person chooses an option
+    const context = formsContext();
+    const { ui } = context.Kit;
+    const render = componentRenderer(context);
+    const options = [{ id: 'p-1', label: 'One' }, { id: 'p-2', label: 'Two' }];
+    const drawn = render(() => ui.Select({ label: 'Creature', options, onChange: () => {} }));
+    ui.readView(drawn).attributesOf('onChange')[0]({ target: { value: 'p-2' } });
+    // Then the choice stands while the plain prop stays the same, and a new plain prop is taken
+    const kept = ui.readView(render(() => ui.Select({ label: 'Creature', options })));
+    assert.strictEqual(kept.attributesOf('value')[0], 'p-2');
+    const replaced = ui.readView(render(() => ui.Select({ label: 'Creature', options, value: 'p-1' })));
+    assert.strictEqual(replaced.attributesOf('value')[0], 'p-1');
+  });
+
+  test('Tabs: new tabs and a new plain selected in one redraw show the new selected tab at once', () => {
+    // Given Tabs drawn with a plain selected tab
+    const context = componentContext(['ui/tabs']);
+    const { ui } = context.Kit;
+    const render = componentRenderer(context);
+    const firstTabs = [{ id: 'one', label: 'One', content: 'First panel' }, { id: 'two', label: 'Two', content: 'Second panel' }];
+    const nextTabs = [{ id: 'three', label: 'Three', content: 'Third panel' }, { id: 'four', label: 'Four', content: 'Fourth panel' }];
+    const before = ui.readView(render(() => ui.Tabs({ label: 'Views', tabs: firstTabs, selected: 'one' })));
+    assert.ok(before.text.includes('First panel'), 'control: the first tab panel is shown');
+    // When its tabs and its plain selected id change in the same redraw
+    const after = ui.readView(render(() => ui.Tabs({ label: 'Views', tabs: nextTabs, selected: 'four' })));
+    // Then the new tab is selected and its panel is shown
+    assert.deepStrictEqual(Array.from(after.attributesOf('aria-selected')), ['false', 'true']);
+    assert.ok(after.text.includes('Fourth panel'));
+  });
+
+  test('List: new items and a new plain selected in one redraw mark the new row selected at once', () => {
+    // Given a List drawn with a plain selected id
+    const context = formsContext();
+    const { ui } = context.Kit;
+    const firstItems = [{ id: 'p-1', label: 'One' }, { id: 'p-2', label: 'Two' }];
+    const nextItems = [{ id: 'p-3', label: 'Three' }, { id: 'p-4', label: 'Four' }];
+    const firstProps = ui.List({ label: 'Things', items: firstItems, selected: 'p-2' }).props;
+    const Collection = ui.List(firstProps).type;
+    const render = componentRenderer(context);
+    render(() => Collection(firstProps));
+    // When its items and its plain selected id change in the same redraw
+    const after = ui.readView(render(() => Collection({ ...firstProps, items: nextItems, selected: 'p-4' })));
+    // Then the new row is marked selected
+    assert.deepStrictEqual(Array.from(after.attributesOf('aria-selected')), ['false', 'true']);
+  });
+
+  test('List: a parent that rebuilds the same items and the same plain selection on every redraw keeps the person\'s pick', () => {
+    // Given a multiple List whose parent builds a fresh items array and a fresh selected array, same contents, every redraw
+    const context = formsContext();
+    const { ui } = context.Kit;
+    const itemsNow = () => [{ id: 'p-1', label: 'One' }, { id: 'p-2', label: 'Two' }, { id: 'p-3', label: 'Three' }];
+    const propsNow = () => ({ label: 'Things', items: itemsNow(), selected: ['p-1'], multiple: true });
+    const Collection = ui.List(propsNow()).type;
+    const render = componentRenderer(context);
+    const picked = (drawn) => Array.from(ui.readView(drawn).attributesOf('aria-selected'));
+    const first = render(() => Collection(propsNow()));
+    assert.deepStrictEqual(picked(first), ['true', 'false', 'false'], 'control: the plain selection is drawn');
+    // When the person picks a second row, and the parent then redraws twice with fresh arrays of the same contents
+    ui.readView(first).attributesOf('onClick')[1]({ stopPropagation() {} });
+    render(() => Collection(propsNow()));
+    const after = render(() => Collection(propsNow()));
+    // Then the pick stands
+    assert.deepStrictEqual(picked(after), ['true', 'true', 'false']);
+  });
+
+  test('List: a parent that rebuilds its items with no selection prop keeps the person\'s pick; a changed plain selection still replaces it', () => {
+    // Given a single-choice List with no selected prop, its items rebuilt every redraw
+    const context = formsContext();
+    const { ui } = context.Kit;
+    const itemsNow = () => [{ id: 'p-1', label: 'One' }, { id: 'p-2', label: 'Two' }];
+    const Collection = ui.List({ label: 'Things', items: itemsNow() }).type;
+    const render = componentRenderer(context);
+    const picked = (drawn) => Array.from(ui.readView(drawn).attributesOf('aria-selected'));
+    const first = render(() => Collection({ label: 'Things', items: itemsNow() }));
+    // When the person picks the second row and the parent redraws with fresh items
+    ui.readView(first).attributesOf('onClick')[1]({ stopPropagation() {} });
+    const kept = render(() => Collection({ label: 'Things', items: itemsNow() }));
+    // Then the pick stands
+    assert.deepStrictEqual(picked(kept), ['false', 'true']);
+    // And when the parent then hands a selection with different contents, that selection is taken at once
+    const replaced = render(() => Collection({ label: 'Things', items: itemsNow(), selected: ['p-1'], multiple: true }));
+    assert.deepStrictEqual(picked(replaced), ['true', 'false']);
+  });
+
+  test('ReadingList: new rows and a new plain selected in one redraw are taken together; an unknown selection is refused', () => {
+    // Given a ReadingList drawn with a plain selected id
+    const context = componentContext([
+      'ui/parts-logic', 'ui/pick-logic', 'ui/popover', 'ui/keycap', 'ui/icon', 'ui/chip', 'ui/button',
+      'ui/action-row', 'ui/section', 'ui/layout', 'ui/scroll', 'ui/collection', 'ui/form-logic', 'ui/field', 'ui/reading-list',
+    ]);
+    const { ui } = context.Kit;
+    const render = componentRenderer(context);
+    const reading = (row) => row.label;
+    const firstRows = [{ id: 'p-1', label: 'One' }, { id: 'p-2', label: 'Two' }];
+    const nextRows = [{ id: 'p-3', label: 'Three' }, { id: 'p-4', label: 'Four' }];
+    const before = ui.readView(render(() => ui.ReadingList({ label: 'Rows', rows: firstRows, selected: 'p-2', reading })));
+    assert.strictEqual(before.propsOf(ui.List)[0].selected, 'p-2', 'control: the first choice is handed to the list');
+    // When its rows and its plain selected id change in the same redraw
+    const after = ui.readView(render(() => ui.ReadingList({ label: 'Rows', rows: nextRows, selected: 'p-4', reading })));
+    // Then the new choice is taken at once, never checked as the old one against the new rows
+    assert.strictEqual(after.propsOf(ui.List)[0].selected, 'p-4');
+    assert.ok(after.text.includes('Four'));
+    // And a selection that names no row of the list it is given is still refused by name
+    assert.throws(
+      () => render(() => ui.ReadingList({ label: 'Rows', rows: [{ id: 'p-5', label: 'Five' }], selected: 'p-4', reading })),
+      /readingListChecked: selected names "p-4", which is not a row/,
+    );
+  });
+
+  test('Disclosure: a new plain open in one redraw opens or shuts the panel at once', () => {
+    // Given a closed Disclosure whose plain open prop is false
+    const context = componentContext(['ui/disclosure']);
+    const { ui } = context.Kit;
+    const render = componentRenderer(context);
+    const isOpen = (drawn) => Array.from(drawn.attributesOf('data-open')).some((value) => value === '');
+    const before = ui.readView(render(() => ui.Disclosure({ summary: 'More', open: false, children: 'Body' })));
+    assert.strictEqual(isOpen(before), false, 'control: it starts shut');
+    // When the plain prop becomes true in the same redraw
+    const after = ui.readView(render(() => ui.Disclosure({ summary: 'More', open: true, children: 'Body' })));
+    // Then the panel is open at once
+    assert.strictEqual(isOpen(after), true);
+  });
+
+  test('TextArea: a new plain value in one redraw replaces the text at once', () => {
+    // Given a TextArea drawn with a plain value
+    const context = formsContext();
+    const { ui } = context.Kit;
+    const render = componentRenderer(context);
+    const before = ui.readView(render(() => ui.TextArea({ label: 'Note', value: 'old' })));
+    assert.deepStrictEqual(Array.from(before.attributesOf('value')), ['old'], 'control: the old text is drawn');
+    // When a new plain value arrives in the same redraw
+    const after = ui.readView(render(() => ui.TextArea({ label: 'Note', value: 'new\r\nline' })));
+    // Then the field shows the new text, line ends normalised, at once
+    assert.deepStrictEqual(Array.from(after.attributesOf('value')), ['new\nline']);
+  });
+
+  test('Slider: a new plain value in one redraw moves the thumb at once', () => {
+    // Given a Slider drawn with a plain value
+    const context = formsContext();
+    const { ui } = context.Kit;
+    const render = componentRenderer(context);
+    const before = ui.readView(render(() => ui.Slider({ label: 'Music', value: 0.2 })));
+    assert.deepStrictEqual(Array.from(before.attributesOf('value')), [0.2], 'control: the old value is drawn');
+    // When a new plain value arrives in the same redraw
+    const after = ui.readView(render(() => ui.Slider({ label: 'Music', value: 0.8 })));
+    // Then the slider and its readout show the new value at once
+    assert.deepStrictEqual(Array.from(after.attributesOf('value')), [0.8]);
+    assert.ok(after.text.includes('80%'));
   });
 
   test('Rows and Row: a list of rows with a label, a value, a note and its controls', () => {

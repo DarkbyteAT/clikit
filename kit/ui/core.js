@@ -9,7 +9,7 @@
  *        `mount` (a view into the page, with a dispose handle), the reader of what a view drew (`readView`),
  *        the one stylesheet the components share (`css`), the base rules every component stands on (the
  *        `--ui-*` tokens, box sizing, the reset of a native button, the text of a mounted view), and small
- *        helpers (`read`, `classes`, `uid`).
+ *        helpers (`read`, `useKeptValue`, `classes`, `uid`).
  * Does not own: any component (one file per concern beside this one), the theme tokens (kit/theme.js, whose
  *        defaults this file has put on the page before its own rules), the page's own text, background and
  *        buttons (a page's rule always beats a base rule here), the legacy element builder `Kit.ui.h`, or the
@@ -244,6 +244,41 @@
    */
   const read = (value) => (isSignal(value) ? value.value : value);
 
+  /** The plain prop last followed, so a prop that arrives as a different value replaces a kept copy at once. */
+  const UNFOLLOWED_PROP = Object.freeze({});
+
+  /**
+   * The value and setter a control uses when its prop may be a plain value or a signal. A signal is the caller's
+   * own copy, read and written directly. A plain prop is followed during the same drawing, before any rule checks
+   * it against new choices; a redraw handing the same plain prop keeps what the person chose. Writing redraws.
+   * @param {*} prop the plain value or signal (`value`, `selected`, `open` ...)
+   * @param {function(*): *} [normalise] applied to a plain prop before it is kept
+   * @returns {[*, function(*): void]} `[value, setValue]`
+   * @complexity O(1) time and space, plus normalise
+   * @example
+   * const [chosen, setChosen] = useKeptValue(value);
+   * // setChosen(id) writes the caller's signal, or keeps id and redraws
+   */
+  const useKeptValue = (prop, normalise = (plain) => plain) => {
+    const [, redraw] = useState(0);
+    const followed = useRef(prop);
+    const kept = useRef(isSignal(prop) ? undefined : normalise(prop));
+    if (isSignal(prop)) {
+      followed.current = UNFOLLOWED_PROP;
+      return [read(prop), (next) => (prop.value = next)];
+    }
+    const next = Kit.uiLogic.followedValueOf({ value: kept.current, followed: followed.current }, prop, normalise);
+    kept.current = next.value;
+    followed.current = next.followed;
+    return [
+      kept.current,
+      (value) => {
+        kept.current = value;
+        redraw((count) => count + 1);
+      },
+    ];
+  };
+
   /**
    * A signal that follows a Kit model: it recomputes whenever the model announces a change.
    * @param {{on: function(function(): void): *}} model anything with `on(listener)` (Kit.wallet, Kit.upgrades, Kit.goals, Kit.inventory ...)
@@ -435,7 +470,7 @@
     html, createElement, Fragment,
     signal, computed, effect, batch,
     useState, useReducer, useEffect, useLayoutEffect, useRef, useImperativeHandle, useMemo, useCallback, useContext, useDebugValue, useId, useErrorBoundary,
-    useSignal, useComputed,
+    useSignal, useComputed, useKeptValue,
     isSignal, read, bind, classes, uid, readView, css, mount, UI_TOKEN_DEFAULTS,
   });
 })();
