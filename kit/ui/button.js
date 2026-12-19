@@ -122,9 +122,9 @@
     .ui-button[data-variant="quiet"] { background: transparent; border-color: transparent; box-shadow: none; text-decoration: underline; text-underline-offset: 3px; }
     .ui-button[data-variant="danger"] { border-color: var(--hot); color: var(--hot); }
     .ui-button:disabled { opacity: .5; filter: saturate(.4); cursor: not-allowed; }
-    /* Unavailable is not disabled: it stays focusable and pressable so a page can say why, so it is dimmed less, without the disabled cursor,
-       and its edge is dashed so it reads apart from a disabled button without relying on how dim either is. */
-    .ui-button[aria-disabled="true"]:not(:disabled) { opacity: .65; filter: saturate(.45); border-style: dashed; }
+    /* Unavailable is not disabled: it stays focusable and pressable so a page can say why, so it is dimmed less (its words keep more
+       contrast than a disabled button's) and keeps the pointer cursor. Its edge is the enabled button's: no dashed edge marks a state. */
+    .ui-button[aria-disabled="true"]:not(:disabled) { opacity: .65; filter: saturate(.45); }
     /* A hidden key cap keeps its box so the button does not change width under the pointer. */
     .ui-button[data-keycap-hidden="true"] .ui-button-key { visibility: hidden; }
     .ui-button[aria-busy="true"] { cursor: progress; }

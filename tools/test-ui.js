@@ -21,6 +21,8 @@ const { touchDrag, explainDrag, MENU_SCROLLER } = require('./touch-scroll');
 
 /** Smallest acceptable size of anything a finger presses, CSS pixels (kit/ui token --ui-hit). */
 const MIN_HIT_PX = 44;
+/** WCAG AA contrast for body text (ratio to 1): an unavailable button still invites a press, so its words must stay readable. */
+const MIN_TEXT_CONTRAST = 4.5;
 /** Real milliseconds for a click's effects (a re-render, a dialog opening) to land on a loaded machine. */
 const SETTLE_MS = 250;
 /** A bubble's widest, from the over-board demo's rule: 16rem, or 70 in 100 of its board when that is less. */
@@ -140,13 +142,34 @@ async function main() {
 
   // button: pointer and focus pass-through, unavailable, expanded, keyShortcuts, key cap space
   const buttonReadout = `document.getElementById('gallery-button-readout').textContent`;
+  // Text contrast as seen: the words and the button's face are each blended over what lies behind the button by its opacity.
   const unavailableFacts = await read(`(() => {
     const button = document.getElementById('gallery-unavailable');
+    const enabled = document.getElementById('gallery-expanded');
     const native = [...document.querySelectorAll('.gallery .ui-button')].find((each) => each.disabled && each.textContent.trim() === 'Disabled');
-    const styleOf = (element) => ({ opacity: Number(getComputedStyle(element).opacity), cursor: getComputedStyle(element).cursor, edge: getComputedStyle(element).borderTopStyle });
-    return { ariaDisabled: button.getAttribute('aria-disabled'), nativeDisabled: button.disabled, unavailable: styleOf(button), disabled: native ? styleOf(native) : null };
+    const paint = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    const rgba = (colour) => { paint.clearRect(0, 0, 1, 1); paint.fillStyle = '#000'; paint.fillStyle = colour; paint.fillRect(0, 0, 1, 1); const [r, g, b, a] = paint.getImageData(0, 0, 1, 1).data; return { r, g, b, a: a / 255 }; };
+    const over = (top, under, share) => ({ r: top.r * share + under.r * (1 - share), g: top.g * share + under.g * (1 - share), b: top.b * share + under.b * (1 - share) });
+    const behind = (element) => { for (let each = element.parentElement; each; each = each.parentElement) { const colour = rgba(getComputedStyle(each).backgroundColor); if (colour.a > 0) return colour; } return { r: 255, g: 255, b: 255 }; };
+    const luminance = ({ r, g, b }) => [r, g, b].map((channel) => channel / 255).map((channel) => (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4)).reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0);
+    const contrastOf = (element) => {
+      const style = getComputedStyle(element);
+      const opacity = Number(style.opacity);
+      const page = behind(element);
+      const faceColour = rgba(style.backgroundColor);
+      const face = over(faceColour, page, faceColour.a);
+      const ink = rgba(style.color);
+      const words = over(ink, face, ink.a);
+      const [light, dark] = [luminance(over(words, page, opacity)), luminance(over(face, page, opacity))].sort((one, two) => two - one);
+      return Math.round(((light + 0.05) / (dark + 0.05)) * 10) / 10;
+    };
+    const styleOf = (element) => ({ opacity: Number(getComputedStyle(element).opacity), cursor: getComputedStyle(element).cursor, edge: getComputedStyle(element).borderTopStyle, contrast: contrastOf(element) });
+    return { ariaDisabled: button.getAttribute('aria-disabled'), nativeDisabled: button.disabled, tabIndex: button.tabIndex, enabled: styleOf(enabled), unavailable: styleOf(button), disabled: native ? styleOf(native) : null };
   })()`);
-  check('button: unavailable is dimmed, dashed and says aria-disabled without being a native disabled button', unavailableFacts.ariaDisabled === 'true' && unavailableFacts.nativeDisabled === false && unavailableFacts.unavailable.opacity < 1 && unavailableFacts.disabled !== null && unavailableFacts.unavailable.opacity !== unavailableFacts.disabled.opacity && unavailableFacts.unavailable.cursor !== unavailableFacts.disabled.cursor && unavailableFacts.unavailable.edge === 'dashed' && unavailableFacts.disabled.edge !== 'dashed', unavailableFacts);
+  console.log(`  button text contrast (default skin): enabled ${unavailableFacts.enabled.contrast}, unavailable ${unavailableFacts.unavailable.contrast}, disabled ${unavailableFacts.disabled && unavailableFacts.disabled.contrast}`);
+  check('button: unavailable is dimmed, focusable and says aria-disabled without being a native disabled button', unavailableFacts.ariaDisabled === 'true' && unavailableFacts.nativeDisabled === false && unavailableFacts.tabIndex === 0 && unavailableFacts.unavailable.opacity < 1 && unavailableFacts.disabled !== null && unavailableFacts.unavailable.opacity !== unavailableFacts.disabled.opacity && unavailableFacts.unavailable.cursor !== unavailableFacts.disabled.cursor, unavailableFacts);
+  check('button: unavailable keeps the enabled solid edge; no state is dashed', unavailableFacts.unavailable.edge === unavailableFacts.enabled.edge && unavailableFacts.disabled !== null && unavailableFacts.disabled.edge === unavailableFacts.enabled.edge && unavailableFacts.enabled.edge !== 'dashed', unavailableFacts);
+  check(`button: unavailable words keep readable contrast (at least ${MIN_TEXT_CONTRAST}:1), below enabled and above disabled`, unavailableFacts.disabled !== null && unavailableFacts.unavailable.contrast >= MIN_TEXT_CONTRAST && unavailableFacts.enabled.contrast > unavailableFacts.unavailable.contrast && unavailableFacts.unavailable.contrast > unavailableFacts.disabled.contrast, unavailableFacts);
   await read(`document.getElementById('gallery-unavailable').scrollIntoView({ block: 'center' })`);
   await read(`document.getElementById('gallery-unavailable').focus()`);
   await page.keyboard.press('Enter');
