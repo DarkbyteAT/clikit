@@ -58,12 +58,14 @@
   css(`
     .ui-rows { display: flex; flex-direction: column; gap: var(--ui-gap); margin: 0; padding: 0; list-style: none; min-width: 0; pointer-events: auto; }
     .ui-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ui-gap); min-width: 0; }
-    .ui-row-main { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; }
+    /* The label takes the line's spare width, so the controls stand at the row's end. It asks for 12rem (room for a
+       short name on one line) before it shares the line: a row narrower than that and its controls puts them under it. */
+    .ui-row-main { display: flex; flex-direction: column; gap: 2px; flex: 1 1 12rem; min-width: 0; }
     .ui-row-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--ui-gap); min-width: 0; }
     .ui-row-label { color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }
     .ui-row-value { color: var(--dim); font-size: var(--ui-detail-size); font-variant-numeric: tabular-nums; }
     .ui-row-note { color: var(--dim); font-size: var(--ui-note-size); line-height: 1.35; overflow-wrap: anywhere; }
-    .ui-row-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-gap); flex: 0 1 auto; min-width: 0; }
+    .ui-row-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--ui-gap); flex: 0 1 auto; min-width: 0; margin-inline-start: auto; }
   `, { lowSpecificity: true });
 
   // Written as an object literal so a bundle's type declarations follow them to their docstrings.
