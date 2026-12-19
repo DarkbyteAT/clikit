@@ -1054,7 +1054,8 @@ async function main() {
   check('step rail: the open step is marked as the current step', (await read(`document.querySelector('${stepButton(1)}').getAttribute('aria-current')`)) === 'step');
   check('step rail: a step that waits is said to be unavailable, with why, and shows why under its name', waterSaid.name === 'Watering' && waterSaid.description === 'Unavailable: Choose seeds first' && (await read(`document.querySelector('${stepButton(3)}').getAttribute('aria-disabled')`)) === 'true' && (await read(`document.querySelector('${stepButton(3)} .ui-step-rail-answer').textContent`)) === 'Choose seeds first', waterSaid);
   await press(stepButton(3));
-  check('step rail: a press on a step that waits opens nothing', (await read(railState)).current.startsWith('1'), await read(railState));
+  const afterWaitingPress = await read(`({ rail: ${railState}, bedsShown: Boolean(document.querySelector('#gallery-beds [role="listbox"]')), wateringShown: Boolean(document.getElementById('gallery-watering')) })`);
+  check('step rail: a press on a step that waits opens nothing', afterWaitingPress.rail.current !== null && afterWaitingPress.rail.current.startsWith('1') && afterWaitingPress.bedsShown && !afterWaitingPress.wateringShown, afterWaitingPress);
   const railSizes = await read(`[...document.querySelectorAll('#gallery-steps button, #gallery-garden [role="option"]')].map((element) => Math.round(Math.min(element.getBoundingClientRect().height, element.getBoundingClientRect().width)))`);
   check('step rail and reading list: every step and every row is at least 44px', railSizes.length > 0 && railSizes.every((side) => side >= MIN_HIT_PX), railSizes);
 
