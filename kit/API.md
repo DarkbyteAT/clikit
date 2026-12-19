@@ -126,8 +126,9 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [creator-perform.js](#creator-performjs) (2) - Kit creator perform: what the character on the stage is doing, and the picker that chooses it.
 - [creator-controls.js](#creator-controlsjs) (10) - Kit creator controls: the interface generated from the rows of a schema.
 - [creator-stage.js](#creator-stagejs) (5) - Kit creator stage: the part of the screen the character stands in, as components.
-- [creator-panels.js](#creator-panelsjs) (5) - Kit creator panels: the parts of the creator that are not generated from the schema.
+- [creator-panels.js](#creator-panelsjs) (6) - Kit creator panels: the parts of the creator that are not generated from the schema.
 - [creator-theme.js](#creator-themejs) (1) - Kit creator theme: the character creator's own look, as a theme for `Kit.register`.
+- [creator-engine.js](#creator-enginejs) (1) - Kit creator stage engine: the moving 3D character of the creator, drawn onto any renderer into any box.
 - [creator.js](#creatorjs) (0) - Kit creator: the `creator` screen (`Kit.play('creator')`, "Character Maker" in the menu).
 - [flight.js](#flightjs) (8) - Kit flight: the flight of a spinning ball.
 - [slingshot.js](#slingshotjs) (3) - Kit slingshot: the pull-back-and-release aim gesture as numbers.
@@ -173,6 +174,10 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [ui/window-logic.js](#uiwindow-logicjs) (10) - Kit ui window logic: the pure decisions behind the kit's windows, a floating window and a phone's bottom panel.
 - [ui/bottom-sheet.js](#uibottom-sheetjs) (2) - Kit ui bottom sheet: a phone's panel along the bottom edge that stays open beside the content, with its tabs.
 - [ui/window.js](#uiwindowjs) (2) - Kit ui window: a floating window over a page's play, moved by its bar, as a tabletop's sheets and journals are.
+- [creator-part.js](#creator-partjs) (1) - Kit creator part: the character creator's stage and tabs as one part that sits inside another screen, for a page that makes a character's lo
+- [ui/pick-logic.js](#uipick-logicjs) (11) - Kit ui pick logic: the pure rules of the step rail and the reading list, two parts a person moves through choices with: a fixed order of ste
+- [ui/reading-list.js](#uireading-listjs) (1) - Kit ui reading list: a long list of rows to choose from, with the text of the row being looked at read beside it.
+- [ui/step-rail.js](#uistep-railjs) (1) - Kit ui step rail: the steps of a job done in a fixed order, each with what was chosen at it, and the one open now.
 - [ui/gallery.js](#uigalleryjs) (0) - Kit ui gallery: every component of kit/ui/ in every state, on one screen, under any skin.
 - [shell.js](#shelljs) (3) - Kit shell: the renderer, the frame loop, the game lifecycle and the menu.
 - [ui/menu.js](#uimenujs) (0) - Kit ui menu: the main menu's list of games, built from the component library (its first real consumer).
@@ -7284,6 +7289,7 @@ html`<${Grid} label="Seeds" multiple items=${seeds} selected=${picked} minWidth=
   - `[onSelect]` *function(\*\|Array, Object): void* - called with (new selection, the item that was picked)
   - `[idOf]` *function(Object): \** - how to read an item's id (default: `item.id`)
   - `[isDisabled]` *function(Object): boolean* - items that cannot be picked
+  - `[onFocusItem]` *function(Object): void* - called with an item when it takes the focus (by an arrow key, Home or End) or is pressed, even one that cannot be picked, so a page can show more about the item a person is looking at
   - `label` *string* - accessible name of the collection
 
 ## ui/form-logic.js
@@ -17577,7 +17583,8 @@ The quick look presets under the character: three buttons that reuse `Kit.look.p
 > dialogs: saved characters (a sheet) and the share code (a dialog with copy and paste).
 >
 > Owns:  `Kit.creator.SetupView`, `SavesBody`, `ShareBody`, `SPECIES_NOTES` (a sentence per body type, shown as
->        a tooltip) and the panels' stylesheet.
+>        a tooltip), `editActions` (what the Setup tab and the stage's rails do to a character) and the panels'
+>        stylesheet.
 > Does not own: saving (kit/creator-slots.js), codes (kit/creator-session.js), the dialog component
 >        (`Kit.ui.openDialog`) or the screen that opens them (kit/creator.js).
 >
@@ -17585,13 +17592,15 @@ The quick look presets under the character: three buttons that reuse `Kit.look.p
 > DOM and kit/ui/, so it is exercised in the browser (tools/test-creator-ui.js).
 >
 > @layer adapters
-> @needs core ui ui/core ui/icon ui/scroll ui/button ui/layout ui/field look-panel creator-session creator-icons creator-controls
+> @needs core ui ui/core ui/icon ui/scroll ui/button ui/layout ui/field ui/notice look-panel creator-session creator-icons creator-controls
 
 ### `Kit.creator.SetupView({ app })`
 
-The Setup tab.
+The Setup tab. Its name field, its way into saves and sharing, and its look settings are drawn only where the
+screen holding it has them: a `Kit.creator.LookEditor` inside another screen leaves the name, the keeping and the
+look to that screen.
 
-- `props` *{app: Object}* - `app` carries `session`, `catalog`, `speciesSignal`, `nameSignal`, `look` (from `lookControls`) and `actions` (`setSpecies`, `setName`, `randomizeAll`, `mirror`, `openSaves`, `openShare`)
+- `props` *{app: Object}* - `app` carries `session`, `catalog`, `speciesSignal` and `actions` (`setSpecies`, `randomizeAll`, `mirror`); and, each optional, `nameSignal` with `actions.setName` (the name field), `look` from `lookControls` (the look settings), and `actions.openSaves` and `actions.openShare` (keep and share)
 
 **Returns** *Object* a vnode
 
@@ -17619,6 +17628,48 @@ A line about each body type of the wardrobe, for its tooltip. A body type the ta
 
 The body types of a catalogue as picker choices.
 
+### `Kit.creator.editActions({ session, host, tab, director })`
+
+What the Setup tab and the stage's rails do to a character, the same in the creator screen and in a
+`Kit.creator.LookEditor`: open a tab (and aim the camera at its part of the body), randomise, mirror, undo, redo,
+and change the body type, saying how many choices did not fit it.
+
+- `parts` *{session: Object, host: Object, tab: Object, director: Object}* - the session, its control host, the signal of the open tab and the camera director
+
+**Returns** *{selectTab: function(string): void, randomizeGroup: function(string): void, randomizeAll: function(): void, mirror: function(string): void, undo: function(): void, redo: function(): void, setSpecies: function(string): void}*
+
+```js
+const actions = Kit.creator.editActions({ session, host, tab, director });
+```
+
+#### `Kit.creator.editActions().selectTab(id)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.editActions().randomizeGroup(groupId)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.editActions().randomizeAll()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.editActions().mirror(from)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.editActions().undo()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.editActions().redo()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.editActions().setSpecies(speciesId)`
+
+_Undocumented: add a JSDoc block in the source._
+
 ## creator-theme.js
 
 > Kit creator theme: the character creator's own look, as a theme for `Kit.register`. Calm and tool-like, so the
@@ -17638,6 +17689,91 @@ The body types of a catalogue as picker choices.
 
 _Undocumented: add a JSDoc block in the source._
 
+## creator-engine.js
+
+> Kit creator stage engine: the moving 3D character of the creator, drawn onto any renderer into any box. It bakes
+> the recipe it is handed, updates the figure with the fewest changes, sculpts its surfaces in slices of a frame,
+> plays the stage's idle and chosen performances, and fits an orthographic camera so the character stands in the
+> box it is told, wherever that box is on the canvas.
+>
+> Owns:  `Kit.creator.stageEngine`: the look view, the figure and its geometry cache, the camera and its fit, the
+>        performance player, the sculpt slicing and the measurements a tool reads.
+> Does not own: the edits (kit/creator-session.js, through the control host it flushes), where the camera looks
+>        (kit/creator-camera.js's director, which the caller steers), the renderer or the canvas (the caller's: the
+>        shell's page-wide one for the creator screen, a canvas of its own for Kit.creator.LookEditor), or any
+>        element.
+>
+> @layer adapters
+> @needs core rig look-settings look-view look-panel figure act creator-camera creator-perform
+
+### `Kit.creator.stageEngine({ renderer, catalog, editor, session, host, director, preset = OPENING_PRESET, performing = null })`
+
+Builds a stage engine.
+
+- `options` *Object*
+- `options.renderer` *THREE.WebGLRenderer* - where it draws
+- `options.catalog` *Object* - `Kit.body.catalog(...)`
+- `options.editor` *Object* - `Kit.body.editor(catalog)`
+- `options.session` *Object* - `Kit.creator.session(...)`: the recipe drawn is the caller's choice each frame
+- `options.host` *Object* - `Kit.creator.controlHost(...)`: flushed before each frame
+- `options.director` *Object* - `Kit.creator.camera.director()`
+- `[options.preset='toon']` *string* - the look it starts in
+- `[options.performing]` *?Object* - a signal of the chosen performance's id, or null for a still character
+
+**Returns** *StageEngine*
+
+**Complexity** a frame is O(changed parts of the figure) to apply an edit plus one draw; sculpting is sliced to SCULPT_SLICE of a frame
+
+```js
+const engine = Kit.creator.stageEngine({ renderer, catalog, editor, session, host, director });
+engine.render({ recipe: session.recipe(), area: { left: 0, top: 0, width: 400, height: 600 }, size: { w: 400, h: 600 } });
+```
+
+#### `Kit.creator.stageEngine().noteInput()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.stageEngine().noteEdit()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.stageEngine().choices()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.stageEngine().update(dt)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.stageEngine().render({ recipe, area, size })`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.stageEngine().isDrawn(recipe)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.stageEngine().debugState()`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.creator.stageEngine().dispose()`
+
+_Undocumented: add a JSDoc block in the source._
+
+### Types
+
+- **StageEngine**
+  - `look` *Object* - the look's controls (`Kit.look.panel.lookControls`): preset and knobs, as signals
+  - `noteInput` *function(): void* - a person touched a control: the next drawn change is timed from now
+  - `noteEdit` *function(): void* - an edit landed: sculpting waits for quiet again
+  - `choices` *function(): Object[]* - the performance picker's rows for the body drawn now
+  - `update` *function(number): void* - advance by `dt` seconds: the camera's easing and a slice of sculpting
+  - `render` *function({recipe: Object, area: {left: number, top: number, width: number, height: number}, size: {w: number, h: number}}): void* - apply queued control values, draw `recipe` with the fewest changes, and draw one frame with the character framed in `area` of a canvas of `size` (both CSS pixels)
+  - `isDrawn` *function(Object): boolean* - whether this recipe is the one on screen
+  - `debugState` *function(): Object* - what was measured: the apply, flush and sculpt times, the latencies, the view's and the figure's counters
+  - `dispose` *function(): void* - free the figure, the view and the cache
+
 ## creator.js
 
 > Kit creator: the `creator` screen (`Kit.play('creator')`, "Character Maker" in the menu). A character editor for
@@ -17645,14 +17781,15 @@ _Undocumented: add a JSDoc block in the source._
 > zoom, the camera moves to the body area being edited), and a panel of tabs whose controls are built from
 > `editor.schema` (sliders for dials, swatches for colours, option cards for parts).
 >
-> Owns:  the screen: which pieces are composed and how (session, control host, camera director, figure, look,
->        saves), the per-frame loop (apply queued slider values, update the figure with the fewest changes, fit the
->        camera, draw), the layout stylesheet, the draft that survives leaving the screen, and the measurements a
->        tool can read (`debugState`).
+> Owns:  the screen: which pieces are composed and how (session, control host, camera director, stage engine,
+>        saves), the per-frame loop (which recipe is drawn, into which box of the page), the layout stylesheet, the
+>        draft that survives leaving the screen, and the measurements a tool can read (`debugState`).
 > Does not own: any piece it composes: edits and history (kit/creator-session.js), the rows and controls
->        (kit/creator-rows.js, creator-controls.js), the stage (kit/creator-stage.js), dialogs and the Setup tab
->        (kit/creator-panels.js), saves (kit/creator-slots.js), the camera maths (kit/creator-camera.js), the
->        look (kit/look-*.js), the figure (kit/figure*.js) and what a character is (kit/body-*.js).
+>        (kit/creator-rows.js, creator-controls.js), the stage's controls (kit/creator-stage.js), the drawn
+>        character (kit/creator-engine.js), dialogs and the Setup tab (kit/creator-panels.js), saves
+>        (kit/creator-slots.js), the camera maths (kit/creator-camera.js), the look (kit/look-*.js), the figure
+>        (kit/figure*.js) and what a character is (kit/body-*.js). The same pieces sit inside another screen as
+>        `Kit.creator.LookEditor` (kit/creator-part.js).
 >
 > Layout: portrait puts the stage above the panel; landscape puts the stage left and the panel right. Both are
 > one CSS grid, so the screen has no layout code. The 3D canvas fills the page and the camera is fitted to the
@@ -17661,7 +17798,7 @@ _Undocumented: add a JSDoc block in the source._
 > Registered like a game, so the shell gives it a HUD, a back button and clean-up. It draws its own frame (`render`).
 >
 > @layer screens
-> @needs core ui ui/core ui/layout ui/dialog ui/notice rig body-recipe body-edit body-wardrobe look-settings look-view look-panel figure act creator-session creator-slots creator-camera creator-perform creator-controls creator-stage creator-panels creator-theme
+> @needs core ui ui/core ui/layout ui/dialog ui/notice body-recipe body-edit body-wardrobe look-settings creator-session creator-slots creator-camera creator-perform creator-controls creator-stage creator-panels creator-theme creator-engine
 
 ## flight.js
 
@@ -23732,6 +23869,287 @@ html`<${Window} title="Journal" onClose=${close} offset=${moved.value} onMove=${
 
 The words a window says until the caller gives its own: each button's spoken name, and the grip's verb before the title.
 
+## creator-part.js
+
+> Kit creator part: the character creator's stage and tabs as one part that sits inside another screen, for a page
+> that makes a character's look as one step of its own work (a profile, a sign-up, a builder).
+>
+> Owns:  `Kit.creator.LookEditor`: a box holding the moving character (drag to turn, pinch, wheel or + and - to
+>        zoom, undo and redo, hold to compare, the performance picker) and the tabs built from the catalogue's
+>        schema, side by side when its own container is wide enough and the stage above the tabs when it is not.
+>        It draws onto a canvas of its own, sized to its stage, so it needs no screen of the shell and scrolls,
+>        moves and hides with the page around it. Every edit is handed to the page as a recipe and a share code.
+> Does not own: the name, saving, sharing and the look settings (the page holding it keeps those; the creator
+>        screen, kit/creator.js, draws them for itself), the drawn character (kit/creator-engine.js), the stage's
+>        controls (kit/creator-stage.js), the tabs (kit/creator-controls.js) or the edits (kit/creator-session.js).
+>
+> The conventions are Baldur's Gate 3's and Solasta's character creation (the figure stays in view while the
+> choices change beside it, turned by a drag) and D&D Beyond's builder (the look is one step among the others,
+> not a screen of its own).
+>
+> One LookEditor at a time on a page: its controls carry the creator's element ids.
+>
+> @layer adapters
+> @needs core ui ui/core body-recipe body-edit body-wardrobe creator-session creator-camera creator-perform creator-controls creator-stage creator-panels creator-engine
+
+### `Kit.creator.LookEditor(props)`
+
+The look editor as a part of another screen. It fills the box its page gives it (give it a height).
+
+- `props` *Object*
+- `[props.recipe]` *Object* - the character to start from
+- `[props.code]` *string* - or its share code (`session.code()`, `Kit.creator.parseShareCode`); a code that does not read back throws, saying why
+- `[props.onChange]` *function(Object, string): void* - called after every edit with the recipe and its share code
+- `[props.label='Look']` *string* - the part's name, said by a screen reader
+- `[props.id]` *string*
+- `[props.class]` *string* - extra CSS classes
+
+**Returns** *Object* a vnode
+
+**Complexity** one drawing context and one figure while mounted; a frame is one draw plus the changed parts of the figure
+
+```js
+html`<div style="height: 560px"><${Kit.creator.LookEditor} code=${saved} onChange=${(recipe, code) => (look.value = code)} /></div>`
+```
+
+## ui/pick-logic.js
+
+> Kit ui pick logic: the pure rules of the step rail and the reading list, two parts a person moves through
+> choices with: a fixed order of steps, and a long list of rows read one at a time.
+>
+> Owns:  `Kit.uiLogic` members for the step rail (stepRailChecked, stepRailPlace, stepRailSaid,
+>        stepRailNeighbours, STEP_RAIL_WORDS) and for the reading list (readingListChecked, readingListShown,
+>        readingListLimited, READING_LIST_WORDS, READING_LIST_SEARCH_FROM), and laying a page's own words over
+>        either part's defaults (pickWords).
+> Does not own: any element or event (kit/ui/step-rail.js and kit/ui/reading-list.js draw the parts and apply
+>        these answers), what a step or a row means (the page's), or the search itself (Kit.uiLogic.searchRows).
+>
+> Pure: runs in node and is unit-tested by tools/test-kit.js.
+>
+> @layer models
+> @needs core ui/logic
+
+### `Kit.uiLogic.STEP_RAIL_WORDS`
+
+Every word the step rail adds of its own. `place` is the one line the rail becomes on a narrow screen;
+`{at}`, `{count}` and `{label}` are filled in.
+
+### `Kit.uiLogic.READING_LIST_WORDS`
+
+Every word the reading list adds of its own. `{query}`, `{count}` and `{most}` are filled in.
+
+### `Kit.uiLogic.READING_LIST_SEARCH_FROM`
+
+More rows than this and the reading list offers a search field: twelve rows fit a desk screen at once, so a
+person can scan them; beyond that, typing a few letters is faster than scrolling.
+
+### `Kit.uiLogic.pickWords(defaults, given, where = 'pickWords')`
+
+A page's own words laid over a part's defaults. Each given word must be text with words in it; a word the part
+does not use is refused, so a misspelt key is caught at once rather than silently ignored.
+
+- `defaults` *Readonly\<Record\<string, string\>\>* - the part's words (STEP_RAIL_WORDS, READING_LIST_WORDS)
+- `[given]` *Record\<string, string\>* - the page's replacements for some of them
+- `[where='pickWords']` *string* - the call to name in a refusal
+
+**Returns** *Record\<string, string\>* every word the part uses
+
+**Complexity** O(words) time and space
+
+```js
+pickWords(STEP_RAIL_WORDS, { done: 'Fait' }).done // 'Fait'
+```
+
+### `Kit.uiLogic.stepRailChecked({ label, steps, current } = /** @type {any} */ ({}))`
+
+Checks a step rail: a name, one or more steps, and the open step.
+
+- `rail` *{label: string, steps: RailStep[], current: string}*
+
+**Returns** *{label: string, steps: RailStep[], current: string}* the same values, checked
+
+**Complexity** O(steps) time and space
+
+```js
+stepRailChecked({ label: 'Garden', steps: [{ id: 'bed', label: 'Bed' }], current: 'bed' })
+```
+
+### `Kit.uiLogic.stepRailPlace(steps, current, words)`
+
+Where the open step stands, and the one line a narrow rail shows in place of the whole list.
+
+- `steps` *RailStep[]* - checked steps
+- `current` *string* - the open step's id
+- `[words]` *Record\<string, string\>* - laid over STEP_RAIL_WORDS
+
+**Returns** *{at: number, count: number, line: string}* `at` counts from 1
+
+**Complexity** O(steps) time
+
+```js
+stepRailPlace(steps, 'seeds').line // '3 of 5: Seeds'
+```
+
+### `Kit.uiLogic.stepRailSaid(step, words)`
+
+What a screen reader says of a step after its name: whether it is done and what was chosen, or why it cannot
+be opened yet. The rail draws the same words, so nothing is said that is not shown.
+
+- `step` *RailStep* - a checked step
+- `[words]` *Record\<string, string\>* - laid over STEP_RAIL_WORDS
+
+**Returns** *string* e.g. 'Done: Fern and moss', 'Not done yet', 'Unavailable: Choose a bed first'
+
+**Complexity** O(1)
+
+### `Kit.uiLogic.stepRailNeighbours(steps, current)`
+
+The steps Back and Next go to from the open one: the nearest before and after it that can be opened.
+
+- `steps` *RailStep[]* - checked steps
+- `current` *string* - the open step's id
+
+**Returns** *{back: ?string, next: ?string}* null where there is none
+
+**Complexity** O(steps) time
+
+### `Kit.uiLogic.readingListChecked({ label, rows, selected, multiple = false, most } = /** @type {any} */ ({}))`
+
+Checks a reading list: a name, its rows, the selection and how many may be chosen.
+
+- `list` *{label: string, rows: ReadingRow[], selected?: ?string\|string[], multiple?: boolean, most?: number}*
+
+**Returns** *{label: string, rows: ReadingRow[], selected: ?string\|string[], multiple: boolean, most: ?number}* the selection is an id or null for one choice, a list of ids when `multiple`
+
+**Complexity** O(rows + selected) time and space
+
+### `Kit.uiLogic.readingListShown(rows, query, { searchFrom = READING_LIST_SEARCH_FROM } = {})`
+
+The rows a reading list shows for what was typed, and whether it offers a search at all.
+
+- `rows` *ReadingRow[]* - checked rows
+- `query` *string* - what the person typed
+- `[options]` *{searchFrom?: number}* - more rows than `searchFrom` (READING_LIST_SEARCH_FROM by default) offer a search
+
+**Returns** *{rows: ReadingRow[], isSearchShown: boolean, isFiltered: boolean}* with no search shown, every row
+
+**Complexity** O(rows x words x text length) time, O(rows) space (Kit.uiLogic.searchRows)
+
+### `Kit.uiLogic.readingListLimited(rows, selected, most, words)`
+
+The rows as drawn when no more may be chosen: every row not chosen is disabled and says why. Below the most, or
+with no most, the rows are handed back as they were.
+
+- `rows` *ReadingRow[]* - checked rows
+- `selected` *string[]* - the chosen ids
+- `most` *?number* - how many may be chosen
+- `[words]` *Record\<string, string\>* - laid over READING_LIST_WORDS
+
+**Returns** *ReadingRow[]* new rows where one changed; the same objects otherwise
+
+**Complexity** O(rows x selected) time, O(rows) space
+
+### Types
+
+- **RailStep** - one step of a StepRail
+  - `id` *string* - unique in the rail: it is what onChoose receives
+  - `label` *string* - the step's name ("Seeds")
+  - `[answer]` *string* - one line saying what was chosen at this step ("Fern and moss")
+  - `[done]` *boolean* - whether the step is answered
+  - `[disabled]` *boolean* - whether the step cannot be opened yet
+  - `[why]` *string* - why a disabled step cannot be opened: needed whenever `disabled` is true
+- **ReadingRow** - one row of a ReadingList
+  - `id` *string* - unique in the list: it is what onSelect receives
+  - `label` *string* - the row's name
+  - `[line]` *string* - one quiet line under the name (a summary, a cost)
+  - `[keywords]` *string* - more words a search finds the row by, never drawn
+  - `[disabled]` *boolean* - whether it cannot be chosen now
+  - `[why]` *string* - why a disabled row cannot be chosen: needed whenever `disabled` is true
+
+## ui/reading-list.js
+
+> Kit ui reading list: a long list of rows to choose from, with the text of the row being looked at read beside it.
+>
+> Owns:  `Kit.ui.ReadingList`: a named group of a search field (only past Kit.uiLogic.READING_LIST_SEARCH_FROM rows,
+>        twelve), a scrolling `List` of rows (a name, one quiet line, and why a row cannot be chosen), and a reading
+>        pane that shows the row in focus, or else the chosen one. Side by side when its own container is wide
+>        enough (a container query), the pane under the list when it is not. One choice, or several up to a most:
+>        at the most, the rows not chosen say why they cannot be. Keyboard and screen reader as `List`: one Tab
+>        stop, arrows, Home and End move the focus (and the pane follows), Enter or Space chooses.
+> Does not own: what a row says in the pane (the page's `reading`), the listbox itself (`Kit.ui.List`), the
+>        search field (`Kit.ui.TextField`), scrolling (`Kit.ui.ScrollPane`), or the checks, search and words
+>        (kit/ui/pick-logic.js).
+>
+> The conventions are Baldur's Gate 3's and Solasta's character creation (a list of options with the one in focus
+> described beside it, before it is chosen) and D&D Beyond's builder and spell lists (a search over a long list,
+> a count of picks against a limit).
+>
+> @layer presentation
+> @needs core ui ui/logic ui/pick-logic ui/core ui/layout ui/scroll ui/collection ui/field ui/section
+
+### `Kit.ui.ReadingList({ label, rows, reading, selected, onSelect, multiple = false, most, searchFrom, words, id, class: className })`
+
+The list with its reading pane. Any prop may be a plain value or a signal.
+
+- `props` *Object*
+- `props.label` *string\|Object* - the list's name ("Seeds"), said by a screen reader
+- `props.rows` *Array\<{id: string, label: string, line?: string, keywords?: string, disabled?: boolean, why?: string}\>\|Object* - the rows in order; a disabled row must say why (Kit.uiLogic.readingListChecked refuses one that does not)
+- `props.reading` *function(Object): \** - what the pane shows for a row: text or a template
+- `[props.selected]` *string\|string[]\|Object* - the chosen id (or ids, with `multiple`): a signal you own (two-way), or a first value
+- `[props.onSelect]` *function(\*, Object): void* - called with the new selection and the row picked
+- `[props.multiple=false]` *boolean* - several rows may be chosen; a press toggles a row in and out
+- `[props.most]` *number* - with `multiple`, how many may be chosen; the count is shown and the rest refuse with a reason
+- `[props.searchFrom]` *number* - more rows than this offer a search (Kit.uiLogic.READING_LIST_SEARCH_FROM, twelve, by default)
+- `[props.words]` *Record\<string, string\>* - laid over Kit.uiLogic.READING_LIST_WORDS
+- `[props.id]` *string*
+- `[props.class]` *string* - extra CSS classes
+
+**Complexity** O(rows) elements a drawing; a search is O(rows x words x text length)
+
+```js
+html`<${ReadingList} label="Seeds" rows=${seeds} selected=${chosenSeed} reading=${(seed) => seed.about} />`
+```
+
+## ui/step-rail.js
+
+> Kit ui step rail: the steps of a job done in a fixed order, each with what was chosen at it, and the one open now.
+>
+> Owns:  `Kit.ui.StepRail`: a named navigation list of steps. Standing (the default), it is a column: each step a
+>        finger-high button with its number or a done mark, its name, and one quiet line of its answer (or why it
+>        cannot be opened yet), the open step marked `aria-current="step"`. Lying, it is one line ("3 of 7: Seeds")
+>        that opens the whole list under it, for the top of a phone screen. A screen reader hears each step's name,
+>        then whether it is done and its answer, or why it is unavailable; the list says how many steps there are.
+> Does not own: what a step holds or the order of steps (the page's), Back and Next (Buttons the page lays out,
+>        with Kit.uiLogic.stepRailNeighbours), or the checks and words (kit/ui/pick-logic.js).
+>
+> The conventions are D&D Beyond's character builder (numbered steps in a fixed order, the choice made shown at each
+> step), Baldur's Gate 3's and Solasta's character creation (the steps as a column beside the work, the current one
+> lit, any step reachable once open), and on a phone the one-line "step 3 of 7" of a mobile checkout.
+>
+> @layer presentation
+> @needs core sfx ui ui/pick-logic ui/core ui/icon ui/scroll
+
+### `Kit.ui.StepRail({ label, steps, current, onChoose, lying = false, words, sound = 'click', id, class: className })`
+
+The rail. Any prop may be a plain value or a signal.
+
+- `props` *Object*
+- `props.label` *string\|Object* - the rail's name, said by a screen reader ("Steps of the garden")
+- `props.steps` *Array\<{id: string, label: string, answer?: string, done?: boolean, disabled?: boolean, why?: string}\>\|Object* - the steps in order; a disabled step must say why (Kit.uiLogic.stepRailChecked refuses one that does not)
+- `props.current` *string\|Object* - the open step's id
+- `[props.onChoose]` *function(string): void* - called with the id of a step a person opens
+- `[props.lying=false]` *boolean\|Object* - draw it as one line that opens the list, for the top of a phone screen
+- `[props.words]` *Record\<string, string\>* - laid over Kit.uiLogic.STEP_RAIL_WORDS
+- `[props.sound='click']` *?string* - Kit.sfx name played when a step is opened; null for silence
+- `[props.id]` *string*
+- `[props.class]` *string* - extra CSS classes
+
+**Complexity** O(steps) elements and time a drawing
+
+```js
+html`<${StepRail} label="Steps" steps=${steps} current=${open} onChoose=${(id) => (open.value = id)} />`
+```
+
 ## ui/gallery.js
 
 > Kit ui gallery: every component of kit/ui/ in every state, on one screen, under any skin.
@@ -23745,7 +24163,7 @@ The words a window says until the caller gives its own: each button's spoken nam
 > `bun tools/smoke.js gallery` and the play tools reach it like any other.
 >
 > @layer screens
-> @needs core theme tiling ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover ui/plan ui/grid-view ui/tile-palette ui/icon ui/keycap ui/chip ui/choice-row ui/action-row ui/section ui/inline-form ui/rows ui/measure ui/anchored ui/context-menu ui/bubble ui/window ui/bottom-sheet
+> @needs core theme tiling ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover ui/plan ui/grid-view ui/tile-palette ui/icon ui/keycap ui/chip ui/choice-row ui/action-row ui/section ui/inline-form ui/rows ui/measure ui/anchored ui/context-menu ui/bubble ui/window ui/bottom-sheet ui/pick-logic ui/step-rail ui/reading-list creator-part
 
 ## shell.js
 
