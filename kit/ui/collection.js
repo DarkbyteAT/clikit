@@ -184,8 +184,18 @@
     .ui-option[aria-selected="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
     .ui-option[aria-selected="true"]::after { content: ""; flex: none; margin-left: auto; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
     .ui-collection[data-layout="grid"] .ui-option[aria-selected="true"]::after { margin: 0; }
-    .ui-option[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
-    .ui-option:focus-visible, .ui-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    /* An option that cannot be picked keeps its words at full ink: fading it by opacity took them to about 2.4:1, and the
+       secondary ink is under 4.5:1 in some skins. It says so by other means: no surface of its own, a not-allowed
+       pointer, and a struck circle at its end, a "no entry" sign in the accent a warning uses. */
+    .ui-option[aria-disabled="true"] { background: transparent; cursor: not-allowed; }
+    .ui-option[aria-disabled="true"]::after {
+      content: ""; flex: none; margin-left: auto; width: .85em; height: .85em; box-sizing: border-box; border: 2px solid var(--accent); border-radius: 50%;
+      background: linear-gradient(45deg, transparent calc(50% - 1px), var(--accent) calc(50% - 1px), var(--accent) calc(50% + 1px), transparent calc(50% + 1px));
+    }
+    .ui-collection[data-layout="grid"] .ui-option[aria-disabled="true"]::after { margin: 0; }
+    .ui-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    /* Inset: a list usually sits in a scrolling box, which would cut off a ring drawn outside the option. */
+    .ui-option:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   `, { lowSpecificity: true });
 
   Object.assign(Kit.ui, { Card, List, Grid });

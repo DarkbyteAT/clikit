@@ -124,7 +124,15 @@
     .ui-reading-row { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
     .ui-reading-row-name { font: 700 var(--ui-button-size) var(--display); line-height: 1.2; }
     .ui-reading-row-line, .ui-reading-row-why { color: var(--dim); font-size: var(--ui-note-size); line-height: 1.3; }
-    .ui-reading-row-why { font-style: italic; }
+    /* A row that cannot be chosen keeps its name and its reason at full ink, upright, and says so by a mark: a struck
+       circle before the reason, as a "no entry" sign, in the accent the warning note uses. */
+    /* The reading list puts its sign before the reason, so the option's own sign at its end is left out. */
+    .ui-reading-rows .ui-option[aria-disabled="true"]::after { content: none; }
+    .ui-reading-row-why { display: flex; align-items: baseline; gap: 6px; color: var(--ink); font-style: normal; }
+    .ui-reading-row-why::before {
+      content: ""; flex: none; align-self: center; width: .85em; height: .85em; box-sizing: border-box; border: 2px solid var(--accent); border-radius: 50%;
+      background: linear-gradient(45deg, transparent calc(50% - 1px), var(--accent) calc(50% - 1px), var(--accent) calc(50% + 1px), transparent calc(50% + 1px));
+    }
     .ui-reading-pane { border-radius: var(--radius-lg); background: color-mix(in srgb, var(--ink) 5%, transparent); }
     .ui-reading-text, .ui-reading-pane > .ui-empty { display: flex; flex-direction: column; gap: 8px; padding: 12px var(--ui-pad); }
     .ui-reading-title { margin: 0; font: 700 var(--ui-subtitle-size) var(--display); }
