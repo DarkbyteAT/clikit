@@ -41,10 +41,10 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [ui.js](#uijs) (2) - Kit ui: the HUD, built from a few primitives.
 - [ui/logic.js](#uilogicjs) (13) - Kit ui logic: the decisions the components make, as pure functions.
 - [ui/core.js](#uicorejs) (30) - Kit ui core: the foundation every component in kit/ui/ stands on.
-- [ui/parts-logic.js](#uiparts-logicjs) (8) - Kit ui parts logic: the pure decisions shared by the small parts of the component library.
+- [ui/parts-logic.js](#uiparts-logicjs) (9) - Kit ui parts logic: the pure decisions shared by the small parts of the component library.
 - [ui/scroll.js](#uiscrolljs) (2) - Kit ui scroll: the scrollable pane.
 - [ui/anchor-logic.js](#uianchor-logicjs) (8) - Kit ui anchor logic: where a small surface stands beside a box, inside a room, clear of what it must not cover.
-- [ui/popover.js](#uipopoverjs) (3) - Kit ui popover: a little more, on request, next to the thing it is about.
+- [ui/popover.js](#uipopoverjs) (4) - Kit ui popover: a little more, on request, next to the thing it is about.
 - [ui/keycap.js](#uikeycapjs) (1) - Kit ui keycap: the key that does the same as a control, drawn as a small key cap.
 - [ui/icon.js](#uiiconjs) (1) - Kit ui icon: a line drawing from a path or from a product's own table of drawings.
 - [ui/chip.js](#uichipjs) (1) - Kit ui chip: a cost or a state as a small pill rather than a sentence.
@@ -6439,8 +6439,8 @@ Tokens only the component library reads. A game overrides them like any theme to
 > Owns:  `Kit.uiLogic` members for the small parts: resolving an icon path (iconPathOf), checking a choice row
 >        (choiceRowChecked), where a choice row's arrow, Home and End keys move (choiceRowMoved), the heading tag
 >        for a level (headingTagOf), checking a semantic tone (toneChecked), checking how many lines words are cut
->        to (mostLinesChecked), the aria-keyshortcuts text for a key cap (announcedShortcut) and what a key does in
->        a menu of rows (menuKeyAction).
+>        to (mostLinesChecked), the aria-keyshortcuts text for a key cap (announcedShortcut), what a key does in
+>        a menu of rows (menuKeyAction) and the lines of a number's breakdown (breakdownRowsOf).
 > Does not own: any element or event (the component files beside this one draw the parts and apply these
 >        answers), or the drawings themselves (the caller's table).
 >
@@ -6568,6 +6568,28 @@ focuses it); Escape and Tab close the menu.
 
 ```js
 menuKeyAction('ArrowDown', 0, [{}, {}]) // { focus: 1 }
+```
+
+### `Kit.uiLogic.breakdownRowsOf({ base, terms, total } = NO_BREAKDOWN)`
+
+The lines of a number's breakdown, as D&D Beyond's and Foundry's character sheets show one under a figure: where
+it starts (a base such as 10, shown plain), each part added to it (signed: +2, the minus sign for -1, +0), and the
+total. The total is plain unless the caller asks for a sign (a bonus made of bonuses, such as +5 to hit). An
+amount given as text ("1d8") is shown as written. The parts are not added up here: a total may be capped or
+rounded by a rule this function does not know.
+
+- `breakdown` *Object*
+- `[breakdown.base]` *{label: string, amount: number\|string}* - where the figure starts
+- `breakdown.terms` *Array\<{label: string, amount: number\|string}\>* - the parts, in the order they are added
+- `breakdown.total` *{label?: string, amount: number\|string, signed?: boolean}* - the figure itself; label 'Total' when left out
+
+**Returns** *{lines: Array\<{label: string, shown: string}\>, total: {label: string, shown: string}}* the base first, then the parts
+
+**Complexity** O(terms) time and space
+
+```js
+breakdownRowsOf({ base: { label: 'Base', amount: 10 }, terms: [{ label: 'Dexterity', amount: 2 }], total: { label: 'Armour', amount: 12 } })
+// { lines: [{ label: 'Base', shown: '10' }, { label: 'Dexterity', shown: '+2' }], total: { label: 'Armour', shown: '12' } }
 ```
 
 ### Types
@@ -6781,23 +6803,65 @@ tailChecked('bottom') // { edge: 'bottom', at: null }
 
 > Kit ui popover: a little more, on request, next to the thing it is about.
 >
-> Owns:  `Kit.ui.Popover` (a button that opens a floating panel: tap or Enter opens it, a tap elsewhere or
->        Escape closes it; the native popover API, so it sits above everything, dialogs included),
->        `Kit.ui.placePanelBeside` (stands an open panel by its button, for any native popover a part draws) and
->        `Kit.ui.Tooltip` (a short description shown on hover and on keyboard focus).
-> Does not own: menus of commands (use a Sheet with a List on a phone) or modal questions (dialog.js).
+> Owns:  `Kit.ui.Popover` (a button that opens a floating panel: a press, a tap, or Enter or Space on it while it has
+>        the focus opens it; a tap elsewhere or Escape closes it, and Escape closes only the panel, not a window it
+>        sits in; the native popover API, so it sits in the top layer, above everything, dialogs included, and no
+>        scrolling box around its button can cut it off; the button is a labelled text button, or a figure or a whole
+>        row given as its trigger), `Kit.ui.Breakdown` (the lines a number is made of and its total, as D&D Beyond's
+>        and Foundry's character sheets show one), `Kit.ui.placePanelBeside` (stands an open panel by its button,
+>        for any native popover a part draws) and `Kit.ui.Tooltip` (a short description shown on hover and on
+>        keyboard focus).
+> Does not own: menus of commands (use a Sheet with a List on a phone), modal questions (dialog.js), or the sums a
+>        breakdown shows (the caller's rules; Kit.uiLogic.breakdownRowsOf only writes them out).
 >
 > @layer presentation
-> @needs core ui ui/anchor-logic ui/core
+> @needs core ui ui/anchor-logic ui/parts-logic ui/core
 
-### `Kit.ui.Popover({ label, children, class: className })`
+### `Kit.ui.Popover({ label, trigger, name, fill = false, children, class: className })`
 
-A button with a floating panel.
+A button with a floating panel. The button is either a text button (`label`) or a figure or a whole row the page
+draws (`trigger`), as a character sheet's armour or a skill's row opens the lines it is made of. A press, a tap, or
+Enter or Space while it has the focus opens the panel; a press elsewhere closes it, and Escape closes it and gives
+the focus back to the button without closing a window around it. The panel is in the top layer, so a window's
+scrolling body cannot cut it off, and it stands under the button, or over it when there is more room there.
 
-- `props` *{label: string, children?: \*, variant?: string, class?: string}* - `label` is the button's text; children are the panel's content
+- `props` *Object*
+- `[props.label]` *string* - the text of a text button
+- `[props.trigger]` *\** - what the button shows instead of a label: phrasing content (spans, a figure, a row's name and value). It is drawn quietly, with a dotted rule under it as the sign that it opens something, and is at least a finger wide (--ui-hit)
+- `[props.name]` *string\|Object* - the button's spoken name, required with `trigger`: say the figure and what opens, such as "Armour 14, how it is worked out", since "14" alone tells a screen reader nothing
+- `[props.fill=false]` *boolean* - the trigger spans the width it is given, its first and last parts at either end, as a row does
+- `[props.children]` *\** - the panel's content (a Breakdown, a few lines)
+- `[props.class]` *string* - extra CSS classes on the anchor
 
 ```js
 html`<${Popover} label="Drop rates"><p>Common 70%, rare 25%, epic 5%</p><//>`
+```
+
+```js
+html`<${Popover} name="Armour 14, how it is worked out" trigger=${html`<small>Armour</small> <b>14</b>`}>
+  <${Breakdown} base=${{ label: 'Base', amount: 10 }} terms=${[{ label: 'Dexterity', amount: 4 }]} total=${{ label: 'Armour', amount: 14 }} />
+<//>`
+```
+
+### `Kit.ui.Breakdown({ title, base, terms, total, class: className, id })`
+
+What a number is made of, line by line, and its total under a rule: the panel D&D Beyond opens from a sheet's
+armour class and Foundry shows over a figure. A base is shown plain, each part signed, the total plain unless
+`total.signed`; text amounts ("1d8") as written (Kit.uiLogic.breakdownRowsOf). Amounts stand in one column of
+tabular figures at the line's end. Any prop may be a plain value or a signal.
+
+- `props` *Object*
+- `[props.title]` *string* - a heading over the lines, such as "Armour"
+- `[props.base]` *{label: string, amount: number\|string}* - where the figure starts
+- `props.terms` *Array\<{label: string, amount: number\|string}\>* - the parts, in the order they are added
+- `props.total` *{label?: string, amount: number\|string, signed?: boolean}* - the figure
+- `[props.class]` *string* - extra CSS classes
+- `[props.id]` *string*
+
+**Complexity** O(terms) elements
+
+```js
+html`<${Breakdown} title="Armour" base=${{ label: 'Base', amount: 10 }} terms=${[{ label: 'Dexterity', amount: 2 }]} total=${{ label: 'Armour', amount: 12 }} />`
 ```
 
 ### `Kit.ui.Tooltip({ text, focusable = false, children })`
