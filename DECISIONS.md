@@ -3121,3 +3121,37 @@ declarations of the maker and fragment as JSX factories, and the quiet loading o
   throwaway export to turn its test red.
 - **Owner rules.** No new control was invented and no hard border was added: the Tooltip only loses triggers, and the
   MenuRow key cap only hides its text from assistive technology.
+
+## Character parts: a step rail, a reading list, and the creator as a part of another screen (`kit/ui/step-rail.js`, `kit/ui/reading-list.js`, `kit/ui/pick-logic.js`, `kit/creator-engine.js`, `kit/creator-part.js`)
+
+- **The rail lies on a phone because the page says so, not because it is narrow.** A rail is a narrow column at a
+  desk and the full width of a phone, so its own width cannot tell the two apart (a container query on it would
+  collapse the desk rail). Options: a viewport media query in the kit (wrong inside a window or a split screen); a
+  `lying` prop the page sets from its own layout, the word `TilePalette` already uses for the same change. Chosen:
+  `lying`. The reading list does use a container query: its pane beside or under the list depends only on the room
+  it is given.
+- **The pane follows the focus, not only the choice.** Options: read only the chosen row (D&D Beyond's mobile lists
+  open a row to read it, then a second press chooses); read the row in focus, as Baldur's Gate 3 and Solasta
+  describe the option under the cursor before it is taken. Chosen: the focus, falling back to the chosen row. `List`
+  gains `onFocusItem` (also called on a press, so a row that cannot be chosen still shows why) rather than the
+  reading list reading `List`'s children.
+- **Native buttons in the rail, not `Button`.** A step needs `aria-current`, `aria-labelledby` and
+  `aria-describedby`, which `Button` does not pass through, and two lines of its own. As `ChoiceRow` and
+  `TilePalette`, the rail draws native buttons; the name is the step's name alone and its state and answer are its
+  description (`Kit.uiLogic.stepRailSaid`), the same words the rail shows.
+- **The creator part draws on a canvas of its own.** Options: draw into the shell's page-wide canvas, scissored to the
+  part's box, which needs a shell screen and its frame loop and follows the box only by measuring it each frame; or
+  a canvas inside the part with its own renderer and frame loop. Chosen: its own canvas, so the part works on any page
+  (a product's own page has no shell screen), scrolls and moves with a window, and frees its drawing context when it
+  closes. Cost: a second drawing context while it is open, and one part at a time on a page, since its controls carry
+  the creator's element ids.
+- **One engine for the screen and the part.** The drawn character (view, figure, sculpt slices, performance player,
+  camera fit) moved out of `kit/creator.js` into `Kit.creator.stageEngine`, and what the Setup tab and the rails
+  do into `Kit.creator.editActions`, rather than a second copy in the part. The Setup tab draws its name field,
+  keep-and-share row and look settings only when the screen has them.
+- **Evidence.** `tools/test-kit.js` holds the pure rules; `tools/test-ui.js` reads the computed names and
+  descriptions from Chromium's accessibility tree and drives the keys, the search, the most, the 44px targets and the
+  part's edit, close and reopen; `tools/test-creator-ui.js` still passes for the screen. Each claim was broken in a
+  throwaway export to turn its check red.
+- **Revisit if.** A page needs two look editors at once (the ids become per part), or a rail needs to lie by its own
+  measure inside a container whose shape says nothing of the screen.
