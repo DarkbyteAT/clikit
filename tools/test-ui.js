@@ -1053,9 +1053,10 @@ async function main() {
   check('step rail: a step is named by its name alone and says after it whether it is done', bedSaid.name === 'Bed' && bedSaid.description === 'Not done yet', bedSaid);
   check('step rail: the open step is marked as the current step', (await read(`document.querySelector('${stepButton(1)}').getAttribute('aria-current')`)) === 'step');
   check('step rail: a step that waits is said to be unavailable, with why, and shows why under its name', waterSaid.name === 'Watering' && waterSaid.description === 'Unavailable: Choose seeds first' && (await read(`document.querySelector('${stepButton(3)}').getAttribute('aria-disabled')`)) === 'true' && (await read(`document.querySelector('${stepButton(3)} .ui-step-rail-answer').textContent`)) === 'Choose seeds first', waterSaid);
+  const errorsBeforeWaitingPress = session.errors.length;
   await press(stepButton(3));
   const afterWaitingPress = await read(`({ rail: ${railState}, bedsShown: Boolean(document.querySelector('#gallery-beds [role="listbox"]')), wateringShown: Boolean(document.getElementById('gallery-watering')) })`);
-  check('step rail: a press on a step that waits opens nothing', afterWaitingPress.rail.current !== null && afterWaitingPress.rail.current.startsWith('1') && afterWaitingPress.bedsShown && !afterWaitingPress.wateringShown, afterWaitingPress);
+  check('step rail: a press on a step that waits opens nothing', afterWaitingPress.rail.current !== null && afterWaitingPress.rail.current.startsWith('1') && afterWaitingPress.bedsShown && !afterWaitingPress.wateringShown && session.errors.length === errorsBeforeWaitingPress, { afterWaitingPress, errors: session.errors.slice(errorsBeforeWaitingPress) });
   const railSizes = await read(`[...document.querySelectorAll('#gallery-steps button, #gallery-garden [role="option"]')].map((element) => Math.round(Math.min(element.getBoundingClientRect().height, element.getBoundingClientRect().width)))`);
   check('step rail and reading list: every step and every row is at least 44px', railSizes.length > 0 && railSizes.every((side) => side >= MIN_HIT_PX), railSizes);
 
