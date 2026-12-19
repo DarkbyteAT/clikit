@@ -4,8 +4,9 @@
  * Owns:  `Kit.uiLogic` members for windows: how far a window may move each way inside its area (windowRoomOf), where a
  *        move or a drag leaves it (windowMoved), how far an arrow key moves it (windowNudgeOf, WINDOW_NUDGE_PX), where
  *        Tab goes at either end of the controls inside it (focusWrapped), and a bottom panel's tabs checked
- *        (bottomSheetChecked, BOTTOM_SHEET_MOST_TABS, TAB_MARK_MOST_CHARACTERS), the tab it shows (bottomSheetTabOf)
- *        and what its handle asks for (bottomSheetToggled).
+ *        (bottomSheetChecked, BOTTOM_SHEET_MOST_TABS, TAB_MARK_MOST_CHARACTERS, TAB_WORD_MARK_MOST_CHARACTERS), a
+ *        tab's mark classified (bottomSheetMarkOf), the tab it shows (bottomSheetTabOf) and what its handle asks for
+ *        (bottomSheetToggled).
  * Does not own: any element, event or measurement (ui/window.js and ui/bottom-sheet.js measure boxes and apply these
  *        answers), or where a window stands at first (the page's layout puts it; a move is an offset from there).
  *
@@ -31,20 +32,38 @@
   /**
    * @typedef {Object} SheetTab one tab of a BottomSheet
    * @property {string} id unique in the panel: what onOpen receives
-   * @property {string} label one or two words under its icon
+   * @property {string} [label] one or two words under its icon, or the visible words when it has no icon; may be left
+   *   out when the tab has an icon and an accessible `name`
+   * @property {string} [name] its accessible name, separate from `mark` when the spoken name should differ from the
+   *   visible label and mark; needed when the tab has no visible `label`
    * @property {*} [icon] its drawing (a Kit.ui.Icon)
    * @property {*} [content] what the panel shows while this tab is chosen
    * @property {boolean} [selected] the tab the panel shows when it is open; the first when none is
-   * @property {string|number} [mark] a count or a short word on the tab, said with its name
+   * @property {string|number} [mark] a count drawn in a badge (a number, or count text of at most
+   *   TAB_MARK_MOST_CHARACTERS such as "99+") or a word drawn as a dot (at most TAB_WORD_MARK_MOST_CHARACTERS such as
+   *   "needs answer"); its text is said with the tab's name unless `name` is given
    * @property {'good'|'warn'|'bad'} [markTone] the mark's colour
+   */
+  /**
+   * @typedef {Object} SheetMark a tab's mark as the panel draws and says it
+   * @property {'count'|'word'} kind 'count' draws its text in a badge; 'word' draws a dot and its text is spoken
+   * @property {string} text the count's drawn text ("99+" past 99), or the word
    */
 
   /** How far one press of an arrow key moves a window, CSS pixels: about a line of text, so a few presses clear a token. */
   const WINDOW_NUDGE_PX = 16;
   /** The most tabs along a phone's bottom panel: the platform conventions stop at five, past which a tab's words are cut. */
   const BOTTOM_SHEET_MOST_TABS = 5;
-  /** The longest mark on a tab, in characters: room for "99+" on the corner of an icon, and no sentence. */
+  /** The longest count mark drawn as text on a tab, in characters: room for "99+" on the corner of an icon. */
   const TAB_MARK_MOST_CHARACTERS = 3;
+  /** The longest word mark on a tab, in characters: room for a short phrase such as "needs answer", and no sentence. */
+  const TAB_WORD_MARK_MOST_CHARACTERS = 12;
+  /** The largest count drawn as digits; a larger number reads "99+" in the badge. */
+  const TAB_COUNT_MOST = 99;
+  /** The badge text of a count past TAB_COUNT_MOST. */
+  const TAB_COUNT_MOST_TEXT = TAB_COUNT_MOST + '+';
+  /** A count written as text: digits and an optional plus, such as "3" or "99+". */
+  const COUNT_MARK_SHAPE = /^\d+\+?$/;
   /** What each arrow key moves a window by, as a fraction of a nudge. */
   const NUDGE_DIRECTIONS = Object.freeze({
     ArrowLeft: { dx: -1, dy: 0 },
@@ -166,20 +185,71 @@
   /** Throw unless one tab has the shape of a SheetTab, with an id not seen before. */
   function checkSheetTab(tab, index, seenIds) {
     const at = 'tab ' + (index + 1);
-    if (!isPlainObject(tab)) fail('bottomSheetChecked', at + ' is ' + quoted(tab) + '; fix: give { id, label, icon?, content?, selected?, mark?, markTone? }');
+    if (!isPlainObject(tab)) fail('bottomSheetChecked', at + ' is ' + quoted(tab) + '; fix: give { id, label?, name?, icon?, content?, selected?, mark?, markTone? }');
     if (!hasWords(tab.id)) fail('bottomSheetChecked', at + ' has id ' + quoted(tab.id) + '; fix: give each tab an id as text');
     if (seenIds.has(tab.id)) fail('bottomSheetChecked', at + ': the id ' + quoted(tab.id) + ' is used twice; fix: give each tab its own id');
     seenIds.add(tab.id);
-    if (!hasWords(tab.label)) fail('bottomSheetChecked', at + ' (' + quoted(tab.id) + ') has label ' + quoted(tab.label) + '; fix: give the one or two words under its icon');
+    const hasLabel = hasWords(tab.label);
+    const hasIcon = tab.icon !== undefined && tab.icon !== null;
+    if (tab.label !== undefined && tab.label !== null && !hasLabel) fail('bottomSheetChecked', at + ' (' + quoted(tab.id) + ') has label ' + quoted(tab.label) + '; fix: give the one or two words under its icon, or leave it out when the tab has an icon and a name');
+    if (!hasLabel && !hasIcon) fail('bottomSheetChecked', at + ' (' + quoted(tab.id) + ') has neither a label nor an icon; fix: give the words under its icon, or an icon with a name for a screen reader');
+    if (tab.name !== undefined && tab.name !== null && !hasWords(tab.name)) fail('bottomSheetChecked', at + ' (' + quoted(tab.id) + ') has name ' + quoted(tab.name) + '; fix: give the accessible name as text, or leave it out to say the label and mark');
+    if (!hasLabel && !hasWords(tab.name)) fail('bottomSheetChecked', at + ' (' + quoted(tab.id) + ') has no label and no name; fix: give an accessible name for a tab that shows only its icon');
     if (tab.selected !== undefined && typeof tab.selected !== 'boolean') fail('bottomSheetChecked', at + ' (' + quoted(tab.id) + ') has selected ' + quoted(tab.selected) + '; fix: true, false, or leave it out');
     checkTabMark(tab, at);
   }
 
+  /**
+   * The text a count draws in its badge: its digits up to TAB_COUNT_MOST, else "99+".
+   * @param {string|number} mark a count number or count text
+   * @returns {string}
+   * @complexity O(1) time and space
+   */
+  const countTextOf = (mark) => {
+    const value = Number.parseInt(String(mark), 10);
+    if (value > TAB_COUNT_MOST) return TAB_COUNT_MOST_TEXT;
+    return typeof mark === 'string' && mark.endsWith('+') ? value + '+' : String(value);
+  };
+
+  /**
+   * Why a mark is refused, or null when it is a count, a count text or a word.
+   * @param {*} mark
+   * @returns {?string} the refusal, naming the value and the fix
+   * @complexity O(length of the mark) time
+   */
+  const markRefusalOf = (mark) => {
+    if (mark === undefined || mark === null) return null;
+    const refusal = 'mark ' + quoted(mark) + '; fix: give a count from 0 to ' + TAB_COUNT_MOST + ' (drawn as ' + TAB_COUNT_MOST_TEXT + ' above it, at most ' + TAB_MARK_MOST_CHARACTERS + ' characters as text) or a word of at most ' + TAB_WORD_MARK_MOST_CHARACTERS + ' characters (drawn as a dot); say more inside the tab';
+    if (isNumber(mark)) return Number.isInteger(mark) && mark >= 0 ? null : refusal;
+    if (typeof mark === 'string' && COUNT_MARK_SHAPE.test(mark)) return mark.length <= TAB_MARK_MOST_CHARACTERS ? null : refusal;
+    if (hasWords(mark)) return mark.length <= TAB_WORD_MARK_MOST_CHARACTERS ? null : refusal;
+    return refusal;
+  };
+
+  /**
+   * A tab's mark as the panel draws and says it: a count draws its text in a badge (a number past 99 reads "99+"); a
+   * word draws a dot, keeps its tone, and is said with the tab's name. A word is not drawn as text, so it never runs
+   * into the next tab.
+   * @param {string|number} [mark] the tab's mark
+   * @returns {?SheetMark} null when the tab has no mark
+   * @throws when the mark is not a whole count of 0 or more, count text of at most TAB_MARK_MOST_CHARACTERS, or a
+   *   word of at most TAB_WORD_MARK_MOST_CHARACTERS
+   * @complexity O(1) time and space
+   * @example bottomSheetMarkOf(100) // { kind: 'count', text: '99+' }
+   * @example bottomSheetMarkOf('needs answer') // { kind: 'word', text: 'needs answer' }
+   */
+  const bottomSheetMarkOf = (mark) => {
+    const refusal = markRefusalOf(mark);
+    if (refusal !== null) fail('bottomSheetMarkOf', refusal);
+    if (mark === undefined || mark === null) return null;
+    if (typeof mark === 'string' && !COUNT_MARK_SHAPE.test(mark)) return { kind: 'word', text: mark };
+    return { kind: 'count', text: countTextOf(mark) };
+  };
+
   /** Throw unless a tab's mark is a count or a short word, in a tone or none. */
   function checkTabMark(tab, at) {
-    if (tab.mark === undefined || tab.mark === null) return;
-    const isMark = (isNumber(tab.mark) || hasWords(tab.mark)) && String(tab.mark).length <= TAB_MARK_MOST_CHARACTERS;
-    if (!isMark) fail('bottomSheetChecked', at + ' (' + quoted(tab.id) + ') has mark ' + quoted(tab.mark) + '; fix: a count or a word of at most ' + TAB_MARK_MOST_CHARACTERS + ' characters (such as 3 or "99+"); say more inside the tab');
+    const refusal = markRefusalOf(tab.mark);
+    if (refusal !== null) fail('bottomSheetChecked', at + ' (' + quoted(tab.id) + ') has ' + refusal);
     Kit.uiLogic.toneChecked(tab.markTone, 'a tab\'s mark');
   }
 
@@ -188,12 +258,12 @@
    * @param {SheetTab[]} tabs
    * @returns {SheetTab[]} the same tabs
    * @throws when there are none or more than BOTTOM_SHEET_MOST_TABS, a tab is malformed, an id is used twice, two are
-   *   selected, or a mark is long
+   *   selected, a mark is malformed or too long, or an icon-only tab has no accessible name
    * @complexity O(tabs) time and space
    * @example Kit.uiLogic.bottomSheetChecked([{ id: 'bag', label: 'Bag' }, { id: 'chat', label: 'Chat', mark: 2 }])
    */
   const bottomSheetChecked = (tabs) => {
-    if (!Array.isArray(tabs)) fail('bottomSheetChecked', 'tabs is ' + quoted(tabs) + '; fix: pass a list of { id, label, icon?, content?, selected?, mark? }');
+    if (!Array.isArray(tabs)) fail('bottomSheetChecked', 'tabs is ' + quoted(tabs) + '; fix: pass a list of { id, label?, name?, icon?, content?, selected?, mark? }');
     if (tabs.length === 0) fail('bottomSheetChecked', 'there are no tabs; fix: give the panel at least one tab, or draw no panel');
     if (tabs.length > BOTTOM_SHEET_MOST_TABS) fail('bottomSheetChecked', 'there are ' + tabs.length + ' tabs; fix: at most ' + BOTTOM_SHEET_MOST_TABS + ' (five) fit a phone\'s width uncut, so gather the rest under one tab');
     const seenIds = new Set();
@@ -227,6 +297,8 @@
     WINDOW_NUDGE_PX,
     BOTTOM_SHEET_MOST_TABS,
     TAB_MARK_MOST_CHARACTERS,
+    TAB_WORD_MARK_MOST_CHARACTERS,
+    bottomSheetMarkOf,
     windowRoomOf,
     windowMoved,
     windowNudgeOf,

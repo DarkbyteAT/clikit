@@ -171,7 +171,7 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [ui/anchored.js](#uianchoredjs) (2) - Kit ui anchored: a small surface stood beside a box, inside a room, clear of what it must not cover.
 - [ui/context-menu.js](#uicontext-menujs) (2) - Kit ui context menu: the short menu that opens on a thing, as a right click or a long press opens one.
 - [ui/bubble.js](#uibubblejs) (1) - Kit ui bubble: words in a rounded surface with a tail toward who or what said them.
-- [ui/window-logic.js](#uiwindow-logicjs) (10) - Kit ui window logic: the pure decisions behind the kit's windows, a floating window and a phone's bottom panel.
+- [ui/window-logic.js](#uiwindow-logicjs) (12) - Kit ui window logic: the pure decisions behind the kit's windows, a floating window and a phone's bottom panel.
 - [ui/bottom-sheet.js](#uibottom-sheetjs) (2) - Kit ui bottom sheet: a phone's panel along the bottom edge that stays open beside the content, with its tabs.
 - [ui/window.js](#uiwindowjs) (2) - Kit ui window: a floating window over a page's play, moved by its bar, as a tabletop's sheets and journals are.
 - [creator-part.js](#creator-partjs) (1) - Kit creator part: the character creator's stage and tabs as one part that sits inside another screen, for a page that makes a character's lo
@@ -23647,8 +23647,9 @@ html`<${Anchored} box=${token} room=${board}>${(at) => html`<${Bubble} tailTowar
 > Owns:  `Kit.uiLogic` members for windows: how far a window may move each way inside its area (windowRoomOf), where a
 >        move or a drag leaves it (windowMoved), how far an arrow key moves it (windowNudgeOf, WINDOW_NUDGE_PX), where
 >        Tab goes at either end of the controls inside it (focusWrapped), and a bottom panel's tabs checked
->        (bottomSheetChecked, BOTTOM_SHEET_MOST_TABS, TAB_MARK_MOST_CHARACTERS), the tab it shows (bottomSheetTabOf)
->        and what its handle asks for (bottomSheetToggled).
+>        (bottomSheetChecked, BOTTOM_SHEET_MOST_TABS, TAB_MARK_MOST_CHARACTERS, TAB_WORD_MARK_MOST_CHARACTERS), a
+>        tab's mark classified (bottomSheetMarkOf), the tab it shows (bottomSheetTabOf) and what its handle asks for
+>        (bottomSheetToggled).
 > Does not own: any element, event or measurement (ui/window.js and ui/bottom-sheet.js measure boxes and apply these
 >        answers), or where a window stands at first (the page's layout puts it; a move is an offset from there).
 >
@@ -23667,7 +23668,31 @@ The most tabs along a phone's bottom panel: the platform conventions stop at fiv
 
 ### `Kit.uiLogic.TAB_MARK_MOST_CHARACTERS`
 
-The longest mark on a tab, in characters: room for "99+" on the corner of an icon, and no sentence.
+The longest count mark drawn as text on a tab, in characters: room for "99+" on the corner of an icon.
+
+### `Kit.uiLogic.TAB_WORD_MARK_MOST_CHARACTERS`
+
+The longest word mark on a tab, in characters: room for a short phrase such as "needs answer", and no sentence.
+
+### `Kit.uiLogic.bottomSheetMarkOf(mark)`
+
+A tab's mark as the panel draws and says it: a count draws its text in a badge (a number past 99 reads "99+"); a
+word draws a dot, keeps its tone, and is said with the tab's name. A word is not drawn as text, so it never runs
+into the next tab.
+
+- `[mark]` *string\|number* - the tab's mark
+
+**Returns** *?SheetMark* null when the tab has no mark
+
+**Complexity** O(1) time and space
+
+```js
+bottomSheetMarkOf(100) // { kind: 'count', text: '99+' }
+```
+
+```js
+bottomSheetMarkOf('needs answer') // { kind: 'word', text: 'needs answer' }
+```
 
 ### `Kit.uiLogic.windowRoomOf(windowBox, areaBox, barHeight)`
 
@@ -23790,12 +23815,16 @@ bottomSheetToggled(false, tabs) // the selected tab's id
   - `down` *number* - measured to the window's bar, so its body may go below the area but its bar never does
 - **SheetTab** - one tab of a BottomSheet
   - `id` *string* - unique in the panel: what onOpen receives
-  - `label` *string* - one or two words under its icon
+  - `[label]` *string* - one or two words under its icon, or the visible words when it has no icon; may be left out when the tab has an icon and an accessible `name`
+  - `[name]` *string* - its accessible name, separate from `mark` when the spoken name should differ from the visible label and mark; needed when the tab has no visible `label`
   - `[icon]` *\** - its drawing (a Kit.ui.Icon)
   - `[content]` *\** - what the panel shows while this tab is chosen
   - `[selected]` *boolean* - the tab the panel shows when it is open; the first when none is
-  - `[mark]` *string\|number* - a count or a short word on the tab, said with its name
+  - `[mark]` *string\|number* - a count drawn in a badge (a number, or count text of at most TAB_MARK_MOST_CHARACTERS such as "99+") or a word drawn as a dot (at most TAB_WORD_MARK_MOST_CHARACTERS such as "needs answer"); its text is said with the tab's name unless `name` is given
   - `[markTone]` *'good'\|'warn'\|'bad'* - the mark's colour
+- **SheetMark** - a tab's mark as the panel draws and says it
+  - `kind` *'count'\|'word'* - 'count' draws its text in a badge; 'word' draws a dot and its text is spoken
+  - `text` *string* - the count's drawn text ("99+" past 99), or the word
 
 ## ui/bottom-sheet.js
 
@@ -23803,7 +23832,7 @@ bottomSheetToggled(false, tabs) // the selected tab's id
 >
 > Owns:  `Kit.ui.BottomSheet` (a handle that hides the panel down to its tabs and shows it again, controls of the
 >        page's standing just above its top edge (so they rise and fall with it and never cover it), the chosen tab's panel, and a row of up to five tabs with an
->        icon, a word and a mark; every tab's panel is drawn and all but the shown one hidden, so what was typed in
+>        icon or words, a count badge or word dot and a spoken name; every tab's panel is drawn and all but the shown one hidden, so what was typed in
 >        one is still there when it is chosen again; Escape hides it and the focus goes to its tab; the arrows,
 >        Home and End move along the tabs).
 > Does not own: which tab is chosen or whether the panel is open (the page's state, told through `onOpen`), where
@@ -23823,7 +23852,7 @@ more than its handle and its tabs, so the content above it is always one press a
 
 - `props` *Object*
 - `props.label` *string* - its name for a screen reader, such as "Panels"
-- `props.tabs` *Array\<{id: string, label: string, icon?: \*, content?: \*, selected?: boolean, mark?: string\|number, markTone?: 'good'\|'warn'\|'bad'}\>* - one to five tabs; `selected` is the one shown while open (the first when none is), `content` what it shows
+- `props.tabs` *Array\<{id: string, label?: string, name?: string, icon?: \*, content?: \*, selected?: boolean, mark?: string\|number, markTone?: 'good'\|'warn'\|'bad'}\>* - one to five tabs; `label` is its visible words (or an `icon` with `name` when there are none), `name` its accessible name separate from `mark`, `mark` a count badge or word dot, `selected` is the one shown while open (the first when none is), `content` what it shows
 - `props.open` *boolean* - whether a tab's panel is showing
 - `props.onOpen` *function(?string): void* - called with the tab to show, or null to hide the panel down to its tabs
 - `[props.head]` *\** - the page's controls (a board's Fit, say), standing just above the panel's top edge at its left, over the content: they rise and fall with the panel, are there whether it is open or not, and never cover it
