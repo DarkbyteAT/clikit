@@ -421,13 +421,15 @@
   const DEMO_SHEET_ROWS = Object.freeze({
     bag: [{ id: 'rope', label: 'Rope', value: '50 ft' }, { id: 'lamp', label: 'Lantern', value: 'Lit' }, { id: 'food', label: 'Rations', value: '3 days' }],
     chat: [{ id: 'one', label: 'Wren', value: 'Left at the mill?' }, { id: 'two', label: 'Ash', value: 'Yes, then the bridge.' }],
-    party: [{ id: 'wren', label: 'Wren', value: 'Scout' }, { id: 'ash', label: 'Ash', value: 'Healer' }],
+    requests: [{ id: 'one', label: 'Wren', value: 'Needs an answer' }, { id: 'two', label: 'Ash', value: 'Waiting at the mill' }],
+    prep: [{ id: 'wren', label: 'Wren', value: 'Scout' }, { id: 'ash', label: 'Ash', value: 'Healer' }],
   });
 
   /**
-   * A pretend phone screen: a piece on a board and, along its bottom, a panel with four tabs and a board control riding
+   * A pretend phone screen: a piece on a board and, along its bottom, a panel with five tabs and a board control riding
    * its top edge. The note under Notes is not held by the demo, so it is kept only because the panel keeps every tab.
-   * A component of its own, because it holds which tab is chosen and whether the panel is open.
+   * One tab carries a word mark (drawn as a dot) and its neighbour a count (drawn as a badge). A component of its own,
+   * because it holds which tab is chosen and whether the panel is open.
    */
   const BottomSheetDemo = () => {
     const isOpen = Kit.ui.useSignal(false);
@@ -441,8 +443,9 @@
     const tabs = [
       { id: 'bag', label: 'Bag', icon: iconOf('bag'), content: rowsOf('Bag', DEMO_SHEET_ROWS.bag) },
       { id: 'notes', label: 'Notes', icon: iconOf('note'), content: html`<${TextField} id="gallery-sheet-note" label="Note" />` },
-      { id: 'chat', label: 'Chat', icon: iconOf('chat'), mark: DEMO_SHEET_ROWS.chat.length, content: rowsOf('Chat', DEMO_SHEET_ROWS.chat) },
-      { id: 'party', label: 'Party', icon: iconOf('people'), content: rowsOf('Party', DEMO_SHEET_ROWS.party) },
+      { id: 'chat', label: 'Chat', icon: iconOf('chat'), mark: DEMO_SHEET_ROWS.chat.length, name: 'Chat, two new messages', content: rowsOf('Chat', DEMO_SHEET_ROWS.chat) },
+      { id: 'requests', label: 'Requests', icon: iconOf('chat'), mark: 'needs answer', markTone: 'warn', content: rowsOf('Requests', DEMO_SHEET_ROWS.requests) },
+      { id: 'prep', label: 'Prep', icon: iconOf('people'), mark: '99+', markTone: 'bad', content: rowsOf('Prep', DEMO_SHEET_ROWS.prep) },
     ].map((tab) => ({ ...tab, selected: tab.id === chosen.value }));
     return html`<div id="gallery-phone" class="gallery-phone">
       <button type="button" class="gallery-piece gallery-phone-piece" aria-label="Knight">K</button>

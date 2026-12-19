@@ -32,6 +32,12 @@ const BUBBLE_MOST_SHARE = 0.7;
 const BUBBLE_MOST_LINES = 3;
 /** How many moves the sideways finger drag of the two-way pane is sent as: enough that the browser sees a drag, not a jump. */
 const SIDEWAYS_DRAG_STEPS = 8;
+/** The width of the phone page the bottom sheet's five-tab row is checked on, CSS pixels (the kit's portrait phone). */
+const PHONE_WIDTH_PX = 390;
+/** A word mark is a small dot, no wider than this, CSS pixels. */
+const DOT_MOST_PX = 10;
+/** Subpixel layout rounds a box edge by up to this much, CSS pixels: marks may touch a tab's edge, not cross it. */
+const BOX_TOLERANCE_PX = 0.5;
 
 const args = process.argv.slice(2);
 const shotsDir = args.includes('--shots') ? path.resolve(args[args.indexOf('--shots') + 1]) : null;
@@ -710,6 +716,10 @@ async function main() {
   await page.click('#gallery-sheet [role=tab][aria-controls$="-panel-chat"]');
   await settle();
   const sheetChat = await read(sheetState);
+  const chatTabSaid = await accessibleFacts('#gallery-sheet [role="tab"][aria-controls$="-panel-chat"]');
+  check('bottom sheet: a tab is named by its own accessible name, not by its mark read into its label', chatTabSaid.role === 'tab' && chatTabSaid.name === 'Chat, two new messages', chatTabSaid);
+  const bagTabSaid = await accessibleFacts('#gallery-sheet [role="tab"][aria-controls$="-panel-bag"]');
+  check('bottom sheet: a tab with no mark is named by its label', bagTabSaid.role === 'tab' && bagTabSaid.name === 'Bag', bagTabSaid);
   check('bottom sheet: open, the page\'s control rises with it and still stands clear of it', fitClear(sheetChat) && sheetChat.fit.bottom < sheetDown.fit.bottom, { sheetDown: sheetDown.fit, sheetChat });
   check('bottom sheet: a tab opens the panel on that tab, and the board above keeps two fifths of its height', sheetChat.open === 'true' && sheetChat.shown.join() === 'chat' && sheetChat.height <= sheetChat.phoneHeight * 0.6 + 1 && sheetChat.most <= sheetChat.phoneHeight * 0.6 + 1, sheetChat);
   await page.click('#gallery-sheet [role=tab][aria-controls$="-panel-notes"]');
@@ -724,7 +734,7 @@ async function main() {
     return (await read(sheetState)).focused;
   };
   const tabWalk = [await tabFocusAfter('ArrowRight'), await tabFocusAfter('End'), await tabFocusAfter('Home'), await tabFocusAfter('ArrowLeft')];
-  check('bottom sheet: the arrows, Home and End move along the tabs and wrap', tabWalk.join() === 'tab chat,tab party,tab bag,tab party', tabWalk);
+  check('bottom sheet: the arrows, Home and End move along the tabs and wrap', tabWalk.join() === 'tab chat,tab prep,tab bag,tab prep', tabWalk);
   await read(`document.getElementById('gallery-sheet-note').focus()`);
   await page.keyboard.press('Escape');
   await settle();
@@ -738,6 +748,62 @@ async function main() {
   await settle();
   const sheetHidden = await read(sheetState);
   check('bottom sheet: its handle shows the same tab again, and hides it', sheetAgain.open === 'true' && sheetAgain.shown.join() === 'notes' && sheetHidden.open === 'false' && sheetHidden.shown.length === 0, { sheetAgain, sheetHidden });
+  // A 390px phone page with five tabs: a word mark draws a dot beside a 99+ count and never runs into that neighbour.
+  await read(`(() => {
+    const host = document.createElement('div');
+    host.id = 'gallery-sheet-390';
+    host.style.cssText = 'position: absolute; left: 0; top: 0; width: ${PHONE_WIDTH_PX}px; z-index: 99;';
+    document.body.appendChild(host);
+    const icon = (path) => Kit.ui.createElement(Kit.ui.Icon, { path });
+    const tabs = [
+      { id: 'bag', label: 'Bag', icon: icon('M6 8h12l-1 12H7zM9 8V6a3 3 0 0 1 6 0v2'), content: 'Bag' },
+      { id: 'notes', label: 'Notes', icon: icon('M6 4h12v16H6zM9 9h6M9 13h6M9 17h3'), content: 'Notes' },
+      { id: 'chat', label: 'Chat', icon: icon('M4 5h16v11H9l-5 4z'), mark: 2, name: 'Chat, two new messages', content: 'Chat' },
+      { id: 'requests', label: 'Requests', icon: icon('M4 5h16v11H9l-5 4z'), mark: 'needs answer', markTone: 'good', content: 'Requests' },
+      { id: 'prep', label: 'Prep', icon: icon('M9 11a3 3 0 1 0 0-6a3 3 0 0 0 0 6zM3 20a6 6 0 0 1 12 0M16 5a3 3 0 0 1 0 6M17 14a6 6 0 0 1 4 6'), mark: '99+', markTone: 'bad', content: 'Prep' },
+    ];
+    window.__sheet390 = Kit.ui.mount(Kit.ui.createElement(Kit.ui.BottomSheet, { label: 'Panels', tabs, open: false, onOpen: () => {} }), host);
+    return true;
+  })()`);
+  const sheet390 = await read(`(() => {
+    const sheet = document.querySelector('#gallery-sheet-390 .ui-bottom-sheet');
+    const sheetBox = sheet.getBoundingClientRect();
+    const tabs = [...sheet.querySelectorAll('[role="tab"]')];
+    const probe = (token) => {
+      const element = document.createElement('span');
+      element.style.background = 'var(' + token + ')';
+      sheet.appendChild(element);
+      const colour = getComputedStyle(element).backgroundColor;
+      element.remove();
+      return colour;
+    };
+    const marks = tabs.flatMap((tab) => {
+      const tabBox = tab.getBoundingClientRect();
+      const mark = tab.querySelector('.ui-bottom-sheet-mark');
+      if (!mark) return [];
+      const markBox = mark.getBoundingClientRect();
+      const style = getComputedStyle(mark);
+      return [{
+        id: tab.getAttribute('aria-label') || tab.textContent.trim(),
+        kind: mark.dataset.kind, tone: mark.dataset.tone, text: mark.textContent,
+        width: Math.round(markBox.width * 10) / 10, height: Math.round(markBox.height * 10) / 10,
+        radius: style.borderRadius, background: style.backgroundColor,
+        inside: markBox.left >= tabBox.left - ${BOX_TOLERANCE_PX} && markBox.right <= tabBox.right + ${BOX_TOLERANCE_PX} && markBox.top >= tabBox.top - ${BOX_TOLERANCE_PX} && markBox.bottom <= tabBox.bottom + ${BOX_TOLERANCE_PX},
+        gaps: { left: Math.round((markBox.left - tabBox.left) * 10) / 10, right: Math.round((tabBox.right - markBox.right) * 10) / 10, top: Math.round((markBox.top - tabBox.top) * 10) / 10, bottom: Math.round((tabBox.bottom - markBox.bottom) * 10) / 10 },
+      }];
+    });
+    return { width: Math.round(sheetBox.width * 10) / 10, tabs: tabs.length, marks, good: probe('--ui-good'), bad: probe('--hot') };
+  })()`);
+  const wordMark = sheet390.marks.find((mark) => mark.kind === 'word');
+  const countMark = sheet390.marks.find((mark) => mark.text === '99+');
+  check('bottom sheet: on a 390px page with five tabs no mark crosses its tab\'s edge', sheet390.width === PHONE_WIDTH_PX && sheet390.tabs === 5 && sheet390.marks.length === 3 && sheet390.marks.every((mark) => mark.inside), sheet390);
+  check('bottom sheet: a word mark draws a small tone-kept dot and a count draws its badge', wordMark && wordMark.text === '' && wordMark.width === wordMark.height && wordMark.width <= DOT_MOST_PX && wordMark.radius === '50%' && wordMark.tone === 'good' && wordMark.background === sheet390.good && countMark && countMark.text === '99+' && countMark.tone === 'bad' && countMark.background === sheet390.bad, { wordMark, countMark, good: sheet390.good, bad: sheet390.bad });
+  const requestsTabSaid = await accessibleFacts('#gallery-sheet-390 [role="tab"][aria-controls$="-panel-requests"]');
+  const requestsHint = await read(`document.querySelector('#gallery-sheet-390 [role="tab"][aria-controls$="-panel-requests"]').getAttribute('title')`);
+  check('bottom sheet: a word mark is in the tab\'s computed name and its hover hint', requestsTabSaid.role === 'tab' && requestsTabSaid.name === 'Requests, needs answer' && requestsHint === 'needs answer', { requestsTabSaid, requestsHint });
+  const chatTab390Said = await accessibleFacts('#gallery-sheet-390 [role="tab"][aria-controls$="-panel-chat"]');
+  check('bottom sheet: a tab keeps its own accessible name over its mark on a 390px page', chatTab390Said.role === 'tab' && chatTab390Said.name === 'Chat, two new messages', chatTab390Said);
+  await read(`(() => { window.__sheet390.dispose(); document.getElementById('gallery-sheet-390').remove(); return true; })()`);
   await devtoolsForNames.detach();
   await press('#gallery-said-next');
   await press('#gallery-measure-toggle');
