@@ -233,8 +233,10 @@ const pick = await ctx.ui.dialog({ title: 'Bait', variant: 'sheet', body: (close
 | `ui/measure.js` | `useMeasured(ref)`: a signal of the box's inner size `{ width, height }` in CSS pixels, kept current by a ResizeObserver |
 | `ui/meter.js` | `Meter`, `Progress`, `Stat`, `Pips` |
 | `ui/tabs.js` | `Tabs` |
-| `ui/collection.js` | `Card` (a `head` for its tools and a `foot` for its buttons on a card that is not itself pressable), `List`, `Grid` (single and multiple selection) |
+| `ui/collection.js` | `Card` (a `head` for its tools and a `foot` for its buttons on a card that is not itself pressable), `List`, `Grid` (single and multiple selection; `onFocusItem` tells the page which item has the focus) |
 | `ui/pick-logic.js` | pure. `Kit.uiLogic` again, for the step rail and the reading list: `stepRailChecked` (a named rail; a disabled step must say why; the open step must be one that can be opened), `stepRailPlace` (the open step counted from one, and the one line a lying rail shows), `stepRailSaid` (what a screen reader says after a step's name), `stepRailNeighbours` (where Back and Next go, past steps that wait), `readingListChecked`, `readingListShown` (a search past `READING_LIST_SEARCH_FROM`, twelve, rows, over each row's label, line and keywords), `readingListLimited` (at the most, every row not chosen says why), `pickWords` (a page's own words over `STEP_RAIL_WORDS` and `READING_LIST_WORDS`, a misspelt word refused) |
+| `ui/step-rail.js` | `StepRail`: the steps of a job in a fixed order as a named navigation list; each step a finger-high button with its number or a done mark, its name and one line of its answer or of why it waits, the open one `aria-current="step"`; `lying` draws it as one line ("3 of 7: Seeds") that opens the list, for the top of a phone screen |
+| `ui/reading-list.js` | `ReadingList`: a long list of rows to choose from (`List` in a `ScrollPane`) with the row in focus, or else the chosen one, read in a pane beside it (`reading`), under it on a narrow container; a search past twelve rows; one choice, or several up to `most`, with a count and every other row saying why it cannot be chosen |
 | `ui/field.js` | `TextField` (with a number field's `min`, `max` and `step`, `inputMode`, `required`, `disabled` and `onChange` for a finished edit; `inputRef` gives the input itself and `onFocus` / `onBlur` pass its focus through), `TextArea` (many lines as pasted, a counted limit), `Select` (named options, the system's own picker), `FileField` (a chosen file read once and handed over as `{ name, text, bytes }`, a refusal said in words), `Toggle`, `Slider`. Every field keeps the keys typed in it from the page under it, and lets Escape and Tab go on to what holds it |
 | `ui/disclosure.js` | `Disclosure`: one line that opens and shuts (`aria-expanded`), by pointer, touch or keyboard; `variant="plain"` draws the line bare |
 | `ui/dialog.js` | `Dialog`, `Sheet`, `openDialog` (native `<dialog>`: focus trap, Escape, backdrop, focus returned) |
@@ -318,6 +320,8 @@ ones its elements read; what its canvases are painted with is every `--board-*` 
 | `ScrollPane` | `ui/scroll.js` | `ui-scroll` `ui-fill` | `data-axis` `data-snap` `data-fade` `data-safe` `data-more-before` `data-more-after` `data-more-before-x` `data-more-after-x` | `--ui-fade` `--line` `--accent` |
 | `Button` | `ui/button.js` | `ui-button` `ui-button-body` `ui-button-icon` `ui-button-spinner` `ui-button-text` `ui-button-key` | `data-variant` `data-keycap-hidden` `aria-pressed` `aria-busy` `aria-disabled` `aria-expanded` `aria-keyshortcuts` | `--ink` `--panel` `--line` `--accent` `--accent-ink` `--hot` `--ui-hit` `--ui-button-size` `--ui-icon-size` |
 | `Tabs` | `ui/tabs.js` | `ui-tabs` `ui-tablist` `ui-tabpanel` `ui-fill` | `aria-selected` | `--panel` `--line` `--dim` `--accent` `--accent-ink` `--ui-hit` `--ui-tab-size` |
+| `StepRail` | `ui/step-rail.js` | `ui-step-rail` `ui-step-rail-list` `ui-step-rail-step` `ui-step-rail-button` `ui-step-rail-mark` `ui-step-rail-text` `ui-step-rail-name` `ui-step-rail-answer` | `data-lying` `data-open` `data-state` `aria-current` `aria-disabled` `aria-expanded` | `--ink` `--dim` `--accent` `--accent-soft` `--accent-ink` `--radius` `--ui-hit` `--ui-button-size` `--ui-note-size` |
+| `ReadingList` | `ui/reading-list.js` | `ui-reading-flow` `ui-reading-list` `ui-reading-side` `ui-reading-rows` `ui-reading-row` `ui-reading-row-name` `ui-reading-row-line` `ui-reading-pane` | `data-reading` `data-chosen` | `--ink` `--dim` `--accent-soft` `--radius-lg` `--ui-gap` `--ui-pad` `--ui-button-size` `--ui-subtitle-size` `--ui-note-size` |
 | `Dialog` | `ui/dialog.js` | `ui-dialog` `ui-dialog-card` `ui-dialog-x` `ui-dialog-body` | `data-variant` | `--ink` `--panel` `--line` `--dim` `--scrim` `--ui-pad` `--ui-gap` `--ui-heading-size` |
 | `Meter` | `ui/meter.js` | `ui-bar` | `data-tone` `data-indeterminate` | `--panel` `--line` `--ink` `--accent` `--hot` `--ui-good` `--ui-fill` `--ui-value` |
 | `Stat` | `ui/meter.js` | `ui-stat` |  | `--panel` `--line` `--ink` `--stat-size` |
@@ -618,7 +622,7 @@ board-geometry  board-gestures  walk  board-picture  board-draw  board-sample  u
 board-show  area  doors  light  viewer-view  map-make  ui/plan-logic  ui/plan  ui/grid-logic  ui/grid-view
 ui/palette-logic  ui/tile-palette  plan-show  walk-show  area-show  map-make-show  viewer-show  ui/inline-form
 ui/measure  ui/rows  ui/anchored  ui/context-menu  ui/bubble  ui/window-logic  ui/bottom-sheet  ui/window
-ui/pick-logic
+ui/pick-logic  ui/reading-list  ui/step-rail
 games/*.js
 ui/gallery
 games/*.js

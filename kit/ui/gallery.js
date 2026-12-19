@@ -10,12 +10,12 @@
  * `bun tools/smoke.js gallery` and the play tools reach it like any other.
  *
  * @layer screens
- * @needs core theme tiling ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover ui/plan ui/grid-view ui/tile-palette ui/icon ui/keycap ui/chip ui/choice-row ui/action-row ui/section ui/inline-form ui/rows ui/measure ui/anchored ui/context-menu ui/bubble ui/window ui/bottom-sheet
+ * @needs core theme tiling ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover ui/plan ui/grid-view ui/tile-palette ui/icon ui/keycap ui/chip ui/choice-row ui/action-row ui/section ui/inline-form ui/rows ui/measure ui/anchored ui/context-menu ui/bubble ui/window ui/bottom-sheet ui/pick-logic ui/step-rail ui/reading-list
  */
 (() => {
   if (!Kit.ui.html) return;
   const { html, signal, computed, css } = Kit.ui;
-  const { ScrollPane, Button, Stack, Cluster, Empty, Meter, Progress, Stat, Pips, Tabs, Card, List, Grid, TextField, TextArea, Select, FileField, Toggle, Slider, Banner, Disclosure, Dialog, Sheet, Popover, Tooltip, ConfirmPanel, AmountStepper, GridView, TilePalette, Icon, Keycap, Chip, ChoiceRow, ActionRow, Section, Heading, Note, InlineForm, Rows, Row, Anchored, Bubble, ContextMenu, MenuRow, Window, BottomSheet } = Kit.ui;
+  const { ScrollPane, Button, Stack, Cluster, Empty, Meter, Progress, Stat, Pips, Tabs, Card, List, Grid, TextField, TextArea, Select, FileField, Toggle, Slider, Banner, Disclosure, Dialog, Sheet, Popover, Tooltip, ConfirmPanel, AmountStepper, GridView, TilePalette, Icon, Keycap, Chip, ChoiceRow, ActionRow, Section, Heading, Note, InlineForm, Rows, Row, Anchored, Bubble, ContextMenu, MenuRow, Window, BottomSheet, StepRail, ReadingList } = Kit.ui;
   const { useRef, useMeasured } = Kit.ui;
 
   const BACKDROP_COLOR = 0x1b2440;
@@ -340,6 +340,92 @@
       ${isUp('quiet') ? html`<${Banner} id="gallery-banner-quiet" title="Your marks were cleared." onDismiss=${dismiss('quiet')} />` : null}
       ${isUp('cut') ? html`<div class="gallery-narrow"><${Banner} id="gallery-banner-cut" tone="warn" mostLines=${1} title="The map could not be read" text="Its tiles name a picture that is not in the folder you chose." onDismiss=${dismiss('cut')} /></div>` : null}
       ${gone.value.length ? html`<${Button} id="gallery-banners-again" onClick=${() => (gone.value = [])}>Show them again<//>` : null}
+    </div>`;
+  };
+
+  /**
+   * The garden plan's seeds: made-up plants, more than the reading list's search threshold, one out of season.
+   * Each row's `about` is what the reading pane shows.
+   */
+  const DEMO_SEEDS = Object.freeze([
+    { id: 'pea', label: 'Pea', line: 'Climbs, needs a frame', about: 'Sown early in cool soil. Pick the pods young and the plant keeps flowering for weeks.' },
+    { id: 'bean', label: 'Runner bean', line: 'Climbs, full sun', about: 'Twines up a pole to head height. Red flowers bring bees to the whole bed.' },
+    { id: 'carrot', label: 'Carrot', line: 'Root, deep loose soil', about: 'Sown thinly and left alone. Stony ground forks the roots, so the soil is sieved first.' },
+    { id: 'beet', label: 'Beetroot', line: 'Root, any soil', about: 'Each seed is a cluster of several, so seedlings are thinned to one a hand apart.' },
+    { id: 'lettuce', label: 'Lettuce', line: 'Leaf, part shade', about: 'Cut leaves from the outside and the heart grows on. Bolts quickly in a hot spell.' },
+    { id: 'chard', label: 'Chard', line: 'Leaf, stems in colours', about: 'Stems of red, yellow and white. One sowing crops from summer into the next spring.' },
+    { id: 'kale', label: 'Kale', line: 'Leaf, hardy', about: 'Stands through frost and tastes sweeter for it. Netted against pigeons in winter.' },
+    { id: 'onion', label: 'Onion', line: 'Bulb, full sun', about: 'Grown from small sets pressed into the soil, tips showing. Lifted when the tops fall over.' },
+    { id: 'garlic', label: 'Garlic', line: 'Bulb, sown in autumn', disabled: true, why: 'Sown in autumn only', about: 'Each clove planted in autumn becomes a whole bulb by midsummer.' },
+    { id: 'squash', label: 'Squash', line: 'Fruit, sprawls', about: 'One plant covers a square metre. Kept off wet ground on a tile so the fruit does not rot.' },
+    { id: 'tomato', label: 'Tomato', line: 'Fruit, warm and sheltered', about: 'Pinch out the side shoots and tie the stem to a cane as it grows.' },
+    { id: 'pepper', label: 'Pepper', line: 'Fruit, warmest spot', about: 'Slow to start: sown indoors in late winter and moved out once nights are warm.' },
+    { id: 'radish', label: 'Radish', line: 'Root, ready in a month', about: 'The quickest crop of all, sown between slower rows to mark where they are.' },
+    { id: 'spinach', label: 'Spinach', line: 'Leaf, cool weather', about: 'Best in spring and autumn. Kept watered or it runs to seed.' },
+    { id: 'leek', label: 'Leek', line: 'Stem, long season', about: 'Dropped into deep holes and watered in, so the stems grow long and white.' },
+    { id: 'sunflower', label: 'Sunflower', line: 'Flower, very tall', about: 'Grown for the birds as much as for the seeds. Staked against the wind.' },
+  ]);
+  /** The beds a garden may have: four rows, so the reading list draws no search. */
+  const DEMO_BEDS = Object.freeze([
+    { id: 'raised', label: 'Raised bed', line: '2 by 1 metres', about: 'Warms early in spring and drains well. Its edges keep the paths tidy.' },
+    { id: 'border', label: 'Border', line: 'Along a wall', about: 'The wall holds the day\'s heat into the evening: good for fruit that likes warmth.' },
+    { id: 'pots', label: 'Pots', line: 'On a step or a sill', about: 'Moved to follow the sun. Dries out fast, so watered every day in summer.' },
+    { id: 'rows', label: 'Open rows', line: 'Dug ground', about: 'The most room for the least work, once the ground is cleared of weeds.' },
+  ]);
+  const DEMO_WATERINGS = Object.freeze([{ id: 'can', label: 'By can' }, { id: 'hose', label: 'Soaker hose' }, { id: 'rain', label: 'Rain only' }]);
+  /** The most seeds one bed holds in the demo, so the count and the refusal past it are reachable. */
+  const DEMO_SEED_MOST = 3;
+  /** Below this width, CSS pixels, the garden lays its rail along the top as one line, as a phone screen would. */
+  const DEMO_RAIL_LYING_BELOW_PX = 560;
+
+  /**
+   * A garden planned in five steps: a rail beside the open step, each step answered with kit parts (a reading list
+   * for the beds and one with a search for the seeds, a choice row, a text field), Back, Next and Fill in the rest.
+   * Watering waits until a seed is chosen. A component of its own, because it holds the answers and the open step.
+   */
+  const GardenStepsDemo = () => {
+    const box = useRef(null);
+    const size = useMeasured(box);
+    const open = Kit.ui.useSignal('bed');
+    const bed = Kit.ui.useSignal(null);
+    const seeds = Kit.ui.useSignal([]);
+    const watering = Kit.ui.useSignal(null);
+    const name = Kit.ui.useSignal('');
+    const labelOf = (rows, id) => (rows.find((row) => row.id === id) || {}).label;
+    const steps = [
+      { id: 'bed', label: 'Bed', answer: labelOf(DEMO_BEDS, bed.value), done: Boolean(bed.value) },
+      { id: 'seeds', label: 'Seeds', answer: seeds.value.map((id) => labelOf(DEMO_SEEDS, id)).join(', ') || undefined, done: seeds.value.length > 0 },
+      { id: 'water', label: 'Watering', answer: labelOf(DEMO_WATERINGS, watering.value), done: Boolean(watering.value), ...(seeds.value.length ? {} : { disabled: true, why: 'Choose seeds first' }) },
+      { id: 'name', label: 'Name', answer: name.value.trim() || undefined, done: name.value.trim() !== '' },
+      { id: 'review', label: 'Review', done: false },
+    ];
+    const { back, next } = Kit.uiLogic.stepRailNeighbours(steps, open.value);
+    const fillTheRest = () => {
+      if (!bed.value) bed.value = DEMO_BEDS[0].id;
+      if (!seeds.value.length) seeds.value = DEMO_SEEDS.slice(0, DEMO_SEED_MOST).map((seed) => seed.id);
+      if (!watering.value) watering.value = DEMO_WATERINGS[0].id;
+      if (!name.value.trim()) name.value = 'Back garden';
+      open.value = 'review';
+    };
+    const reading = (row) => html`<p>${row.about}</p>`;
+    const STEP_VIEWS = {
+      bed: () => html`<${ReadingList} id="gallery-beds" label="Beds" rows=${DEMO_BEDS} selected=${bed} reading=${reading} />`,
+      seeds: () => html`<${ReadingList} id="gallery-seeds" label="Seeds" rows=${DEMO_SEEDS} selected=${seeds} multiple most=${DEMO_SEED_MOST} reading=${reading} />`,
+      water: () => html`<${ChoiceRow} id="gallery-watering" label="Watering" options=${DEMO_WATERINGS.map((option) => ({ ...option, selected: option.id === watering.value }))} onChoose=${(id) => (watering.value = id)} />`,
+      name: () => html`<${TextField} id="gallery-garden-name" label="Name of the garden" value=${name} maxLength=${40} />`,
+      review: () => html`<${Rows} id="gallery-garden-review" label="The plan">${steps.slice(0, -1).map((step) => html`<${Row} key=${step.id} label=${step.label} value=${step.answer || 'Not chosen'} />`)}<//>`,
+    };
+    const isLying = size.value.width > 0 && size.value.width < DEMO_RAIL_LYING_BELOW_PX;
+    return html`<div ref=${box} id="gallery-garden" class="gallery-garden" data-lying=${isLying ? '' : undefined}>
+      <${StepRail} id="gallery-steps" class="gallery-garden-rail" label="Steps of the garden" steps=${steps} current=${open.value} lying=${isLying} onChoose=${(id) => (open.value = id)} />
+      <div class="gallery-garden-step">
+        <div class="gallery-garden-work">${STEP_VIEWS[open.value]()}</div>
+        <${ActionRow} id="gallery-garden-actions">
+          <${Button} id="gallery-garden-back" variant="quiet" disabled=${back === null} onClick=${() => (open.value = back)}>Back<//>
+          <${Button} id="gallery-garden-fill" variant="quiet" onClick=${fillTheRest}>Fill in the rest<//>
+          <${Button} id="gallery-garden-next" variant="primary" disabled=${next === null} onClick=${() => (open.value = next)}>Next<//>
+        <//>
+      </div>
     </div>`;
   };
 
@@ -927,6 +1013,10 @@
             <//>
           <//>
 
+          <${GallerySection} title="Step rail and reading list" note="A job done in steps: the rail says what was chosen at each and opens any step that can be opened; a step that waits says why. A long list reads the row in focus beside it, with a search past twelve rows and a count when there is a most. Narrow, the rail lies along the top as one line.">
+            <${GardenStepsDemo} />
+          <//>
+
           <${GallerySection} title="Measured box" note="useMeasured reads a box's size and follows it as it changes, for drawing that has to fit its box.">
             <${MeasuredDemo} />
           <//>
@@ -985,6 +1075,12 @@
     }
     .gallery-board-control { position: absolute; display: flex; }
     .gallery-narrow { max-width: 320px; }
+    .gallery-garden { display: grid; grid-template-columns: minmax(150px, 13rem) minmax(0, 1fr); gap: var(--ui-gap); height: 460px; min-width: 0; }
+    .gallery-garden[data-lying] { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 560px; }
+    .gallery-garden[data-lying] .gallery-garden-rail { position: relative; z-index: 1; }
+    .gallery-garden-step { display: flex; flex-direction: column; gap: var(--ui-gap); min-width: 0; min-height: 0; }
+    .gallery-garden-work { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; }
+    .gallery-garden-work > .ui-reading-flow { flex: 1 1 0; }
     .gallery-desk, .gallery-phone {
       position: relative; overflow: hidden; border-radius: var(--radius);
       background: radial-gradient(circle at 30% 70%, color-mix(in srgb, var(--ui-good) 14%, transparent), transparent 60%), var(--accent-soft);

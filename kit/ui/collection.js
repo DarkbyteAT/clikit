@@ -71,6 +71,7 @@
    * @property {function(*|Array, Object): void} [onSelect] called with (new selection, the item that was picked)
    * @property {function(Object): *} [idOf] how to read an item's id (default: `item.id`)
    * @property {function(Object): boolean} [isDisabled] items that cannot be picked
+ * @property {function(Object): void} [onFocusItem] called with an item when it takes the focus (by an arrow key, Home or End) or is pressed, even one that cannot be picked, so a page can show more about the item a person is looking at
    * @property {string} label accessible name of the collection
    */
 
@@ -78,7 +79,7 @@
    * The shared listbox behind List and Grid; `layout` picks the arrangement.
    * @param {CollectionProps & {layout: string, minWidth?: string, class?: string}} props
    */
-  const Collection = ({ layout, items, render = (item) => item.label || item.name, selected, multiple = false, onSelect, idOf = (item) => item.id, isDisabled = () => false, label, minWidth, class: className }) => {
+  const Collection = ({ layout, items, render = (item) => item.label || item.name, selected, multiple = false, onSelect, onFocusItem, idOf = (item) => item.id, isDisabled = () => false, label, minWidth, class: className }) => {
     const own = useSignal(isSignal(selected) ? undefined : selected);
     const state = isSignal(selected) ? selected : own;
     const focusIndex = useSignal(0);
@@ -126,9 +127,11 @@
           aria-selected=${String(isOn)}
           aria-disabled=${isDisabled(item) ? 'true' : undefined}
           tabindex=${index === tabStop ? 0 : -1}
+          onFocus=${onFocusItem ? () => onFocusItem(item) : undefined}
           onClick=${(event) => {
             event.stopPropagation();
             focusIndex.value = index;
+            if (onFocusItem) onFocusItem(item);
             pick(item);
           }}
         >

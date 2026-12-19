@@ -1014,6 +1014,109 @@ async function main() {
   })()`);
   check('restyle: a page that resets bare button, input and textarea does not strip the pieces', underReset.summaryBorder === '1px' && underReset.summaryBackground !== 'rgba(0, 0, 0, 0)' && underReset.fieldBorder === '1px', underReset);
   check('restyle: a token set on the component changes the title size, and removing it brings the default back', restyled.sized === '27px' && restyled.after === restyled.before.title, restyled);
+  // ---- step rail and reading list: a garden planned in steps ----
+  // What a screen reader says of an element: its computed name and description, from Chromium's accessibility tree.
+  const devtoolsForParts = await page.context().newCDPSession(page);
+  const saidOf = async (selector) => {
+    const { root } = await devtoolsForParts.send('DOM.getDocument', { depth: 0 });
+    const { nodeId } = await devtoolsForParts.send('DOM.querySelector', { nodeId: root.nodeId, selector });
+    if (!nodeId) return { missing: selector };
+    const { nodes } = await devtoolsForParts.send('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false });
+    const own = nodes[0];
+    const property = (name) => ((own.properties || []).find((each) => each.name === name) || { value: {} }).value.value;
+    return { name: own.name && own.name.value, role: own.role && own.role.value, description: own.description && own.description.value, disabled: property('disabled'), expanded: property('expanded'), selected: property('selected') };
+  };
+  const stepButton = (index) => `#gallery-steps .ui-step-rail-step:nth-child(${index}) .ui-step-rail-button`;
+  const railState = `(() => { const rail = document.getElementById('gallery-steps'); const current = rail.querySelector('[aria-current="step"]'); return { lying: rail.hasAttribute('data-lying'), open: rail.hasAttribute('data-open'), listed: rail.querySelectorAll('.ui-step-rail-step').length, current: current ? current.textContent.trim() : null, place: (rail.querySelector('.ui-step-rail-place') || {}).textContent }; })()`;
+  /** On a narrow screen the rail lies along the top: its one line opens the list. */
+  const openRail = async () => {
+    if ((await read(railState)).lying && !(await read(railState)).open) await press('#gallery-steps .ui-step-rail-place');
+  };
+  await read(`document.getElementById('gallery-garden').scrollIntoView({ block: 'start' })`);
+  await settle();
+  const railStart = await read(railState);
+  const railSaid = await saidOf('#gallery-steps');
+  check('step rail: a navigation list named by the page', railSaid.role === 'navigation' && railSaid.name === 'Steps of the garden', railSaid);
+  if (railStart.lying) {
+    const placeSaid = await saidOf('#gallery-steps .ui-step-rail-place');
+    check('step rail: lying, it is one line saying where the open step stands, shut, with the list not drawn', placeSaid.name === '1 of 5: Bed' && placeSaid.expanded === false && railStart.listed === 0, { placeSaid, railStart });
+    await openRail();
+    check('step rail: lying, its line opens the list under it', (await read(railState)).listed === 5 && (await saidOf('#gallery-steps .ui-step-rail-place')).expanded === true, await read(railState));
+  } else {
+    check('step rail: standing, every step is listed', railStart.listed === 5, railStart);
+  }
+  await shot('step-rail');
+  const bedSaid = await saidOf(stepButton(1));
+  const waterSaid = await saidOf(stepButton(3));
+  check('step rail: a step is named by its name alone and says after it whether it is done', bedSaid.name === 'Bed' && bedSaid.description === 'Not done yet', bedSaid);
+  check('step rail: the open step is marked as the current step', (await read(`document.querySelector('${stepButton(1)}').getAttribute('aria-current')`)) === 'step');
+  check('step rail: a step that waits is said to be unavailable, with why, and shows why under its name', waterSaid.name === 'Watering' && waterSaid.description === 'Unavailable: Choose seeds first' && (await read(`document.querySelector('${stepButton(3)}').getAttribute('aria-disabled')`)) === 'true' && (await read(`document.querySelector('${stepButton(3)} .ui-step-rail-answer').textContent`)) === 'Choose seeds first', waterSaid);
+  await press(stepButton(3));
+  check('step rail: a press on a step that waits opens nothing', (await read(railState)).current.startsWith('1'), await read(railState));
+  const railSizes = await read(`[...document.querySelectorAll('#gallery-steps button, #gallery-garden [role="option"]')].map((element) => Math.round(Math.min(element.getBoundingClientRect().height, element.getBoundingClientRect().width)))`);
+  check('step rail and reading list: every step and every row is at least 44px', railSizes.length > 0 && railSizes.every((side) => side >= MIN_HIT_PX), railSizes);
+
+  // the beds: four rows, so no search; the pane follows the focus before anything is chosen
+  check('reading list: four rows offer no search', !(await read(`Boolean(document.querySelector('#gallery-beds input[type="search"]'))`)));
+  const bedsSaid = await saidOf('#gallery-beds [role="listbox"]');
+  const firstBedSaid = await saidOf('#gallery-beds [role="option"]');
+  check('reading list: a listbox named by the page, each row named by its name and its line', bedsSaid.role === 'listbox' && bedsSaid.name === 'Beds' && firstBedSaid.name.includes('Raised bed') && firstBedSaid.name.includes('2 by 1 metres'), { bedsSaid, firstBedSaid });
+  await read(`document.querySelector('#gallery-beds [role="option"]').focus()`);
+  await page.keyboard.press('ArrowDown');
+  await settle();
+  const paneTitle = `(document.querySelector('#gallery-beds .ui-reading-title') || {}).textContent`;
+  check('reading list: the arrow keys move the focus and the pane reads the row in focus before it is chosen', (await read(paneTitle)) === 'Border' && (await read(`document.querySelectorAll('#gallery-beds [aria-selected="true"]').length`)) === 0, await read(paneTitle));
+  await page.keyboard.press('Enter');
+  await settle();
+  await openRail();
+  const bedDone = await saidOf(stepButton(1));
+  check('reading list: Enter chooses the row in focus, and the rail says the step is done with the answer', (await read(`document.querySelector('#gallery-beds [aria-selected="true"]').textContent`)).includes('Border') && bedDone.description === 'Done: Border', bedDone);
+  await shot('reading-list-beds');
+
+  // the seeds: sixteen rows, so a search; up to three may be chosen
+  await press('#gallery-garden-next');
+  check('step rail: Next opens the next step', (await read(railState)).current === null ? (await read(railState)).place.startsWith('2 of 5') : (await read(railState)).current.includes('Seeds'), await read(railState));
+  check('reading list: sixteen rows offer a search', await read(`Boolean(document.querySelector('#gallery-seeds input[type="search"]'))`));
+  const optionNames = `[...document.querySelectorAll('#gallery-seeds [role="option"] .ui-reading-row-name')].map((name) => name.textContent)`;
+  await page.fill('#gallery-seeds input[type="search"]', 'root');
+  await settle();
+  check('reading list: a search keeps the rows whose name or line holds every word', (await read(optionNames)).join() === 'Carrot,Beetroot,Radish', await read(optionNames));
+  await page.fill('#gallery-seeds input[type="search"]', 'zzz');
+  await settle();
+  check('reading list: a search that finds nothing says so in one line', (await read(`document.querySelector('#gallery-seeds .ui-empty').textContent.trim()`)) === 'Nothing matches "zzz".', await read(`(document.querySelector('#gallery-seeds .ui-empty') || {}).textContent`));
+  await page.fill('#gallery-seeds input[type="search"]', '');
+  await settle();
+  const garlic = `[...document.querySelectorAll('#gallery-seeds [role="option"]')].find((option) => option.textContent.includes('Garlic'))`;
+  await read(`(${garlic}).click()`);
+  await settle();
+  check('reading list: a row that cannot be chosen is said to be disabled, is not chosen by a press, and the pane says why', (await read(`(${garlic}).getAttribute('aria-disabled')`)) === 'true' && (await read(`(${garlic}).getAttribute('aria-selected')`)) === 'false' && (await read(`document.querySelector('#gallery-seeds .ui-reading-pane').textContent`)).includes('Sown in autumn only'));
+  const seedOption = (index) => `document.querySelectorAll('#gallery-seeds [role="option"]')[${index}]`;
+  for (const index of [0, 1, 2]) await read(`(${seedOption(index)}.click(), true)`);
+  await settle();
+  const fourth = await read(`(() => { const option = ${seedOption(3)}; return { disabled: option.getAttribute('aria-disabled'), text: option.textContent, count: document.querySelector('#gallery-seeds .ui-reading-count').textContent }; })()`);
+  await read(`(${seedOption(3)}.click(), true)`);
+  await settle();
+  check('reading list: at the most, the count says so and a row not chosen refuses with the reason', fourth.disabled === 'true' && fourth.text.includes('Already 3 chosen') && fourth.count === '3 of 3 chosen' && (await read(`document.querySelectorAll('#gallery-seeds [aria-selected="true"]').length`)) === 3, fourth);
+  await shot('reading-list-seeds');
+  await openRail();
+  const waterNow = await saidOf(stepButton(3));
+  check('step rail: a step that waited opens once what it waited for is chosen', waterNow.description === 'Not done yet' && (await read(`document.querySelector('${stepButton(3)}').getAttribute('aria-disabled')`)) === null, waterNow);
+  await press('#gallery-garden-fill');
+  await openRail();
+  const filled = await read(`[...document.querySelectorAll('#gallery-steps .ui-step-rail-step')].map((step) => step.dataset.state)`);
+  check('step rail: Fill in the rest answers every open step and opens the review', filled.join() === 'done,done,done,done,current' && (await read(`Boolean(document.getElementById('gallery-garden-review'))`)), filled);
+  await press('#gallery-garden-back');
+  await openRail();
+  await press(stepButton(5));
+  check('step rail: a press on a step opens it, and a lying rail shuts its list again', (await read(`Boolean(document.getElementById('gallery-garden-review'))`)) && !(await read(railState)).open, await read(railState));
+  // The surface check below reads the reading list's classes, drawn on the first step, and the rail's step classes,
+  // which a lying rail draws only while open.
+  await openRail();
+  await press(stepButton(1));
+  await openRail();
+
+  await devtoolsForParts.detach();
+
   // The board and its rail are drawn on the board screen: tools/test-board.js holds their classes there.
   const ON_THE_BOARD_SCREEN = ['Board', 'BoardTools'];
   const promised = require('./dev/surface').readPromisedSurface(require('fs').readFileSync(path.join(__dirname, '..', 'kit', 'README.md'), 'utf8')).filter((row) => !ON_THE_BOARD_SCREEN.includes(row.component));
@@ -1041,7 +1144,7 @@ async function main() {
   await page.mouse.move(0, 0);
   await read(`(document.querySelector('#gallery-crate-menu .ui-menu-close').click(), true)`);
   await press('#gallery-said-crowd');
-  check('promised surface: every class kit/README.md promises for every component that installs rules through ui.css is drawn by the gallery', promised.length === 40 && absentClasses.length === 0, absentClasses);
+  check('promised surface: every class kit/README.md promises for every component that installs rules through ui.css is drawn by the gallery', promised.length === 42 && absentClasses.length === 0, absentClasses);
   check('banner: the dismiss word is the caller\'s when given and Dismiss when not', await read(`(() => { const label = (id) => document.querySelector('#' + id + ' .ui-button').textContent.trim(); return label('gallery-inline-banner') === 'Dismiss' && label('gallery-spoken-banner') === 'Fermer'; })()`));
 
   // skins and reduced motion
