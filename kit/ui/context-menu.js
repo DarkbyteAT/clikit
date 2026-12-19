@@ -15,7 +15,7 @@
 (() => {
   if (!Kit.ui.html) return;
   const { html, css, classes, read, uid, useRef, useEffect, Icon, Keycap } = Kit.ui;
-  const { menuKeyAction } = Kit.uiLogic;
+  const { menuKeyAction, announcedShortcut } = Kit.uiLogic;
 
   /** The word on the close button until the caller gives its own (another language, or another voice). */
   const DEFAULT_CLOSE_LABEL = 'Close';
@@ -125,7 +125,8 @@
    * @param {Object} props
    * @param {string} props.label the verb, one to three words
    * @param {*} [props.note] a few quiet words: a cost, a range, why it cannot be done
-   * @param {string} [props.keycap] the key that presses it while the menu is open, as its key cap shows it ("M", "Delete")
+   * @param {string} [props.keycap] the key that presses it while the menu is open, as its key cap shows it ("M", "Delete");
+   *   the cap is hidden from the accessible name and the key is announced as aria-keyshortcuts instead
    * @param {boolean} [props.disabled] cannot be pressed now
    * @param {function(Event): void} [props.onPress]
    * @param {?string} [props.sound='click'] the Kit.sfx name played on a press; null for silence
@@ -138,6 +139,7 @@
     const labelText = read(label);
     if (!hasWords(labelText)) throw new Error('Kit.ui.MenuRow: label is ' + JSON.stringify(labelText) + '; fix: give the row its verb, such as "Move"');
     const noteText = read(note);
+    const keyLabel = read(keycap);
     const isDisabled = read(disabled) === true;
     const press = (event) => {
       event.stopPropagation();
@@ -152,15 +154,15 @@
       tabindex=${-1}
       class=${classes('ui-menu-row', className)}
       aria-disabled=${isDisabled ? 'true' : undefined}
-      aria-keyshortcuts=${keycap}
-      data-keys=${keycap}
+      aria-keyshortcuts=${announcedShortcut(undefined, keyLabel)}
+      data-keys=${keyLabel}
       onClick=${press}
     >
       <span class="ui-menu-row-text">
         <span class="ui-menu-row-label">${labelText}</span>
         ${noteText ? html`<small class="ui-menu-row-note">${noteText}</small>` : null}
       </span>
-      ${keycap ? html`<${Keycap} keys=${keycap} />` : null}
+      ${keyLabel ? html`<${Keycap} keys=${keyLabel} decorative />` : null}
     </button>`;
   };
 

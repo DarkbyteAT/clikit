@@ -8,11 +8,12 @@
  * Does not own: what a press does. Menus of buttons are a `Cluster` (layout.js); a row of exclusive choices is `Tabs`.
  *
  * @layer presentation
- * @needs core sfx ui ui/core ui/keycap ui/popover
+ * @needs core sfx ui ui/parts-logic ui/core ui/keycap ui/popover
  */
 (() => {
   if (!Kit.ui.html) return;
   const { html, read, classes, css, Tooltip, Keycap } = Kit.ui;
+  const { announcedShortcut } = Kit.uiLogic;
 
   /**
    * An ARIA boolean prop as its attribute text, or undefined when the caller left it out.
@@ -22,24 +23,6 @@
   const ariaBoolean = (value) => {
     const plain = read(value);
     return plain === undefined ? undefined : String(Boolean(plain));
-  };
-
-  /**
-   * Key cap labels that differ from the key names aria-keyshortcuts expects (the KeyboardEvent.key values); any
-   * other label is announced as written.
-   */
-  const ARIA_KEY_NAMES = { Esc: 'Escape', Del: 'Delete' };
-
-  /**
-   * The aria-keyshortcuts text for a button: its explicit shortcut, else the key its cap draws, else undefined.
-   * @param {string|undefined} shortcut the `keyShortcuts` prop, read
-   * @param {string|undefined} keyLabel the `keys` prop, read
-   * @returns {string|undefined}
-   */
-  const announcedShortcut = (shortcut, keyLabel) => {
-    if (shortcut) return shortcut;
-    if (!keyLabel) return undefined;
-    return ARIA_KEY_NAMES[keyLabel] || keyLabel;
   };
 
   /**

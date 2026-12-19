@@ -4,7 +4,8 @@
  * Owns:  `Kit.uiLogic` members for the small parts: resolving an icon path (iconPathOf), checking a choice row
  *        (choiceRowChecked), where a choice row's arrow, Home and End keys move (choiceRowMoved), the heading tag
  *        for a level (headingTagOf), checking a semantic tone (toneChecked), checking how many lines words are cut
- *        to (mostLinesChecked) and what a key does in a menu of rows (menuKeyAction).
+ *        to (mostLinesChecked), the aria-keyshortcuts text for a key cap (announcedShortcut) and what a key does in
+ *        a menu of rows (menuKeyAction).
  * Does not own: any element or event (the component files beside this one draw the parts and apply these
  *        answers), or the drawings themselves (the caller's table).
  *
@@ -182,6 +183,26 @@
   const MENU_STEP_KEYS = Object.freeze({ ArrowDown: 'ArrowDown', ArrowUp: 'ArrowUp', Home: 'Home', End: 'End' });
   /** Keys that close a menu, and the reason handed to its onClose. */
   const MENU_CLOSE_KEYS = Object.freeze({ Escape: 'escape', Tab: 'tab' });
+  /**
+   * Key cap labels that differ from the key names aria-keyshortcuts expects (the KeyboardEvent.key values); any other
+   * label is announced as written.
+   */
+  const KEY_SHORTCUT_NAMES = /** @type {Readonly<Record<string, string>>} */ (Object.freeze({ Esc: 'Escape', Del: 'Delete' }));
+
+  /**
+   * The aria-keyshortcuts text for a control: its explicit shortcut when given, else its key cap's label as the key
+   * name a browser reports. Esc is announced as Escape and Del as Delete; any other cap label is announced as written.
+   * @param {string|undefined} shortcut the explicit shortcut the caller gave, if any
+   * @param {string|undefined} keyLabel the key cap's label, if it has one
+   * @returns {string|undefined} the aria-keyshortcuts text, or undefined when there is no shortcut
+   * @complexity O(1) time and space
+   * @example announcedShortcut(undefined, 'Esc') // 'Escape'
+   */
+  const announcedShortcut = (shortcut, keyLabel) => {
+    if (shortcut) return shortcut;
+    if (!keyLabel) return undefined;
+    return KEY_SHORTCUT_NAMES[keyLabel] || keyLabel;
+  };
 
   /**
    * What a key does in a menu of rows. Arrows step and wrap over every row, a disabled one too (it is said, so a person
@@ -208,5 +229,5 @@
     return rows[keyed].disabled === true ? { focus: keyed } : { press: keyed };
   };
 
-  Object.assign(Kit.uiLogic, { iconPathOf, choiceRowChecked, choiceRowMoved, headingTagOf, toneChecked, mostLinesChecked, menuKeyAction });
+  Object.assign(Kit.uiLogic, { iconPathOf, choiceRowChecked, choiceRowMoved, headingTagOf, toneChecked, mostLinesChecked, announcedShortcut, menuKeyAction });
 })();

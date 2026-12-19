@@ -197,7 +197,6 @@ async function main() {
   check('button: a single-letter key cap is left out of the name too', capSaid.name === 'Lose key width' && capSaid.keyShortcuts === 'K', capSaid);
   const shortcutSaid = await accessibleFacts('#gallery-shortcut');
   check('button: keyShortcuts with no cap is the announced shortcut and the name is the label', shortcutSaid.name === 'Shortcut' && shortcutSaid.keyShortcuts === 'Alt+K', shortcutSaid);
-  await devtoolsForNames.detach();
   await read(`document.getElementById('gallery-events-button').scrollIntoView({ block: 'center' })`);
   await settle();
   await page.hover('#gallery-events-button');
@@ -469,6 +468,12 @@ async function main() {
   await settle();
   const menuOpened = await read(menuState);
   check('context menu: a press on the piece opens it inside the board, clear of the control, with the first row focused', menuOpened.open && menuOpened.inside && menuOpened.clearOfControl && menuOpened.focused.startsWith('Open'), menuOpened);
+  const openRowSaid = await accessibleFacts('#gallery-crate-menu [role="menuitem"]');
+  check('menu row: its key cap is not read into its accessible name, and its key is announced as a shortcut', openRowSaid.role === 'menuitem' && openRowSaid.name === 'Open' && openRowSaid.keyShortcuts === 'O', openRowSaid);
+  await read(`(() => { const host = document.createElement('div'); host.id = 'gallery-menu-row-probe'; document.body.appendChild(host); window.__menuRowProbe = Kit.ui.mount(Kit.ui.html\`<\${Kit.ui.MenuRow} label="Dismiss" keycap="Esc" onPress=\${() => {}} />\`, host); return true; })()`);
+  const escRowSaid = await accessibleFacts('#gallery-menu-row-probe [role="menuitem"]');
+  check('menu row: a short cap label is announced as its key name, and left out of the name', escRowSaid.role === 'menuitem' && escRowSaid.name === 'Dismiss' && escRowSaid.keyShortcuts === 'Escape', escRowSaid);
+  await read(`(window.__menuRowProbe.dispose(), document.getElementById('gallery-menu-row-probe').remove(), true)`);
   check('context menu: every row is at least a finger high (44px)', menuOpened.rowHeights.every((height) => height >= 44), menuOpened.rowHeights);
   const focusedAfter = async (key) => { await page.keyboard.press(key); return (await read(menuState)).focusIndex; };
   const walkedRows = [await focusedAfter('ArrowDown'), await focusedAfter('ArrowDown'), await focusedAfter('End'), await focusedAfter('Home'), await focusedAfter('ArrowUp')];
@@ -708,6 +713,7 @@ async function main() {
   await settle();
   const sheetHidden = await read(sheetState);
   check('bottom sheet: its handle shows the same tab again, and hides it', sheetAgain.open === 'true' && sheetAgain.shown.join() === 'notes' && sheetHidden.open === 'false' && sheetHidden.shown.length === 0, { sheetAgain, sheetHidden });
+  await devtoolsForNames.detach();
   await press('#gallery-said-next');
   await press('#gallery-measure-toggle');
   await page.waitForTimeout(350);

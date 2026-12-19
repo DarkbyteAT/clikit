@@ -41,7 +41,7 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [ui.js](#uijs) (2) - Kit ui: the HUD, built from a few primitives.
 - [ui/logic.js](#uilogicjs) (13) - Kit ui logic: the decisions the components make, as pure functions.
 - [ui/core.js](#uicorejs) (30) - Kit ui core: the foundation every component in kit/ui/ stands on.
-- [ui/parts-logic.js](#uiparts-logicjs) (7) - Kit ui parts logic: the pure decisions shared by the small parts of the component library.
+- [ui/parts-logic.js](#uiparts-logicjs) (8) - Kit ui parts logic: the pure decisions shared by the small parts of the component library.
 - [ui/scroll.js](#uiscrolljs) (2) - Kit ui scroll: the scrollable pane.
 - [ui/anchor-logic.js](#uianchor-logicjs) (8) - Kit ui anchor logic: where a small surface stands beside a box, inside a room, clear of what it must not cover.
 - [ui/popover.js](#uipopoverjs) (3) - Kit ui popover: a little more, on request, next to the thing it is about.
@@ -6434,7 +6434,8 @@ Tokens only the component library reads. A game overrides them like any theme to
 > Owns:  `Kit.uiLogic` members for the small parts: resolving an icon path (iconPathOf), checking a choice row
 >        (choiceRowChecked), where a choice row's arrow, Home and End keys move (choiceRowMoved), the heading tag
 >        for a level (headingTagOf), checking a semantic tone (toneChecked), checking how many lines words are cut
->        to (mostLinesChecked) and what a key does in a menu of rows (menuKeyAction).
+>        to (mostLinesChecked), the aria-keyshortcuts text for a key cap (announcedShortcut) and what a key does in
+>        a menu of rows (menuKeyAction).
 > Does not own: any element or event (the component files beside this one draw the parts and apply these
 >        answers), or the drawings themselves (the caller's table).
 >
@@ -6528,6 +6529,22 @@ How many lines words are cut to, checked: a whole number from 1.
 
 ```js
 mostLinesChecked(3, 'Bubble') // 3
+```
+
+### `Kit.uiLogic.announcedShortcut(shortcut, keyLabel)`
+
+The aria-keyshortcuts text for a control: its explicit shortcut when given, else its key cap's label as the key
+name a browser reports. Esc is announced as Escape and Del as Delete; any other cap label is announced as written.
+
+- `shortcut` *string\|undefined* - the explicit shortcut the caller gave, if any
+- `keyLabel` *string\|undefined* - the key cap's label, if it has one
+
+**Returns** *string\|undefined* the aria-keyshortcuts text, or undefined when there is no shortcut
+
+**Complexity** O(1) time and space
+
+```js
+announcedShortcut(undefined, 'Esc') // 'Escape'
 ```
 
 ### `Kit.uiLogic.menuKeyAction(key, index, rows)`
@@ -6894,7 +6911,7 @@ html`<${Chip} tone="warn">Tight<//>`
 > Does not own: what a press does. Menus of buttons are a `Cluster` (layout.js); a row of exclusive choices is `Tabs`.
 >
 > @layer presentation
-> @needs core sfx ui ui/core ui/keycap ui/popover
+> @needs core sfx ui ui/parts-logic ui/core ui/keycap ui/popover
 
 ### `Kit.ui.Button({ type = 'button', variant = 'default', pressed, disabled, unavailable, busy, expanded, sub, icon, keys, hideKeycap = false, keepKeycapSpace = false, keyShortcuts, hint, onClick, onPointerEnter, onPointerLeave, onFocus, onBlur, sound = 'click', label, id, class: className, children })`
 
@@ -23415,7 +23432,7 @@ still reached by the arrows and said to be unavailable; put why in its note.
 - `props` *Object*
 - `props.label` *string* - the verb, one to three words
 - `[props.note]` *\** - a few quiet words: a cost, a range, why it cannot be done
-- `[props.keycap]` *string* - the key that presses it while the menu is open, as its key cap shows it ("M", "Delete")
+- `[props.keycap]` *string* - the key that presses it while the menu is open, as its key cap shows it ("M", "Delete"); the cap is hidden from the accessible name and the key is announced as aria-keyshortcuts instead
 - `[props.disabled]` *boolean* - cannot be pressed now
 - `[props.onPress]` *function(Event): void*
 - `[props.sound='click']` *?string* - the Kit.sfx name played on a press; null for silence

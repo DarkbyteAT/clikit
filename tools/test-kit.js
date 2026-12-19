@@ -5244,7 +5244,7 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     page.window = page;
     vm.createContext(page);
     vm.runInContext('var Kit = { ui: {} };', page);
-    ['theme', 'ui/logic', 'ui/core', 'ui/button', 'ui/tabs'].forEach((name) => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', `${name}.js`), 'utf8'), page, { filename: `${name}.js` }));
+    ['theme', 'ui/logic', 'ui/core', 'ui/parts-logic', 'ui/anchor-logic', 'ui/popover', 'ui/button', 'ui/tabs'].forEach((name) => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', `${name}.js`), 'utf8'), page, { filename: `${name}.js` }));
     assert.deepStrictEqual(appended.map((element) => element.id), ['kit-theme-defaults', 'kit-ui-css'], 'the theme defaults go on the page first, then the library stylesheet');
     const [defaults, library] = appended.map((element) => element.textContent);
     assert.strictEqual(defaults, defaultsCss(), 'every theme token the components read has its default on the page');
@@ -5294,7 +5294,7 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
 {
   const readFile = (relative) => fs.readFileSync(path.join(__dirname, '..', relative), 'utf8');
   /** A context holding the kit and the component libraries a page would have loaded, with no document: a Node test. */
-  const componentContext = (componentFiles = ['ui/button']) => {
+  const componentContext = (componentFiles = ['ui/parts-logic', 'ui/button']) => {
     const context = { console, performance, localStorage: { getItem: () => null, setItem: () => {} } };
     context.window = context;
     vm.createContext(context);
@@ -5800,6 +5800,12 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
       assert.deepStrictEqual(Array.from(row.attributesOf('aria-keyshortcuts')), ['M'], 'the key is said as a shortcut');
       assert.ok(row.text.includes('Move') && row.text.includes('30 ft left'));
       assert.deepStrictEqual(Array.from(row.propsOf(ui.Keycap), (props) => props.keys), ['M'], 'the key is drawn as a key cap');
+      assert.strictEqual(row.propsOf(ui.Keycap)[0].decorative, true, 'the row draws its key cap as decoration, so it is not read into the name');
+      const shortLabel = ui.readView(ui.MenuRow({ label: 'Dismiss', keycap: 'Esc', onPress: () => {} }));
+      assert.deepStrictEqual(Array.from(shortLabel.attributesOf('aria-keyshortcuts')), ['Escape'], 'a short cap label is announced by its key name');
+      assert.deepStrictEqual(Array.from(shortLabel.attributesOf('data-keys')), ['Esc'], 'the key that presses the row stays as the cap shows it');
+      const uncapped = ui.readView(ui.MenuRow({ label: 'Move', onPress: () => {} }));
+      assert.deepStrictEqual(Array.from(uncapped.attributesOf('aria-keyshortcuts')).filter((value) => value !== undefined), [], 'no cap: no shortcut is announced');
       row.attributesOf('onClick')[0]({ stopPropagation: () => {} });
       assert.deepStrictEqual([pressed, played], [['move'], ['click']], 'a press calls back and plays the click');
       const quiet = ui.readView(ui.MenuRow({ label: 'Move', sound: null, onPress: () => pressed.push('quiet') }));
