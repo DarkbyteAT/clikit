@@ -392,6 +392,7 @@
     const watering = Kit.ui.useSignal(null);
     const name = Kit.ui.useSignal('');
     const labelOf = (rows, id) => (rows.find((row) => row.id === id) || {}).label;
+    /** @type {Array<{id: string, label: string, done: boolean, answer?: string, disabled?: boolean, why?: string}>} */
     const steps = [
       { id: 'bed', label: 'Bed', answer: labelOf(DEMO_BEDS, bed.value), done: Boolean(bed.value) },
       { id: 'seeds', label: 'Seeds', answer: seeds.value.map((id) => labelOf(DEMO_SEEDS, id)).join(', ') || undefined, done: seeds.value.length > 0 },

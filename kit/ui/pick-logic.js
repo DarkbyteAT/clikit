@@ -137,7 +137,7 @@
    * @complexity O(steps) time and space
    * @example stepRailChecked({ label: 'Garden', steps: [{ id: 'bed', label: 'Bed' }], current: 'bed' })
    */
-  const stepRailChecked = ({ label, steps, current } = {}) => {
+  const stepRailChecked = ({ label, steps, current } = /** @type {any} */ ({})) => {
     const where = 'stepRailChecked';
     if (!hasWords(label)) fail(where, 'label is ' + quoted(label) + '; fix: name the rail, as a screen reader says it ("Steps of the garden")');
     if (!Array.isArray(steps) || steps.length === 0) fail(where, 'steps is ' + quoted(steps) + '; fix: give a list of one or more { id, label, answer?, done?, disabled?, why? }');
@@ -205,7 +205,7 @@
    *   or a selection longer than `most`
    * @complexity O(rows + selected) time and space
    */
-  const readingListChecked = ({ label, rows, selected, multiple = false, most } = {}) => {
+  const readingListChecked = ({ label, rows, selected, multiple = false, most } = /** @type {any} */ ({})) => {
     const where = 'readingListChecked';
     if (!hasWords(label)) fail(where, 'label is ' + quoted(label) + '; fix: name the list, as a screen reader says it ("Seeds")');
     if (!Array.isArray(rows)) fail(where, 'rows is ' + quoted(rows) + '; fix: give a list of { id, label, line?, keywords?, disabled?, why? }');
@@ -216,7 +216,7 @@
     const chosen = multiple ? (Array.isArray(selected) ? selected : selected === undefined || selected === null ? [] : null) : selected === undefined ? null : selected;
     if (multiple && chosen === null) fail(where, 'selected is ' + quoted(selected) + ' but multiple is true; fix: give a list of row ids');
     if (!multiple && Array.isArray(chosen)) fail(where, 'selected is a list but multiple is not true; fix: give one row id, or multiple: true');
-    const ids = multiple ? chosen : chosen === null ? [] : [chosen];
+    const ids = /** @type {string[]} */ (multiple ? chosen : chosen === null ? [] : [chosen]);
     ids.forEach((id) => {
       if (!seenIds.has(id)) fail(where, 'selected names ' + quoted(id) + ', which is not a row; fix: give ids of rows in the list');
     });
