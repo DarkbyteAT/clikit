@@ -4,7 +4,7 @@
  * Owns:  `Kit.ui.Popover` (a button that opens a floating panel: tap or Enter opens it, a tap elsewhere or
  *        Escape closes it; the native popover API, so it sits above everything, dialogs included),
  *        `Kit.ui.placePanelBeside` (stands an open panel by its button, for any native popover a part draws) and
- *        `Kit.ui.Tooltip` (a short description shown on hover, on keyboard focus and on a touch press).
+ *        `Kit.ui.Tooltip` (a short description shown on hover and on keyboard focus).
  * Does not own: menus of commands (use a Sheet with a List on a phone) or modal questions (dialog.js).
  *
  * @layer presentation
@@ -60,7 +60,8 @@
   };
 
   /**
-   * A short description attached to something. Shown on hover and on keyboard focus; on touch, press the target.
+   * A short description attached to something. Shown on hover and on keyboard focus (`:focus-visible`), never by a
+   * mouse press that only focuses the target.
    * Wrap something focusable (a Button, a Card with onClick), or pass `focusable` to give plain content a tab stop.
    * @param {{text: string, focusable?: boolean, children?: *}} props
    * @example html`<${Tooltip} text="Doubles ore for 10 s"><${Button}>Surge<//><//>`
@@ -94,7 +95,8 @@
       color: var(--ink); background: var(--panel); border: var(--border) solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow);
       font: 400 12px var(--body); text-align: center; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity var(--ui-speed);
     }
-    .ui-tooltip:hover .ui-tip, .ui-tooltip:focus-within .ui-tip, .ui-tooltip:active .ui-tip { opacity: 1; visibility: visible; }
+    /* A mouse press focuses the target without keyboard focus, so it does not keep the tip shown after the pointer leaves. */
+    .ui-tooltip:hover .ui-tip, .ui-tooltip:focus-visible .ui-tip, .ui-tooltip:has(:focus-visible) .ui-tip { opacity: 1; visibility: visible; }
   `, { lowSpecificity: true });
 
   Object.assign(Kit.ui, { Popover, Tooltip, placePanelBeside });

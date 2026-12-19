@@ -5253,6 +5253,11 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     assert.ok(library.includes(baseTextCss(['.ui-host'])), 'what mount renders into has the theme\'s ink and body face, so text a component leaves inherited is not the page\'s black serif');
     assert.match(library, /:where\(\.ui-button\) \{/, 'control: the Button rules are in the same stylesheet');
     assert.match(library, /:where\(\.ui-tablist \[role="tab"\]\) \{/, 'control: so are the Tabs rules');
+    const tooltipRule = library.split('\n').find((line) => line.includes('.ui-tooltip:hover .ui-tip'));
+    assert.ok(tooltipRule, 'control: the Tooltip rules are in the same stylesheet');
+    assert.match(tooltipRule, /\.ui-tooltip:focus-visible \.ui-tip/, 'a keyboard-focused tooltip itself shows its tip');
+    assert.match(tooltipRule, /\.ui-tooltip:has\(:focus-visible\) \.ui-tip/, 'a keyboard-focused child of a tooltip shows its tip');
+    assert.doesNotMatch(tooltipRule, /:focus-within|:active/, 'a mouse press or a focus that is not keyboard focus does not keep the tip shown');
     // Every selector of every rule, one per comma; a bare button is `button` alone, with or without a pseudo-class.
     const selectors = library.match(/[^{}]+(?=\{)/g).flatMap((list) => list.split(',')).map((selector) => selector.trim().replace(/^html body :where\((.*)\)$/, '$1'));
     assert.ok(selectors.includes('.ui-button') && selectors.length > 20, 'control: the rules were read');

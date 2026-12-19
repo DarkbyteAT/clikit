@@ -6779,7 +6779,7 @@ tailChecked('bottom') // { edge: 'bottom', at: null }
 > Owns:  `Kit.ui.Popover` (a button that opens a floating panel: tap or Enter opens it, a tap elsewhere or
 >        Escape closes it; the native popover API, so it sits above everything, dialogs included),
 >        `Kit.ui.placePanelBeside` (stands an open panel by its button, for any native popover a part draws) and
->        `Kit.ui.Tooltip` (a short description shown on hover, on keyboard focus and on a touch press).
+>        `Kit.ui.Tooltip` (a short description shown on hover and on keyboard focus).
 > Does not own: menus of commands (use a Sheet with a List on a phone) or modal questions (dialog.js).
 >
 > @layer presentation
@@ -6797,7 +6797,8 @@ html`<${Popover} label="Drop rates"><p>Common 70%, rare 25%, epic 5%</p><//>`
 
 ### `Kit.ui.Tooltip({ text, focusable = false, children })`
 
-A short description attached to something. Shown on hover and on keyboard focus; on touch, press the target.
+A short description attached to something. Shown on hover and on keyboard focus (`:focus-visible`), never by a
+mouse press that only focuses the target.
 Wrap something focusable (a Button, a Card with onClick), or pass `focusable` to give plain content a tab stop.
 
 - `props` *{text: string, focusable?: boolean, children?: \*}*
