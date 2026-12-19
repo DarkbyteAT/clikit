@@ -371,9 +371,10 @@ pieces first (unit-tested by `tools/test-creator.js`), then components (`tools/t
 | `creator-controls.js` | `controlHost` (a signal per field, queued slider values), `DialControl`, `ColorControl`, `SocketControl`, `GroupPane`, `ControlTabs` |
 | `creator-perform.js` | `performanceChoices` and `stagePlayer` (pure: what the character on stage is doing, idle by default) and `PerformPicker` (the rail button and its list) |
 | `creator-stage.js` | `StageGestures` (drag, pinch, wheel, keys), `StageRails`, `StageTitle`, `LookChips`, `HoldButton` |
-| `creator-panels.js` | the Setup tab, the saved-characters sheet and the share dialog |
+| `creator-panels.js` | the Setup tab (its name field, keep-and-share row and look settings drawn only where the screen has them), the saved-characters sheet, the share dialog, and `editActions` (what the Setup tab and the stage's rails do to a character) |
+| `creator-engine.js` | `stageEngine`: the moving character drawn onto any renderer into any box: the look view, the figure updated with the fewest changes, sculpting in slices of a frame, the performance player and the camera fit |
 | `creator-theme.js` | `Kit.creator.THEME`: the screen's own tokens, fonts and scoped CSS |
-| `creator.js` | the screen: composes the above, draws the figure with the fewest changes, keeps a draft |
+| `creator.js` | the screen: composes the above with the stage engine on the shell's canvas, keeps a draft |
 
 ### Adapters and shell
 
@@ -610,12 +611,12 @@ body-samples  body-wardrobe  body-debug  body-gallery  look-settings  look-toon 
 figure-detail  look-view  look-panel  look-show  figure-layout  sculpt  drape  sculpt-relief  figure-sculpt
 figure  figure-show  motion  gait  swim  act  act-moves  act-sport  act-life  gait-gallery  body-sheet
 body-portrait  body-proof  creator-rows  creator-session  creator-slots  creator-camera  creator-icons
-creator-perform  creator-controls  creator-stage  creator-panels  creator-theme  creator  flight  slingshot
-netting  seat  pixel-grid  paint  paint-mesh  stadium  ui/disclosure  board-camera  board-geometry
-board-gestures  walk  board-picture  board-draw  board-sample  ui/board  ui/board-tools  board-show  area
-doors  light  viewer-view  map-make  ui/plan-logic  ui/plan  ui/grid-logic  ui/grid-view  ui/palette-logic
-ui/tile-palette  plan-show  walk-show  area-show  map-make-show  viewer-show  ui/inline-form  ui/measure
-ui/rows  ui/anchored  ui/context-menu  ui/bubble  ui/window-logic  ui/bottom-sheet  ui/window
+creator-perform  creator-controls  creator-stage  creator-panels  creator-theme  creator-engine  creator
+flight  slingshot  netting  seat  pixel-grid  paint  paint-mesh  stadium  ui/disclosure  board-camera
+board-geometry  board-gestures  walk  board-picture  board-draw  board-sample  ui/board  ui/board-tools
+board-show  area  doors  light  viewer-view  map-make  ui/plan-logic  ui/plan  ui/grid-logic  ui/grid-view
+ui/palette-logic  ui/tile-palette  plan-show  walk-show  area-show  map-make-show  viewer-show  ui/inline-form
+ui/measure  ui/rows  ui/anchored  ui/context-menu  ui/bubble  ui/window-logic  ui/bottom-sheet  ui/window
 games/*.js
 ui/gallery
 games/*.js

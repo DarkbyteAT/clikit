@@ -4,7 +4,8 @@
  * dialogs: saved characters (a sheet) and the share code (a dialog with copy and paste).
  *
  * Owns:  `Kit.creator.SetupView`, `SavesBody`, `ShareBody`, `SPECIES_NOTES` (a sentence per body type, shown as
- *        a tooltip) and the panels' stylesheet.
+ *        a tooltip), `editActions` (what the Setup tab and the stage's rails do to a character) and the panels'
+ *        stylesheet.
  * Does not own: saving (kit/creator-slots.js), codes (kit/creator-session.js), the dialog component
  *        (`Kit.ui.openDialog`) or the screen that opens them (kit/creator.js).
  *
@@ -12,7 +13,7 @@
  * DOM and kit/ui/, so it is exercised in the browser (tools/test-creator-ui.js).
  *
  * @layer adapters
- * @needs core ui ui/core ui/icon ui/scroll ui/button ui/layout ui/field look-panel creator-session creator-icons creator-controls
+ * @needs core ui ui/core ui/icon ui/scroll ui/button ui/layout ui/field ui/notice look-panel creator-session creator-icons creator-controls
  */
 (() => {
   if (!Kit.ui || !Kit.ui.html || !Kit.creator || !Kit.creator.ChoiceStrip) return;
@@ -37,9 +38,39 @@
   const speciesChoices = (catalog) => catalog.speciesIds().map((id) => ({ id, label: titleCase(id), icon: 'figure', hint: SPECIES_NOTES[id] || null }));
 
   /**
-   * The Setup tab.
-   * @param {{app: Object}} props `app` carries `session`, `catalog`, `speciesSignal`, `nameSignal`, `look` (from
-   *   `lookControls`) and `actions` (`setSpecies`, `setName`, `randomizeAll`, `mirror`, `openSaves`, `openShare`)
+   * What the Setup tab and the stage's rails do to a character, the same in the creator screen and in a
+   * `Kit.creator.LookEditor`: open a tab (and aim the camera at its part of the body), randomise, mirror, undo, redo,
+   * and change the body type, saying how many choices did not fit it.
+   * @param {{session: Object, host: Object, tab: Object, director: Object}} parts the session, its control host, the
+   *   signal of the open tab and the camera director
+   * @returns {{selectTab: function(string): void, randomizeGroup: function(string): void, randomizeAll: function(): void,
+   *   mirror: function(string): void, undo: function(): void, redo: function(): void, setSpecies: function(string): void}}
+   * @example const actions = Kit.creator.editActions({ session, host, tab, director });
+   */
+  const editActions = ({ session, host, tab, director }) => ({
+    selectTab(id) {
+      tab.value = id;
+      director.focus(id);
+    },
+    randomizeGroup: (groupId) => host.act(() => session.randomizeGroup(groupId)),
+    randomizeAll: () => host.act(() => session.randomizeAll()),
+    mirror: (from) => host.act(() => session.mirror(from)),
+    undo: () => host.act(() => session.undo()),
+    redo: () => host.act(() => session.redo()),
+    setSpecies(speciesId) {
+      let result = { kept: 0, dropped: [] };
+      host.act(() => (result = session.setSpecies(speciesId)));
+      if (result.dropped.length) Kit.ui.notify(`Kept ${result.kept} choices; ${result.dropped.length} did not fit a ${speciesId} and were dropped.`, { tone: 'warn' });
+    },
+  });
+
+  /**
+   * The Setup tab. Its name field, its way into saves and sharing, and its look settings are drawn only where the
+   * screen holding it has them: a `Kit.creator.LookEditor` inside another screen leaves the name, the keeping and the
+   * look to that screen.
+   * @param {{app: Object}} props `app` carries `session`, `catalog`, `speciesSignal` and `actions` (`setSpecies`,
+   *   `randomizeAll`, `mirror`); and, each optional, `nameSignal` with `actions.setName` (the name field), `look`
+   *   from `lookControls` (the look settings), and `actions.openSaves` and `actions.openShare` (keep and share)
    * @returns {Object} a vnode
    */
   const SetupView = ({ app }) => {
@@ -52,7 +83,7 @@
           <div class="cr-row-head"><span class="ui-label">Body type</span></div>
           <${ChoiceStrip} row=${row} state=${speciesSignal} fallbackIcon="figure" onPick=${actions.setSpecies} />
         </div>
-        <${TextField} id="cr-name" label="Name" value=${nameSignal} maxLength=${NAME_FIELD_LIMIT} onInput=${actions.setName} />
+        ${nameSignal ? html`<${TextField} id="cr-name" label="Name" value=${nameSignal} maxLength=${NAME_FIELD_LIMIT} onInput=${actions.setName} />` : null}
         <div class="cr-row">
           <div class="cr-row-head"><span class="ui-label">Whole character</span></div>
           <${Cluster}>
@@ -62,17 +93,21 @@
           <//>
           <p class="cr-note">Lock a control with the padlock beside it and a randomise keeps it.</p>
         </div>
-        <div class="cr-row">
-          <div class="cr-row-head"><span class="ui-label">Keep and share</span></div>
-          <${Cluster}>
-            <${Button} id="cr-open-saves" class="cr-wide" onClick=${actions.openSaves}><${Icon} class=${ICON_SIZES.button.className} name="save" icons=${ICONS} /> <span>Saved characters</span><//>
-            <${Button} id="cr-open-share" class="cr-wide" onClick=${actions.openShare}><${Icon} class=${ICON_SIZES.button.className} name="share" icons=${ICONS} /> <span>Share code</span><//>
-          <//>
-        </div>
-        <details class="cr-look" id="cr-look-details">
-          <summary>Look settings</summary>
-          <div class="cr-look-body"><${Kit.look.panel.LookControls} controls=${look} /></div>
-        </details>
+        ${actions.openSaves && actions.openShare
+          ? html`<div class="cr-row">
+              <div class="cr-row-head"><span class="ui-label">Keep and share</span></div>
+              <${Cluster}>
+                <${Button} id="cr-open-saves" class="cr-wide" onClick=${actions.openSaves}><${Icon} class=${ICON_SIZES.button.className} name="save" icons=${ICONS} /> <span>Saved characters</span><//>
+                <${Button} id="cr-open-share" class="cr-wide" onClick=${actions.openShare}><${Icon} class=${ICON_SIZES.button.className} name="share" icons=${ICONS} /> <span>Share code</span><//>
+              <//>
+            </div>`
+          : null}
+        ${look
+          ? html`<details class="cr-look" id="cr-look-details">
+              <summary>Look settings</summary>
+              <div class="cr-look-body"><${Kit.look.panel.LookControls} controls=${look} /></div>
+            </details>`
+          : null}
       </div>
     <//>`;
   };
@@ -215,5 +250,5 @@
     .cr-slot-buttons .ui-button { padding: 4px 10px; font-size: 13px; }
   `);
 
-  Kit.creator = Object.assign(Kit.creator || {}, { SetupView, SavesBody, ShareBody, SPECIES_NOTES, speciesChoices });
+  Kit.creator = Object.assign(Kit.creator || {}, { SetupView, SavesBody, ShareBody, SPECIES_NOTES, speciesChoices, editActions });
 })();
