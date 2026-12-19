@@ -3177,3 +3177,35 @@ declarations of the maker and fragment as JSX factories, and the quiet loading o
   throwaway export to turn its test red.
 - **Owner rules.** No new control was invented and no hard border was added: a count stays a badge and a word becomes
   a dot in the mark's tone.
+
+## A figure or a row as a Popover's trigger, a Breakdown, and refused rows read at full ink (`kit/ui/popover.js`, `kit/ui/parts-logic.js`, `kit/ui/collection.js`, `kit/ui/reading-list.js`, `kit/ui/rows.js`, `kit/ui/window.js`)
+
+- **A Popover's button may be a figure or a row.** A character sheet wants its armour figure, or a skill's whole row,
+  to open what it is made of. Options: a new `ExplainButton` beside Popover (a second copy of the panel, its placing
+  and its keys); `trigger` and `name` on Popover. Chosen: the second. `trigger` is drawn quietly with a dotted rule
+  under it, at least `--ui-hit` square; `name` is required with it, since "14" alone tells a screen reader nothing;
+  `fill` spans a row. Cost: a trigger without a name, or a trigger and a label together, is refused.
+- **Escape closes only the panel.** A Window closes on Escape in its own key handler, so Escape on an open panel in a
+  window closed both. Options: the window asks whether any panel inside it is open; the Popover takes Escape at its
+  anchor while its panel is open, closes it, puts the focus on its button and stops the key. Chosen: the second,
+  the piece that holds the state. A page that hears Escape in the capture phase above the kit still hears it first.
+- **The panel stays in the top layer.** The native popover API already lifts the panel out of every scrolling box,
+  so nothing was added to keep a window's body from cutting it off; a browser check now holds it.
+- **A Breakdown copies D&D Beyond's and Foundry's sheets.** Options: leave the panel's content to each page; a
+  `Breakdown` (a base shown plain, signed parts, a total under a rule, amounts in one column of tabular figures),
+  with the pure formatting in `Kit.uiLogic.breakdownRowsOf`. Chosen: the second. The parts are not added up, since
+  a total may be capped by a rule the kit does not know; `total.signed` is declared, not guessed.
+- **A refused option keeps full ink.** Opacity .45 took a refused row's words to about 2.4:1. Options: a higher
+  opacity (still fading, and the secondary ink is already under 4.5:1 in the paper skin); full ink with other marks.
+  Chosen: the second. A refused option has no surface of its own, a not-allowed pointer and a struck circle in the
+  accent; a reading-list row puts the circle before its reason, which is upright, not italic.
+- **Smaller fixes from the same review.** A focused option's ring is inset, so a scrolling list cannot cut it off. A
+  window that takes the focus rings its title, not its whole frame (a ring on the title, not a move of the focus, so
+  Tab order and screen-reader announcements are unchanged). A Row's label asks for 12rem before it shares its line
+  and its controls stand at the row's end, wrapping under the label only when the row is narrower than that.
+- **Evidence.** `tools/test-kit.js` holds `breakdownRowsOf`, `Breakdown` and the Popover refusals;
+  `tools/test-ui.js` holds computed contrast of refused rows in two skins, the inset ring inside its scrolling box,
+  the title ring, the popover by Enter, Space, Escape and touch at a phone's and a desk's size, a panel drawn whole past
+  a window's body, Chromium's computed names, and a row's controls at its end. Each claim was broken in a throwaway
+  copy and its check went red, except an explicit `aria-expanded`: Chromium already reports a popover button's state.
+- **Revisit if.** A sheet makes a press on a figure roll dice: the explanation then needs its own control.
