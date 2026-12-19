@@ -5925,6 +5925,24 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     };
     const plain = (value) => JSON.parse(JSON.stringify(value));
     const given = (drawn, name) => Array.from(drawn.attributesOf(name)).filter((value) => value !== undefined);
+    /** The mark spans in a drawn BottomSheet, with the text each actually draws. */
+    const markSpansOf = (drawn) => {
+      const marks = [];
+      const textOf = (value) => {
+        if (Array.isArray(value)) return value.map(textOf).join('');
+        return typeof value === 'string' || typeof value === 'number' ? String(value) : '';
+      };
+      const visit = (value) => {
+        if (Array.isArray(value)) return value.forEach(visit);
+        if (!value || typeof value !== 'object' || !value.props) return;
+        if (typeof value.props.class === 'string' && value.props.class.includes('ui-bottom-sheet-mark')) {
+          marks.push({ kind: value.props['data-kind'], tone: value.props['data-tone'], text: textOf(value.props.children) });
+        }
+        visit(value.props.children);
+      };
+      visit(drawn);
+      return marks;
+    };
     const noop = () => {};
 
     test('windowRoomOf: how far a window may go each way inside its area, its bar kept in at the bottom', () => {
@@ -5970,11 +5988,13 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
       assert.strictEqual(focusWrapped(-1, 0, false), -1, 'nothing to wrap to');
     });
 
-    test('bottomSheetChecked: tabs with ids, words, one selected at most and five at most; a mark is short', () => {
-      const { bottomSheetChecked, BOTTOM_SHEET_MOST_TABS } = windowsContext().Kit.uiLogic;
+    test('bottomSheetChecked: tabs with ids, words, one selected at most and five at most; a mark is a count or a short word', () => {
+      const { bottomSheetChecked, BOTTOM_SHEET_MOST_TABS, TAB_MARK_MOST_CHARACTERS, TAB_WORD_MARK_MOST_CHARACTERS } = windowsContext().Kit.uiLogic;
       const tabs = [{ id: 'bag', label: 'Bag', selected: true }, { id: 'chat', label: 'Chat', mark: 2, markTone: 'warn' }];
       assert.strictEqual(bottomSheetChecked(tabs), tabs, 'well-formed tabs are handed back');
       assert.strictEqual(BOTTOM_SHEET_MOST_TABS, 5);
+      assert.strictEqual(TAB_MARK_MOST_CHARACTERS, 3, 'drawn count text is limited to three characters, room for 99+');
+      assert.strictEqual(TAB_WORD_MARK_MOST_CHARACTERS, 12, 'a word mark spoken and hinted may be a short phrase');
       assert.match(refusalOf(() => bottomSheetChecked([])), /no tabs; fix/);
       assert.match(refusalOf(() => bottomSheetChecked('bag')), /tabs is "bag"; fix/);
       const six = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => ({ id, label: id.toUpperCase() }));
@@ -5983,9 +6003,34 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
       assert.match(refusalOf(() => bottomSheetChecked([{ id: 'a', label: 'A' }, { id: 'a', label: 'B' }])), /"a" is used twice/);
       assert.match(refusalOf(() => bottomSheetChecked([{ id: 'a', label: ' ' }])), /label/);
       assert.match(refusalOf(() => bottomSheetChecked([{ id: 'a', label: 'A', selected: true }, { id: 'b', label: 'B', selected: true }])), /2 tabs are selected/);
-      assert.match(refusalOf(() => bottomSheetChecked([{ id: 'a', label: 'A', mark: 'many' }])), /has mark "many"; fix: .*3 characters/);
-      assert.ok(bottomSheetChecked([{ id: 'a', label: 'A', mark: '99+' }]), 'three characters pass');
+      assert.ok(bottomSheetChecked([{ id: 'a', label: 'A', mark: 'paused' }]), 'a short word passes');
+      assert.ok(bottomSheetChecked([{ id: 'a', label: 'A', mark: 'needs answer' }]), 'a word mark of twelve characters passes');
+      assert.ok(bottomSheetChecked([{ id: 'a', label: 'A', mark: 3 }]), 'a count number passes');
+      assert.ok(bottomSheetChecked([{ id: 'a', label: 'A', mark: 100 }]), 'a count past 99 passes, drawn as 99+');
+      assert.ok(bottomSheetChecked([{ id: 'a', label: 'A', mark: '99+' }]), 'a count text of three characters passes');
+      assert.match(refusalOf(() => bottomSheetChecked([{ id: 'a', label: 'A', mark: 'x'.repeat(TAB_WORD_MARK_MOST_CHARACTERS + 1) }])), new RegExp('has mark .*; fix: .*' + TAB_WORD_MARK_MOST_CHARACTERS + ' characters'));
+      assert.match(refusalOf(() => bottomSheetChecked([{ id: 'a', label: 'A', mark: '1000' }])), new RegExp('has mark .*; fix: .*' + TAB_MARK_MOST_CHARACTERS + ' characters'), 'count text drawn as a badge is limited to three characters');
+      assert.match(refusalOf(() => bottomSheetChecked([{ id: 'a', label: 'A', mark: -1 }])), /has mark -1; fix/, 'a negative count is refused');
+      assert.ok(bottomSheetChecked([{ id: 'a', icon: 'x', name: 'Star' }]), 'a tab with an icon and an accessible name needs no visible label');
+      assert.match(refusalOf(() => bottomSheetChecked([{ id: 'a', icon: 'x' }])), /name/, 'an icon-only tab carries an accessible name');
+      assert.match(refusalOf(() => bottomSheetChecked([{ id: 'a', name: 'Star' }])), /icon|label/, 'a tab with neither an icon nor a label is refused');
+      assert.match(refusalOf(() => bottomSheetChecked([{ id: 'a', label: 'A', name: ' ' }])), /name/, 'a blank accessible name is refused');
       assert.match(refusalOf(() => bottomSheetChecked([{ id: 'a', label: 'A', mark: 1, markTone: 'loud' }])), /tone is "loud"/);
+    });
+
+    test('bottomSheetMarkOf: a number is a count badge up to "99+"; a word is spoken, not drawn as text', () => {
+      const { bottomSheetMarkOf } = windowsContext().Kit.uiLogic;
+      assert.strictEqual(bottomSheetMarkOf(undefined), null, 'no mark');
+      assert.strictEqual(bottomSheetMarkOf(null), null, 'no mark');
+      assert.deepStrictEqual(plain(bottomSheetMarkOf(3)), { kind: 'count', text: '3' });
+      assert.deepStrictEqual(plain(bottomSheetMarkOf(99)), { kind: 'count', text: '99' });
+      assert.deepStrictEqual(plain(bottomSheetMarkOf(100)), { kind: 'count', text: '99+' }, 'a count past 99 reads 99+');
+      assert.deepStrictEqual(plain(bottomSheetMarkOf('99+')), { kind: 'count', text: '99+' });
+      assert.deepStrictEqual(plain(bottomSheetMarkOf('3')), { kind: 'count', text: '3' });
+      assert.deepStrictEqual(plain(bottomSheetMarkOf('needs answer')), { kind: 'word', text: 'needs answer' });
+      assert.match(refusalOf(() => bottomSheetMarkOf('1000')), /mark "1000"; fix: .*3 characters/, 'count text is limited to three drawn characters');
+      assert.match(refusalOf(() => bottomSheetMarkOf('x'.repeat(13))), /mark .*; fix: .*12 characters/, 'a word mark is a short phrase');
+      assert.match(refusalOf(() => bottomSheetMarkOf(1.5)), /mark 1.5; fix/, 'a count is a whole number');
     });
 
     test('bottomSheetTabOf and bottomSheetToggled: the tab shown is the selected one, else the first; the handle hides or shows it', () => {
@@ -6057,6 +6102,25 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
       assert.deepStrictEqual(given(drawn, 'aria-expanded'), ['true'], 'the handle says the panel is open');
       assert.ok(given(drawn, 'aria-label').includes('Hide panel'), 'and that a press hides it');
       assert.ok(given(drawn, 'aria-label').includes('Chat, 2'), 'a tab\'s mark is said with its name');
+      const namedView = ui.BottomSheet({ label: 'Panels', tabs: [{ id: 'budget', label: 'Budget', icon: '$', mark: 'paused', markTone: 'warn', name: 'Budget (paused)', content: 'Spent' }, { id: 'star', icon: '*', name: 'Star', content: 'Marked' }], open: true, onOpen: noop });
+      const named = ui.readView(namedView);
+      assert.ok(given(named, 'aria-label').includes('Budget (paused)'), 'a tab has an accessible name separate from its mark');
+      assert.ok(!given(named, 'aria-label').includes('Budget, paused'), 'its mark is not appended to the name it was given');
+      assert.ok(given(named, 'aria-label').includes('Star'), 'an icon-only tab is named by its accessible name');
+      assert.ok(named.text.includes('$') && named.text.includes('*'), 'its icon is drawn');
+      assert.deepStrictEqual(given(named, 'data-kind'), ['word'], 'a word mark is drawn as a dot');
+      assert.deepStrictEqual(given(named, 'data-tone'), ['warn'], 'the dot keeps the mark\'s tone');
+      assert.deepStrictEqual(given(named, 'title'), ['paused'], 'the word mark is the tab\'s hover hint');
+      assert.deepStrictEqual(markSpansOf(namedView), [{ kind: 'word', tone: 'warn', text: '' }], 'a word mark draws no text');
+      const markedView = ui.BottomSheet({ label: 'Panels', tabs: [{ id: 'requests', label: 'Requests', icon: 'R', mark: 'needs answer', markTone: 'good', content: 'Ask' }, { id: 'prep', label: 'Prep', icon: 'P', mark: 100, markTone: 'bad', content: 'Pack' }, { id: 'plain', label: 'Plain', content: 'Quiet' }], open: false, onOpen: noop });
+      const marked = ui.readView(markedView);
+      assert.ok(given(marked, 'aria-label').includes('Requests, needs answer'), 'a word mark is said after its label');
+      assert.ok(given(marked, 'aria-label').includes('Prep, 99+'), 'a count past 99 is said as 99+');
+      assert.ok(marked.text.includes('99+') && !marked.text.includes('100'), 'a count mark draws its badge, cut to 99+');
+      assert.deepStrictEqual(given(marked, 'data-kind'), ['word', 'count'], 'word marks draw dots and counts draw badges');
+      assert.deepStrictEqual(given(marked, 'data-tone'), ['good', 'bad'], 'each mark keeps its tone');
+      assert.deepStrictEqual(given(marked, 'title'), ['needs answer'], 'only a word mark adds a hover hint');
+      assert.deepStrictEqual(markSpansOf(markedView), [{ kind: 'word', tone: 'good', text: '' }, { kind: 'count', tone: 'bad', text: '99+' }], 'a word mark draws a dot with no text; a count draws its text');
       const down = ui.readView(ui.BottomSheet({ label: 'Panels', tabs, open: false, onOpen: noop }));
       assert.deepStrictEqual(given(down, 'hidden'), [true, true, true], 'hidden down to its tabs: no panel shows');
       assert.deepStrictEqual(given(down, 'aria-selected'), ['false', 'false', 'false'], 'and no tab is said to be showing');

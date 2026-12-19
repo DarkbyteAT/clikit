@@ -3,7 +3,7 @@
  *
  * Owns:  `Kit.ui.BottomSheet` (a handle that hides the panel down to its tabs and shows it again, controls of the
  *        page's standing just above its top edge (so they rise and fall with it and never cover it), the chosen tab's panel, and a row of up to five tabs with an
- *        icon, a word and a mark; every tab's panel is drawn and all but the shown one hidden, so what was typed in
+ *        icon or words, a count badge or word dot and a spoken name; every tab's panel is drawn and all but the shown one hidden, so what was typed in
  *        one is still there when it is chosen again; Escape hides it and the focus goes to its tab; the arrows,
  *        Home and End move along the tabs).
  * Does not own: which tab is chosen or whether the panel is open (the page's state, told through `onOpen`), where
@@ -17,7 +17,7 @@
 (() => {
   if (!Kit.ui.html) return;
   const { html, css, classes, read, uid } = Kit.ui;
-  const { rovingIndex, bottomSheetChecked, bottomSheetTabOf, bottomSheetToggled } = Kit.uiLogic;
+  const { rovingIndex, bottomSheetChecked, bottomSheetMarkOf, bottomSheetTabOf, bottomSheetToggled } = Kit.uiLogic;
 
   /** The words a bottom panel says until the caller gives its own: the handle's spoken name, open and hidden. */
   const BOTTOM_SHEET_WORDS = Object.freeze({ show: 'Show panel', hide: 'Hide panel' });
@@ -59,12 +59,24 @@
   };
 
   /**
-   * A tab's mark: a count or a short word on its icon's corner. What it says is in the tab's spoken name, so it is
-   * hidden from a screen reader here.
-   * @param {{mark?: string|number, markTone?: string}} tab
+   * A tab's mark drawn: a count's text in a badge, or a small dot for a word, in its tone. A word draws no text, so it
+   * cannot run into the next tab; the tab's accessible name and hover hint say it. Both are hidden from a screen
+   * reader here because the tab's name carries them.
+   * @param {?{kind: 'count'|'word', text: string}} mark from bottomSheetMarkOf
+   * @param {string} [tone] the mark's colour
    * @returns {*} null when the tab has none
    */
-  const markOf = (tab) => (tab.mark === undefined || tab.mark === null ? null : html`<span class="ui-bottom-sheet-mark" data-tone=${tab.markTone} aria-hidden="true">${tab.mark}</span>`);
+  const markDrawnOf = (mark, tone) => (mark === null ? null : html`<span class="ui-bottom-sheet-mark" data-kind=${mark.kind} data-tone=${tone} aria-hidden="true">${mark.kind === 'count' ? mark.text : null}</span>`);
+
+  /** The words a screen reader hears for a tab: its own name, else its label with its mark. */
+  const spokenNameOf = (tab, mark) => {
+    if (hasWords(tab.name)) return tab.name;
+    if (!hasWords(tab.label)) return undefined;
+    return mark === null ? undefined : tab.label + ', ' + mark.text;
+  };
+
+  /** A word mark's hover hint: the word the dot stands for, since a dot draws none. */
+  const hoverHintOf = (mark) => (mark !== null && mark.kind === 'word' ? mark.text : undefined);
 
   /**
    * A phone's panel along the bottom edge that stays open beside the content: a handle, the chosen tab's panel and a
@@ -73,8 +85,10 @@
    * more than its handle and its tabs, so the content above it is always one press away.
    * @param {Object} props
    * @param {string} props.label its name for a screen reader, such as "Panels"
-   * @param {Array<{id: string, label: string, icon?: *, content?: *, selected?: boolean, mark?: string|number, markTone?: 'good'|'warn'|'bad'}>} props.tabs
-   *   one to five tabs; `selected` is the one shown while open (the first when none is), `content` what it shows
+   * @param {Array<{id: string, label?: string, name?: string, icon?: *, content?: *, selected?: boolean, mark?: string|number, markTone?: 'good'|'warn'|'bad'}>} props.tabs
+   *   one to five tabs; `label` is its visible words (or an `icon` with `name` when there are none), `name` its
+   *   accessible name separate from `mark`, `mark` a count badge or word dot, `selected` is the one shown while open
+   *   (the first when none is), `content` what it shows
    * @param {boolean} props.open whether a tab's panel is showing
    * @param {function(?string): void} props.onOpen called with the tab to show, or null to hide the panel down to its tabs
    * @param {*} [props.head] the page's controls (a board's Fit, say), standing just above the panel's top edge at its left,
@@ -118,7 +132,9 @@
     };
     const tabDrawn = (tab) => {
       const isShown = tab.id === shownId;
-      const mark = markOf(tab);
+      const mark = bottomSheetMarkOf(tab.mark);
+      const markNode = markDrawnOf(mark, tab.markTone);
+      const visibleLabel = hasWords(tab.label) ? tab.label : null;
       return html`<button
         key=${tab.id}
         type="button"
@@ -127,12 +143,13 @@
         role="tab"
         aria-selected=${String(isOpen && isShown)}
         aria-controls=${panelIdOf(tab)}
-        aria-label=${mark === null ? undefined : tab.label + ', ' + tab.mark}
+        aria-label=${spokenNameOf(tab, mark)}
+        title=${hoverHintOf(mark)}
         tabindex=${isShown ? 0 : -1}
         onClick=${show(tab)}
       >
-        ${tab.icon ? html`<span class="ui-bottom-sheet-tab-icon">${tab.icon}${mark}</span>` : null}
-        <span class="ui-bottom-sheet-tab-label">${tab.label}${tab.icon ? null : mark}</span>
+        ${tab.icon ? html`<span class="ui-bottom-sheet-tab-icon">${tab.icon}${markNode}</span>` : null}
+        ${visibleLabel === null ? null : html`<span class="ui-bottom-sheet-tab-label"><span class="ui-bottom-sheet-tab-text">${visibleLabel}</span>${tab.icon ? null : markNode}</span>`}
       </button>`;
     };
     return html`<section id=${id} class=${classes('ui-bottom-sheet ui-floating', className)} aria-label=${labelText} data-open=${String(isOpen)} onKeyDown=${onKeyDown}>
@@ -181,12 +198,17 @@
     }
     .ui-bottom-sheet-tab[aria-selected="true"] { color: var(--ink); background: color-mix(in srgb, var(--accent) 16%, transparent); }
     .ui-bottom-sheet-tab-icon { position: relative; display: inline-flex; }
-    .ui-bottom-sheet-tab-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ui-bottom-sheet-tab-label { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; }
+    .ui-bottom-sheet-tab-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .ui-bottom-sheet-mark {
-      position: absolute; top: -4px; left: calc(100% - 6px); min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
+      position: absolute; top: -4px; left: calc(100% - 8px); min-width: 16px; height: 16px; padding: 0 3px; border-radius: 8px;
       background: var(--accent); color: var(--accent-ink); font: 700 var(--ui-chip-size) / 16px var(--body); text-align: center;
+      white-space: nowrap;
     }
-    .ui-bottom-sheet-tab-label > .ui-bottom-sheet-mark { position: static; display: inline-block; margin-left: 4px; }
+    .ui-bottom-sheet-mark[data-kind="word"] {
+      top: -2px; left: calc(100% - 7px); min-width: 0; width: 8px; height: 8px; padding: 0; border-radius: 50%;
+    }
+    .ui-bottom-sheet-tab-label > .ui-bottom-sheet-mark { position: static; display: inline-block; flex: none; margin: 0; }
     .ui-bottom-sheet-mark[data-tone="good"] { background: var(--ui-good); }
     .ui-bottom-sheet-mark[data-tone="bad"] { background: var(--hot); }
     @keyframes ui-bottom-sheet-in { from { opacity: 0; transform: translateY(8px); } }
