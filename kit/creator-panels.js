@@ -48,15 +48,22 @@
    * @example const actions = Kit.creator.editActions({ session, host, tab, director });
    */
   const editActions = ({ session, host, tab, director }) => ({
+    /** Opens a tab and turns the camera to the part it edits. @param {string} id a tab (group) id */
     selectTab(id) {
       tab.value = id;
       director.focus(id);
     },
+    /** Rolls every unlocked value of one group, as one undoable edit. @param {string} groupId */
     randomizeGroup: (groupId) => host.act(() => session.randomizeGroup(groupId)),
+    /** Rolls every unlocked value of the character, as one undoable edit. */
     randomizeAll: () => host.act(() => session.randomizeAll()),
+    /** Copies one side's values to the other, as one undoable edit. @param {string} from the side copied from */
     mirror: (from) => host.act(() => session.mirror(from)),
+    /** Takes back the last edit. */
     undo: () => host.act(() => session.undo()),
+    /** Puts back the last edit taken back. */
     redo: () => host.act(() => session.redo()),
+    /** Switches the body type, keeping the choices that fit, and says how many did not. @param {string} speciesId */
     setSpecies(speciesId) {
       let result = { kept: 0, dropped: [] };
       host.act(() => (result = session.setSpecies(speciesId)));

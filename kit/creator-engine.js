@@ -129,6 +129,7 @@
       camera.lookAt(window3d.centerX, window3d.centerY, 0);
     };
 
+    /** Notes a person's input: the time from it to the next drawn frame is measured. */
     const noteInput = () => {
       lastInputAt = lastInputAt || performance.now();
     };
@@ -136,11 +137,14 @@
     return {
       look,
       noteInput,
+      /** Notes an edit: the sculpt waits until edits stop, and the time to the next frame is measured. */
       noteEdit() {
         quietSeconds = 0;
         noteInput();
       },
+      /** What the character on stage can be set to do. @returns {Object[]} the performance choices */
       choices: () => Kit.creator.performanceChoices(bake),
+      /** Moves the camera and sculpts a slice of the figure once edits have stopped. @param {number} dt seconds since the last update */
       update(dt) {
         director.step(dt, reducedMotion.matches);
         quietSeconds += dt;
@@ -157,6 +161,11 @@
           sculptingMs = 0;
         }
       },
+      /**
+       * Draws one frame: queued slider values become edits, the figure follows the recipe, the camera fits the box.
+       * @param {{recipe: Object, area: {x: number, y: number, width: number, height: number}, size: {width: number, height: number}}} frame
+       *   the recipe to show, the stage box and the canvas size, in CSS pixels
+       */
       render({ recipe, area, size }) {
         // Slider values queued since the last frame become one edit each, then the figure follows: input to pixels in one frame.
         const flushStartedAt = performance.now();
@@ -170,8 +179,11 @@
         fitCamera(area, size);
         view.render(camera, { clearColor: BACKDROP_COLOR });
       },
+      /** Whether this recipe is the one on stage. @param {Object} recipe @returns {boolean} */
       isDrawn: (recipe) => recipe === drawnRecipe,
+      /** Timings, draw counts and the figure's counters, for tests and the bench. @returns {Object} */
       debugState: () => ({ measurement: { ...measurement, recentInputToApplyMs: latencies.slice() }, stats: view.stats(), figure: figure.counters() }),
+      /** Frees the view, the figure and the look's listeners. */
       dispose() {
         look.stop();
         figure.dispose();

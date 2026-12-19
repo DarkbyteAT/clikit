@@ -17644,31 +17644,39 @@ const actions = Kit.creator.editActions({ session, host, tab, director });
 
 #### `Kit.creator.editActions().selectTab(id)`
 
-_Undocumented: add a JSDoc block in the source._
+Opens a tab and turns the camera to the part it edits.
+
+- `id` *string* - a tab (group) id
 
 #### `Kit.creator.editActions().randomizeGroup(groupId)`
 
-_Undocumented: add a JSDoc block in the source._
+Rolls every unlocked value of one group, as one undoable edit.
+
+- `groupId` *string*
 
 #### `Kit.creator.editActions().randomizeAll()`
 
-_Undocumented: add a JSDoc block in the source._
+Rolls every unlocked value of the character, as one undoable edit.
 
 #### `Kit.creator.editActions().mirror(from)`
 
-_Undocumented: add a JSDoc block in the source._
+Copies one side's values to the other, as one undoable edit.
+
+- `from` *string* - the side copied from
 
 #### `Kit.creator.editActions().undo()`
 
-_Undocumented: add a JSDoc block in the source._
+Takes back the last edit.
 
 #### `Kit.creator.editActions().redo()`
 
-_Undocumented: add a JSDoc block in the source._
+Puts back the last edit taken back.
 
 #### `Kit.creator.editActions().setSpecies(speciesId)`
 
-_Undocumented: add a JSDoc block in the source._
+Switches the body type, keeping the choices that fit, and says how many did not.
+
+- `speciesId` *string*
 
 ## creator-theme.js
 
@@ -17731,35 +17739,47 @@ engine.render({ recipe: session.recipe(), area: { left: 0, top: 0, width: 400, h
 
 #### `Kit.creator.stageEngine().noteInput()`
 
-_Undocumented: add a JSDoc block in the source._
+Notes a person's input: the time from it to the next drawn frame is measured.
 
 #### `Kit.creator.stageEngine().noteEdit()`
 
-_Undocumented: add a JSDoc block in the source._
+Notes an edit: the sculpt waits until edits stop, and the time to the next frame is measured.
 
 #### `Kit.creator.stageEngine().choices()`
 
-_Undocumented: add a JSDoc block in the source._
+What the character on stage can be set to do.
+
+**Returns** *Object[]* the performance choices
 
 #### `Kit.creator.stageEngine().update(dt)`
 
-_Undocumented: add a JSDoc block in the source._
+Moves the camera and sculpts a slice of the figure once edits have stopped.
+
+- `dt` *number* - seconds since the last update
 
 #### `Kit.creator.stageEngine().render({ recipe, area, size })`
 
-_Undocumented: add a JSDoc block in the source._
+Draws one frame: queued slider values become edits, the figure follows the recipe, the camera fits the box.
+
+- `frame` *{recipe: Object, area: {x: number, y: number, width: number, height: number}, size: {width: number, height: number}}* - the recipe to show, the stage box and the canvas size, in CSS pixels
 
 #### `Kit.creator.stageEngine().isDrawn(recipe)`
 
-_Undocumented: add a JSDoc block in the source._
+Whether this recipe is the one on stage.
+
+- `recipe` *Object*
+
+**Returns** *boolean*
 
 #### `Kit.creator.stageEngine().debugState()`
 
-_Undocumented: add a JSDoc block in the source._
+Timings, draw counts and the figure's counters, for tests and the bench.
+
+**Returns** *Object*
 
 #### `Kit.creator.stageEngine().dispose()`
 
-_Undocumented: add a JSDoc block in the source._
+Frees the view, the figure and the look's listeners.
 
 ### Types
 
