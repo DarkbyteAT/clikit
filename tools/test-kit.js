@@ -6512,4 +6512,109 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
   });
 }
 
+// ---- kit/ui/pick-logic.js: the step rail's and the reading list's rules ----
+{
+  const pickContext = { console, performance };
+  pickContext.window = pickContext;
+  vm.createContext(pickContext);
+  ['core', 'ui/logic', 'ui/pick-logic'].forEach((name) => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', `${name}.js`), 'utf8'), pickContext, { filename: `${name}.js` }));
+  const pick = pickContext.Kit.uiLogic;
+  const plain = (value) => JSON.parse(JSON.stringify(value));
+  const refusalOf = (call) => {
+    try {
+      call();
+      return '';
+    } catch (error) {
+      return error.message;
+    }
+  };
+  /** A made-up garden plan: five steps, the fourth waiting on the third. */
+  const GARDEN = [
+    { id: 'bed', label: 'Bed', answer: 'Raised, 2 m', done: true },
+    { id: 'soil', label: 'Soil', answer: 'Loam', done: true },
+    { id: 'seeds', label: 'Seeds' },
+    { id: 'water', label: 'Watering', disabled: true, why: 'Choose seeds first' },
+    { id: 'label', label: 'Label' },
+  ];
+
+  test('stepRailChecked: takes a named rail whose open step can be opened; refuses each malformed part by name', () => {
+    assert.deepStrictEqual(plain(pick.stepRailChecked({ label: 'Garden', steps: GARDEN, current: 'seeds' })), { label: 'Garden', steps: GARDEN, current: 'seeds' });
+    assert.match(refusalOf(() => pick.stepRailChecked({ label: ' ', steps: GARDEN, current: 'bed' })), /stepRailChecked: label/, 'an unnamed rail');
+    assert.match(refusalOf(() => pick.stepRailChecked({ label: 'G', steps: [], current: 'bed' })), /steps is \[\]/, 'no steps');
+    assert.match(refusalOf(() => pick.stepRailChecked({ label: 'G', steps: [{ id: 'a', label: 'A' }, { id: 'a', label: 'B' }], current: 'a' })), /id "a" is used twice/, 'an id used twice');
+    assert.match(refusalOf(() => pick.stepRailChecked({ label: 'G', steps: [{ id: 'a', label: '' }], current: 'a' })), /step 1 \("a"\) has label/, 'a step with no label');
+    assert.match(refusalOf(() => pick.stepRailChecked({ label: 'G', steps: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B', disabled: true }], current: 'a' })), /step 2 \("b"\) is disabled and does not say why/, 'a disabled step that does not say why');
+    assert.match(refusalOf(() => pick.stepRailChecked({ label: 'G', steps: [{ id: 'a', label: 'A', answer: 3 }], current: 'a' })), /has answer 3/, 'an answer that is not text');
+    assert.match(refusalOf(() => pick.stepRailChecked({ label: 'G', steps: GARDEN, current: 'nope' })), /current is "nope", which is not a step; fix: give the id of one of bed, soil/, 'an open step that is not there');
+    assert.match(refusalOf(() => pick.stepRailChecked({ label: 'G', steps: GARDEN, current: 'water' })), /current is "water", which is disabled/, 'an open step that cannot be opened');
+  });
+
+  test('stepRailPlace: the open step counted from one, and the one line a narrow rail shows, in the page\'s words when given', () => {
+    assert.deepStrictEqual(plain(pick.stepRailPlace(GARDEN, 'seeds')), { at: 3, count: 5, line: '3 of 5: Seeds' });
+    assert.strictEqual(pick.stepRailPlace(GARDEN, 'bed').line, '1 of 5: Bed', 'the first step is 1, not 0');
+    assert.strictEqual(pick.stepRailPlace(GARDEN, 'label', { place: 'Étape {at} sur {count} : {label}' }).line, 'Étape 5 sur 5 : Label');
+    assert.match(refusalOf(() => pick.stepRailPlace(GARDEN, 'bed', { plcae: 'x' })), /there is no word "plcae"; fix: give one of place, done, notDone, unavailable/, 'a misspelt word is refused, not ignored');
+    assert.match(refusalOf(() => pick.stepRailPlace(GARDEN, 'bed', { place: ' ' })), /word "place" is " "/, 'a blank word is refused');
+  });
+
+  test('stepRailSaid: done and the answer, not done yet, or why a step cannot be opened', () => {
+    assert.strictEqual(pick.stepRailSaid(GARDEN[0]), 'Done: Raised, 2 m');
+    assert.strictEqual(pick.stepRailSaid(GARDEN[2]), 'Not done yet');
+    assert.strictEqual(pick.stepRailSaid({ id: 'x', label: 'X', answer: 'Half chosen' }), 'Not done yet: Half chosen', 'an answer given before the step is done is still said');
+    assert.strictEqual(pick.stepRailSaid(GARDEN[3]), 'Unavailable: Choose seeds first');
+    assert.strictEqual(pick.stepRailSaid(GARDEN[0], { done: 'Fait' }), 'Fait: Raised, 2 m');
+  });
+
+  test('stepRailNeighbours: Back and Next go to the nearest step that can be opened, and to none past either end', () => {
+    assert.deepStrictEqual(plain(pick.stepRailNeighbours(GARDEN, 'seeds')), { back: 'soil', next: 'label' }, 'Next passes over the disabled step');
+    assert.deepStrictEqual(plain(pick.stepRailNeighbours(GARDEN, 'bed')), { back: null, next: 'soil' });
+    assert.deepStrictEqual(plain(pick.stepRailNeighbours(GARDEN, 'label')), { back: 'seeds', next: null }, 'Back passes over the disabled step too');
+  });
+
+  /** Twenty made-up herbs: more than the search threshold, with one that cannot be chosen. */
+  const HERBS = ['Basil', 'Chervil', 'Chives', 'Coriander', 'Dill', 'Fennel', 'Lovage', 'Marjoram', 'Mint', 'Oregano', 'Parsley', 'Rosemary', 'Sage', 'Savory', 'Sorrel', 'Tarragon', 'Thyme', 'Lemon balm', 'Hyssop', 'Bay'].map((name) => ({ id: name.toLowerCase().replace(' ', '-'), label: name, line: name.length > 5 ? 'Tall' : 'Low' }));
+  HERBS[5] = { ...HERBS[5], disabled: true, why: 'Out of season', keywords: 'anise aniseed' };
+
+  test('readingListChecked: one choice or several up to a most; refuses each malformed part by name', () => {
+    assert.deepStrictEqual(plain(pick.readingListChecked({ label: 'Herbs', rows: HERBS, selected: 'mint' })), { label: 'Herbs', rows: plain(HERBS), selected: 'mint', multiple: false, most: null });
+    assert.strictEqual(pick.readingListChecked({ label: 'Herbs', rows: HERBS }).selected, null, 'nothing chosen yet is null');
+    assert.deepStrictEqual(plain(pick.readingListChecked({ label: 'Herbs', rows: HERBS, multiple: true, most: 3 }).selected), [], 'several, nothing chosen yet, is an empty list');
+    assert.deepStrictEqual(plain(pick.readingListChecked({ label: 'Herbs', rows: [] }).rows), [], 'an empty list is allowed: the part says so in a line');
+    assert.match(refusalOf(() => pick.readingListChecked({ label: '', rows: HERBS })), /readingListChecked: label/);
+    assert.match(refusalOf(() => pick.readingListChecked({ label: 'H', rows: 'mint' })), /rows is "mint"/);
+    assert.match(refusalOf(() => pick.readingListChecked({ label: 'H', rows: [{ id: 'a', label: 'A', disabled: true }] })), /row 1 \("a"\) is disabled and does not say why/);
+    assert.match(refusalOf(() => pick.readingListChecked({ label: 'H', rows: [{ id: 'a', label: 'A', line: 4 }] })), /has line 4/);
+    assert.match(refusalOf(() => pick.readingListChecked({ label: 'H', rows: HERBS, selected: 'oak' })), /selected names "oak", which is not a row/);
+    assert.match(refusalOf(() => pick.readingListChecked({ label: 'H', rows: HERBS, selected: ['mint'] })), /selected is a list but multiple is not true/);
+    assert.match(refusalOf(() => pick.readingListChecked({ label: 'H', rows: HERBS, multiple: true, selected: 'mint' })), /selected is "mint" but multiple is true/);
+    assert.match(refusalOf(() => pick.readingListChecked({ label: 'H', rows: HERBS, multiple: true, most: 0 })), /most is 0; fix: a whole number from 1/);
+    assert.match(refusalOf(() => pick.readingListChecked({ label: 'H', rows: HERBS, most: 2 })), /most is given but multiple is not/);
+    assert.match(refusalOf(() => pick.readingListChecked({ label: 'H', rows: HERBS, multiple: true, most: 1, selected: ['mint', 'sage'] })), /2 rows are selected and most is 1/);
+  });
+
+  test('readingListShown: no search for twelve rows or fewer; past twelve, every typed word must match the label, the line or the keywords', () => {
+    const twelve = HERBS.slice(0, pick.READING_LIST_SEARCH_FROM);
+    assert.strictEqual(pick.READING_LIST_SEARCH_FROM, 12);
+    assert.deepStrictEqual(plain(pick.readingListShown(twelve, 'mint')), { rows: plain(twelve), isSearchShown: false, isFiltered: false }, 'twelve rows: no search, and a query left over does not hide rows');
+    const thirteen = HERBS.slice(0, pick.READING_LIST_SEARCH_FROM + 1);
+    assert.strictEqual(pick.readingListShown(thirteen, '').isSearchShown, true, 'thirteen rows: a search');
+    assert.deepStrictEqual(pick.readingListShown(HERBS, 'MINT').rows.map((row) => row.id), ['mint'], 'any case');
+    assert.deepStrictEqual(pick.readingListShown(HERBS, 'tall s').rows.map((row) => row.id), ['chives', 'fennel', 'parsley', 'rosemary', 'savory', 'sorrel', 'hyssop'], 'every word, across the label, the line and the keywords');
+    assert.deepStrictEqual(pick.readingListShown(HERBS, 'aniseed').rows.map((row) => row.id), ['fennel'], 'keywords are searched though never drawn');
+    assert.deepStrictEqual(plain(pick.readingListShown(HERBS, 'zzz')), { rows: [], isSearchShown: true, isFiltered: true });
+    assert.strictEqual(pick.readingListShown(HERBS, '').isFiltered, false, 'an empty query filters nothing');
+    assert.strictEqual(pick.readingListShown(twelve, '', { searchFrom: 3 }).isSearchShown, true, 'the threshold is the page\'s to lower');
+  });
+
+  test('readingListLimited: at the most, every row not chosen is disabled and says why; below it, rows are untouched', () => {
+    const rows = HERBS.slice(0, 4);
+    assert.strictEqual(pick.readingListLimited(rows, ['basil'], 2), rows, 'below the most: the same rows');
+    assert.strictEqual(pick.readingListLimited(rows, ['basil', 'dill'], null), rows, 'no most: the same rows');
+    const full = pick.readingListLimited(rows, ['basil', 'chives'], 2);
+    assert.deepStrictEqual(full.map((row) => [row.id, row.disabled === true, row.why || '']), [['basil', false, ''], ['chervil', true, 'Already 2 chosen'], ['chives', false, ''], ['coriander', true, 'Already 2 chosen']]);
+    assert.strictEqual(pick.readingListLimited([HERBS[5], HERBS[0]], ['basil'], 1)[0].why, 'Out of season', 'a row already disabled keeps its own reason');
+    assert.strictEqual(pick.readingListLimited(rows, ['basil'], 1, { full: 'Plein ({most})' })[1].why, 'Plein (1)');
+  });
+}
+
 runner.done();

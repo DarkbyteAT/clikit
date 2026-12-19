@@ -234,6 +234,7 @@ const pick = await ctx.ui.dialog({ title: 'Bait', variant: 'sheet', body: (close
 | `ui/meter.js` | `Meter`, `Progress`, `Stat`, `Pips` |
 | `ui/tabs.js` | `Tabs` |
 | `ui/collection.js` | `Card` (a `head` for its tools and a `foot` for its buttons on a card that is not itself pressable), `List`, `Grid` (single and multiple selection) |
+| `ui/pick-logic.js` | pure. `Kit.uiLogic` again, for the step rail and the reading list: `stepRailChecked` (a named rail; a disabled step must say why; the open step must be one that can be opened), `stepRailPlace` (the open step counted from one, and the one line a lying rail shows), `stepRailSaid` (what a screen reader says after a step's name), `stepRailNeighbours` (where Back and Next go, past steps that wait), `readingListChecked`, `readingListShown` (a search past `READING_LIST_SEARCH_FROM`, twelve, rows, over each row's label, line and keywords), `readingListLimited` (at the most, every row not chosen says why), `pickWords` (a page's own words over `STEP_RAIL_WORDS` and `READING_LIST_WORDS`, a misspelt word refused) |
 | `ui/field.js` | `TextField` (with a number field's `min`, `max` and `step`, `inputMode`, `required`, `disabled` and `onChange` for a finished edit; `inputRef` gives the input itself and `onFocus` / `onBlur` pass its focus through), `TextArea` (many lines as pasted, a counted limit), `Select` (named options, the system's own picker), `FileField` (a chosen file read once and handed over as `{ name, text, bytes }`, a refusal said in words), `Toggle`, `Slider`. Every field keeps the keys typed in it from the page under it, and lets Escape and Tab go on to what holds it |
 | `ui/disclosure.js` | `Disclosure`: one line that opens and shuts (`aria-expanded`), by pointer, touch or keyboard; `variant="plain"` draws the line bare |
 | `ui/dialog.js` | `Dialog`, `Sheet`, `openDialog` (native `<dialog>`: focus trap, Escape, backdrop, focus returned) |
@@ -617,6 +618,7 @@ board-geometry  board-gestures  walk  board-picture  board-draw  board-sample  u
 board-show  area  doors  light  viewer-view  map-make  ui/plan-logic  ui/plan  ui/grid-logic  ui/grid-view
 ui/palette-logic  ui/tile-palette  plan-show  walk-show  area-show  map-make-show  viewer-show  ui/inline-form
 ui/measure  ui/rows  ui/anchored  ui/context-menu  ui/bubble  ui/window-logic  ui/bottom-sheet  ui/window
+ui/pick-logic
 games/*.js
 ui/gallery
 games/*.js
