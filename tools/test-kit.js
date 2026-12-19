@@ -2085,6 +2085,62 @@ for (const file of ['board-camera', 'board-geometry', 'walk', 'board-picture', '
     same(Array.from(open.darkness), [255, 255, 255, 255, 0, 0, 255, 255, 255], 'the rim of a range holds the real neighbours: (1, 0) is lit, off the board is dark');
     same([boardPicture.lightAt(board, [0.45, 1], 0, 0), boardPicture.lightAt(board, [0.45, 7], 1, 0), boardPicture.lightAt(board, [0.45, 1], 2, 0), boardPicture.lightAt(board, null, 0, 0), boardPicture.lightAt(board, [-1, 1], 0, 0)], [0.45, 1, 0, 1, 0]);
   });
+
+  /**
+   * The darkness (0 to 255) a softened fog is drawn with at a board point: the texel grid is laid over the board scaled up with smoothing,
+   * so a point between texel middles reads the blend of the four round it, as the canvas draws it.
+   */
+  const drawnDarknessAt = (texels, point) => {
+    const across = ((point.x - texels.x0) / texels.width) * texels.columns - 0.5, down = ((point.y - texels.y0) / texels.height) * texels.rows - 0.5;
+    const column = Math.floor(across), row = Math.floor(down), alongShare = across - column, downShare = down - row;
+    const at = (atColumn, atRow) => texels.darkness[Math.min(texels.rows - 1, Math.max(0, atRow)) * texels.columns + Math.min(texels.columns - 1, Math.max(0, atColumn))];
+    const top = at(column, row) * (1 - alongShare) + at(column + 1, row) * alongShare;
+    const bottom = at(column, row + 1) * (1 - alongShare) + at(column + 1, row + 1) * alongShare;
+    return Math.round(top * (1 - downShare) + bottom * downShare);
+  };
+  /** Two rooms split by the line x = 4: the west one seen, the east one not. A wall runs down the line with a door in it at row 2; a second wall at x = 6 stands between two cells nobody sees. */
+  const WALLED = {
+    board: () => boardFrom(['........', '........', '........', '........', '........'], [
+      ...[0, 1, 3, 4].map((y) => ({ x: 3, y, side: 'east', ...WALL })), { x: 3, y: 2, side: 'east', ...DOOR },
+      ...[0, 1, 2, 3, 4].map((y) => ({ x: 5, y, side: 'east', ...WALL })),
+    ]),
+    light: (level) => Array.from({ length: 8 * 5 }, (_unused, index) => (index % 8 < 4 ? level : 0)),
+    /** The clearest the line of a seen wall may be drawn (a quarter dark at most), and the least dark a wall line is without the walls handed in (the negative control). */
+    mostAtWall: 64, leastWithoutWalls: 200,
+  };
+  /** The softened fog of the two rooms, with the walls a viewer is shown handed in (or none, or the ones given). */
+  const walledFog = ({ shade, walls } = {}) => {
+    const board = WALLED.board(), light = WALLED.light(1);
+    const texels = boardPicture.shadeTexels(boardPicture.fog(board, light, undefined, shade), Kit.boardCamera.tilingOf(board), 4, 1e6);
+    return boardPicture.softShade(texels, { walls: walls === undefined ? boardPicture.walls(board, light) : walls });
+  };
+  test('board picture: the fog ends behind a seen wall, so the wall and its near face read clear and the ground beyond stays fully dark', () => {
+    const fogged = walledFog();
+    const atWall = drawnDarknessAt(fogged, { x: 4, y: 1.5 }), atDoor = drawnDarknessAt(fogged, { x: 4, y: 2.5 }), nearFace = drawnDarknessAt(fogged, { x: 3.9, y: 1.5 });
+    assert.ok(atWall <= WALLED.mostAtWall, 'the line of a seen wall is clear (darkness ' + atWall + ')');
+    assert.ok(atDoor <= WALLED.mostAtWall, 'and of a seen door (darkness ' + atDoor + ')');
+    assert.ok(nearFace <= WALLED.mostAtWall, 'and the ground at its near face (darkness ' + nearFace + ')');
+    same([0.5, 1, 1.5].map((beyond) => drawnDarknessAt(fogged, { x: 4 + beyond, y: 1.5 })), [255, 255, 255], 'half a cell, a cell and a cell and a half beyond the wall is fully dark');
+    const unseenTexelsLit = [];
+    for (let row = 0; row < fogged.rows; row++) {
+      for (let column = 0; column < fogged.columns; column++) {
+        const x = fogged.x0 + ((column + 0.5) * fogged.width) / fogged.columns;
+        if (x > 4.3 && fogged.darkness[row * fogged.columns + column] < 255) unseenTexelsLit.push([column, row]);
+      }
+    }
+    same(unseenTexelsLit, [], 'no texel past the foot of the wall is lit, along its whole length');
+    const without = drawnDarknessAt(walledFog({ walls: [] }), { x: 4, y: 1.5 });
+    assert.ok(without >= WALLED.leastWithoutWalls, 'with no walls handed in, the wall line is under the fog as before (darkness ' + without + '): the measure can go red');
+  });
+  test('board picture: a wall nobody sees, and a seen wall in the dark, stay under the fog', () => {
+    const fogged = walledFog();
+    same(drawnDarknessAt(fogged, { x: 6, y: 1.5 }), 255, 'the wall between two unseen cells is in no list, and dark');
+    const handedIn = walledFog({ walls: [{ x0: 6, y0: 0, x1: 6, y1: 5, kind: 'wall' }] });
+    same(drawnDarknessAt(handedIn, { x: 6, y: 1.5 }), 255, 'handed one anyway, the fog does not light it: neither side of it is seen ground');
+    const unlit = walledFog({ shade: { ambient: 0 } });
+    same([drawnDarknessAt(unlit, { x: 4, y: 1.5 }), drawnDarknessAt(unlit, { x: 3.5, y: 1.5 })], [255, 255], 'seen but with no light on it, the room and its wall stay dark');
+    assert.throws(() => boardPicture.softShade(fogged, { wallFootCells: -1 }), /wallFootCells/);
+  });
   test('board picture: overlays become cells with their rim, a path through centres, and templates as cells', () => {
     same(boardPicture.rimOf([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 1 }, { x: 1, y: 1 }]).length, 8, 'a 2 x 2 block has eight sides facing out');
     const shapes = boardPicture.overlayShapes({

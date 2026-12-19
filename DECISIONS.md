@@ -3253,3 +3253,22 @@ declarations of the maker and fragment as JSX factories, and the quiet loading o
 - **Revisit if.** A control comes to keep a plain object as its value (then `sameFollowedProp` needs a rule for it),
   a caller needs to reset a control to the same plain value it already passed after the person changed it (it must
   then own a signal), or a component needs to follow two plain props at once.
+
+## The fog ends inside a seen wall, not at its near edge
+
+**Decision.** `Kit.boardPicture.softShade` takes `options.walls`, the walls and doors a viewer is shown (`Kit.boardPicture.walls`: only those beside a
+seen cell), and the fog painter hands it the same list the walls layer draws. For each wall with lit, seen ground on exactly one side, the seen
+ground is taken to run on past the wall for the blurs and the distance to unseen ground, so it is whole right up to the wall line; the strip of the
+wall's foot on the far side (`wallFootCells`, 0.1 cells, and never less than one texel) is lit as the near side is; every other texel that was fully
+dark stays fully dark. The taken ground reaches along a wall only a foot past its ends, so it does not close a doorway beside a wall's end. Walls stay
+under the fog in `CANVAS_LAYERS`.
+**Why.** Owner playtest: line of sight did not uncover the surface of doors and walls, "maybe fog of war should be inside of obstacles, not at the
+edge of them". A boundary wall sits on the side of an unseen cell, which the soft fog kept fully dark with light starting inside seen ground, so the
+wall line was drawn 251 of 255 dark and the middle of the seen cell beside it 69; now 0 and 0 (two rooms split by a wall, measured in node).
+**Cost.** About a quarter cell past a seen wall's line is part lit (128 of 255 a quarter cell past, 255 from three eighths): with 4 texels a cell the
+edge cannot be nearer, and it lies just past the drawn foot (0.11 cells). On 9604 cells with 2368 seen walls, softShade took 407 ms against 405 ms
+without walls (node vm here, 5 runs each); that absolute figure is far above the 10.6 ms recorded earlier and was not looked into.
+**Rejected:** painting walls above the fog (a wall would show through fog wherever the filtered list were wrong; the filter in `walls` stays the one
+source of which walls a viewer is shown); making the foot strip a fixed width with no taken ground beyond it (the blur still dimmed the wall line,
+as the ramp is about a cell wide).
+**Not verified:** a phone's GPU; a wall whose two sides are both seen but one is lit and one fully dark (it is treated as a wall seen from one side).

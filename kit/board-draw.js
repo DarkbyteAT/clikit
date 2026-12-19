@@ -169,8 +169,13 @@
    *   texelsPerCell, mostTexels   a shade is an image sampled a few times a cell (more are smoother and costlier), and never more texels than mostTexels in all
    */
   const SHADE_LOOK = { texelsPerCell: 4, mostTexels: 120000 };
-  /** The shades whose edge is smoothed (Kit.boardPicture.softShade): the fog, whose seen ground ends along the cells' sides. A veil of a game master's is drawn over ground that is all there, so its cells' own edge stands. */
-  const SOFT_SHADES = new Set(['fog']);
+  /**
+   * The shades whose edge is smoothed (Kit.boardPicture.softShade), each with what it hands softShade from a frame whose range is the cells covered:
+   * the fog, whose seen ground ends along the cells' sides, and ends behind each wall the viewer sees (the walls the walls layer draws,
+   * so one list says which walls a viewer is shown). A veil of a game master's is drawn over ground that is all there, so its cells' own edge stands.
+   * @type {Object<string, function(Object): Object>}
+   */
+  const SOFT_SHADES = { fog: (frame) => ({ walls: Kit.boardPicture.walls(frame.board, frame.light, frame.range) }) };
   /**
    * How an area is drawn (Kit.boardPicture.areaRows says what is drawn: its hue, its tier, its outline). One look for every grid and
    * every area: reach, a band, a range, a template. A fill of the whole area, a feather just inside its edge, and one line round it;
@@ -1458,10 +1463,10 @@
       kept.texels = null;
       if (!kept.map.isClear && kept.map.columns && kept.map.rows) {
         // On hexagons the map is re-sampled to a texel grid over its box, so a hexagon's darkness fills the hexagon; a shade with a smoothed edge is sampled the same way on squares.
-        const isSoft = SOFT_SHADES.has(kind);
-        if (isSoft || !isSquareFrame(frame)) {
+        const softOptions = SOFT_SHADES[kind];
+        if (softOptions || !isSquareFrame(frame)) {
           const sampled = Kit.boardPicture.shadeTexels(kept.map, tiling, SHADE_LOOK.texelsPerCell, SHADE_LOOK.mostTexels);
-          kept.texels = isSoft ? Kit.boardPicture.softShade(sampled) : sampled;
+          kept.texels = softOptions ? Kit.boardPicture.softShade(sampled, softOptions({ ...frame, range: covered })) : sampled;
         }
         writeShade(kept.canvas, kept.texels || kept.map, channels);
       }

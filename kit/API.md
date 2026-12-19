@@ -20437,20 +20437,27 @@ have not seen, and the ground of a cell not seen is not drawn at all, so the see
 as it comes, that edge is a staircase of squares however soft it is made. Here the outline is the outline of a blurred picture of
 the seen ground (a diagonal of steps becomes a line, a corner is rounded), and the light comes in from nothing at that outline.
 
-What is kept: a texel that was fully dark stays fully dark (the ground of an unseen cell is never lit); a seen texel keeps the
-light its cells gave it, blurred only among seen texels so the edge does not dim it twice; no light lies on ground at the very side of
-a cell that is not seen, where the ground stops, whatever the blur says; a gap one cell wide stays a gap.
+What is kept: a texel that was fully dark stays fully dark (the ground of an unseen cell is never lit), but for the foot of a seen
+wall; a seen texel keeps the light its cells gave it, blurred only among seen texels so the edge does not dim it twice; no light lies
+on ground at the very side of a cell that is not seen, where the ground stops, whatever the blur says; a gap one cell wide stays a gap.
 
-- `texels` *{columns: number, rows: number, width: number, height: number, darkness: Uint8ClampedArray}* - from shadeTexels; not changed
+A seen wall (one of `options.walls`, which Kit.boardPicture.walls gives: only walls beside a seen cell) ends the fog inside it, not at
+its near edge: the seen ground is taken to run on past the wall, so it is whole right up to the wall line, and the strip of the wall's
+foot on the far side (`wallFootCells`, and never less than one texel) is lit as the seen side is. Past that strip the ground stays
+fully dark. A wall with neither side seen and lit (both fully dark) lights nothing, so a wall in the dark stays hidden.
+
+- `texels` *{x0: number, y0: number, columns: number, rows: number, width: number, height: number, darkness: Uint8ClampedArray}* - from shadeTexels; not changed
 - `[options]` *Object*
 - `[options.smoothCells=0.5]` *number* - the blur that rounds the outline and evens out the light levels, in cells (about its standard deviation); 0 for none
 - `[options.outlineAt=0.55]` *number* - how much of the blurred seen ground there must be for light to begin: 0.5 puts the outline where a straight edge of cells is; a little more keeps the first sliver of ground at an edge dark
 - `[options.fullAt=1]` *number* - how much of it there must be for the light to be whole (in a gap too thin to reach this, what it does reach); the nearer this is to outlineAt, the harder the edge
 - `[options.groundEdgeCells=0.25]` *number* - how far from a cell that is not seen the light takes to come in, in cells: the ground ends there, and a light there would show it end
+- `[options.walls=[]` *WallSegment[]* - ] the walls and doors the viewer sees, in board space (Kit.boardPicture.walls): the fog ends behind each
+- `[options.wallFootCells=0.1]` *number* - how far past a seen wall's line the light runs, in cells: about half the drawn foot of a wall, so the edge of the fog lies under the wall
 
-**Returns** *{columns: number, rows: number, width: number, height: number, darkness: Uint8ClampedArray}* the same grid with the new darkness (and the other fields of `texels`)
+**Returns** *{x0: number, y0: number, columns: number, rows: number, width: number, height: number, darkness: Uint8ClampedArray}* the same grid with the new darkness (and the other fields of `texels`)
 
-**Complexity** O(texels x blur width), blur width about 4 x the blur's radius in texels; a handful of passes over the texels and no allocation per texel
+**Complexity** O(texels x blur width + texels near each wall), blur width about 4 x the blur's radius in texels; a handful of passes over the texels and no allocation per texel
 
 ```js
 Kit.boardPicture.softShade(Kit.boardPicture.shadeTexels(Kit.boardPicture.fog(board, light), Kit.tiling.of('square'), 4, 120000)) // the fog of `light`, smooth at its edge

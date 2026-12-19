@@ -657,7 +657,7 @@
 
 
   /** What softShade does when its options say nothing: the blur and the ground edge in cells, the outline and the whole light as shares of the blurred ground. */
-  const SOFT_SHADE = { smoothCells: 0.5, outlineAt: 0.55, fullAt: 1, groundEdgeCells: 0.25 };
+  const SOFT_SHADE = { smoothCells: 0.5, outlineAt: 0.55, fullAt: 1, groundEdgeCells: 0.25, walls: [], wallFootCells: 0.1 };
 
   /** Half a texel: from the middle of a texel to the side it shares with its neighbour. */
   const HALF_TEXEL = 0.5;
@@ -781,57 +781,141 @@
   };
 
   /**
+   * The texel nearest a board point, as an index into a texel grid; -1 when the point is off the grid.
+   * @param {{x0: number, y0: number, width: number, height: number, columns: number, rows: number}} texels
+   * @param {{x: number, y: number}} point  board space
+   * @returns {number}
+   */
+  const texelIndexAt = (texels, point) => {
+    const column = Math.floor(((point.x - texels.x0) / texels.width) * texels.columns), row = Math.floor(((point.y - texels.y0) / texels.height) * texels.rows);
+    return column < 0 || row < 0 || column >= texels.columns || row >= texels.rows ? -1 : row * texels.columns + column;
+  };
+  /** How far from a wall's middle softShade looks, on each side, for the seen ground it stands on: this share of the wall's length, a cell's side (half: a cell's middle on squares, inside the cell on hexagons), and never past this share of a cell for a longer segment. */
+  const WALL_SIDE_LOOK = 0.5;
+  /**
+   * The fully dark texels near seen walls that softShade takes as seen ground running on past each wall, and the light each is given: the
+   * light of the seen side, read from the fog at the cell beside the wall's middle. A wall with both sides seen, or neither side lit, adds nothing.
+   * @param {{x0: number, y0: number, width: number, height: number, columns: number, rows: number, darkness: Uint8ClampedArray}} texels
+   * @param {WallSegment[]} seenWalls  board space
+   * @param {{footCells: number, reachCells: number}} reach  how far past a wall's line the foot runs (lit in the end) and the ground the blurs read (dark in the end), in cells
+   * @returns {{light: Float32Array, isFoot: Uint8Array}|null} per texel: the light taken (0: none) and 1 on a wall's foot; null when no wall adds any
+   * @complexity O(walls + texels in the box round each wall's reach)
+   */
+  const groundPastWalls = (texels, seenWalls, reach) => {
+    const { columns, rows, darkness } = texels;
+    const texelsPerCell = columns / texels.width;
+    const light = new Float32Array(darkness.length);
+    const isFoot = new Uint8Array(darkness.length);
+    let isAny = false;
+    seenWalls.forEach((wall) => {
+      const alongX = wall.x1 - wall.x0, alongY = wall.y1 - wall.y0, length = Math.hypot(alongX, alongY);
+      if (!(length > 0)) return;
+      const unitX = alongX / length, unitY = alongY / length, normalX = -unitY, normalY = unitX;
+      const middle = { x: wall.x0 + alongX / 2, y: wall.y0 + alongY / 2 }, look = Math.min(length, 1) * WALL_SIDE_LOOK;
+      const darknessBeside = (sign) => {
+        const index = texelIndexAt(texels, { x: middle.x + sign * normalX * look, y: middle.y + sign * normalY * look });
+        return index < 0 ? FULL_DARKNESS : darkness[index];
+      };
+      const onPlus = darknessBeside(1), onMinus = darknessBeside(-1);
+      // Only a wall with seen, lit ground on exactly one side has a dark side for the fog to end behind.
+      if ((onPlus < FULL_DARKNESS) === (onMinus < FULL_DARKNESS)) return;
+      const towardsDark = onPlus < FULL_DARKNESS ? -1 : 1;
+      const seenLight = 1 - Math.min(onPlus, onMinus) / FULL_DARKNESS;
+      // The texels in the box round the wall and its reach on both sides, then each tested against the strip it stands in.
+      const pad = reach.reachCells;
+      const firstColumn = Math.max(0, Math.floor((Math.min(wall.x0, wall.x1) - pad - texels.x0) * texelsPerCell));
+      const lastColumn = Math.min(columns - 1, Math.ceil((Math.max(wall.x0, wall.x1) + pad - texels.x0) * texelsPerCell));
+      const firstRow = Math.max(0, Math.floor((Math.min(wall.y0, wall.y1) - pad - texels.y0) * texelsPerCell));
+      const lastRow = Math.min(rows - 1, Math.ceil((Math.max(wall.y0, wall.y1) + pad - texels.y0) * texelsPerCell));
+      for (let row = firstRow; row <= lastRow; row++) {
+        for (let column = firstColumn; column <= lastColumn; column++) {
+          const index = row * columns + column;
+          if (darkness[index] < FULL_DARKNESS) continue;
+          const offsetX = texels.x0 + (column + HALF_TEXEL) / texelsPerCell - wall.x0, offsetY = texels.y0 + (row + HALF_TEXEL) / texelsPerCell - wall.y0;
+          const along = offsetX * unitX + offsetY * unitY;
+          const intoDark = towardsDark * (offsetX * normalX + offsetY * normalY);
+          // Along the wall it reaches only a foot past each end: further, the ground taken would close a doorway beside the wall's end.
+          if (along < -reach.footCells || along > length + reach.footCells || intoDark < -reach.footCells || intoDark > reach.reachCells) continue;
+          light[index] = Math.max(light[index], seenLight);
+          if (Math.abs(intoDark) <= reach.footCells) isFoot[index] = 1;
+          isAny = true;
+        }
+      }
+    });
+    return isAny ? { light, isFoot } : null;
+  };
+
+  /**
    * A fog (a darkness map sampled to texels, see shadeTexels) with its edge made smooth. The fog of a viewer is dark over every cell they
    * have not seen, and the ground of a cell not seen is not drawn at all, so the seen ground ends along the cells' own sides. Drawn
    * as it comes, that edge is a staircase of squares however soft it is made. Here the outline is the outline of a blurred picture of
    * the seen ground (a diagonal of steps becomes a line, a corner is rounded), and the light comes in from nothing at that outline.
    *
-   * What is kept: a texel that was fully dark stays fully dark (the ground of an unseen cell is never lit); a seen texel keeps the
-   * light its cells gave it, blurred only among seen texels so the edge does not dim it twice; no light lies on ground at the very side of
-   * a cell that is not seen, where the ground stops, whatever the blur says; a gap one cell wide stays a gap.
+   * What is kept: a texel that was fully dark stays fully dark (the ground of an unseen cell is never lit), but for the foot of a seen
+   * wall; a seen texel keeps the light its cells gave it, blurred only among seen texels so the edge does not dim it twice; no light lies
+   * on ground at the very side of a cell that is not seen, where the ground stops, whatever the blur says; a gap one cell wide stays a gap.
    *
-   * @param {{columns: number, rows: number, width: number, height: number, darkness: Uint8ClampedArray}} texels  from shadeTexels; not changed
+   * A seen wall (one of `options.walls`, which Kit.boardPicture.walls gives: only walls beside a seen cell) ends the fog inside it, not at
+   * its near edge: the seen ground is taken to run on past the wall, so it is whole right up to the wall line, and the strip of the wall's
+   * foot on the far side (`wallFootCells`, and never less than one texel) is lit as the seen side is. Past that strip the ground stays
+   * fully dark. A wall with neither side seen and lit (both fully dark) lights nothing, so a wall in the dark stays hidden.
+   *
+   * @param {{x0: number, y0: number, columns: number, rows: number, width: number, height: number, darkness: Uint8ClampedArray}} texels  from shadeTexels; not changed
    * @param {Object} [options]
    * @param {number} [options.smoothCells=0.5]   the blur that rounds the outline and evens out the light levels, in cells (about its standard deviation); 0 for none
    * @param {number} [options.outlineAt=0.55]    how much of the blurred seen ground there must be for light to begin: 0.5 puts the outline where a straight edge of cells is; a little more keeps the first sliver of ground at an edge dark
    * @param {number} [options.fullAt=1]          how much of it there must be for the light to be whole (in a gap too thin to reach this, what it does reach); the nearer this is to outlineAt, the harder the edge
    * @param {number} [options.groundEdgeCells=0.25]  how far from a cell that is not seen the light takes to come in, in cells: the ground ends there, and a light there would show it end
-   * @returns {{columns: number, rows: number, width: number, height: number, darkness: Uint8ClampedArray}} the same grid with the new darkness (and the other fields of `texels`)
-   * @throws when smoothCells is below 0, outlineAt is not between 0 and fullAt, fullAt is over 1, or groundEdgeCells is not above 0
-   * @complexity O(texels x blur width), blur width about 4 x the blur's radius in texels; a handful of passes over the texels and no allocation per texel
+   * @param {WallSegment[]} [options.walls=[]]    the walls and doors the viewer sees, in board space (Kit.boardPicture.walls): the fog ends behind each
+   * @param {number} [options.wallFootCells=0.1]  how far past a seen wall's line the light runs, in cells: about half the drawn foot of a wall, so the edge of the fog lies under the wall
+   * @returns {{x0: number, y0: number, columns: number, rows: number, width: number, height: number, darkness: Uint8ClampedArray}} the same grid with the new darkness (and the other fields of `texels`)
+   * @throws when smoothCells is below 0, outlineAt is not between 0 and fullAt, fullAt is over 1, groundEdgeCells is not above 0, or wallFootCells is below 0
+   * @complexity O(texels x blur width + texels near each wall), blur width about 4 x the blur's radius in texels; a handful of passes over the texels and no allocation per texel
    * @example Kit.boardPicture.softShade(Kit.boardPicture.shadeTexels(Kit.boardPicture.fog(board, light), Kit.tiling.of('square'), 4, 120000)) // the fog of `light`, smooth at its edge
    */
   const softShade = (texels, options = {}) => {
-    const { smoothCells, outlineAt, fullAt, groundEdgeCells } = { ...SOFT_SHADE, ...options };
+    const { smoothCells, outlineAt, fullAt, groundEdgeCells, walls: seenWalls, wallFootCells } = { ...SOFT_SHADE, ...options };
     if (!(smoothCells >= 0)) throw new Error('Kit.boardPicture.softShade: smoothCells is ' + smoothCells + '; fix: pass 0 or more cells');
     if (!(outlineAt >= 0 && outlineAt < fullAt && fullAt <= 1)) throw new Error('Kit.boardPicture.softShade: outlineAt ' + outlineAt + ' and fullAt ' + fullAt + ' are not 0 <= outlineAt < fullAt <= 1; fix: pass two shares of the blurred ground, the light beginning at the first and whole at the second');
     if (!(groundEdgeCells > 0)) throw new Error('Kit.boardPicture.softShade: groundEdgeCells is ' + groundEdgeCells + '; fix: pass more than 0 cells');
+    if (!(wallFootCells >= 0)) throw new Error('Kit.boardPicture.softShade: wallFootCells is ' + wallFootCells + '; fix: pass 0 or more cells');
     const { columns, rows, darkness } = texels;
     const texelsPerCell = columns / texels.width;
     const kernel = triangleKernel(blurRadiusOf(smoothCells * texelsPerCell));
+    const peakReach = Math.round(PEAK_REACH_CELLS * texelsPerCell);
+    // Ground taken to run on past each seen wall: far enough that the blurs and the distance read a texel at the wall's foot as deep inside seen ground.
+    const pastWalls = groundPastWalls(texels, seenWalls || [], {
+      footCells: Math.max(wallFootCells, 1 / texelsPerCell),
+      reachCells: Math.max(wallFootCells, 1 / texelsPerCell) + ((kernel.length - 1) / 2 + peakReach + 1) / texelsPerCell,
+    });
     // One index loop makes the three grids the blurs and the distance start from (a hot path: made again whenever the light changes).
     const isSolid = new Uint8Array(darkness.length);
     const seenMask = new Float32Array(darkness.length);
     const seenLight = new Float32Array(darkness.length);
     for (let index = 0; index < darkness.length; index++) {
-      if (darkness[index] >= FULL_DARKNESS) {
-        isSolid[index] = 1;
-      } else {
+      if (darkness[index] < FULL_DARKNESS) {
         seenMask[index] = 1;
         seenLight[index] = 1 - darkness[index] / FULL_DARKNESS;
+      } else if (pastWalls && pastWalls.light[index] > 0) {
+        seenMask[index] = 1;
+        seenLight[index] = pastWalls.light[index];
+      } else {
+        isSolid[index] = 1;
       }
     }
     // The seen ground as a blurred picture: its outline (where it reads `outlineAt`) is smooth, the cells' staircase blurred away.
     const groundShare = blurred(seenMask, columns, rows, kernel);
     // What the blurred ground reaches within half a cell of each texel: a thin gap never reads as thick as wide ground, and its light is whole at what it does reach.
-    const nearbyShare = highestNear(groundShare, columns, rows, Math.round(PEAK_REACH_CELLS * texelsPerCell));
+    const nearbyShare = highestNear(groundShare, columns, rows, peakReach);
     // Light of the seen texels, blurred among the seen texels only: the dark is not mixed in, as the outline is already its job.
     const lightSum = blurred(seenLight, columns, rows, kernel);
     // How far each seen texel is from a cell not seen, in cells: the chamfer distance between texel middles, less the half texel to the side they share.
     const nearest = distanceToSolid(isSolid, columns, rows);
     const softened = new Uint8ClampedArray(darkness.length);
     for (let index = 0; index < softened.length; index++) {
-      if (isSolid[index]) {
+      // Ground taken to run on past a wall is there only for the blurs: beyond the wall's foot it stays as dark as it was.
+      const isPastFoot = darkness[index] >= FULL_DARKNESS && !(pastWalls && pastWalls.isFoot[index]);
+      if (isSolid[index] || isPastFoot) {
         softened[index] = FULL_DARKNESS;
         continue;
       }

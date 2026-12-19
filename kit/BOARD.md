@@ -307,6 +307,8 @@ corner is rounded, and the light comes in from nothing at that outline over abou
 per cell. What it costs: the corners of seen ground are rounded off, ground within a cell of the edge is dimmer than before, and the fog is made from an image of
 several texels a cell (the painter's own `SHADE_LOOK`) rather than one a cell. A gap one cell wide stays lit, and so does a cell seen on its own. A game master's `veils` are over ground that is all drawn and keep their cells' own edge.
 
+**The fog ends inside a seen wall, not at its near edge.** A wall or door the viewer is shown (the walls layer's own list, `walls`: only those beside a seen cell) is drawn under the fog, so `softShade` is handed the same list: the seen ground is taken to run on past each such wall, so it is whole right up to the wall, and the strip of the wall's foot on the far side (`wallFootCells`, at least one texel) is lit as the near side is. Past that strip the ground stays fully dark. A wall with no lit, seen ground on either side lights nothing, so a wall in the dark, or one nobody has seen, stays hidden. What it costs: about a quarter cell past a seen wall's line is part lit (half dark a quarter cell past, fully dark from three eighths), past the drawn foot of the wall (0.11 cells).
+
 ## Events (intents out)
 
 Each is a callback prop and also arrives at `onIntent` with `type` set to the name in the first column.

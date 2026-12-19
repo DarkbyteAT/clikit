@@ -810,6 +810,43 @@ test('a lone seen cell, on squares and on hexagons, is lit at its middle: the so
   });
 });
 
+test('a lone seen hexagon walled on every side: each wall reads clear and the cells beyond it stay dark', () => {
+  const lone = { x: 5, y: 4 };
+  HEX_GRIDS.forEach((id) => {
+    const board = boardOn(id, Kit.edges.sidesFor(id).map((side) => ({ x: lone.x, y: lone.y, side, blocksSight: true, blocksMove: true })), FOG_BOARD.columns, FOG_BOARD.rows);
+    const light = Array.from({ length: FOG_BOARD.columns * FOG_BOARD.rows }, (_unused, index) => (index % FOG_BOARD.columns === lone.x && Math.floor(index / FOG_BOARD.columns) === lone.y ? 1 : 0));
+    const walls = boardPicture.walls(board, light);
+    assert.strictEqual(walls.length, 6, id + ': six walls round the cell');
+    const texels = boardPicture.softShade(boardPicture.shadeTexels(boardPicture.fog(board, light), boardCamera.tilingOf(board), FOG_TEXELS, 1e6), { walls });
+    const middle = tilings.of(id).centre(lone);
+    walls.forEach((wall) => {
+      const onWall = { x: (wall.x0 + wall.x1) / 2, y: (wall.y0 + wall.y1) / 2 };
+      const beyond = { x: onWall.x + (onWall.x - middle.x), y: onWall.y + (onWall.y - middle.y) };
+      assert.ok(darknessAt(texels, onWall) <= HALF_DARK / 2, id + ': the middle of a wall round the cell is clear (darkness ' + darknessAt(texels, onWall) + ')');
+      assert.strictEqual(darknessAt(texels, beyond), BLACK, id + ': the middle of the cell beyond it is fully dark');
+    });
+  });
+});
+
+test('the painter ends the fog behind the walls the viewer is shown: the same walls the walls layer draws', () => {
+  const columns = 12, rows = 10, wallX = 6;
+  const light = Array.from({ length: columns * rows }, (_unused, index) => (index % columns < wallX ? 1 : 0));
+  /** The texels the fog image leaves lit (any alpha under black), for a board with or without a wall down the line x = wallX. */
+  const litTexels = (isWalled) => {
+    let lit = 0;
+    withShadeCanvas(({ images }) => {
+      const board = boardOn('square', isWalled ? Array.from({ length: rows }, (_unused, y) => ({ x: wallX - 1, y, side: 'east', blocksSight: true, blocksMove: true })) : [], columns, rows);
+      const frame = { ...overlayFrame('square', { zoom: DESK_ZOOM, light }), board, fogChannels: [0, 0, 0] };
+      Kit.boardDraw.PAINTERS.fog(recordingContext().context, frame);
+      const image = images[images.length - 1];
+      for (let index = 3; index < image.data.length; index += 4) if (image.data[index] < BLACK) lit++;
+    });
+    return lit;
+  };
+  const open = litTexels(false), walled = litTexels(true);
+  assert.ok(walled > open, 'the fog lights more of the board when the edge of the seen ground is a wall the viewer sees (' + walled + ' lit texels against ' + open + ')');
+});
+
 test('the light levels of seen cells survive the softening: a dim room is as dim as it was inside, and a bright one is clear', () => {
   const { room, dimLevel } = FOG_CASES;
   const inRoom = (x, y) => x >= room.x0 && x <= room.x1 && y >= room.y0 && y <= room.y1;
