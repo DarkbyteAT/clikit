@@ -5399,6 +5399,45 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     assert.match(refusalOf(() => ui.Icon({ path: icons.check, name: 'check', icons })), /either path or name/, 'giving both is refused rather than silently picking one');
   });
 
+  test('breakdownRowsOf: a base shown plain, each part signed, the total plain unless asked to be signed', () => {
+    const { uiLogic } = smallPartsContext().Kit;
+    const armour = uiLogic.breakdownRowsOf({ base: { label: 'Base', amount: 10 }, terms: [{ label: 'Dexterity', amount: 2 }, { label: 'Heavy pack', amount: -1 }, { label: 'Shield', amount: 0 }], total: { label: 'Armour', amount: 11 } });
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(armour)), {
+      lines: [{ label: 'Base', shown: '10' }, { label: 'Dexterity', shown: '+2' }, { label: 'Heavy pack', shown: '\u{2212}1' }, { label: 'Shield', shown: '+0' }],
+      total: { label: 'Armour', shown: '11' },
+    }, 'a part is signed with a true minus sign; the base and the total are plain numbers');
+    const toHit = uiLogic.breakdownRowsOf({ terms: [{ label: 'Strength', amount: 3 }, { label: 'Proficiency', amount: 2 }], total: { label: 'To hit', amount: 5, signed: true } });
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(toHit.total)), { label: 'To hit', shown: '+5' }, 'a bonus made of bonuses asks for a signed total');
+    assert.strictEqual(toHit.lines[0].shown, '+3', 'with no base, the first part is a part and is signed');
+    const written = uiLogic.breakdownRowsOf({ terms: [{ label: 'Weapon', amount: '1d8' }], total: { label: 'Damage', amount: '1d8 + 3' } });
+    assert.deepStrictEqual([written.lines[0].shown, written.total.shown], ['1d8', '1d8 + 3'], 'an amount written as text is shown as written');
+    assert.strictEqual(uiLogic.breakdownRowsOf({ terms: [], base: { label: 'Speed', amount: 30 }, total: { amount: 30 } }).total.label, 'Total', 'a total without a label is called Total');
+  });
+
+  test('breakdownRowsOf: refuses what it cannot show, naming the line and the fix', () => {
+    const { uiLogic } = smallPartsContext().Kit;
+    assert.match(refusalOf(() => uiLogic.breakdownRowsOf({ terms: [{ label: 'Dexterity', amount: 2 }] })), /total.*fix/, 'a breakdown without a total');
+    assert.match(refusalOf(() => uiLogic.breakdownRowsOf({ terms: [], total: { amount: 1 } })), /nothing to add up.*fix/, 'a total made of nothing');
+    assert.match(refusalOf(() => uiLogic.breakdownRowsOf({ terms: [{ label: ' ', amount: 2 }], total: { amount: 2 } })), /terms\[0\]\.label/, 'a part without a name');
+    assert.match(refusalOf(() => uiLogic.breakdownRowsOf({ terms: [{ label: 'Luck', amount: Number.NaN }], total: { amount: 2 } })), /terms\[0\]\.amount/, 'an amount that is not a number');
+    assert.match(refusalOf(() => uiLogic.breakdownRowsOf({ terms: 'Dexterity', total: { amount: 2 } })), /terms.*list/, 'terms that are not a list');
+    assert.strictEqual(refusalOf(() => uiLogic.breakdownRowsOf({ terms: [{ label: 'Luck', amount: 1 }], total: { amount: 1 } })), '', 'the accept arm: a well-formed breakdown is not refused');
+  });
+
+  test('Breakdown: one named line per part and a total line, the amounts apart from the names', () => {
+    const { ui } = smallPartsContext().Kit;
+    const drawn = ui.readView(ui.Breakdown({ title: 'Armour', base: { label: 'Base', amount: 10 }, terms: [{ label: 'Dexterity', amount: 2 }], total: { label: 'Armour', amount: 12 } }));
+    assert.deepStrictEqual(Array.from(drawn.attributesOf('class')), ['ui-breakdown', 'ui-breakdown-title', 'ui-breakdown-lines', 'ui-breakdown-line', 'ui-breakdown-line', 'ui-breakdown-line ui-breakdown-total'], 'a title, the list, two parts and the total');
+    assert.strictEqual(drawn.text.replace(/ui-breakdown(-title|-lines|-line|-total)?|\s/g, ''), 'ArmourBase10Dexterity+2Armour12', 'the words in reading order');
+    assert.ok(Array.from(drawn.attributesOf('data-total')).length === 1, 'the total line is marked as the total');
+  });
+
+  test('Popover: a figure or a row as the trigger needs a spoken name, and a trigger and a label are not both given', () => {
+    const { ui } = smallPartsContext().Kit;
+    assert.match(refusalOf(() => ui.Popover({ trigger: '14', children: 'Base 10' })), /name.*fix/, 'a bare figure would be read as "14"; the refusal asks for a name such as "Armour 14, how it is worked out"');
+    assert.match(refusalOf(() => ui.Popover({ trigger: '14', name: 'Armour 14', label: 'Armour', children: 'Base 10' })), /either.*label.*trigger/, 'both a label and a trigger');
+  });
+
   test('Keycap: draws the key as a kbd with its own class', () => {
     const { ui } = smallPartsContext().Kit;
     const drawn = ui.readView(ui.Keycap({ keys: 'Enter' }));

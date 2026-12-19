@@ -40,6 +40,44 @@ const PHONE_WIDTH_PX = 390;
 const DOT_MOST_PX = 10;
 /** Subpixel layout rounds a box edge by up to this much, CSS pixels: marks may touch a tab's edge, not cross it. */
 const BOX_TOLERANCE_PX = 0.5;
+/** A desk's screen, CSS pixels: the popover and row checks run here as well as on the phone page. */
+const DESK_VIEWPORT = { width: 1280, height: 800 };
+/** The skins the readable-refusal check holds to its bar: the default dark glass and a light, opaque one. */
+const CONTRAST_SKINS = ['glass', 'paper'];
+/** The narrow row the row check squeezes a row to, CSS pixels: less than its label's 12rem and its button. */
+const NARROW_ROW_PX = 220;
+/** The minus sign a breakdown writes before a part below nought (U+2212), not a hyphen. */
+const MINUS_SIGN = String.fromCharCode(0x2212);
+/**
+ * In the page: `window.__wordsContrast(element)`, the contrast of an element's words against what lies behind them as a
+ * person sees it. Each translucent surface under the words is laid over the next, down to the gallery's own scene
+ * colour (0x1b2440, its BACKDROP_COLOR), and the words are faded by every opacity on the way up the page.
+ */
+const CONTRAST_IN_PAGE = `(() => {
+  const paint = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const rgba = (colour) => { paint.clearRect(0, 0, 1, 1); paint.fillStyle = '#000'; paint.fillStyle = colour; paint.fillRect(0, 0, 1, 1); const [r, g, b, a] = paint.getImageData(0, 0, 1, 1).data; return { r, g, b, a: a / 255 }; };
+  const over = (top, under, share) => ({ r: top.r * share + under.r * (1 - share), g: top.g * share + under.g * (1 - share), b: top.b * share + under.b * (1 - share) });
+  const luminance = ({ r, g, b }) => [r, g, b].map((channel) => channel / 255).map((channel) => (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4)).reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0);
+  const SCENE = { r: 0x1b, g: 0x24, b: 0x40 };
+  const surfaceUnder = (element) => {
+    const layers = [];
+    for (let each = element; each; each = each.parentElement) {
+      const colour = rgba(getComputedStyle(each).backgroundColor);
+      if (colour.a > 0) layers.push(colour);
+      if (colour.a >= 1) break;
+    }
+    return layers.reverse().reduce((under, layer) => over(layer, under, layer.a), SCENE);
+  };
+  const fadeOf = (element) => { let share = 1; for (let each = element; each; each = each.parentElement) share *= Number(getComputedStyle(each).opacity); return share; };
+  window.__wordsContrast = (element) => {
+    const under = surfaceUnder(element);
+    const ink = rgba(getComputedStyle(element).color);
+    const words = over(over(ink, under, ink.a), under, fadeOf(element));
+    const [light, dark] = [luminance(words), luminance(under)].sort((one, two) => two - one);
+    return Math.round(((light + 0.05) / (dark + 0.05)) * 10) / 10;
+  };
+  return true;
+})()`;
 
 const args = process.argv.slice(2);
 const shotsDir = args.includes('--shots') ? path.resolve(args[args.indexOf('--shots') + 1]) : null;
@@ -69,6 +107,25 @@ async function main() {
     return found;
   };
   const read = (expression) => page.evaluate(expression);
+  // What a screen reader says of an element: its computed name and description, from Chromium's accessibility tree.
+  const devtoolsForParts = await page.context().newCDPSession(page);
+  const saidOf = async (selector) => {
+    const { root } = await devtoolsForParts.send('DOM.getDocument', { depth: 0 });
+    const { nodeId } = await devtoolsForParts.send('DOM.querySelector', { nodeId: root.nodeId, selector });
+    if (!nodeId) return { missing: selector };
+    const { nodes } = await devtoolsForParts.send('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false });
+    const own = nodes[0];
+    const property = (name) => ((own.properties || []).find((each) => each.name === name) || { value: {} }).value.value;
+    return { name: own.name && own.name.value, role: own.role && own.role.value, description: own.description && own.description.value, disabled: property('disabled'), expanded: property('expanded'), selected: property('selected') };
+  };
+  await read(CONTRAST_IN_PAGE);
+  /** Opens the gallery's popover with `selector` as its trigger by a finger tap at its middle, then settles. */
+  const tapOn = async (selector) => {
+    const middle = await read(`(() => { const element = document.querySelector('${selector}'); element.scrollIntoView({ block: 'center' }); const box = element.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; })()`);
+    await page.touchscreen.tap(middle.x, middle.y);
+    await settle();
+  };
+  const openPanels = `[...document.querySelectorAll('.ui-popover:popover-open')].length`;
   /** Checks a finger drag scrolls (or, with `expected` false, does not scroll) an element. */
   const checkDrag = async (name, selector, expected = true) => {
     const report = await touchDrag(page, selector);
@@ -687,6 +744,48 @@ async function main() {
   await settle();
   const restoredWindow = (await read(windowState)).journal;
   check('window: minimize leaves only its bar, and restore brings its body back', minimizedWindow.minimized && !minimizedWindow.bodyShown && !restoredWindow.minimized && restoredWindow.bodyShown, { minimizedWindow, restoredWindow });
+  // Opened by the keyboard, the window rings its title, not its whole frame.
+  await read(`document.getElementById('gallery-window-journal').focus()`);
+  await page.keyboard.press('Escape');
+  await settle();
+  await read(`document.getElementById('gallery-open-journal').focus()`);
+  await page.keyboard.press('Enter');
+  await settle();
+  const ringFacts = await read(`(() => {
+    const node = document.getElementById('gallery-window-journal');
+    if (!node) return null;
+    const title = node.querySelector('.ui-window-title');
+    return { focusVisible: node.matches(':focus-visible'), windowRing: getComputedStyle(node).outlineStyle, titleRing: getComputedStyle(title).outlineStyle, titleRingWidth: getComputedStyle(title).outlineWidth };
+  })()`);
+  check('window: opened by the keyboard, its focus ring is on its title, not round the whole window', Boolean(ringFacts) && ringFacts.focusVisible && ringFacts.windowRing === 'none' && ringFacts.titleRing === 'solid' && ringFacts.titleRingWidth !== '0px', ringFacts);
+  // A figure in the window opens its breakdown by the keyboard, drawn whole past the window's scrolling body.
+  const pace = '#gallery-window-journal .gallery-journal-pace .ui-popover-trigger';
+  await read(`document.querySelector('${pace}').focus()`);
+  await page.keyboard.press('Enter');
+  await settle();
+  const paceFacts = await read(`(() => {
+    const panel = document.querySelector('#gallery-window-journal .gallery-journal-pace .ui-popover');
+    const body = document.querySelector('#gallery-window-journal .ui-window-body').getBoundingClientRect();
+    const box = panel.getBoundingClientRect();
+    // A corner of the panel outside the window's scrolling body: were the body cutting the panel off, that point would
+    // show whatever lies under the window instead of the panel.
+    const corners = [[box.left + 4, box.bottom - 4], [box.right - 4, box.bottom - 4], [box.right - 4, box.top + 4], [box.left + 4, box.top + 4]];
+    const isOutsideBody = ([x, y]) => y > body.bottom || y < body.top || x > body.right || x < body.left;
+    const isOnScreen = ([x, y]) => x >= 0 && y >= 0 && x < innerWidth && y < innerHeight;
+    const outside = corners.find((corner) => isOutsideBody(corner) && isOnScreen(corner)) || null;
+    const hit = outside ? document.elementFromPoint(outside[0], outside[1]) : null;
+    return { open: panel.matches(':popover-open'), outside, hitInPanel: Boolean(hit && panel.contains(hit)), panel: [box.left, box.top, box.right, box.bottom].map(Math.round), body: [body.left, body.top, body.right, body.bottom].map(Math.round) };
+  })()`);
+  check('popover: in a window, Enter on a figure opens its breakdown, drawn whole where it runs past the window\'s scrolling body', paceFacts.open && Boolean(paceFacts.outside) && paceFacts.hitInPanel, paceFacts);
+  const paceSaid = await saidOf(pace);
+  check('popover: a figure trigger is a button with the name the page gave, said to be expanded while open', paceSaid.role === 'button' && paceSaid.name === 'Pace 25, how it is worked out' && paceSaid.expanded === true, paceSaid);
+  await shot('council-phone-window-popover');
+  await page.keyboard.press('Escape');
+  await settle();
+  const paceEscaped = await read(`({ open: ${openPanels}, journal: Boolean(document.getElementById('gallery-window-journal')), focused: document.activeElement === document.querySelector('${pace}') })`);
+  check('popover: Escape closes only the popover, not the window it sits in, and the focus goes back to the figure', paceEscaped.open === 0 && paceEscaped.journal && paceEscaped.focused, paceEscaped);
+  const paceClosedSaid = await saidOf(pace);
+  check('popover: closed again, the figure is said to be collapsed', paceClosedSaid.expanded === false, paceClosedSaid);
   await shot('windows');
 
   // the bottom sheet: a phone's panel that stays open beside the board, hidden down to its tabs by its handle
@@ -890,10 +989,10 @@ async function main() {
   check('banners: the queue empties', (await read(queuedBanners)) === 0);
 
   // popover
-  await read(`document.querySelector('.gallery [popovertarget]').scrollIntoView({ block: 'center' })`);
-  await page.click('.gallery [popovertarget]');
+  await read(`document.querySelector('.gallery-drop-rates [popovertarget]').scrollIntoView({ block: 'center' })`);
+  await page.click('.gallery-drop-rates [popovertarget]');
   await settle();
-  const popoverBox = await read(`(() => { const panel = document.querySelector('.ui-popover:popover-open'); if (!panel) return null; const box = panel.getBoundingClientRect(); const button = document.querySelector('.gallery [popovertarget]').getBoundingClientRect(); return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: innerWidth, height: innerHeight, buttonTop: button.top, buttonBottom: button.bottom }; })()`);
+  const popoverBox = await read(`(() => { const panel = document.querySelector('.ui-popover:popover-open'); if (!panel) return null; const box = panel.getBoundingClientRect(); const button = document.querySelector('.gallery-drop-rates [popovertarget]').getBoundingClientRect(); return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: innerWidth, height: innerHeight, buttonTop: button.top, buttonBottom: button.bottom }; })()`);
   check('popover: opens on screen next to its button', Boolean(popoverBox) && popoverBox.left >= 0 && popoverBox.right <= popoverBox.width && popoverBox.top >= 0 && popoverBox.bottom <= popoverBox.height, popoverBox);
   const roomUnder = popoverBox && popoverBox.height - popoverBox.buttonBottom >= popoverBox.bottom - popoverBox.top;
   check('popover: under its button when there is room under it, else over it', Boolean(popoverBox) && (roomUnder ? popoverBox.top >= popoverBox.buttonBottom : popoverBox.bottom <= popoverBox.buttonTop), { popoverBox, roomUnder });
@@ -901,6 +1000,78 @@ async function main() {
   await page.keyboard.press('Escape');
   await settle();
   check('popover: Escape closes it', !(await read(`Boolean(document.querySelector('.ui-popover:popover-open'))`)));
+
+  // a figure and a whole row as the trigger: by the keyboard, by a screen reader, by touch on the phone page and on a desk
+  const guard = '.gallery-guard-figure .ui-popover-trigger';
+  const hideRow = '#gallery-skill-rows li:first-child .ui-popover-trigger';
+  const guardPanel = `document.querySelector('.gallery-guard-figure .ui-popover')`;
+  const hidePanel = `document.querySelector('#gallery-skill-rows li:first-child .ui-popover')`;
+  await read(`document.querySelector('${guard}').scrollIntoView({ block: 'center' })`);
+  await read(`document.querySelector('${guard}').focus()`);
+  await page.keyboard.press(' ');
+  await settle();
+  const guardOpen = await read(`(() => { const panel = ${guardPanel}; return { open: panel.matches(':popover-open'), lines: [...panel.querySelectorAll('.ui-breakdown-line')].map((line) => line.querySelector('dt').textContent + ' ' + line.querySelector('dd').textContent) }; })()`);
+  check('popover: Space on a focused figure opens what the number is made of, line by line, the total last', guardOpen.open && guardOpen.lines.join('|') === ['Base 10', 'Quickness +2', 'Buckler +2', 'Tired ' + MINUS_SIGN + '1', 'Guard 13'].join('|'), guardOpen);
+  await page.keyboard.press('Escape');
+  await settle();
+  check('popover: Escape closes it and gives the focus back to the figure', (await read(openPanels)) === 0 && (await read(`document.activeElement === document.querySelector('${guard}')`)), await read(`document.activeElement.className`));
+  await read(`document.querySelector('${hideRow}').focus()`);
+  await page.keyboard.press('Enter');
+  await settle();
+  check('popover: Enter on a focused row opens its breakdown', await read(`${hidePanel}.matches(':popover-open')`));
+  await page.keyboard.press('Escape');
+  await settle();
+  const guardSaid = await saidOf(guard);
+  const rowSaid = await saidOf(hideRow);
+  check('popover: a figure and a row are buttons named in full for a screen reader, said to be collapsed while shut', guardSaid.role === 'button' && guardSaid.name === 'Guard 13, how it is worked out' && guardSaid.expanded === false && rowSaid.role === 'button' && rowSaid.name === 'Hide +5, how it is worked out', { guardSaid, rowSaid });
+  const rowFill = await read(`(() => {
+    const trigger = document.querySelector('${hideRow}');
+    const item = trigger.closest('li').getBoundingClientRect();
+    const box = trigger.getBoundingClientRect();
+    const parts = [...trigger.querySelectorAll('.ui-popover-trigger-body > span')].map((part) => part.getBoundingClientRect());
+    return { itemWidth: Math.round(item.width), triggerWidth: Math.round(box.width), nameFromStart: Math.round(parts[0].left - box.left), valueFromEnd: Math.round(box.right - parts[1].right), height: Math.round(box.height) };
+  })()`);
+  check('popover: a row trigger spans its row, its name at the start and its value at the end, a finger tall', Math.abs(rowFill.itemWidth - rowFill.triggerWidth) <= 1 && rowFill.nameFromStart <= 12 && rowFill.valueFromEnd <= 12 && rowFill.height >= MIN_HIT_PX, rowFill);
+  /** Where nothing can be pressed: the middle of the popover section's own heading. */
+  const tapAside = async () => {
+    const spot = await read(`(() => { const heading = [...document.querySelectorAll('.gallery h2, .gallery h3')].find((each) => each.textContent.includes('Popover and tooltip')); heading.scrollIntoView({ block: 'center' }); const box = heading.getBoundingClientRect(); return { x: box.left + 4, y: box.top + box.height / 2 }; })()`);
+    await page.touchscreen.tap(spot.x, spot.y);
+    await settle();
+  };
+  const panelFacts = (panel) => `(() => { const panel = ${panel}; const box = panel.getBoundingClientRect(); return { open: panel.matches(':popover-open'), onScreen: box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight, others: ${openPanels} }; })()`;
+  const longRowFacts = `(() => {
+    const row = document.getElementById('gallery-row-long');
+    row.scrollIntoView({ block: 'center' });
+    const box = row.getBoundingClientRect();
+    const main = row.querySelector('.ui-row-main').getBoundingClientRect();
+    const button = row.querySelector('.ui-row-controls .ui-button').getBoundingClientRect();
+    return { rowWidth: Math.round(box.width), fromEnd: Math.round(box.right - button.right), sameLine: button.top < main.bottom - 1, under: button.top >= main.bottom - 1 };
+  })()`;
+  const viewportBefore = page.viewportSize();
+  for (const [where, size] of [['phone', viewportBefore], ['desk', DESK_VIEWPORT]]) {
+    await page.setViewportSize(size);
+    await settle();
+    await tapOn(guard);
+    const tapped = await read(panelFacts(guardPanel));
+    check(`popover (${where}): a tap on a figure opens its breakdown, whole on the screen`, tapped.open && tapped.onScreen && tapped.others === 1, tapped);
+    await shot(`council-${where}-popover-figure`);
+    await tapOn(hideRow);
+    const rowTapped = await read(panelFacts(hidePanel));
+    check(`popover (${where}): a tap on a row opens its breakdown, whole on the screen, and the open one closes`, rowTapped.open && rowTapped.onScreen && rowTapped.others === 1, rowTapped);
+    await shot(`council-${where}-popover-row`);
+    await tapAside();
+    check(`popover (${where}): a tap elsewhere closes it`, (await read(openPanels)) === 0, await read(openPanels));
+    const rowAtEnd = await read(longRowFacts);
+    check(`row (${where}): with room, a long row keeps its controls on its line, at its end`, rowAtEnd.sameLine && Math.abs(rowAtEnd.fromEnd) <= 1, rowAtEnd);
+    await shot(`council-${where}-rows`);
+  }
+  await page.setViewportSize(viewportBefore);
+  await settle();
+  await read(`(document.getElementById('gallery-row-long').style.maxWidth = '${NARROW_ROW_PX}px', true)`);
+  await settle();
+  const rowNarrow = await read(longRowFacts);
+  await read(`(document.getElementById('gallery-row-long').style.maxWidth = '', true)`);
+  check(`row: squeezed to ${NARROW_ROW_PX}px, its controls go under its label and stay at its end`, rowNarrow.under && Math.abs(rowNarrow.fromEnd) <= 1, rowNarrow);
 
   // fields
   await page.fill('#gallery-name', '');
@@ -1083,17 +1254,6 @@ async function main() {
   check('restyle: a page that resets bare button, input and textarea does not strip the pieces', underReset.summaryBorder === '1px' && underReset.summaryBackground !== 'rgba(0, 0, 0, 0)' && underReset.fieldBorder === '1px', underReset);
   check('restyle: a token set on the component changes the title size, and removing it brings the default back', restyled.sized === '27px' && restyled.after === restyled.before.title, restyled);
   // ---- step rail and reading list: a garden planned in steps ----
-  // What a screen reader says of an element: its computed name and description, from Chromium's accessibility tree.
-  const devtoolsForParts = await page.context().newCDPSession(page);
-  const saidOf = async (selector) => {
-    const { root } = await devtoolsForParts.send('DOM.getDocument', { depth: 0 });
-    const { nodeId } = await devtoolsForParts.send('DOM.querySelector', { nodeId: root.nodeId, selector });
-    if (!nodeId) return { missing: selector };
-    const { nodes } = await devtoolsForParts.send('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false });
-    const own = nodes[0];
-    const property = (name) => ((own.properties || []).find((each) => each.name === name) || { value: {} }).value.value;
-    return { name: own.name && own.name.value, role: own.role && own.role.value, description: own.description && own.description.value, disabled: property('disabled'), expanded: property('expanded'), selected: property('selected') };
-  };
   const stepButton = (index) => `#gallery-steps .ui-step-rail-step:nth-child(${index}) .ui-step-rail-button`;
   const railState = `(() => { const rail = document.getElementById('gallery-steps'); const current = rail.querySelector('[aria-current="step"]'); return { lying: rail.hasAttribute('data-lying'), open: rail.hasAttribute('data-open'), listed: rail.querySelectorAll('.ui-step-rail-step').length, current: current ? current.textContent.trim() : null, place: (rail.querySelector('.ui-step-rail-place') || {}).textContent }; })()`;
   /** On a narrow screen the rail lies along the top: its one line opens the list. */
@@ -1173,6 +1333,69 @@ async function main() {
   await read(`(${seedOption(3)}.click(), true)`);
   await settle();
   check('reading list: at the most, the count says so and a row not chosen refuses with the reason', fourth.disabled === 'true' && fourth.text.includes('Already 3 chosen') && fourth.count === '3 of 3 chosen' && (await read(`document.querySelectorAll('#gallery-seeds [aria-selected="true"]').length`)) === 3, fourth);
+  // A row that cannot be chosen is read as easily as one that can: its name and its reason at body-text contrast,
+  // upright, with no fading; it says it is unavailable by a mark before the reason and by refusing the press.
+  await read(CONTRAST_IN_PAGE);
+  const refusedFacts = `(() => {
+    const refused = [...document.querySelectorAll('#gallery-seeds [role="option"][aria-disabled="true"]')];
+    const ore = document.querySelector('.gallery [role="listbox"][aria-label="Ore"] [aria-disabled="true"]');
+    const words = (element) => [...element.querySelectorAll('b, small')];
+    return {
+      skin: document.body.dataset.skin,
+      rows: refused.length,
+      leastName: Math.min(...refused.map((row) => window.__wordsContrast(row.querySelector('.ui-reading-row-name')))),
+      leastReason: Math.min(...refused.map((row) => window.__wordsContrast(row.querySelector('.ui-reading-row-why')))),
+      reasonSlant: [...new Set(refused.map((row) => getComputedStyle(row.querySelector('.ui-reading-row-why')).fontStyle))].join(),
+      opacity: Math.min(...refused.map((row) => Number(getComputedStyle(row).opacity))),
+      marked: refused.every((row) => getComputedStyle(row.querySelector('.ui-reading-row-why'), '::before').content !== 'none'),
+      cursor: [...new Set(refused.map((row) => getComputedStyle(row).cursor))].join(),
+      leastOre: ore ? Math.min(...words(ore).map((element) => window.__wordsContrast(element))) : null,
+      oreOpacity: ore ? Number(getComputedStyle(ore).opacity) : null,
+      oreMarked: ore ? getComputedStyle(ore, '::after').content !== 'none' && getComputedStyle(ore).cursor === 'not-allowed' : false,
+    };
+  })()`;
+  for (const skinName of CONTRAST_SKINS) {
+    await press('#skin-' + skinName);
+    const refused = await read(refusedFacts);
+    console.log(`  refused row contrast (${skinName}): name ${refused.leastName}, reason ${refused.leastReason}, a list option ${refused.leastOre}`);
+    check(`reading list (${skinName}): a row that cannot be chosen keeps its name and reason at ${MIN_TEXT_CONTRAST}:1 or more, upright and unfaded`, refused.skin === skinName && refused.rows >= 2 && refused.leastName >= MIN_TEXT_CONTRAST && refused.leastReason >= MIN_TEXT_CONTRAST && refused.reasonSlant === 'normal' && refused.opacity === 1, refused);
+    check(`reading list (${skinName}): such a row is marked by a sign before its reason and a not-allowed pointer, not by fading`, refused.marked && refused.cursor === 'not-allowed', refused);
+    check(`list (${skinName}): an option that cannot be picked keeps its words at ${MIN_TEXT_CONTRAST}:1 or more, unfaded, and is marked by a sign and a not-allowed pointer`, refused.leastOre !== null && refused.leastOre >= MIN_TEXT_CONTRAST && refused.oreOpacity === 1 && refused.oreMarked, refused);
+  }
+  await press('#skin-glass');
+  // The focus ring of a row is drawn inside the row, so the scrolling box the rows sit in does not cut it off.
+  await read(`(() => { const pane = document.querySelector('#gallery-seeds .ui-reading-rows'); pane.scrollTop = 0; document.querySelector('#gallery-seeds [role="option"]').focus(); return true; })()`);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowUp');
+  await settle();
+  const ringInside = await read(`(() => {
+    const option = document.activeElement;
+    const pane = option.closest('.ui-reading-rows');
+    const style = getComputedStyle(option);
+    const reach = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth);
+    const box = option.getBoundingClientRect();
+    const clip = pane.getBoundingClientRect();
+    const ring = { left: box.left - reach, top: box.top - reach, right: box.right + reach, bottom: box.bottom + reach };
+    return { focusVisible: option.matches(':focus-visible'), first: option === pane.querySelector('[role="option"]'), ringWidth: style.outlineWidth, inside: ring.left >= clip.left && ring.top >= clip.top && ring.right <= clip.right && ring.bottom <= clip.bottom, ring, clip: [clip.left, clip.top, clip.right, clip.bottom] };
+  })()`);
+  check('reading list: the focus ring of the first row sits inside its scrolling box, so none of it is cut off', ringInside.focusVisible && ringInside.first && ringInside.ringWidth !== '0px' && ringInside.inside, ringInside);
+  // The phone picture shows refused rows: the lying rail is shut for it and the list scrolled to the first of them.
+  const railWasOpen = (await read(railState)).open;
+  if (railWasOpen) await press('#gallery-steps .ui-step-rail-place');
+  await read(`(() => { document.querySelector('#gallery-seeds [role="option"][aria-disabled="true"]').scrollIntoView({ block: 'nearest' }); document.getElementById('gallery-seeds').scrollIntoView({ block: 'center' }); return true; })()`);
+  await settle();
+  await shot('council-phone-refused-rows');
+  if (railWasOpen) await press('#gallery-steps .ui-step-rail-place');
+  const viewportForRows = page.viewportSize();
+  await page.setViewportSize(DESK_VIEWPORT);
+  await settle();
+  await read(`document.getElementById('gallery-garden').scrollIntoView({ block: 'start' })`);
+  await settle();
+  await shot('council-desk-refused-rows');
+  await page.setViewportSize(viewportForRows);
+  await settle();
+  await read(`document.getElementById('gallery-garden').scrollIntoView({ block: 'start' })`);
+  await settle();
   await shot('reading-list-seeds');
   await openRail();
   const waterNow = await saidOf(stepButton(3));
@@ -1252,7 +1475,7 @@ async function main() {
   await page.mouse.move(0, 0);
   await read(`(document.querySelector('#gallery-crate-menu .ui-menu-close').click(), true)`);
   await press('#gallery-said-crowd');
-  check('promised surface: every class kit/README.md promises for every component that installs rules through ui.css is drawn by the gallery', promised.length === 42 && absentClasses.length === 0, absentClasses);
+  check('promised surface: every class kit/README.md promises for every component that installs rules through ui.css is drawn by the gallery', promised.length === 43 && absentClasses.length === 0, absentClasses);
   check('banner: the dismiss word is the caller\'s when given and Dismiss when not', await read(`(() => { const label = (id) => document.querySelector('#' + id + ' .ui-button').textContent.trim(); return label('gallery-inline-banner') === 'Dismiss' && label('gallery-spoken-banner') === 'Fermer'; })()`));
 
   // skins and reduced motion
