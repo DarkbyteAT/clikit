@@ -17761,7 +17761,7 @@ Moves the camera and sculpts a slice of the figure once edits have stopped.
 
 Draws one frame: queued slider values become edits, the figure follows the recipe, the camera fits the box.
 
-- `frame` *{recipe: Object, area: {x: number, y: number, width: number, height: number}, size: {width: number, height: number}}* - the recipe to show, the stage box and the canvas size, in CSS pixels
+- `frame` *{recipe: Object, area: {left: number, top: number, width: number, height: number}, size: {w: number, h: number}}* - the recipe to show, the stage box and the canvas size, in CSS pixels
 
 #### `Kit.creator.stageEngine().isDrawn(recipe)`
 

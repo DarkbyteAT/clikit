@@ -163,7 +163,7 @@
       },
       /**
        * Draws one frame: queued slider values become edits, the figure follows the recipe, the camera fits the box.
-       * @param {{recipe: Object, area: {x: number, y: number, width: number, height: number}, size: {width: number, height: number}}} frame
+       * @param {{recipe: Object, area: {left: number, top: number, width: number, height: number}, size: {w: number, h: number}}} frame
        *   the recipe to show, the stage box and the canvas size, in CSS pixels
        */
       render({ recipe, area, size }) {
