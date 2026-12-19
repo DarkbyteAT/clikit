@@ -3098,3 +3098,26 @@ declarations of the maker and fragment as JSX factories, and the quiet loading o
 - **Revisit if.** A cap's label is not a key name aria-keyshortcuts can take (a chord drawn as words).
 - **Open.** `MenuRow` (`kit/ui/context-menu.js`) draws its cap the same way without `decorative`, so its key is still
   read into the row's name beside its `aria-keyshortcuts`; not changed here.
+
+## Kit UI gaps: a tooltip on keyboard focus only, and a MenuRow's key cap (`kit/ui/popover.js`, `kit/ui/context-menu.js`, `kit/ui/parts-logic.js`)
+
+- **Tooltip shows on hover and keyboard focus only.** A hover hint stayed up after a mouse press because
+  `.ui-tooltip:focus-within` matched the button the press focused, even though the pointer had left. Options: keep
+  focus-within and blur the target on pointer press (page code working around the kit, and a button still needs focus
+  after a press for keyboard use); show the tip on `:hover` and `:focus-visible` only, for a focusable wrapper or a
+  focused descendant (`:has(:focus-visible)`). Chosen: the second, and `:active` is gone as well, so a touch press
+  does not show a hover hint the owner's rule does not ask for. A mouse press still focuses the button, but
+  `:focus-visible` does not match pointer focus, so the tip hides when the pointer leaves. Cost: a touch press no
+  longer shows a tip; revisit if a phone needs a press-time hint (a pointer-type press toggle, not focus).
+- **MenuRow's key cap leaves the accessible name, as Button's did.** The cap was drawn without `decorative`, so
+  Chromium read the key into the row's name (`"Open O"`). Options: duplicate Button's key-name table and helper in
+  `context-menu.js`; move that pure decision into `kit/ui/parts-logic.js` as `Kit.uiLogic.announcedShortcut`, used by
+  both `Button` and `MenuRow`. Chosen: the shared helper (`Esc` as `Escape`, `Del` as `Delete`); `MenuRow` draws its
+  `Keycap` with `decorative` and announces the key as `aria-keyshortcuts`, while `data-keys` keeps the cap label for
+  `menuKeyAction`. This closes the open note in the row above. Cost: `Button` now declares `@needs ui/parts-logic`.
+- **Evidence.** `tools/test-kit.js` holds the Tooltip selector rule (no `:focus-within` or `:active`), the MenuRow
+  `decorative` prop and announced shortcut; `tools/test-ui.js` holds the hover, mouse-press and keyboard-focus Tooltip
+  checks and the MenuRow's computed name and shortcut from Chromium's accessibility tree. Each item was mutated in a
+  throwaway export to turn its test red.
+- **Owner rules.** No new control was invented and no hard border was added: the Tooltip only loses triggers, and the
+  MenuRow key cap only hides its text from assistive technology.
