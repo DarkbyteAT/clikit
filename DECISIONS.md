@@ -3080,3 +3080,21 @@ declarations of the maker and fragment as JSX factories, and the quiet loading o
 - **Revisit if.** A page-like environment is not its own `window`, or another kit file needs a different storage
   global.
 
+## Button: no dashed edge for unavailable, and the key cap out of the accessible name (`kit/ui/button.js`, `kit/ui/keycap.js`)
+
+- **Unavailable loses its dashed edge.** The earlier row above chose a dashed edge to tell unavailable from disabled.
+  The owner's rule is no hard borders, and Hearthside's action bar had already undone it as noise ("faded, never
+  dashed"). Unavailable stays distinct from disabled without it: it keeps focus and its press, keeps the pointer cursor,
+  and is dimmed less. Measured text contrast in the default skin by `tools/test-ui.js` (the words and the face blended
+  over the page by the button's opacity): enabled 16.6, unavailable 7.4, disabled 4.8. The check holds unavailable at
+  4.5 or more and between the other two.
+- **The key cap is not part of the name.** A drawn cap was read into the button's accessible name ("Yes, end it
+  Enter"). Options: an `aria-label` built from the children (loses rich children and fights a caller's `label`);
+  hide the cap (`aria-hidden`) and say the key as `aria-keyshortcuts`. Chosen: the second. `Keycap` takes
+  `decorative`; `Button` sets it and announces `keyShortcuts` when given, else the cap's key (`Esc` said as `Escape`,
+  `Del` as `Delete`, the KeyboardEvent key names), also while the cap is hidden, since the key still works.
+- **Evidence.** `tools/test-kit.js` reads the `decorative` prop, the cap's `aria-hidden` and the announced shortcut;
+  `tools/test-ui.js` reads the computed name and shortcut from Chromium's accessibility tree (`Confirm`, `Enter`).
+- **Revisit if.** A cap's label is not a key name aria-keyshortcuts can take (a chord drawn as words).
+- **Open.** `MenuRow` (`kit/ui/context-menu.js`) draws its cap the same way without `decorative`, so its key is still
+  read into the row's name beside its `aria-keyshortcuts`; not changed here.
