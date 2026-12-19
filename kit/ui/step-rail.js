@@ -89,7 +89,7 @@
           <span class="ui-step-rail-mark" aria-hidden="true">${step.done === true && state !== 'current' ? html`<${Icon} path=${DONE_PATH} />` : index + 1}</span>
           <span class="ui-step-rail-text">
             <span class="ui-step-rail-name" id=${nameId}>${step.label}</span>
-            ${shownLine ? html`<span class="ui-step-rail-answer" aria-hidden="true">${shownLine}</span>` : null}
+            ${shownLine ? html`<span class="ui-step-rail-answer ui-lines-cut" aria-hidden="true">${shownLine}</span>` : null}
           </span>
           <span class="ui-visually-hidden" id=${saidId}>${stepRailSaid(step, words)}</span>
         </button>
@@ -131,7 +131,9 @@
     .ui-step-rail-mark .ui-icon { width: 16px; height: 16px; }
     .ui-step-rail-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
     .ui-step-rail-name { font: 700 var(--ui-button-size) var(--display); line-height: 1.2; }
-    .ui-step-rail-answer { color: var(--dim); font-size: var(--ui-note-size); line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* An answer wraps to a second line before it is cut, so a narrow rail shows "Pea, Runner bean, Carrot" whole rather
+       than "Pea, Runner be..."; past two lines the cut ends in an ellipsis. The whole answer is in the step's description. */
+    .ui-step-rail-answer { --ui-most-lines: 2; color: var(--dim); font-size: var(--ui-note-size); line-height: 1.3; overflow-wrap: anywhere; }
     .ui-step-rail-step[data-state="current"] .ui-step-rail-button { background: var(--accent-soft); color: var(--accent); }
     .ui-step-rail-step[data-state="current"] .ui-step-rail-mark { background: var(--accent); color: var(--accent-ink); }
     .ui-step-rail-step[data-state="done"] .ui-step-rail-mark { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); }
