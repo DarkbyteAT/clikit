@@ -5,7 +5,7 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 
 ## Modules
 
-- [core.js](#corejs) (31) - Kit core: the foundation every other kit file and every game builds on.
+- [core.js](#corejs) (32) - Kit core: the foundation every other kit file and every game builds on.
 - [rng.js](#rngjs) (1) - Kit rng: a seedable random source.
 - [model.js](#modeljs) (9) - Kit model: progression as small, pure, composable pieces.
 - [meta.js](#metajs) (2) - Kit meta: progression that outlives a single run, and synergies between the things a player collects.
@@ -187,8 +187,8 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 > Does not own: anything that touches the DOM, THREE or the frame loop (see shell.js), seeded
 >        randomness (Kit.rng in rng.js) or progression models (model.js).
 >
-> Pure enough to run in node: the only browser global it reads is `localStorage`, and it copes
-> when that is missing or blocked. Unit-tested by tools/test-kit.js.
+> Pure enough to run in node: page storage is found through `Kit.storage`, which copes when there is
+> no page or storage is missing or blocked. Unit-tested by tools/test-kit.js.
 >
 > @layer primitives
 > @optional theme
@@ -529,6 +529,23 @@ _Undocumented: add a JSDoc block in the source._
 #### `Kit.clock().clear()`
 
 _Undocumented: add a JSDoc block in the source._
+
+### `Kit.storage(name = 'localStorage')`
+
+Finds one of the page's web storage areas, or null where there is no page or storage is blocked.
+Node 26 defines a global localStorage getter that prints an ExperimentalWarning when read without
+--localstorage-file, so this reads the property descriptor first: a plain value (a test stand-in)
+is safe, and only a real page's getter is read. A page has a document and is its own window.
+
+- `[name='localStorage']` *'localStorage'\|'sessionStorage'* - which storage area to find
+
+**Returns** *Storage\|null* the storage object, or null when unavailable
+
+**Complexity** O(1) time and space
+
+```js
+const store = Kit.storage(); const saved = store ? store.getItem('key') : null;
+```
 
 ### `Kit.store(namespace)`
 

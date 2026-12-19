@@ -3062,3 +3062,21 @@ declarations of the maker and fragment as JSX factories, and the quiet loading o
 - **TextField takes an `inputRef` prop, not `ref`.** Preact keeps a function component's `ref` for the component instead of putting it in props; `inputRef` reaches the input itself so a page can focus it and move the cursor to the end. `onFocus` and `onBlur` pass through beside it.
 - **A key cap can hide without changing the button's width.** Options: drop the Keycap from the tree (the button narrows under the pointer); reserve a fixed CSS width (wrong for keys of different widths); draw the same Keycap hidden with `visibility: hidden` while `keepKeycapSpace` is true and `hideKeycap` hides it (named like `hideLabel`). Chosen: the hidden Keycap, so the box and width are exactly the shown cap's. `InlineForm` forwards `submitKeys` to the submit Button's `keys`.
 - **Evidence.** `tools/test-kit.js` reads every new prop through `readView` (a small hook shim calls TextField without a page); `tools/test-ui.js` holds the focus, cursor, key cap and width behaviour in the browser; the gallery draws each case.
+
+## Page storage: descriptor first, getter only on a page (`Kit.storage`, `kit/core.js`)
+
+- **Problem.** Node 26 defines a global `localStorage` getter that prints an `ExperimentalWarning` when read without
+  `--localstorage-file`. `kit/core.js` and `kit/sfx.js` read the bare global as they loaded, so every Node program that
+  loaded the kit wrote to stderr, and Hearthside's server tests (which compare a child's stderr exactly) failed.
+- **Options.** Check for a page (`document`, or `window`) before touching the global; or read the property descriptor
+  first so a plain value (a test stand-in) is read without invoking an accessor. A `document`-only check would stop the
+  existing Node tests that give a `localStorage` stand-in without a page from writing through to it.
+- **Chosen.** `Kit.storage(name)` reads the property descriptor first: a plain value is returned, and otherwise the
+  environment must have a `document` and be its own `window` before the getter is read in a try/catch. `kit/core.js`
+  and `kit/sfx.js` both call it. Cost: O(1) time and space; a browser sees the same `localStorage` and `sessionStorage`
+  as before; Node gets null without touching the getter.
+- **Evidence.** `tools/test-kit.js` loads core and sound against throwing `localStorage` and `sessionStorage` getters
+  and spawns Node 26 to compare stderr with empty; `tools/test-ui.js` saves through `Kit.store` and reloads the page.
+- **Revisit if.** A page-like environment is not its own `window`, or another kit file needs a different storage
+  global.
+

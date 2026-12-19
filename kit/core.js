@@ -7,8 +7,8 @@
  * Does not own: anything that touches the DOM, THREE or the frame loop (see shell.js), seeded
  *        randomness (Kit.rng in rng.js) or progression models (model.js).
  *
- * Pure enough to run in node: the only browser global it reads is `localStorage`, and it copes
- * when that is missing or blocked. Unit-tested by tools/test-kit.js.
+ * Pure enough to run in node: page storage is found through `Kit.storage`, which copes when there is
+ * no page or storage is missing or blocked. Unit-tested by tools/test-kit.js.
  *
  * @layer primitives
  * @optional theme
@@ -523,10 +523,35 @@
   /** localStorage key under which every game's save lives, as one JSON object keyed by namespace. */
   const STORAGE_KEY = 'five-loop-lab';
 
+  /**
+   * Finds one of the page's web storage areas, or null where there is no page or storage is blocked.
+   * Node 26 defines a global localStorage getter that prints an ExperimentalWarning when read without
+   * --localstorage-file, so this reads the property descriptor first: a plain value (a test stand-in)
+   * is safe, and only a real page's getter is read. A page has a document and is its own window.
+   * @param {'localStorage'|'sessionStorage'} [name='localStorage'] which storage area to find
+   * @returns {Storage|null} the storage object, or null when unavailable
+   * @complexity O(1) time and space
+   * @example const store = Kit.storage(); const saved = store ? store.getItem('key') : null;
+   */
+  const storage = (name = 'localStorage') => {
+    const holder = typeof globalThis === 'undefined' ? window : globalThis;
+    const descriptor = name === 'sessionStorage' ? Object.getOwnPropertyDescriptor(holder, 'sessionStorage') : Object.getOwnPropertyDescriptor(holder, 'localStorage');
+    if (descriptor && 'value' in descriptor) return descriptor.value || null;
+    if (!holder.document || holder.window !== holder) return null;
+    try {
+      return name === 'sessionStorage' ? holder.sessionStorage || null : holder.localStorage || null;
+    } catch (error) {
+      // Storage is blocked by the page's security settings.
+      return null;
+    }
+  };
+  Object.assign(Kit, { storage });
+
   /** Reads the saved data, or an empty object when storage is missing, blocked or corrupt. */
   const loadSavedData = () => {
     try {
-      return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') || {};
+      const store = storage();
+      return JSON.parse((store && store.getItem(STORAGE_KEY)) || '{}') || {};
     } catch (error) {
       return {};
     }
@@ -537,7 +562,8 @@
   /** Writes the saved data back. Failure (private mode, quota) is ignored: the game keeps working in memory. */
   const flushSavedData = () => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(savedData));
+      const store = storage();
+      if (store) store.setItem(STORAGE_KEY, JSON.stringify(savedData));
     } catch (error) {
       // Storage is unavailable; `savedData` still serves reads for this session.
     }

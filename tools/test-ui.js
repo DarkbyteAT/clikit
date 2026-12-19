@@ -1016,6 +1016,15 @@ async function main() {
   await page.waitForTimeout(500);
   check('leaving a game closes its dialogs and notices and returns to the menu', await read(`!document.getElementById('menu').hidden && !document.querySelector('dialog[open]') && !document.querySelector('.ui-toast')`));
 
+  // ---- saved data ----
+  await read(`(Kit.store('storage-test').set('best', 42), true)`);
+  const savedToStorage = await read(`JSON.parse(localStorage.getItem('five-loop-lab') || '{}')['storage-test']`);
+  check('saved data: Kit.store saves through to localStorage', savedToStorage && savedToStorage.best === 42, savedToStorage);
+  await page.reload({ waitUntil: 'load' });
+  await settle();
+  const reloadedValue = await read(`Kit.store('storage-test').get('best')`);
+  check('saved data: a reload loads the saved values again', reloadedValue === 42, reloadedValue);
+
   check('no page errors', session.errors.length === 0, session.errors);
   await session.close();
   console.log(failures.length ? `FAILED: ${failures.length} of ${checkCount} checks` : `${checkCount} checks passed`);

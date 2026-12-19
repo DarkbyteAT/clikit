@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Unit tests for the pure kit modules (core, model, flow). Run: node tools/test-kit.js
 const fs = require('fs'), path = require('path'), vm = require('vm'), assert = require('assert');
+const { spawnSync } = require('child_process');
 const { readKit, loadOrder } = require('./dev/modules');
 const { createRunner } = require('./dev/test-run');
 const store = {};
@@ -3834,6 +3835,42 @@ test('synergy: switches on at the threshold, off when the build loses a tag, and
     assert.strictEqual(save.get('missing', 7), 7); assert.strictEqual(save.set('best', 0), 0); assert.strictEqual(save.get('best', 99), 0, 'a saved 0 is not replaced by the default');
     assert.strictEqual(Kit.store('other-game').get('best', 'none'), 'none', 'namespaces are separate');
     assert.strictEqual(JSON.parse(store['five-loop-lab'])['steward-test'].best, 0, 'written through to storage');
+  });
+  test('steward core: storage never invokes a localStorage or sessionStorage getter without a page', () => {
+    const invoked = [];
+    const standIn = { console, performance, setInterval, clearInterval };
+    ['localStorage', 'sessionStorage'].forEach((name) => {
+      Object.defineProperty(standIn, name, {
+        configurable: true,
+        get() {
+          invoked.push(name);
+          throw new Error(`${name} getter invoked`);
+        },
+      });
+    });
+    standIn.window = standIn;
+    vm.createContext(standIn);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', 'core.js'), 'utf8'), standIn, { filename: 'core.js' });
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', 'sfx.js'), 'utf8'), standIn, { filename: 'sfx.js' });
+    const pageKit = standIn.Kit;
+    pageKit.store('getter-test').set('best', 3);
+    assert.strictEqual(pageKit.store('getter-test').get('best'), 3, 'the store still works in memory without page storage');
+    pageKit.sfx.setMuted(true);
+    assert.strictEqual(pageKit.sfx.muted, true, 'the mute switch still works for the session');
+    assert.deepStrictEqual(invoked, [], 'no storage getter was invoked');
+    assert.strictEqual(pageKit.storage('localStorage'), null, 'no page: localStorage is unavailable without reading its getter');
+    assert.strictEqual(pageKit.storage('sessionStorage'), null, 'no page: sessionStorage is unavailable without reading its getter');
+  });
+  test('steward core: loading the kit in Node prints nothing to stderr', () => {
+    const nodeMajor = Number(process.versions.node.split('.')[0]);
+    if (nodeMajor < 26) {
+      console.log(`  skip: Node ${process.versions.node} has no localStorage getter warning to avoid (needs Node 26 or later)`);
+      return;
+    }
+    const modulesPath = path.join(__dirname, 'dev', 'modules.js');
+    const loaded = spawnSync(process.execPath, ['-e', `require(${JSON.stringify(modulesPath)}).load(['dice', 'sfx']);`], { encoding: 'utf8' });
+    assert.strictEqual(loaded.status, 0, `loading the kit exited ${loaded.status}: ${loaded.stderr}`);
+    assert.strictEqual(loaded.stderr, '', 'loading the kit writes nothing to stderr');
   });
   test('steward core: slotRing visits only the live window and recycles the oldest slot', () => {
     assert.throws(() => Kit.slotRing(0), /positive whole number/); assert.throws(() => Kit.slotRing(2.5), /positive whole number/);

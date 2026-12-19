@@ -39,7 +39,8 @@
 
   const readMuted = () => {
     try {
-      return localStorage.getItem(MUTE_STORAGE_KEY) === '1';
+      const store = Kit.storage();
+      return Boolean(store) && store.getItem(MUTE_STORAGE_KEY) === '1';
     } catch (error) {
       // Storage is blocked: start unmuted.
       return false;
@@ -227,7 +228,8 @@
       isMuted = shouldMute;
       if (masterGain) masterGain.gain.value = masterVolume();
       try {
-        localStorage.setItem(MUTE_STORAGE_KEY, shouldMute ? '1' : '0');
+        const store = Kit.storage();
+        if (store) store.setItem(MUTE_STORAGE_KEY, shouldMute ? '1' : '0');
       } catch (error) {
         // Storage is blocked: the choice still holds for this session.
       }
