@@ -69,8 +69,9 @@
     const limited = readingListLimited(checked.rows, chosenIds, checked.most, words);
     const shown = readingListShown(limited, query.value, searchFrom === undefined ? undefined : { searchFrom });
     const byId = (rowId) => limited.find((row) => row.id === rowId) || null;
-    // The pane reads the row in focus; with none, the row chosen last.
-    const readRow = byId(lookedAt.value) || byId(chosenIds[chosenIds.length - 1]);
+    const shownById = (rowId) => shown.rows.find((row) => row.id === rowId) || null;
+    // The pane reads the row in focus while the search still shows it; else the row chosen last.
+    const readRow = shownById(lookedAt.value) || byId(chosenIds[chosenIds.length - 1]);
     const select = (next, row) => {
       lookedAt.value = row.id;
       if (onSelect) onSelect(next, row);

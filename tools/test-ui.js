@@ -1082,9 +1082,15 @@ async function main() {
   check('step rail: Next opens the next step', (await read(railState)).current === null ? (await read(railState)).place.startsWith('2 of 5') : (await read(railState)).current.includes('Seeds'), await read(railState));
   check('reading list: sixteen rows offer a search', await read(`Boolean(document.querySelector('#gallery-seeds input[type="search"]'))`));
   const optionNames = `[...document.querySelectorAll('#gallery-seeds [role="option"] .ui-reading-row-name')].map((name) => name.textContent)`;
+  await read(`document.querySelector('#gallery-seeds [role="option"]').focus()`);
+  await settle();
+  const seedsPaneTitle = `(document.querySelector('#gallery-seeds .ui-reading-title') || {}).textContent || null`;
+  const readBeforeSearch = await read(seedsPaneTitle);
   await page.fill('#gallery-seeds input[type="search"]', 'root');
   await settle();
   check('reading list: a search keeps the rows whose name or line holds every word', (await read(optionNames)).join() === 'Carrot,Beetroot,Radish', await read(optionNames));
+  const readAfterSearch = await read(seedsPaneTitle);
+  check('reading list: the pane stops reading a row the search has hidden', readBeforeSearch === 'Pea' && readAfterSearch === null, { readBeforeSearch, readAfterSearch });
   await page.fill('#gallery-seeds input[type="search"]', 'zzz');
   await settle();
   check('reading list: a search that finds nothing says so in one line', (await read(`document.querySelector('#gallery-seeds .ui-empty').textContent.trim()`)) === 'Nothing matches "zzz".', await read(`(document.querySelector('#gallery-seeds .ui-empty') || {}).textContent`));
