@@ -4,8 +4,8 @@
  * Owns:  `Kit.uiLogic` members for the small parts: resolving an icon path (iconPathOf), checking a choice row
  *        (choiceRowChecked), where a choice row's arrow, Home and End keys move (choiceRowMoved), the heading tag
  *        for a level (headingTagOf), checking a semantic tone (toneChecked), checking how many lines words are cut
- *        to (mostLinesChecked), the aria-keyshortcuts text for a key cap (announcedShortcut) and what a key does in
- *        a menu of rows (menuKeyAction).
+ *        to (mostLinesChecked), the aria-keyshortcuts text for a key cap (announcedShortcut), what a key does in
+ *        a menu of rows (menuKeyAction) and the lines of a number's breakdown (breakdownRowsOf).
  * Does not own: any element or event (the component files beside this one draw the parts and apply these
  *        answers), or the drawings themselves (the caller's table).
  *
@@ -229,5 +229,70 @@
     return rows[keyed].disabled === true ? { focus: keyed } : { press: keyed };
   };
 
-  Object.assign(Kit.uiLogic, { iconPathOf, choiceRowChecked, choiceRowMoved, headingTagOf, toneChecked, mostLinesChecked, announcedShortcut, menuKeyAction });
+  /** The sign a breakdown puts before a part below nought: the true minus sign, not a hyphen, as type sets it. */
+  const MINUS_SIGN = '\u{2212}';
+  /** What a breakdown's total line is called when the caller names it nothing. */
+  const BREAKDOWN_TOTAL_LABEL = 'Total';
+  /** What breakdownRowsOf reads when it is called with nothing: no terms and no total, so it refuses with the fix. */
+  const NO_BREAKDOWN = /** @type {*} */ (Object.freeze({}));
+
+  /** Throw a breakdownRowsOf refusal, naming the call and the fix. @param {string} message @returns {never} */
+  function failBreakdown(message) {
+    throw new Error('Kit.uiLogic.breakdownRowsOf: ' + message);
+  }
+
+  /**
+   * One amount as a breakdown line shows it: a number signed or plain, or text exactly as written.
+   * @param {number|string} amount
+   * @param {boolean} isSigned put + before nought and above, the minus sign below
+   * @param {string} where which line it is, for the refusal
+   * @returns {string}
+   */
+  const breakdownAmountShown = (amount, isSigned, where) => {
+    if (typeof amount === 'string' && amount.trim() !== '') return amount.trim();
+    if (typeof amount !== 'number' || !Number.isFinite(amount)) failBreakdown(where + '.amount is ' + quoted(amount) + '; fix: give a finite number, or text such as "1d8" shown as written');
+    if (!isSigned) return amount < 0 ? MINUS_SIGN + Math.abs(amount) : String(amount);
+    return (amount < 0 ? MINUS_SIGN : '+') + Math.abs(amount);
+  };
+
+  /**
+   * One named line of a breakdown, checked and shown.
+   * @param {{label: string, amount: number|string}} line
+   * @param {boolean} isSigned
+   * @param {string} where
+   * @returns {{label: string, shown: string}}
+   */
+  const breakdownLineOf = (line, isSigned, where) => {
+    if (!isPlainObject(line)) failBreakdown(where + ' is ' + quoted(line) + '; fix: give { label, amount }');
+    if (!hasWords(line.label)) failBreakdown(where + '.label is ' + quoted(line.label) + '; fix: name the part, such as "Dexterity"');
+    return { label: line.label.trim(), shown: breakdownAmountShown(line.amount, isSigned, where) };
+  };
+
+  /**
+   * The lines of a number's breakdown, as D&D Beyond's and Foundry's character sheets show one under a figure: where
+   * it starts (a base such as 10, shown plain), each part added to it (signed: +2, the minus sign for -1, +0), and the
+   * total. The total is plain unless the caller asks for a sign (a bonus made of bonuses, such as +5 to hit). An
+   * amount given as text ("1d8") is shown as written. The parts are not added up here: a total may be capped or
+   * rounded by a rule this function does not know.
+   * @param {Object} breakdown
+   * @param {{label: string, amount: number|string}} [breakdown.base] where the figure starts
+   * @param {Array<{label: string, amount: number|string}>} breakdown.terms the parts, in the order they are added
+   * @param {{label?: string, amount: number|string, signed?: boolean}} breakdown.total the figure itself; label 'Total' when left out
+   * @returns {{lines: Array<{label: string, shown: string}>, total: {label: string, shown: string}}} the base first, then the parts
+   * @throws when there is no total, nothing to add up, a part without a name, or an amount that is neither a number nor text
+   * @complexity O(terms) time and space
+   * @example breakdownRowsOf({ base: { label: 'Base', amount: 10 }, terms: [{ label: 'Dexterity', amount: 2 }], total: { label: 'Armour', amount: 12 } })
+   * // { lines: [{ label: 'Base', shown: '10' }, { label: 'Dexterity', shown: '+2' }], total: { label: 'Armour', shown: '12' } }
+   */
+  const breakdownRowsOf = ({ base, terms, total } = NO_BREAKDOWN) => {
+    if (!Array.isArray(terms)) failBreakdown('terms is ' + quoted(terms) + '; fix: give a list of { label, amount }, empty when the figure is its base alone');
+    if (!isPlainObject(total)) failBreakdown('total is ' + quoted(total) + '; fix: give { label, amount }, the figure the parts make');
+    if (base === undefined && terms.length === 0) failBreakdown('there is nothing to add up: no base and no terms; fix: give the base, the parts, or both');
+    const baseLines = base === undefined ? [] : [breakdownLineOf(base, false, 'base')];
+    const partLines = terms.map((term, index) => breakdownLineOf(term, true, 'terms[' + index + ']'));
+    const totalLabel = total.label === undefined ? BREAKDOWN_TOTAL_LABEL : total.label;
+    return { lines: [...baseLines, ...partLines], total: breakdownLineOf({ label: totalLabel, amount: total.amount }, total.signed === true, 'total') };
+  };
+
+  Object.assign(Kit.uiLogic, { iconPathOf, choiceRowChecked, choiceRowMoved, headingTagOf, toneChecked, mostLinesChecked, announcedShortcut, menuKeyAction, breakdownRowsOf });
 })();
