@@ -25,6 +25,24 @@
   };
 
   /**
+   * Key cap labels that differ from the key names aria-keyshortcuts expects (the KeyboardEvent.key values); any
+   * other label is announced as written.
+   */
+  const ARIA_KEY_NAMES = { Esc: 'Escape', Del: 'Delete' };
+
+  /**
+   * The aria-keyshortcuts text for a button: its explicit shortcut, else the key its cap draws, else undefined.
+   * @param {string|undefined} shortcut the `keyShortcuts` prop, read
+   * @param {string|undefined} keyLabel the `keys` prop, read
+   * @returns {string|undefined}
+   */
+  const announcedShortcut = (shortcut, keyLabel) => {
+    if (shortcut) return shortcut;
+    if (!keyLabel) return undefined;
+    return ARIA_KEY_NAMES[keyLabel] || keyLabel;
+  };
+
+  /**
    * A button. Any prop may be a signal.
    * @param {Object} props
    * @param {'button'|'submit'|'reset'} [props.type='button'] the native button type; `submit` lets a form take the press and Enter
@@ -36,10 +54,11 @@
    * @param {boolean} [props.expanded] the open state of a button that opens a panel (aria-expanded)
    * @param {string} [props.sub] a small second line (a price, a shortcut)
    * @param {*} [props.icon] drawn before the words, as decoration only (hidden from assistive technology); usually an Icon
-   * @param {string} [props.keys] the key that does the same as the button, drawn as a Keycap after the words ("Enter")
+   * @param {string} [props.keys] the key that does the same as the button, drawn as a Keycap after the words ("Enter"); the cap is
+   *   hidden from the accessible name and the key is announced as aria-keyshortcuts instead, unless `keyShortcuts` is given
    * @param {boolean} [props.hideKeycap=false] hide the key cap drawn from `keys`, as `hideLabel` hides a field's label
    * @param {boolean} [props.keepKeycapSpace=false] while `hideKeycap` is true, keep the key cap's width in place hidden so the button does not change width when the cap shows and hides; needs `keys`
-   * @param {string} [props.keyShortcuts] the shortcut that activates the button, announced as aria-keyshortcuts and separate from the drawn key cap `keys`
+   * @param {string} [props.keyShortcuts] the shortcut that activates the button, announced as aria-keyshortcuts; overrides the key taken from `keys` and draws no cap
    * @param {string} [props.hint] a short explanation on hover and keyboard focus, drawn with Tooltip; never a sentence under the label
    * @param {function(MouseEvent): void} [props.onClick]
    * @param {function(PointerEvent): void} [props.onPointerEnter] called when the pointer enters the button
@@ -83,7 +102,7 @@
       aria-pressed=${ariaBoolean(pressed)}
       aria-expanded=${ariaBoolean(expanded)}
       aria-disabled=${isUnavailable ? 'true' : undefined}
-      aria-keyshortcuts=${read(keyShortcuts)}
+      aria-keyshortcuts=${announcedShortcut(read(keyShortcuts), keyLabel)}
       aria-busy=${isBusy ? 'true' : undefined}
       aria-label=${label}
       disabled=${Boolean(read(disabled))}
@@ -97,7 +116,7 @@
         ${isBusy ? html`<span class="ui-button-spinner" aria-hidden="true"></span>` : null}
         ${iconView && !isBusy ? html`<span class="ui-button-icon" aria-hidden="true">${iconView}</span>` : null}
         <span class="ui-button-text">${children}</span>
-        ${drawsKeycap ? html`<${Keycap} keys=${keyLabel} class="ui-button-key" />` : null}
+        ${drawsKeycap ? html`<${Keycap} keys=${keyLabel} class="ui-button-key" decorative />` : null}
       </span>
       ${read(sub) ? html`<small>${read(sub)}</small>` : null}
     </button>`;

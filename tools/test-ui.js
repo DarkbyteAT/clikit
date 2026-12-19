@@ -181,6 +181,23 @@ async function main() {
   const expandedAfter = await read(`document.getElementById('gallery-expanded').getAttribute('aria-expanded')`);
   check('button: expanded reports aria-expanded and follows a press', expandedBefore === 'false' && expandedAfter === 'true', { expandedBefore, expandedAfter });
   check('button: keyShortcuts is announced separately from the drawn key cap', (await read(`document.getElementById('gallery-shortcut').getAttribute('aria-keyshortcuts')`)) === 'Alt+K' && (await read(`Boolean(document.querySelector('#gallery-shortcut .ui-button-key'))`)) === false, await read(`document.getElementById('gallery-shortcut').getAttribute('aria-keyshortcuts')`));
+  // What a screen reader says: the computed accessible name and shortcut, from the browser's accessibility tree.
+  const devtoolsForNames = await page.context().newCDPSession(page);
+  const accessibleFacts = async (selector) => {
+    const { root } = await devtoolsForNames.send('DOM.getDocument', { depth: 0 });
+    const { nodeId } = await devtoolsForNames.send('DOM.querySelector', { nodeId: root.nodeId, selector });
+    const { nodes } = await devtoolsForNames.send('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false });
+    const own = nodes[0];
+    const shortcut = (own.properties || []).find((property) => property.name === 'keyshortcuts');
+    return { name: own.name && own.name.value, role: own.role && own.role.value, keyShortcuts: shortcut ? shortcut.value.value : undefined };
+  };
+  const confirmSaid = await accessibleFacts('#gallery-key-button');
+  check('button: a drawn key cap is not read as part of the name, and its key is announced as a shortcut', confirmSaid.role === 'button' && confirmSaid.name === 'Confirm' && confirmSaid.keyShortcuts === 'Enter', confirmSaid);
+  const capSaid = await accessibleFacts('#gallery-lose-keycap');
+  check('button: a single-letter key cap is left out of the name too', capSaid.name === 'Lose key width' && capSaid.keyShortcuts === 'K', capSaid);
+  const shortcutSaid = await accessibleFacts('#gallery-shortcut');
+  check('button: keyShortcuts with no cap is the announced shortcut and the name is the label', shortcutSaid.name === 'Shortcut' && shortcutSaid.keyShortcuts === 'Alt+K', shortcutSaid);
+  await devtoolsForNames.detach();
   await read(`document.getElementById('gallery-events-button').scrollIntoView({ block: 'center' })`);
   await settle();
   await page.hover('#gallery-events-button');

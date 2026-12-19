@@ -5553,6 +5553,20 @@ test('netting: a sheet pins its rim, links neighbours, bulges where a ball pushe
     assert.deepStrictEqual(Array.from(ui.readView(ui.Button({ keyShortcuts: 'Alt+K', children: 'Shortcut' })).attributesOf('aria-keyshortcuts')), ['Alt+K'], 'keyShortcuts is announced as aria-keyshortcuts');
   });
 
+  test('Button: a drawn key cap is hidden from the accessible name and its key is announced as aria-keyshortcuts', () => {
+    const { ui } = smallPartsContext().Kit;
+    const shortcutOf = (props) => Array.from(ui.readView(ui.Button(props)).attributesOf('aria-keyshortcuts'));
+    const capped = ui.readView(ui.Button({ keys: 'Enter', children: 'Yes, end it' }));
+    assert.strictEqual(capped.propsOf(ui.Keycap)[0].decorative, true, 'the button draws its key cap as decoration');
+    assert.deepStrictEqual(Array.from(ui.readView(ui.Keycap({ keys: 'Enter', decorative: true })).attributesOf('aria-hidden')), ['true'], 'a decorative cap is aria-hidden');
+    assert.deepStrictEqual(Array.from(ui.readView(ui.Keycap({ keys: 'Enter' })).attributesOf('aria-hidden')).filter((value) => value !== undefined), [], 'a cap on its own is still read');
+    assert.deepStrictEqual(shortcutOf({ keys: 'Enter', children: 'Yes, end it' }), ['Enter'], 'the cap\'s key is announced as the shortcut');
+    assert.deepStrictEqual(shortcutOf({ keys: 'Esc', children: 'Close' }), ['Escape'], 'a short cap label is announced by its key name');
+    assert.deepStrictEqual(shortcutOf({ keys: 'K', hideKeycap: true, children: 'Hold' }), ['K'], 'a hidden cap\'s key still works, so it is still announced');
+    assert.deepStrictEqual(shortcutOf({ keys: 'K', keyShortcuts: 'Alt+K', children: 'Both' }), ['Alt+K'], 'keyShortcuts wins over the cap\'s key');
+    assert.deepStrictEqual(shortcutOf({ children: 'Plain' }).filter((value) => value !== undefined), [], 'no cap and no keyShortcuts: no shortcut is announced');
+  });
+
   test('Button: a hidden key cap can keep its space so the button does not change width', () => {
     const { ui } = smallPartsContext().Kit;
     const shown = ui.readView(ui.Button({ keys: 'K', children: 'Hold' }));

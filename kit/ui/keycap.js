@@ -17,15 +17,17 @@
    * @param {string|Object} props.keys the key's name, such as "Enter" or "Esc"
    * @param {string} [props.class] extra CSS classes
    * @param {string} [props.id]
+   * @param {boolean} [props.decorative=false] hide the cap from assistive technology (aria-hidden), for a cap inside a control that
+   *   announces its key itself with aria-keyshortcuts, so the key's name is not read as part of the control's name
    * @throws when `keys` is not non-empty text, naming the prop and the fix
    * @example html`<${Keycap} keys="Esc" />`
    */
-  const Keycap = ({ keys, class: className, id }) => {
+  const Keycap = ({ keys, class: className, id, decorative = false }) => {
     const label = read(keys);
     if (typeof label !== 'string' || label.trim() === '') {
       throw new Error('Kit.ui.Keycap: keys is ' + JSON.stringify(label) + '; fix: pass the key\'s label as text, such as "Enter" or "Esc".');
     }
-    return html`<kbd id=${id} class=${classes('ui-keycap', className)}>${label}</kbd>`;
+    return html`<kbd id=${id} class=${classes('ui-keycap', className)} aria-hidden=${decorative ? 'true' : undefined}>${label}</kbd>`;
   };
 
   css(`

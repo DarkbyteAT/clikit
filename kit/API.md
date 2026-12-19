@@ -6813,7 +6813,7 @@ const onToggle = (event) => event.newState === 'open' && placePanelBeside(button
 > @layer presentation
 > @needs core ui ui/core
 
-### `Kit.ui.Keycap({ keys, class: className, id })`
+### `Kit.ui.Keycap({ keys, class: className, id, decorative = false })`
 
 One key cap. `keys` may be a signal.
 
@@ -6821,6 +6821,7 @@ One key cap. `keys` may be a signal.
 - `props.keys` *string\|Object* - the key's name, such as "Enter" or "Esc"
 - `[props.class]` *string* - extra CSS classes
 - `[props.id]` *string*
+- `[props.decorative=false]` *boolean* - hide the cap from assistive technology (aria-hidden), for a cap inside a control that announces its key itself with aria-keyshortcuts, so the key's name is not read as part of the control's name
 
 ```js
 html`<${Keycap} keys="Esc" />`
@@ -6909,10 +6910,10 @@ A button. Any prop may be a signal.
 - `[props.expanded]` *boolean* - the open state of a button that opens a panel (aria-expanded)
 - `[props.sub]` *string* - a small second line (a price, a shortcut)
 - `[props.icon]` *\** - drawn before the words, as decoration only (hidden from assistive technology); usually an Icon
-- `[props.keys]` *string* - the key that does the same as the button, drawn as a Keycap after the words ("Enter")
+- `[props.keys]` *string* - the key that does the same as the button, drawn as a Keycap after the words ("Enter"); the cap is hidden from the accessible name and the key is announced as aria-keyshortcuts instead, unless `keyShortcuts` is given
 - `[props.hideKeycap=false]` *boolean* - hide the key cap drawn from `keys`, as `hideLabel` hides a field's label
 - `[props.keepKeycapSpace=false]` *boolean* - while `hideKeycap` is true, keep the key cap's width in place hidden so the button does not change width when the cap shows and hides; needs `keys`
-- `[props.keyShortcuts]` *string* - the shortcut that activates the button, announced as aria-keyshortcuts and separate from the drawn key cap `keys`
+- `[props.keyShortcuts]` *string* - the shortcut that activates the button, announced as aria-keyshortcuts; overrides the key taken from `keys` and draws no cap
 - `[props.hint]` *string* - a short explanation on hover and keyboard focus, drawn with Tooltip; never a sentence under the label
 - `[props.onClick]` *function(MouseEvent): void*
 - `[props.onPointerEnter]` *function(PointerEvent): void* - called when the pointer enters the button
