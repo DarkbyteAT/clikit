@@ -15,7 +15,7 @@
 (() => {
   if (!Kit.ui.html) return;
   const { html, signal, computed, css } = Kit.ui;
-  const { ScrollPane, Button, Stack, Cluster, Empty, Meter, Progress, Stat, Pips, Tabs, Card, List, Grid, TextField, TextArea, Select, FileField, Toggle, Slider, Banner, Disclosure, Dialog, Sheet, Popover, Tooltip, ConfirmPanel, AmountStepper, GridView, TilePalette, Icon, Keycap, Chip, ChoiceRow, ActionRow, Section, Heading, Note, InlineForm, Rows, Row, Anchored, Bubble, ContextMenu, MenuRow, Window, BottomSheet, StepRail, ReadingList } = Kit.ui;
+  const { ScrollPane, Button, Stack, Cluster, Empty, Meter, Progress, Stat, Pips, Tabs, Card, List, Grid, TextField, TextArea, Select, FileField, Toggle, Slider, Banner, Disclosure, Dialog, Sheet, Popover, Breakdown, Tooltip, ConfirmPanel, AmountStepper, GridView, TilePalette, Icon, Keycap, Chip, ChoiceRow, ActionRow, Section, Heading, Note, InlineForm, Rows, Row, Anchored, Bubble, ContextMenu, MenuRow, Window, BottomSheet, StepRail, ReadingList } = Kit.ui;
   const { useRef, useMeasured } = Kit.ui;
 
   const BACKDROP_COLOR = 0x1b2440;
@@ -77,6 +77,13 @@
   }));
   /** A row limit below the demo's 5 rows, so a stepper shows the line that says how many rows it left out. */
   const DEMO_ROW_LIMITS = Object.freeze({ mostRows: 3 });
+  /** A made-up guard figure and what it is made of, opened from the figure itself. */
+  const DEMO_GUARD = Object.freeze({ base: { label: 'Base', amount: 10 }, terms: [{ label: 'Quickness', amount: 2 }, { label: 'Buckler', amount: 2 }, { label: 'Tired', amount: -1 }], total: { label: 'Guard', amount: 13 } });
+  /** Made-up skills: each row opens the bonuses it adds up. */
+  const DEMO_SKILLS = Object.freeze([
+    { id: 'hide', label: 'Hide', shown: '+5', total: 5, terms: [{ label: 'Quickness', amount: 2 }, { label: 'Practised', amount: 3 }] },
+    { id: 'climb', label: 'Climb', shown: '+1', total: 1, terms: [{ label: 'Strength', amount: 1 }] },
+  ]);
   /** The plan the first demo panel shows at an amount of points. */
   const pointPlanAt = (points) => ({
     title: 'Lift',
@@ -467,6 +474,8 @@
     { id: 'two', label: 'Day two', value: 'The mill' },
     { id: 'three', label: 'Day three', value: 'The river' },
   ]);
+  /** What the journal's pace is made of: a made-up rule, shown by a Breakdown from the figure. */
+  const DEMO_PACE = Object.freeze({ base: { label: 'Walking', amount: 30 }, terms: [{ label: 'Heavy pack', amount: -10 }, { label: 'Boots', amount: 5 }], total: { label: 'Pace', amount: 25 } });
   /** Where the demo's windows stand before anyone moves them: at the homes their classes give. */
   const WINDOWS_AT_HOME = Object.freeze({ journal: { dx: 0, dy: 0 }, lantern: { dx: 0, dy: 0 } });
 
@@ -506,6 +515,7 @@
       onClose=${closeOne('journal')}
     >
       <${Rows} label="Entries">${DEMO_ENTRIES.map((entry) => html`<${Row} key=${entry.id} label=${entry.label} value=${entry.value} />`)}<//>
+      <${Popover} class="gallery-journal-pace" name=${'Pace ' + DEMO_PACE.total.amount + ', how it is worked out'} trigger=${html`<span class="gallery-figure"><small>Pace</small><b>${DEMO_PACE.total.amount}</b></span>`}><${Breakdown} title="Pace" ...${DEMO_PACE} /><//>
       <${TextField} id="gallery-journal-note" label="Note" />
     <//>`;
     const lantern = html`<${Window}
@@ -815,9 +825,17 @@
 
           <${GallerySection} title="Popover and tooltip">
             <${Cluster}>
-              <${Popover} label="Drop rates"><p>Common 70%, rare 25%, epic 5%. Luck shifts five points toward rare.</p><//>
+              <${Popover} class="gallery-drop-rates" label="Drop rates"><p>Common 70%, rare 25%, epic 5%. Luck shifts five points toward rare.</p><//>
               <${Tooltip} text="Doubles ore for 10 seconds"><${Button}>Hover or focus me<//><//>
               <${Tooltip} text="Plain text can carry a tip too" focusable><span class="gallery-note">What is luck?</span><//>
+            <//>
+            <${Demo} caption="A figure and a whole row as the trigger: a press, a tap, or Enter or Space opens what the number is made of">
+              <${Cluster}>
+                <${Popover} class="gallery-guard-figure" name=${'Guard ' + DEMO_GUARD.total.amount + ', how it is worked out'} trigger=${html`<span class="gallery-figure"><small>Guard</small><b>${DEMO_GUARD.total.amount}</b></span>`}><${Breakdown} title="Guard" ...${DEMO_GUARD} /><//>
+              <//>
+              <${Rows} id="gallery-skill-rows" label="Skills">
+                ${DEMO_SKILLS.map((skill) => html`<li key=${skill.id}><${Popover} fill name=${skill.label + ' ' + skill.shown + ', how it is worked out'} trigger=${html`<span>${skill.label}</span><span class="gallery-figure-value">${skill.shown}</span>`}><${Breakdown} title=${skill.label} terms=${skill.terms} total=${{ label: skill.label, amount: skill.total, signed: true }} /><//></li>`)}
+              <//>
             <//>
           <//>
 
@@ -1040,6 +1058,7 @@
               <${Row} label="Torch" value="3" note="Burns for one hour"><${Button} variant="quiet">Use<//><//>
               <${Row} label="Rope" value="50 ft"><${Chip}>Coiled<//><//>
               <${Row} label="Lantern" value="1"><${Chip} tone="good">Lit<//><${Button} variant="quiet">Put out<//><//>
+              <${Row} id="gallery-row-long" label="Waxed canvas tarp" note="Keeps a camp dry through one night of rain, and folds to the size of a loaf."><${Button}>Pack<//><//>
             <//>
             <${Demo} caption="An empty list">
               <${Empty} id="gallery-empty-line" variant="line" title="Nothing in this bag yet." />
@@ -1131,6 +1150,10 @@
     .gallery-desk-piece { left: 8px; bottom: 8px; }
     .gallery-window-journal { position: absolute; left: 8px; top: 8px; --ui-window-width: 18rem; max-width: calc(100% - 16px); max-height: calc(100% - 16px); }
     .gallery-window-lantern { position: absolute; right: 8px; top: 56px; --ui-window-width: 15rem; max-width: calc(100% - 16px); }
+    .gallery-figure { display: inline-flex; flex-direction: column; align-items: center; line-height: 1.1; }
+    .gallery-figure small { color: var(--dim); font-size: var(--ui-note-size); }
+    .gallery-figure b { font: 700 22px var(--display); font-variant-numeric: tabular-nums; }
+    .gallery-figure-value { font-variant-numeric: tabular-nums; }
     .gallery-window-layer-1 { z-index: 1; }
     .gallery-window-layer-2 { z-index: 2; }
     .gallery-phone { height: 440px; width: 100%; max-width: 390px; }
