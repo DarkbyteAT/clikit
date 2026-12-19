@@ -1303,6 +1303,25 @@ async function main() {
   check('reading list: Enter chooses the row in focus, and the rail says the step is done with the answer', (await read(`document.querySelector('#gallery-beds [aria-selected="true"]').textContent`)).includes('Border') && bedDone.description === 'Done: Border', bedDone);
   await shot('reading-list-beds');
 
+  // A long answer in a narrow rail wraps to a second line before it is cut, and is cut after two.
+  const STEP_ANSWER_PROBE = Object.freeze({ widthPx: 200, twoLines: 'Pea, Runner bean, Carrot, Beetroot', manyLines: 'Pea, Runner bean, Carrot, Beetroot, Lettuce, Chard, Radish, Garlic, Onion, Leek' });
+  await read(`(() => {
+    const host = document.createElement('div');
+    host.id = 'gallery-step-answer-probe';
+    host.style.width = '${STEP_ANSWER_PROBE.widthPx}px';
+    document.body.appendChild(host);
+    const steps = [{ id: 'one', label: 'Seeds', answer: '${STEP_ANSWER_PROBE.twoLines}', done: true }, { id: 'two', label: 'More', answer: '${STEP_ANSWER_PROBE.manyLines}', done: true }, { id: 'three', label: 'Review' }];
+    window.__stepAnswerProbe = Kit.ui.mount(Kit.ui.html\`<\${Kit.ui.StepRail} label="Probe" steps=\${steps} current="three" />\`, host);
+    return true;
+  })()`);
+  await settle();
+  const answerLines = await read(`(() => {
+    const answers = [...document.querySelectorAll('#gallery-step-answer-probe .ui-step-rail-answer')];
+    return answers.map((answer) => { const lineHeight = parseFloat(getComputedStyle(answer).lineHeight); return { lines: Math.round(answer.getBoundingClientRect().height / lineHeight), cutSideways: answer.scrollWidth > answer.clientWidth + 1, cutDown: answer.scrollHeight > answer.clientHeight + 1 }; });
+  })()`);
+  await read(`(window.__stepAnswerProbe.dispose(), document.getElementById('gallery-step-answer-probe').remove(), true)`);
+  check(`step rail: in a ${STEP_ANSWER_PROBE.widthPx}px rail an answer wraps to a second line whole, and a longer one is cut after two lines`, answerLines.length === 2 && answerLines[0].lines === 2 && !answerLines[0].cutSideways && !answerLines[0].cutDown && answerLines[1].lines === 2 && answerLines[1].cutDown && !answerLines[1].cutSideways, answerLines);
+
   // the seeds: sixteen rows, so a search; up to three may be chosen
   await press('#gallery-garden-next');
   check('step rail: Next opens the next step', (await read(railState)).current === null ? (await read(railState)).place.startsWith('2 of 5') : (await read(railState)).current.includes('Seeds'), await read(railState));
