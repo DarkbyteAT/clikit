@@ -3202,7 +3202,8 @@ declarations of the maker and fragment as JSX factories, and the quiet loading o
 - **Smaller fixes from the same review.** A focused option's ring is inset, so a scrolling list cannot cut it off. A
   window that takes the focus rings its title, not its whole frame (a ring on the title, not a move of the focus, so
   Tab order and screen-reader announcements are unchanged). A Row's label asks for 12rem before it shares its line
-  and its controls stand at the row's end, wrapping under the label only when the row is narrower than that.
+  and its controls stand at the row's end, wrapping under the label only when the row is narrower than that. A
+  StepRail answer wraps to a second line before it is cut (the kit's `ui-lines-cut` at two lines), not cut on one.
 - **Evidence.** `tools/test-kit.js` holds `breakdownRowsOf`, `Breakdown` and the Popover refusals;
   `tools/test-ui.js` holds computed contrast of refused rows in two skins, the inset ring inside its scrolling box,
   the title ring, the popover by Enter, Space, Escape and touch at a phone's and a desk's size, a panel drawn whole past
