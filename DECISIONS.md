@@ -3121,3 +3121,25 @@ declarations of the maker and fragment as JSX factories, and the quiet loading o
   throwaway export to turn its test red.
 - **Owner rules.** No new control was invented and no hard border was added: the Tooltip only loses triggers, and the
   MenuRow key cap only hides its text from assistive technology.
+
+## A BottomSheet tab's mark and spoken name (`kit/ui/bottom-sheet.js`, `kit/ui/window-logic.js`)
+
+- **A BottomSheet tab's mark is a count badge or a word dot, and its spoken name can be its own.** On a 390px phone
+  with five tabs, a drawn word mark longer than about three characters ran into the next tab ("needs answer" collided
+  with "99+"), and a twelve-character mark was cut off with an ellipsis. Options: keep drawing word marks as text in a
+  capped badge (still clipped or colliding); draw a count (a number, or count text of at most three characters such as
+  `"99+"`) as a badge and a word as a small dot in its tone, put the word into the tab's spoken name and hover hint,
+  and let `name` override the spoken name. Chosen: the second. `TAB_MARK_MOST_CHARACTERS` is 3, the longest count
+  text drawn as a badge ("99+" past 99); `TAB_WORD_MARK_MOST_CHARACTERS` is 12, the longest word mark spoken and
+  hinted (such as `"needs answer"`) but never drawn as text. `bottomSheetMarkOf` classifies a mark as
+  `{ kind: 'count' | 'word', text }`, so a word cannot overflow a tab. `label` may be left out when `icon` is given,
+  and an icon-only tab must carry `name`; `name` is used as `aria-label` unchanged when given, otherwise the
+  `label, mark` wording is kept. Cost: a tab with neither label nor icon is refused, an icon-only tab without a name
+  is refused, and a word mark is a bare dot rather than text on the tab. Revisit if a product needs a word mark drawn
+  as a shape other than a dot.
+- **Evidence.** `tools/test-kit.js` holds the mark limits, the count/word classification, the dot's tone and the
+  spoken name and hover hint; `tools/test-ui.js` holds a 390px page with five tabs where no mark crosses its tab's
+  edge, the dot's size and tone, and Chromium's computed tab names including the word. Each item was mutated in a
+  throwaway export to turn its test red.
+- **Owner rules.** No new control was invented and no hard border was added: a count stays a badge and a word becomes
+  a dot in the mark's tone.
