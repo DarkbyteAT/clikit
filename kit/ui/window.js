@@ -256,7 +256,10 @@
       animation: ui-window-in .16s ease-out;
     }
     .ui-window::before { background: var(--panel); }
-    .ui-window:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    /* The window takes the focus as it opens. The ring goes on its title, not round the whole window, where it read as
+       a second frame. Inset, so the bar's edge does not cut it. */
+    .ui-window:focus-visible { outline: none; }
+    .ui-window:focus-visible > .ui-window-bar > .ui-window-title { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius); }
     .ui-window-bar { flex: none; display: flex; align-items: center; gap: 2px; min-height: var(--ui-hit); padding: 0 2px; user-select: none; -webkit-user-select: none; }
     .ui-window[data-movable="true"] > .ui-window-bar { cursor: grab; touch-action: none; }
     .ui-window-grip, .ui-window-button {
