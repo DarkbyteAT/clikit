@@ -32,6 +32,8 @@ const BUBBLE_MOST_SHARE = 0.7;
 const BUBBLE_MOST_LINES = 3;
 /** How many moves the sideways finger drag of the two-way pane is sent as: enough that the browser sees a drag, not a jump. */
 const SIDEWAYS_DRAG_STEPS = 8;
+/** The longest the look editor may take to draw its first frame, real milliseconds: a first sculpt under software GL on a loaded machine. */
+const LOOK_READY_MS = 20000;
 
 const args = process.argv.slice(2);
 const shotsDir = args.includes('--shots') ? path.resolve(args[args.indexOf('--shots') + 1]) : null;
@@ -1115,6 +1117,38 @@ async function main() {
   await press(stepButton(1));
   await openRail();
 
+  // the look editor: the character creator inside another screen
+  await read(`document.getElementById('gallery-profile').scrollIntoView({ block: 'start' })`);
+  await press('#gallery-open-look');
+  const lookReady = async () => read(`Boolean(document.querySelector('#gallery-look .cr-part[data-ready]'))`);
+  for (let waited = 0; waited < LOOK_READY_MS && !(await lookReady()); waited += SETTLE_MS) await settle();
+  const lookFacts = await read(`(() => {
+    const part = document.getElementById('gallery-look');
+    const canvas = part.querySelector('canvas');
+    const stage = part.querySelector('.cr-part-stage').getBoundingClientRect();
+    return { canvas: canvas ? [canvas.width, canvas.height] : null, stage: [Math.round(stage.width), Math.round(stage.height)], name: Boolean(part.querySelector('#cr-name')), saves: Boolean(part.querySelector('#cr-open-saves')), look: Boolean(part.querySelector('#cr-look-details')), tabs: part.querySelectorAll('[role="tab"]').length };
+  })()`);
+  check('look editor: opens inside the page and draws its first frame on a canvas of its own, sized to its stage', (await lookReady()) && lookFacts.canvas && lookFacts.canvas[0] >= lookFacts.stage[0] && lookFacts.stage[1] > 100, lookFacts);
+  check('look editor: the tabs of the creator are there, and the name, saving and look settings are left to the page', lookFacts.tabs > 3 && !lookFacts.name && !lookFacts.saves && !lookFacts.look, lookFacts);
+  const lookSaid = await saidOf('#gallery-look .cr-part');
+  const stageSaid = await saidOf('#gallery-look .cr-view');
+  check('look editor: a group named by the page, holding the stage a screen reader can turn and zoom', lookSaid.role === 'group' && lookSaid.name === 'Look' && stageSaid.name === 'Character preview', { lookSaid, stageSaid });
+  await shot('look-editor');
+  await press('#gallery-look #cr-randomize-all');
+  await settle();
+  const lookReadout = `document.getElementById('gallery-look-readout').textContent`;
+  check('look editor: an edit reaches the page as a share code', /^Edits: 1\. Look code: [1-9]\d* characters$/.test(await read(lookReadout)), await read(lookReadout));
+  check('look editor: its undo is offered after an edit', (await read(`document.querySelector('#gallery-look #cr-undo').disabled`)) === false);
+  await press('#gallery-look .cr-card[role="radio"]:nth-child(2)');
+  await settle();
+  const chosenBody = `(document.querySelector('#gallery-look .cr-card[aria-checked="true"]') || {}).textContent`;
+  const bodyBefore = await read(chosenBody);
+  await press('#gallery-open-look');
+  check('look editor: closing its window takes the part and its canvas away', !(await read(`Boolean(document.getElementById('gallery-look'))`)));
+  await press('#gallery-open-look');
+  for (let waited = 0; waited < LOOK_READY_MS && !(await lookReady()); waited += SETTLE_MS) await settle();
+  check('look editor: opened again from the page\'s code, it starts from the look the page kept', bodyBefore && (await read(chosenBody)) === bodyBefore && (await read(`document.querySelector('#gallery-look #cr-undo').disabled`)) === true, { bodyBefore, after: await read(chosenBody) });
+  await press('#gallery-open-look');
   await devtoolsForParts.detach();
 
   // The board and its rail are drawn on the board screen: tools/test-board.js holds their classes there.

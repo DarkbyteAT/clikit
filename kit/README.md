@@ -378,6 +378,7 @@ pieces first (unit-tested by `tools/test-creator.js`), then components (`tools/t
 | `creator-stage.js` | `StageGestures` (drag, pinch, wheel, keys), `StageRails`, `StageTitle`, `LookChips`, `HoldButton` |
 | `creator-panels.js` | the Setup tab (its name field, keep-and-share row and look settings drawn only where the screen has them), the saved-characters sheet, the share dialog, and `editActions` (what the Setup tab and the stage's rails do to a character) |
 | `creator-engine.js` | `stageEngine`: the moving character drawn onto any renderer into any box: the look view, the figure updated with the fewest changes, sculpting in slices of a frame, the performance player and the camera fit |
+| `creator-part.js` | `LookEditor`: the stage and the tabs as one part of another screen, on a canvas of its own sized to its stage, side by side when its container is wide and stacked when not; it hands the page a recipe and a share code after every edit, and leaves the name, saving and look settings to the page. One at a time on a page |
 | `creator-theme.js` | `Kit.creator.THEME`: the screen's own tokens, fonts and scoped CSS |
 | `creator.js` | the screen: composes the above with the stage engine on the shell's canvas, keeps a draft |
 
@@ -622,7 +623,7 @@ board-geometry  board-gestures  walk  board-picture  board-draw  board-sample  u
 board-show  area  doors  light  viewer-view  map-make  ui/plan-logic  ui/plan  ui/grid-logic  ui/grid-view
 ui/palette-logic  ui/tile-palette  plan-show  walk-show  area-show  map-make-show  viewer-show  ui/inline-form
 ui/measure  ui/rows  ui/anchored  ui/context-menu  ui/bubble  ui/window-logic  ui/bottom-sheet  ui/window
-ui/pick-logic  ui/reading-list  ui/step-rail
+creator-part  ui/pick-logic  ui/reading-list  ui/step-rail
 games/*.js
 ui/gallery
 games/*.js

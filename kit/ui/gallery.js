@@ -10,7 +10,7 @@
  * `bun tools/smoke.js gallery` and the play tools reach it like any other.
  *
  * @layer screens
- * @needs core theme tiling ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover ui/plan ui/grid-view ui/tile-palette ui/icon ui/keycap ui/chip ui/choice-row ui/action-row ui/section ui/inline-form ui/rows ui/measure ui/anchored ui/context-menu ui/bubble ui/window ui/bottom-sheet ui/pick-logic ui/step-rail ui/reading-list
+ * @needs core theme tiling ui/core ui/scroll ui/button ui/layout ui/meter ui/tabs ui/collection ui/field ui/disclosure ui/dialog ui/notice ui/popover ui/plan ui/grid-view ui/tile-palette ui/icon ui/keycap ui/chip ui/choice-row ui/action-row ui/section ui/inline-form ui/rows ui/measure ui/anchored ui/context-menu ui/bubble ui/window ui/bottom-sheet ui/pick-logic ui/step-rail ui/reading-list creator-part
  */
 (() => {
   if (!Kit.ui.html) return;
@@ -426,6 +426,35 @@
           <${Button} id="gallery-garden-next" variant="primary" disabled=${next === null} onClick=${() => (open.value = next)}>Next<//>
         <//>
       </div>
+    </div>`;
+  };
+
+  /**
+   * A pretend profile page holding the character creator's look editor as one of its parts, in a window opened from
+   * the page: what the page is handed after each edit shows under it. A component of its own, because it holds whether
+   * the window is open, where it was moved, and the last code.
+   */
+  const LookEditorDemo = () => {
+    const isOpen = Kit.ui.useSignal(false);
+    const offset = Kit.ui.useSignal({ dx: 0, dy: 0 });
+    const code = Kit.ui.useSignal('');
+    const edits = Kit.ui.useSignal(0);
+    const onChange = (recipe, shareCode) => {
+      code.value = shareCode;
+      edits.value += 1;
+    };
+    return html`<div class="gallery-demo">
+      <div id="gallery-profile" class="gallery-desk gallery-profile">
+        ${isOpen.value
+          ? html`<${Window} id="gallery-window-look" class="gallery-window-look" title="Look" offset=${offset.value} onMove=${(to) => (offset.value = to)} onClose=${() => (isOpen.value = false)}>
+              <div class="gallery-look-box"><${Kit.creator.LookEditor} id="gallery-look" label="Look" code=${code.value || undefined} onChange=${onChange} /></div>
+            <//>`
+          : null}
+      </div>
+      <${Cluster}>
+        <${Button} id="gallery-open-look" expanded=${isOpen.value} onClick=${() => (isOpen.value = !isOpen.value)}>${isOpen.value ? 'Close the look' : 'Edit the look'}<//>
+        <span class="gallery-note" id="gallery-look-readout">${edits.value ? 'Edits: ' + edits.value + '. Look code: ' + code.value.length + ' characters' : 'No edit yet'}</span>
+      <//>
     </div>`;
   };
 
@@ -1017,6 +1046,12 @@
             <${GardenStepsDemo} />
           <//>
 
+          ${Kit.creator && Kit.creator.LookEditor
+            ? html`<${GallerySection} title="Look editor inside another screen" note="The character creator's stage and tabs as one part of a page: here a profile opens it in a window. It draws on a canvas of its own, and hands the page a recipe and a share code after every edit.">
+                <${LookEditorDemo} />
+              <//>`
+            : null}
+
           <${GallerySection} title="Measured box" note="useMeasured reads a box's size and follows it as it changes, for drawing that has to fit its box.">
             <${MeasuredDemo} />
           <//>
@@ -1081,6 +1116,9 @@
     .gallery-garden-step { display: flex; flex-direction: column; gap: var(--ui-gap); min-width: 0; min-height: 0; }
     .gallery-garden-work { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; }
     .gallery-garden-work > .ui-reading-flow { flex: 1 1 0; }
+    .gallery-desk.gallery-profile { height: 600px; }
+    .gallery-window-look { position: absolute; left: 8px; top: 8px; right: 8px; --ui-window-width: 52rem; max-width: calc(100% - 16px); max-height: calc(100% - 16px); }
+    .gallery-look-box { height: 500px; max-height: 70vh; }
     .gallery-desk, .gallery-phone {
       position: relative; overflow: hidden; border-radius: var(--radius);
       background: radial-gradient(circle at 30% 70%, color-mix(in srgb, var(--ui-good) 14%, transparent), transparent 60%), var(--accent-soft);
