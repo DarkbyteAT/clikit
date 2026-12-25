@@ -1,3 +1,4 @@
+<meta charset="utf-8">
 <title>Pocket Loop Lab</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=IBM+Plex+Sans:wght@400;600&display=swap">
@@ -49,6 +50,9 @@
     text-shadow: 0 2px 0 rgba(0,0,0,.55); white-space: nowrap; animation: rise .85s ease-out forwards;
   }
   @keyframes rise { 0% { opacity: 0; transform: translate(-50%, -20%) scale(.6); } 18% { opacity: 1; transform: translate(-50%, -70%) scale(1.15); } 100% { opacity: 0; transform: translate(-50%, -260%) scale(1); } }
+
+  /* The hidden attribute must win over any display a class or id sets (.safe sets flex), or #menu stays drawn over a running game. */
+  [hidden] { display: none !important; }
 
   .safe {
     position: fixed; inset: 0; display: flex; flex-direction: column; pointer-events: none;
@@ -407,5 +411,6 @@
 <script src="games/penalty-perform.js"></script>
 <script src="games/penalty-stage.js"></script>
 <script src="games/penalty.js"></script>
+<script src="games/lantern-drift.js"></script>
 <script src="kit/shell.js"></script>
 <script src="kit/ui/menu.js"></script>
