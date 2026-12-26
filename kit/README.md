@@ -40,6 +40,9 @@ primitives                    math, bus, pool, slot ring, clock, store, registry
 | `flight.js` | `Kit.flight`: the flight of a spinning ball on a fixed step (gravity, drag, spin, wind, bounces off the ground and round bars); `trace`, `crossing` |
 | `netting.js` | `Kit.netting`: a sheet of knots joined by cords (a goal net, a banner) as points and distance links; `push` moves it out of a ball |
 | `slingshot.js` | `Kit.slingshot`: the pull-back-and-release aim gesture as numbers (pull, angle, curve) |
+| `pucks.js` | `Kit.pucks`: flat discs that slide, stop and shove each other on a round table (patches, pegs, holes, events; `trace`, `speedFor`) |
+| `facing.js` | `Kit.facing`: two people round one screen: each one's strip, the stage between, and gestures as each of them sees them |
+| `draft.js` | `Kit.draft`: picking in turn from one shared offer |
 | `seat.js` | `Kit.seat`: fixed camera seats as rules (`solve`), and promises about the picture counted per frame (`watch`) |
 | `pixel-grid.js` | `Kit.pixelGrid`: how fine a pixel-look picture should be (grain and subject size -> whole device pixels per texel) |
 | `net.js` | `Kit.net.session` (shared key -> value state over any transport, events, presence, rate-limited outbox), `Kit.net.loopback` |
@@ -132,6 +135,7 @@ Kit.pack.toText(catalog.encode(recipe));                              // an 8-ch
 | `fx.js` | `Kit.fx(ctx)`: particles, rings, frames, pops, shake, flash, floaters, hitstop, slow motion |
 | `sfx.js` | `Kit.sfx`: WebAudio synth, preset table, mute, haptic buzz |
 | `make.js` | `Kit.make(ctx)`: linear-colour materials, shapes, instancing, batches, canvas textures, stage (sky, fog, lights), glow, frame, dots |
+| `weld.js` | `Kit.weld`: many simple shapes baked into one geometry with a colour per part, so one draw call |
 | `theme.js` | `Kit.theme`: design tokens, skins, fonts and scoped CSS so each game's HUD is its own |
 | `ui.js` | `Kit.ui(ctx)`: stat, pips, progress, actions, toast, hint, modals (choose, banner, panel); adapters `shop`, `offer`, `checklist` |
 | `post.js` | `Kit.post(renderer)`: HDR bloom, vignette, exposure, ACES tone mapping, with a plain fallback |
@@ -182,6 +186,7 @@ const pick = await ctx.ui.dialog({ title: 'Bait', variant: 'sheet', body: (close
 | `ui/dialog.js` | `Dialog`, `Sheet`, `openDialog` (native `<dialog>`: focus trap, Escape, backdrop, focus returned) |
 | `ui/notice.js` | `notify` (toast queue), `announce` (banner queue) |
 | `ui/popover.js` | `Popover`, `Tooltip` |
+| `ui/seat.js` | `Seat`: a box turned to face one of two people round the screen (`Kit.facing`) |
 | `ui/gallery.js` | the component gallery screen |
 | `ui/menu.js` | loaded after the shell: the main menu's search field and scrolling list of cards |
 
@@ -213,6 +218,7 @@ pieces first (unit-tested by `tools/test-creator.js`), then components (`tools/t
 |---|---|
 | `views.js` | `Kit.views`: skill tree, inventory, reel, achievement and synergy screens generated from models |
 | `dev.js` | `Kit.debug`, development checks and the developer overlay |
+| `page.js` | `Kit.page.solo(id)`: a page that is one game, with no menu; writes the elements the shell needs |
 | `shell.js` | loaded last: renderer, frame loop, the `ctx` each game gets, launch / restart / exit, quality governor, menu |
 
 ## Script load order
@@ -236,6 +242,10 @@ ui/menu
 
 (`index.html` is the source of truth; if the two disagree, fix this page.)
 
+A page needs only the files it uses, in the same order. `../heartwood.html` is the example of a page that is one
+game: `page` and `Kit.page.solo('<id>')` come before the game's files, and `shell` is last. `pucks`, `facing`,
+`draft`, `weld`, `ui/seat` and `page` are loaded there and not by the demo page.
+
 ## What a game gets
 
 `Kit.register({ id, name, tagline, hook, color, order, theme, create(ctx) })`, where `create`
@@ -253,7 +263,7 @@ frame and bypasses the post chain; `Kit.look.view` needs that to put exact palet
    `@example` where the call shape is not obvious, `@complexity` when the cost grows with
    entities, cells, rows or messages, and a `@typedef` for each row or option shape.
 4. Validate at the entry: throw an `Error` that names the function, the cause and the fix.
-5. Add one `<script src="kit/<name>.js">` to `index.html`, after everything the file uses.
+5. Add one `<script src="kit/<name>.js">` to every page that uses it, after everything the file uses.
 6. Pure module: load it in `tools/test-kit.js`
    (`vm.runInContext(fs.readFileSync(...), sandbox, { filename })`) and add `test('name', () => { ... })`
    cases for the edges (empty input, zero length, limits), not only the happy path. Objects from

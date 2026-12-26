@@ -1434,3 +1434,30 @@ machine at load 20 to 40, so only the ratios mean anything.
   own). Ink depth steps and dither still read `uTexelWorld` alone: under perspective they stay unscaled, and
   the game sets its dither from its grid.
 - **Revisit if** a far level with hair that holds arrives (then drop `least` here), or the crowd layer above.
+
+## A game on a page of its own
+
+- **Options.** (a) A second shell for single games: small, but two frame loops and two lifecycles to keep alike. (b) Each
+  page hand-writes the elements the shell looks for: no new code, and every such page breaks when the shell gains one.
+  (c) `Kit.page.solo(id)` writes those elements and names the game; the one shell reads the name.
+- **Chosen.** (c). The page is a list of script tags. The tools read the solo id from the page, so `play`, `check`,
+  `smoke` and `sim` need no flag.
+- **Revisit if** a project wants two games on a page, or a shell without the HUD elements.
+
+## Two people at one screen
+
+- **Options.** (a) Split view with a camera each: twice the drawing, half the size. (b) One view from above with the
+  interface turned to face each person (`Kit.facing`, `Kit.ui.Seat`). (c) One upright interface: whoever sits
+  opposite reads upside down.
+- **Chosen.** (b). A gesture is turned into the seat's own directions before it is read, so one aim rule
+  (`Kit.slingshot`) serves both ends. A device with a fine pointer is taken for a monitor, and all words stay upright.
+- **Revisit if** a game needs three or four seats: `ARRANGEMENTS` in kit/facing.js would gain rows.
+
+## Sliding discs: own step or cannon.js
+
+- **Options.** `Kit.physics` (cannon.js, 3D, already in the kit): friction depends on contact solving, a state is not
+  plain data, and it needs the library in every page and test. A 2D step of our own (`Kit.pucks`): O(discs^2) a step,
+  which is nothing for a few dozen discs.
+- **Chosen.** Our own. Sliding friction is exact (distance is v^2 / 2a), a table is JSON, so save, replay, the aim line
+  and bots are the same code, and it runs in node.
+- **Revisit if** discs must stack or tip.
