@@ -9,6 +9,9 @@
  * Does not own: anything a game does with its ctx; the pieces of the ctx themselves (input.js,
  *        fx.js, ui.js, make.js, post.js, theme.js, core.js); page markup and styles (index.html).
  *
+ * On a page of one game (`Kit.page.solo`, kit/page.js) there is no menu: that game opens at once, and leaving it
+ * starts it afresh.
+ *
  * Public surface: `Kit.play(id)`, `Kit.menu()`, `Kit.current` (the live ctx, for tests and
  * tools), `Kit.lastCrash` and `Kit.post_` (test hook).
  * Needs the DOM and WebGL, so it is exercised by tools/smoke.js rather than unit tests.
@@ -188,7 +191,7 @@
    * @param {ReturnType<typeof Kit.clock>} clock
    * @param {ReturnType<typeof Kit.bus>} bus carries 'resize' (and any events the game emits itself)
    * @returns {Object} ctx: THREE, def, scene, camera, renderer, size, math, fmt, fmtTime, sfx, post, time, paused,
-   *   timeScale, on, emit, after, every, tween, pool, restart, exit, ortho, distanceForWidth, save, input, fx, theme, ui, make
+   *   timeScale, on, emit, after, wait, every, tween, pool, restart, exit, ortho, distanceForWidth, save, input, fx, theme, ui, make
    */
   function createContext(def, clock, bus) {
     const ctx = {
@@ -211,11 +214,12 @@
       on: bus.on,
       emit: bus.emit,
       after: clock.after,
+      wait: clock.wait,
       every: clock.every,
       tween: clock.tween,
       pool: Kit.pool,
       restart: () => launch(def),
-      exit: showMenu,
+      exit: goHome,
     };
 
     /**
@@ -284,6 +288,15 @@
     const notice = query('#crash');
     notice.textContent = `${def.name} hit an error: ${error.message}`;
     notice.hidden = false;
+    if (soloGame()) {
+      // Without a menu the notice is the only way back in, so it stays and a press on it starts the game again.
+      notice.textContent += ' Tap here to start again.';
+      notice.onclick = () => {
+        notice.hidden = true;
+        goHome();
+      };
+      return;
+    }
     setTimeout(() => (notice.hidden = true), CRASH_NOTICE_MS);
   }
 
@@ -444,6 +457,16 @@
     launch(attract);
   }
 
+  /** The one game of a solo page (kit/page.js), or undefined on a page with a menu. */
+  const soloGame = () => Kit.page && Kit.games.find((game) => game.id === Kit.page.soloId);
+
+  /** Where leaving a game leads: the menu, or on a page of one game that game, afresh. */
+  function goHome() {
+    const only = soloGame();
+    if (only) play(only);
+    else showMenu();
+  }
+
   /** Hides the menu and starts a game. */
   function play(def) {
     menu.hidden = true;
@@ -462,8 +485,8 @@
     if (def) play(def);
     return Boolean(def);
   };
-  /** Returns to the menu. */
-  Kit.menu = showMenu;
+  /** Returns to the menu (on a page of one game, starts it afresh). */
+  Kit.menu = goHome;
   /** Test hook: tools/smoke.js switches bloom off while playing and on for screenshots. */
   Kit.post_ = post;
   /** The live ctx of whatever is running (a game or the attract backdrop), for tests and tools. */
@@ -499,7 +522,7 @@
       Kit.sfx.play('click');
       action();
     });
-  onPress('#back', showMenu);
+  onPress('#back', goHome);
   onPress('#restart', () => {
     if (current) launch(current.def);
   });
@@ -514,6 +537,6 @@
   paintMuteButton();
 
   resize();
-  showMenu();
+  goHome();
   requestAnimationFrame(frame);
 })();

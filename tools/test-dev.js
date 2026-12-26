@@ -13,7 +13,7 @@ const { tokenize, readSource, kitExports, parseJsdoc } = require('./dev/source')
 const { RULES, lintSource, summarize } = require('./dev/lint');
 const { describeModule, renderApi } = require('./dev/docs');
 const { parseStep, parseScript, resolvePoint, editDistance } = require('./dev/play');
-const { scriptSources, insertScriptTag, removeScriptTag, compareTags, belongsToGame } = require('./dev/project');
+const { scriptSources, insertScriptTag, removeScriptTag, compareTags, belongsToGame, listPages, pageOfGame, listSoloGames, DEMO_PAGE } = require('./dev/project');
 const scaffold = require('./dev/scaffold');
 const { POLICIES, simulate, analyze, seededRandom, formatClock } = require('./dev/simulate');
 const { parseSmokeOutput, parseBiomeOutput, renderTable, scopedRows } = require('./dev/check');
@@ -295,6 +295,14 @@ test('safe replace: installs when unchanged, carries a plain append over, refuse
   assert.match(planReplace({ snapshot, current: '(() => {\n  const a = 2;\n})();\n', replacement: rewrite }).reason, /merge by hand/);
   assert.match(planReplace({ snapshot, current: snapshot, replacement: '(() => {' }).reason, /does not parse/);
   assert.match(planReplace({ snapshot: null, current: snapshot, replacement: rewrite }).reason, /no snapshot/);
+});
+
+test('a game is found on the page that loads it, and the demo page is the fallback', () => {
+  assert.strictEqual(listPages()[0], DEMO_PAGE);
+  assert.strictEqual(pageOfGame('heartwood'), 'heartwood.html');
+  assert.strictEqual(pageOfGame('penalty'), DEMO_PAGE);
+  assert.strictEqual(pageOfGame('no-such-game'), DEMO_PAGE);
+  assert.deepStrictEqual(listSoloGames(), ['heartwood']);
 });
 
 test('bench verdicts and argument parsing', () => {

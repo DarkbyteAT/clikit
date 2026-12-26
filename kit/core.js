@@ -441,6 +441,8 @@
   /**
    * @typedef {Object} Clock
    * @property {function(number, function(): void): function(): boolean} after run once after N game seconds; returns a cancel function
+   * @property {function(number): Promise<void>} wait resolves after N game seconds, for a scene told step by step with
+   *   `await`; after `clear` it never resolves, so what was waiting is dropped with its game
    * @property {function(number, function(): void): function(): boolean} every run every N game seconds; returns a cancel function
    * @property {function(Object, Object<string, number>, number=, (string|function(number): number)=): Promise<void>} tween
    *   animate numeric properties of an object to target values; resolves when it finishes
@@ -480,6 +482,7 @@
    * @example
    * clock.after(2, spawnBoss);
    * const stop = clock.every(0.5, spawnGrunt);
+   * await clock.wait(0.5);
    * await clock.tween(mesh.scale, { x: 1.4, y: 0.7 }, 0.12, 'outBack'); // target can be any object with numeric fields
    */
   Kit.clock = () => {
@@ -490,6 +493,7 @@
     };
     return {
       after: (seconds, callback) => schedule({ remaining: seconds, callback }),
+      wait: (seconds) => new Promise((resolve) => schedule({ remaining: seconds, callback: resolve })),
       every: (seconds, callback) => schedule({ remaining: seconds, callback, interval: seconds }),
       tween: (target, to, duration = 0.3, easing = 'outCubic') =>
         new Promise((resolve) => {

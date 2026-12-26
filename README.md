@@ -40,7 +40,7 @@ use the ones provided.
 
 ## The demo games
 
-`games/` and `index.html` are demos that prove and exercise the kit. They are not the product. Their guide
+`games/`, `index.html` and `heartwood.html` (a two-player game with a page of its own) are demos that prove and exercise the kit. They are not the product. Their guide
 is `games/README.md`.
 
 ## Working on clikit

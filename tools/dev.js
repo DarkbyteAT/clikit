@@ -110,7 +110,7 @@ async function commandPlay({ positionals, flags }) {
   if (!id) throw new Error(`which game? Usage: node tools/dev.js play <id> --script <file>   or   play <id> "tap center" "wait 2" "shot start"\nSteps:\n${Object.keys(STEPS).map((verb) => `  ${STEPS[verb].usage.padEnd(42)} ${STEPS[verb].about}`).join('\n')}`);
   const source = flags.script ? loadScript(flags.script) : flags.do || inlineSteps;
   const script = parseScript(source);
-  const session = await openArcade({ landscape: Boolean(flags.landscape) || script.landscape, touch: Boolean(flags.touch) || script.touch, size: flags.size ? parseSize(flags.size) : undefined, density: flags.dpr ? parseDensity(flags.dpr) : undefined });
+  const session = await openArcade({ page: project.pageOfGame(id), landscape: Boolean(flags.landscape) || script.landscape, touch: Boolean(flags.touch) || script.touch, size: flags.size ? parseSize(flags.size) : undefined, density: flags.dpr ? parseDensity(flags.dpr) : undefined });
   try {
     session.outDir = path.resolve(flags.out || path.join(ROOT, 'scratch', id));
     await session.launchGame(id, flags.skin || script.skin);
@@ -167,7 +167,7 @@ function commandLint({ positionals, flags }) {
 
 function commandDocs() {
   const { describeModule, renderApi } = require('./dev/docs');
-  const loadOrder = project.scriptSources(project.readProjectFile('index.html')).filter((source) => source.startsWith('kit/'));
+  const loadOrder = [...new Set(project.scriptSources(project.readAllPages()))].filter((source) => source.startsWith('kit/'));
   // Modules appear in page load order (foundations first); kit files the page does not load come last.
   const files = [...loadOrder.filter((file) => fs.existsSync(path.join(ROOT, file))), ...project.listScriptsDeep('kit').filter((file) => !loadOrder.includes(file))];
   const modules = files.map((file) => describeModule(file.replace(/^kit\//, ''), project.readProjectFile(file)));
@@ -180,8 +180,8 @@ function commandDocs() {
 
 function commandTags({ flags }) {
   const html = project.readProjectFile('index.html');
-  const { missingFiles, untagged } = project.compareTags(html, project.listPageFiles());
-  missingFiles.forEach((file) => console.log(`  MISSING FILE  index.html loads ${file}, which does not exist: remove the tag or add the file`));
+  const { missingFiles, untagged } = project.compareTags(project.readAllPages(), project.listPageFiles());
+  missingFiles.forEach((file) => console.log(`  MISSING FILE  a page loads ${file}, which does not exist: remove the tag or add the file`));
   untagged.forEach((file) => console.log(`  NO TAG        ${file} is never loaded: add ${project.tagFor(file)}${flags.fix ? '' : ' (or run with --fix)'}`));
   if (flags.fix && untagged.length) {
     project.writeProjectFile('index.html', untagged.reduce((page, file) => project.insertScriptTag(page, file), html));
@@ -295,7 +295,7 @@ const COMMANDS = {
   skins: { usage: 'skins <id>', about: 'one game under every kit skin into shots/skins-<id>.png', example: 'node tools/dev.js skins miner', run: (parsed) => commandSheet(parsed, true) },
   lint: { usage: 'lint [paths] [--summary] | lint rules', about: 'the mechanical parts of the code standard: file:line, rule, fix', example: 'node tools/dev.js lint games/miner.js', run: commandLint },
   docs: { usage: 'docs', about: 'regenerate kit/API.md from the JSDoc in kit/*.js', example: 'node tools/dev.js docs', run: commandDocs },
-  tags: { usage: 'tags [--fix]', about: 'compare the script tags in index.html with the files in kit/ and games/', example: 'node tools/dev.js tags', run: commandTags },
+  tags: { usage: 'tags [--fix]', about: 'compare the script tags of every page with the files in kit/ and games/', example: 'node tools/dev.js tags', run: commandTags },
   types: { usage: 'types [file...] [--update]', about: 'tsc --checkJs over the JSDoc; a file may not exceed its baseline of errors', example: 'node tools/dev.js types games/miner.js', run: commandTypes },
   format: { usage: 'format <file...>', about: 'format the files you own with Biome (never the whole shared tree)', example: 'node tools/dev.js format games/miner.js', run: commandFormat },
   sim: { usage: 'sim <id> [--hours n] [--policy names]', about: "play a game's headless model for simulated hours and print the progression curve", example: 'node tools/dev.js sim miner --hours 3', run: ({ raw }) => delegate('sim.js', raw) },

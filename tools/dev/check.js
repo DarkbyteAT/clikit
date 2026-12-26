@@ -11,7 +11,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { ROOT, compareTags, belongsToGame, listPageFiles, listScripts, readProjectFile } = require('./project');
+const { ROOT, compareTags, belongsToGame, listPageFiles, listScripts, listSoloGames, readAllPages, readProjectFile } = require('./project');
 const { RULES, lintSource } = require('./lint');
 const { runTypecheck } = require('./typecheck');
 const { checkBudgets } = require('./budgets');
@@ -75,12 +75,12 @@ const unitTestRows = () =>
 
 /** Script tags: a tag without a file is a failure for whoever owns it; a file without a tag never runs in the page. */
 const tagRows = (inScope) => {
-  const { missingFiles, untagged } = compareTags(readProjectFile('index.html'), listPageFiles());
-  const problems = missingFiles.map((file) => ({ file, text: `index.html loads ${file}, which does not exist (remove the tag or add the file)` }));
+  const { missingFiles, untagged } = compareTags(readAllPages(), listPageFiles());
+  const problems = missingFiles.map((file) => ({ file, text: `a page loads ${file}, which does not exist (remove the tag or add the file)` }));
   return [
     ...scopedRows('script tags', problems, inScope, 'every script tag has its file'),
     // An untagged file may be deliberate (a node-only module or a headless model), so it is shown, not failed.
-    ...(untagged.length ? [{ name: 'script tags (untagged)', status: 'WARN', detail: `never loaded by the page: ${nameSome(untagged)} (node tools/dev.js tags)` }] : []),
+    ...(untagged.length ? [{ name: 'script tags (untagged)', status: 'WARN', detail: `never loaded by any page: ${nameSome(untagged)} (node tools/dev.js tags)` }] : []),
   ];
 };
 
@@ -169,7 +169,7 @@ const smokeRows = (ids, seconds) => {
   // With `all`, the games to expect are the ones the menu said it registered, so a run that died half-way
   // shows the games it never reached as failures instead of leaving them out.
   const registered = ((results.menu && /games registered = \[(.*)\]/.exec(results.menu.summary || '')) || [null, ''])[1].split(',').map((id) => id.trim()).filter(Boolean);
-  const names = ids.length ? targets : results.menu ? ['menu', ...registered] : [];
+  const names = ids.length ? targets : results.menu ? ['menu', ...registered, ...listSoloGames()] : [];
   if (!names.length) return [{ name: 'smoke', status: 'FAIL', detail: `no result (exit ${status}): ${lastLine(output)}` }];
   const rows = names.map((id) => {
     const result = results[id];

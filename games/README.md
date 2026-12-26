@@ -65,6 +65,12 @@ one.
 | An upgrade table and a best score | Depth: decisions, interacting systems and a long arc |
 | One fun minute | A game worth returning to |
 
+## A game with a page of its own
+
+A game need not be on the demo page. Heartwood (`../heartwood.html`, `heartwood*.js`) is a page that is one game: it
+loads only the kit files it uses and calls `Kit.page.solo('heartwood')` before the game's scripts, so the shell opens
+that game at once and leaving it starts it afresh. Every tool finds the page by the game's id.
+
 ## Where the demo page is served
 
 The demo page is currently published as a claude.ai Artifact. There, scripts load only from an allowed CDN
