@@ -1956,6 +1956,13 @@ test('synergy: switches on at the threshold, off when the build loses a tag, and
     clock.update(0.9); await settle(); assert.strictEqual(resolved, false, 'still running');
     clock.update(0.2); await settle(); assert.strictEqual(resolved, true);
   });
+  atest('clock: wait resolves once its game time has passed, and never after clear', async () => {
+    const clock = Kit.clock(); const done = [];
+    clock.wait(0.5).then(() => done.push('first'));
+    clock.update(0.4); await settle(); assert.strictEqual(done.length, 0);
+    clock.update(0.2); await settle(); assert.strictEqual(done.join(), 'first');
+    clock.wait(0.5).then(() => done.push('dropped')); clock.clear(); clock.update(1); await settle(); assert.strictEqual(done.join(), 'first');
+  });
   test('steward core: store defaults, round trip and namespaces', () => {
     const save = Kit.store('steward-test');
     assert.strictEqual(save.get('missing', 7), 7); assert.strictEqual(save.set('best', 0), 0); assert.strictEqual(save.get('best', 99), 0, 'a saved 0 is not replaced by the default');
@@ -2844,6 +2851,8 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'kit', 'look-settings
 // ---- Kit.figure: shapes, layout, update planning, grounding and framing (pure half) ----
 require('./test-figure.js')({ Kit, sandbox, test, assert });
 require('./test-gait.js')({ Kit, sandbox, test, assert });
+// ---- Kit.pucks, Kit.facing, Kit.draft: two people at one table; and the game built on them ----
+require('./test-pucks.js')({ Kit, sandbox, test, assert });
 require('./test-act.js')({ Kit, sandbox, test, assert });
 require('./test-proof.js')({ Kit, sandbox, test, assert });
 // ---- Kit.sculpt and Kit.figure.sculptLayers: a body as blended, skinned layers ----

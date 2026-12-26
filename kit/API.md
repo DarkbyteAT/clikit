@@ -126,6 +126,12 @@ Each module lists what it assigns to `Kit`, then what its factories return, then
 - [ui/gallery.js](#uigalleryjs) (0) - Kit ui gallery: every component of kit/ui/ in every state, on one screen, under any skin.
 - [shell.js](#shelljs) (3) - Kit shell: the renderer, the frame loop, the game lifecycle and the menu.
 - [ui/menu.js](#uimenujs) (0) - Kit ui menu: the main menu's list of games, built from the component library (its first real consumer).
+- [draft.js](#draftjs) (4) - Kit draft: taking turns to pick from one shared, face-up offer.
+- [pucks.js](#pucksjs) (10) - Kit pucks: flat discs that slide, rub to a stop and shove each other, seen from above: curling stones, shuffleboard weights, crokinole butto
+- [facing.js](#facingjs) (3) - Kit facing: two people round one screen.
+- [weld.js](#weldjs) (0) - Kit weld: many simple shapes baked into one geometry with a colour per part, so a detailed little thing (a beetle, a mushroom, a lamp post) 
+- [ui/seat.js](#uiseatjs) (0) - Kit ui seat: a panel that faces the person sitting at one end of a shared screen.
+- [page.js](#pagejs) (2) - Kit page: one game on a page of its own.
 
 ## core.js
 
@@ -449,10 +455,15 @@ hitstop and slow motion freeze or stretch them along with the game.
 ```js
 clock.after(2, spawnBoss);
 const stop = clock.every(0.5, spawnGrunt);
+await clock.wait(0.5);
 await clock.tween(mesh.scale, { x: 1.4, y: 0.7 }, 0.12, 'outBack'); // target can be any object with numeric fields
 ```
 
 #### `Kit.clock().after(seconds, callback)`
+
+_Undocumented: add a JSDoc block in the source._
+
+#### `Kit.clock().wait(seconds)`
 
 _Undocumented: add a JSDoc block in the source._
 
@@ -605,6 +616,7 @@ Kit.register({ id: 'orbit', name: 'Orbit', theme: { skin: 'neon' }, create: (ctx
   - `span` *number* - how many slots the live window covers (read-only)
 - **Clock**
   - `after` *function(number, function(): void): function(): boolean* - run once after N game seconds; returns a cancel function
+  - `wait` *function(number): Promise\<void\>* - resolves after N game seconds, for a scene told step by step with `await`; after `clear` it never resolves, so what was waiting is dropped with its game
   - `every` *function(number, function(): void): function(): boolean* - run every N game seconds; returns a cancel function
   - `tween` *function(Object, Object\<string, number\>, number=, (string\|function(number): number)=): Promise\<void\>* - animate numeric properties of an object to target values; resolves when it finishes
   - `update` *function(number): void* - advance by `dt` game seconds (the shell calls this)
@@ -12420,6 +12432,9 @@ everyone jumps in a wave.
 > Does not own: anything a game does with its ctx; the pieces of the ctx themselves (input.js,
 >        fx.js, ui.js, make.js, post.js, theme.js, core.js); page markup and styles (index.html).
 >
+> On a page of one game (`Kit.page.solo`, kit/page.js) there is no menu: that game opens at once, and leaving it
+> starts it afresh.
+>
 > Public surface: `Kit.play(id)`, `Kit.menu()`, `Kit.current` (the live ctx, for tests and
 > tools), `Kit.lastCrash` and `Kit.post_` (test hook).
 > Needs the DOM and WebGL, so it is exercised by tools/smoke.js rather than unit tests.
@@ -12434,7 +12449,7 @@ Starts a registered game by id.
 
 ### `Kit.menu`
 
-Returns to the menu.
+Returns to the menu (on a page of one game, starts it afresh).
 
 ### `Kit.post_`
 
@@ -12461,3 +12476,381 @@ Test hook: tools/smoke.js switches bloom off while playing and on for screenshot
 > Loaded after kit/shell.js. The shell has already filled `#cards` with plain buttons; this file replaces them,
 > keeping each card's id (`card-<game id>`), which the smoke and play tools press. If the component library did
 > not load, this file does nothing and the shell's cards stay, inside a plain native scroller.
+
+## draft.js
+
+> Kit draft: taking turns to pick from one shared, face-up offer.
+>
+> Owns:  `Kit.draft.deal` (some rows and an order of pickers -> a draft), `picker` (whose turn), `take` (a pick) and
+>        `isDone`. A pick is gone for everyone after it, so choosing also means denying.
+> Does not own: what a row is or does, how many a build may hold, which rows are worth offering (`weightOf`) or drawing it.
+>
+> A draft is plain data and `take` returns a new one, so it can be saved, sent over `Kit.net` or searched by a bot.
+> For a private offer to one player use `Kit.upgrades.offer`.
+>
+> Pure (no DOM): runs in node and is unit-tested by tools/test-kit.js.
+
+### `Kit.draft.deal(rows, { order, count = order.length + 1, rng })`
+
+Deals a shared offer.
+
+- `rows` *Array\<{id: string, weight?: number}\>* - what may be offered; each is dealt at most once
+- `options` *Object*
+- `options.order` *number[]* - who picks, first to last. Letting whoever is behind go first is a gentle way back in
+- `[options.count]` *number* - cards dealt (default one more than there are picks, so the last picker still chooses); fewer when there are not enough rows
+- `options.rng` *{weighted: function(Object[]): Object}* - a `Kit.rng`, so a saved match deals the same again
+
+**Returns** *Draft*
+
+**Complexity** O(rows x count) time
+
+```js
+Kit.draft.deal(TRAITS, { order: [loser, winner], rng: Kit.rng(seed) })
+```
+
+### `Kit.draft.picker(draft)`
+
+Whose pick it is, or null when the draft is done.
+
+- `draft` *Draft*
+
+**Returns** *?number*
+
+### `Kit.draft.take(draft, id)`
+
+The current picker takes a card.
+
+- `draft` *Draft* - not changed
+- `id` *string*
+
+**Returns** *Draft* the draft after the pick
+
+### `Kit.draft.isDone(draft)`
+
+Has everyone picked?
+
+- `draft` *Draft*
+
+**Returns** *boolean*
+
+### Types
+
+- **Draft**
+  - `offer` *string[]* - ids still on the table, in the order they were dealt
+  - `order` *number[]* - who picks, first to last (a player may appear more than once)
+  - `picks` *Array\<{player: number, id: string}\>* - what has been taken, in order
+
+## pucks.js
+
+> Kit pucks: flat discs that slide, rub to a stop and shove each other, seen from above: curling stones, shuffleboard
+> weights, crokinole buttons, air-hockey pucks, coins on a table.
+>
+> Owns:  `Kit.pucks.table` (discs on a surface, as plain data), the fixed step (`step`, `advance`, `settle`): sliding
+>        friction, patches that change it, disc-to-disc and disc-to-peg collisions, holes and the edge; the events
+>        those raise; `trace` (where a flick would go), `speedFor` (how hard to flick to travel a distance).
+> Does not own: whose turn it is, scoring, the aim gesture (`Kit.slingshot`), special powers (a game adds them through
+>        the `force` and `meets` hooks and by answering events) or drawing.
+>
+> Friction is sliding friction: a constant deceleration, whatever the speed, so a disc glides and then stops dead,
+> and the distance it covers grows with the square of its speed. That square is what makes weight a skill.
+>
+> Conventions: world units and seconds on a flat plane, origin at the centre of the surface. A table is plain data
+> that the step changes in place: `JSON.parse(JSON.stringify(table))` is a copy, a save and a replay.
+>
+> Pure (no DOM, no THREE): runs in node and is unit-tested by tools/test-kit.js.
+
+### `Kit.pucks.STEP_SECONDS`
+
+Seconds per step. At 120 Hz a disc moving at 11 units / s covers 0.09 units a step, far less than its radius.
+
+### `Kit.pucks.disc(fields)`
+
+A disc with every field filled in.
+
+- `fields` *Partial\<Disc\> & {id: (string\|number)}* - any extra fields are kept, so a game can hang its own data on a disc
+
+**Returns** *Disc*
+
+```js
+Kit.pucks.disc({ id: 'red-1', x: 0, y: 4, mass: 1.5 })
+```
+
+### `Kit.pucks.table({ discs = [], patches = [], pegs = [], holes = [], ...fields } = {})`
+
+A surface with nothing moving on it.
+
+- `[fields]` *Partial\<PuckTable\>*
+
+**Returns** *PuckTable*
+
+**Complexity** O(discs) time and space
+
+```js
+const table = Kit.pucks.table({ radius: 5, pegs: [{ x: 2, y: 0, radius: 0.3 }] });
+```
+
+### `Kit.pucks.copy(surface)`
+
+An independent copy of a table, to look ahead on.
+
+- `surface` *PuckTable*
+
+**Returns** *PuckTable* its discs and patches are copies too; pegs and holes, which never change, are shared
+
+**Complexity** O(discs + patches) time and space
+
+### `Kit.pucks.step(surface, { onEvent, force, meets } = {})`
+
+Runs one fixed step of 1/120 s, changing the table in place.
+
+- `surface` *PuckTable*
+- `[hooks]` *PuckHooks*
+
+**Returns** *boolean* is anything still moving?
+
+**Complexity** O(discs^2 + discs x (pegs + patches + holes)) time; made for a few dozen discs at most
+
+### `Kit.pucks.advance(surface, seconds, hooks)`
+
+Runs as many fixed steps as fit in a frame, carrying the remainder over, so play is the same at any frame rate.
+
+- `surface` *PuckTable*
+- `seconds` *number* - of game time since the last call
+- `[hooks]` *PuckHooks*
+
+**Returns** *boolean* is anything still moving?
+
+**Complexity** one `step` per 1/120 s, at most 12
+
+```js
+update(dt) { isSliding = Kit.pucks.advance(table, dt, { onEvent: playSound }); }
+```
+
+### `Kit.pucks.settle(surface, hooks)`
+
+Runs until everything is still: what a bot, a test or a replay needs.
+
+- `surface` *PuckTable* - changed in place; pass a `copy` to look ahead
+- `[hooks]` *PuckHooks*
+
+**Returns** *number* simulated seconds it took (30 when it never settled)
+
+**Complexity** one `step` per 1/120 s simulated
+
+### `Kit.pucks.trace(surface, moving, { force, meets } = {})`
+
+Where a disc would travel, up to the first thing it meets: for an aim line or a bot.
+
+- `surface` *PuckTable* - not changed
+- `moving` *Disc* - the disc with the velocity it would be given; it need not be on the table
+- `[hooks]` *PuckHooks* - `force` and `meets` as in play
+
+**Returns** *{points: Array\<{x: number, y: number}\>, end: 'rest'\|'hit'\|'peg'\|'lost'}* the path and what ended it
+
+**Complexity** one `step` per 1/120 s of travel
+
+### `Kit.pucks.speedFor(distance, friction = TABLE_DEFAULTS.friction)`
+
+The speed that carries a disc a distance over plain ground before it stops.
+
+- `distance` *number* - units
+- `[friction=5]` *number* - the table's friction times the disc's grip
+
+**Returns** *number* units / s
+
+```js
+Kit.pucks.speedFor(4, table.friction) // 6.32
+```
+
+### `Kit.pucks.isMoving(disc)`
+
+Is a disc moving?
+
+- `disc` *Disc*
+
+**Returns** *boolean*
+
+### Types
+
+- **Disc**
+  - `id` *string\|number* - unique on its table
+  - `x` *number*
+  - `y` *number*
+  - `vx` *number* - units / s
+  - `vy` *number* - units / s
+  - `radius` *number* - units
+  - `mass` *number* - relative weight (only ratios matter)
+  - `grip` *number* - multiplies the surface's friction: below 1 glides, above 1 drags
+  - `bounce` *number* - 0 (thuds) .. 1 (springs); above 1 a contact adds energy
+- **Spot** - a round feature of the surface
+  - `x` *number*
+  - `y` *number*
+  - `radius` *number*
+  - `[grip]` *number* - patches: multiplies friction while a disc's centre is on it
+  - `[bounce]` *number* - pegs: 0..1
+- **PuckTable**
+  - `radius` *number* - the surface is round; a disc whose centre passes this distance from the middle is lost
+  - `friction` *number* - deceleration of a disc of grip 1, units / s^2
+  - `patches` *Spot[]* - rough or slick ground
+  - `pegs` *Spot[]* - fixed round posts
+  - `holes` *Spot[]* - a disc whose centre enters one is lost
+  - `discs` *Disc[]* - everything still on the surface
+  - `owed` *number* - seconds not yet simulated (less than a step)
+- **PuckEvent**
+  - `type` *'hit'\|'peg'\|'lost'\|'rest'* - two discs met; a disc met a peg; a disc left the surface; a moving disc stopped
+  - `disc` *Disc* - the disc it happened to (of a `hit`, the faster one)
+  - `[other]` *Disc* - the other disc of a `hit`
+  - `[speed]` *number* - closing speed of a contact, units / s
+  - `[x]` *number* - where a contact happened
+  - `[y]` *number*
+  - `[cause]` *'edge'\|'hole'* - how a disc was lost
+- **PuckHooks**
+  - `[onEvent]` *function(PuckEvent): void* - told of every event, in order, after the step's motion
+  - `[force]` *function(Disc, PuckTable): (?{x: number, y: number})* - an extra acceleration on a moving disc
+  - `[meets]` *function(Disc, Disc): boolean* - false lets two discs pass through each other
+
+## facing.js
+
+> Kit facing: two people round one screen. A phone or tablet lies between them and each reads and plays from their
+> own end; or they sit side by side at a monitor and both read it upright.
+>
+> Owns:  `Kit.facing.layout` (the screen size -> where each seat's strip is, which way it faces, and the stage left
+>        between them), `toSeat` (a screen offset as the person in that seat sees it) and `box` (the CSS box that fills
+>        a seat's strip once it is turned).
+> Does not own: drawing the strip (`Kit.ui.Seat`, kit/ui/seat.js), gestures (`Kit.slingshot` reads what `toSeat`
+>        returns, so one aim rule serves both ends), the camera or whose turn it is.
+>
+> A tall screen puts the seats at its bottom and top, a wide one at its left and right. Seat 0 is always the bottom or
+> the left. `turn` is the way a seat faces, for gestures: pulling "back" is toward that person's own edge. `textTurn` is
+> the way its words face: the same when the screen lies flat between two people, 0 when both look at it from one side.
+>
+> Conventions: CSS pixels, x right, y DOWN; turns in degrees, clockwise.
+>
+> Pure (no DOM): runs in node and is unit-tested by tools/test-kit.js.
+
+### `Kit.facing.layout(size, { depth = 150, uprightDepth = 220, isFlat = true } = {})`
+
+Shares a screen between two people.
+
+- `size` *{w: number, h: number}* - the screen (`ctx.size` fits)
+- `[options]` *Object*
+- `[options.depth=150]` *number* - how deep each seat's strip is, pixels, measured from its edge. When their words stay upright at the left and right, `uprightDepth` is used instead: a column of text needs more width
+- `[options.uprightDepth=220]` *number*
+- `[options.isFlat=true]` *boolean* - does the screen lie flat between them? False for a monitor both look at from the same side: every word then stays upright (`matchMedia('(pointer: coarse)').matches` is a good guess)
+
+**Returns** *FacingLayout*
+
+**Complexity** O(1)
+
+```js
+const { seats, stage } = Kit.facing.layout(ctx.size, { depth: 150 });
+seats[1] // { index: 1, edge: 'top', rect: { x: 0, y: 0, w: 390, h: 150 }, turn: 180, textTurn: 180 }
+```
+
+### `Kit.facing.toSeat(seat, dx, dy)`
+
+A movement on the screen as the person in a seat sees it: their right is +x, toward them is +y.
+
+- `seat` *{turn: number}*
+- `dx` *number* - pixels right on the screen
+- `dy` *number* - pixels down on the screen
+
+**Returns** *{x: number, y: number}*
+
+```js
+Kit.facing.toSeat(seats[1], 0, -80) // { x: 0, y: 80 }: up the screen is toward whoever sits at the top
+```
+
+### `Kit.facing.box(rect, turn)`
+
+The box to lay a seat's content out in, so that after turning it about its centre it exactly fills a rectangle.
+
+- `rect` *Rect*
+- `turn` *number* - degrees; a multiple of 90
+
+**Returns** *{left: number, top: number, width: number, height: number, turn: number}* pixels, before the turn
+
+```js
+Kit.facing.box({ x: 0, y: 0, w: 150, h: 400 }, 90) // { left: -125, top: 125, width: 400, height: 150, turn: 90 }
+```
+
+### Types
+
+- **Rect**
+  - `x` *number* - left edge, pixels
+  - `y` *number* - top edge, pixels
+  - `w` *number*
+  - `h` *number*
+- **FacingSeat**
+  - `index` *number* - 0 (bottom or left) or 1 (top or right)
+  - `edge` *'bottom'\|'top'\|'left'\|'right'* - the screen edge this person sits at
+  - `rect` *Rect* - the strip that is theirs
+  - `turn` *number* - degrees clockwise from the screen's up to this person's forward
+  - `textTurn` *number* - degrees clockwise that their words are turned
+- **FacingLayout**
+  - `isAcross` *boolean* - seats at the bottom and top (true) or at the left and right (false)
+  - `seats` *[FacingSeat, FacingSeat]*
+  - `stage` *Rect* - what is left between the strips
+
+## weld.js
+
+> Kit weld: many simple shapes baked into one geometry with a colour per part, so a detailed little thing (a beetle, a
+> mushroom, a lamp post) is one mesh and one draw call.
+>
+> Owns:  `Kit.weld` (parts -> one BufferGeometry with position, normal and colour) and `Kit.weld.material` (the lit
+>        material that shows those colours).
+> Does not own: moving parts (a welded thing is rigid; pose a character with `Kit.figure`), many copies of one thing
+>        (`make.instanced` takes a welded geometry) or adding it to the scene (`make.mesh`).
+>
+> Needs THREE.
+
+### Types
+
+- **WeldPart**
+  - `geometry` *THREE.BufferGeometry* - any THREE geometry; it is copied, then the copy is thrown away
+  - `color` *number* - 0xRRGGBB
+  - `[at]` *[number, number, number]* - position
+  - `[turn]` *[number, number, number]* - rotation about x, y, z, radians
+  - `[scale]` *number\|[number, number, number]* - one factor, or one per axis
+
+## ui/seat.js
+
+> Kit ui seat: a panel that faces the person sitting at one end of a shared screen.
+>
+> Owns:  `Kit.ui.Seat`: places its children over a rectangle and turns them to face a seat, keeping clear of the
+>        phone's notch and rounded corners at that edge.
+> Does not own: which rectangle or which way (`Kit.facing.layout`) or what is in the panel.
+>
+> Buttons, scroll panes and focus work as usual inside it: the browser maps touches through the turn.
+
+## page.js
+
+> Kit page: one game on a page of its own.
+>
+> Owns:  `Kit.page.solo(id)`: builds the elements the shell and the HUD attach to (stage, flash, floaters, stick, HUD
+>        regions, dialog host, crash notice) with the few rules that place them, and tells the shell to open that game
+>        instead of a menu. Leaving the game (`ctx.exit`) starts it afresh, because there is nowhere else to go.
+> Does not own: the game, its theme (kit/theme.js sets the tokens) or its HUD. Build the HUD from the component library
+>        (kit/ui/), which carries its own styles; the older widgets (`ui.stat`, `ui.choose`, `ui.actions` ...) are styled
+>        by the demo page's stylesheet and come up bare here.
+>
+> The page itself is then a list of script tags:
+>
+>   <script src="kit/page.js"></script>
+>   <script>Kit.page.solo('heartwood')</script>
+>   <script src="games/heartwood.js"></script>
+>   <script src="kit/shell.js"></script>
+
+### `Kit.page.soloId`
+
+The id of the one game this page shows, or null on a page with a menu.
+
+### `Kit.page.solo(id)`
+
+Makes this page the home of one game. Call it in the body, before the tag of kit/shell.js.
+
+- `id` *string* - the game's registered id
+
+```js
+Kit.page.solo('heartwood')
+```
