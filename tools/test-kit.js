@@ -2853,6 +2853,7 @@ require('./test-figure.js')({ Kit, sandbox, test, assert });
 require('./test-gait.js')({ Kit, sandbox, test, assert });
 // ---- Kit.pucks, Kit.facing, Kit.draft: two people at one table; and the game built on them ----
 require('./test-pucks.js')({ Kit, sandbox, test, assert });
+require('./test-heartwood.js')({ Kit, sandbox, test, assert });
 require('./test-act.js')({ Kit, sandbox, test, assert });
 require('./test-proof.js')({ Kit, sandbox, test, assert });
 // ---- Kit.sculpt and Kit.figure.sculptLayers: a body as blended, skinned layers ----
