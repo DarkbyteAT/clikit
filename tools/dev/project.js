@@ -2,7 +2,8 @@
  * Dev tools project map: where things live, and the script tags that load them.
  *
  * Owns:  the project root, listing kit and game files, and reading / inserting / removing / validating the
- *        `<script src="kit/...">` and `<script src="games/...">` tags of index.html (pure string functions).
+ *        `<script src="kit/...">` and `<script src="games/...">` tags of a page (pure string functions), and finding the
+ *        page that shows a game: the demo page (index.html) or a page of the game's own beside it (Kit.page.solo).
  * Does not own: what the files contain (lint.js, docs.js) or running anything (check.js, browser.js).
  */
 'use strict';
@@ -102,4 +103,23 @@ const writeProjectFile = (relativePath, text) => {
   fs.writeFileSync(path.join(ROOT, relativePath), text);
 };
 
-module.exports = { ROOT, SHELL_SRC, tagFor, scriptSources, insertScriptTag, removeScriptTag, compareTags, belongsToGame, listScripts, listScriptsDeep, listPageFiles, readProjectFile, writeProjectFile };
+/** The page with the menu; every other .html file in the root is the page of one game. */
+const DEMO_PAGE = 'index.html';
+
+/** Every page of the project, the demo page first, as file names in the root. */
+const listPages = () => [DEMO_PAGE, ...fs.readdirSync(ROOT).filter((name) => name.endsWith('.html') && name !== DEMO_PAGE).sort()];
+
+/** All pages' HTML one after the other: what the tag checks and the load order read, so a module may be loaded by any page. */
+const readAllPages = () => listPages().map(readProjectFile).join('\n');
+
+/**
+ * The page that loads a game's scripts.
+ * @param {string} id
+ * @returns {string} e.g. 'heartwood.html'; the demo page when no page loads it (its own error then names the problem)
+ */
+const pageOfGame = (id) => listPages().find((page) => scriptSources(readProjectFile(page)).some((source) => belongsToGame(source, id))) || DEMO_PAGE;
+
+/** The games that have a page of their own, as the ids their pages pass to Kit.page.solo. */
+const listSoloGames = () => listPages().flatMap((page) => [...readProjectFile(page).matchAll(/Kit\.page\.solo\('([^']+)'\)/g)].map((match) => match[1]));
+
+module.exports = { DEMO_PAGE, listPages, readAllPages, pageOfGame, listSoloGames, ROOT, SHELL_SRC, tagFor, scriptSources, insertScriptTag, removeScriptTag, compareTags, belongsToGame, listScripts, listScriptsDeep, listPageFiles, readProjectFile, writeProjectFile };

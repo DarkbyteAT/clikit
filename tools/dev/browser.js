@@ -13,7 +13,7 @@ const http = require('http');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { ROOT } = require('./project');
+const { ROOT, DEMO_PAGE, listPages } = require('./project');
 
 const PORTRAIT = { width: 390, height: 780 };
 const LANDSCAPE = { width: 780, height: 390 };
@@ -164,19 +164,25 @@ async function createPointer(page, useTouch) {
   return { down, move: (x, y) => touch('touchMove', [{ x, y }]), up, tap: (x, y) => down(x, y).then(up), flick };
 }
 
-/** The page as the host would wrap it, with fonts dropped and CDN scripts pointed at vendor/. */
-const renderPage = () => {
-  const withoutFonts = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8').replace(/<link[^>]+fonts\.googleapis[^>]+>/, '');
+/**
+ * A page as the host would serve it, with fonts dropped and CDN scripts pointed at vendor/.
+ * @param {string} name a page of the project: 'index.html', or a whole document such as 'heartwood.html'
+ * @returns {string} html
+ */
+const renderPage = (name) => {
+  const withoutFonts = fs.readFileSync(path.join(ROOT, name), 'utf8').replace(/<link[^>]+fonts\.googleapis[^>]+>/, '');
   const body = VENDOR_SWAPS.reduce((html, [pattern, replacement]) => html.replace(pattern, replacement), withoutFonts);
-  return `${PAGE_SHELL}${body}</body></html>`;
+  // The demo page is a fragment its host wraps; a page of one game is a document already.
+  return /^<!doctype/i.test(body) ? body : `${PAGE_SHELL}${body}</body></html>`;
 };
 
-/** Answers one request: the page at `/`, any project file otherwise. */
+/** Answers one request: the demo page at `/`, another page by its name, any project file otherwise. */
 const serve = (request, response) => {
   const url = request.url.split('?')[0];
-  if (url === '/') {
+  const page = url === '/' ? DEMO_PAGE : listPages().find((name) => url === `/${name}`);
+  if (page) {
     response.writeHead(200, { 'content-type': 'text/html' });
-    return response.end(renderPage());
+    return response.end(renderPage(page));
   }
   const file = path.join(ROOT, path.normalize(url));
   if (!file.startsWith(ROOT) || !fs.existsSync(file) || !fs.statSync(file).isFile()) return response.writeHead(404).end();
@@ -200,7 +206,7 @@ const serve = (request, response) => {
 
 /**
  * Opens the arcade page in a headless browser.
- * @param {{landscape?: boolean, touch?: boolean, size?: {width: number, height: number}, density?: number}} [options] `density`: the
+ * @param {{page?: string, landscape?: boolean, touch?: boolean, size?: {width: number, height: number}, density?: number}} [options] `density`: the
  *   device pixel ratio (from `parseDensity`; 1 when left out); `touch`: drive the page with real
  *   touch events instead of the mouse; `size`: a viewport of its own (from `parseSize`), instead of the phone's
  * @returns {Promise<ArcadeSession>} waits for a machine-wide browser slot first (a waiting run is not a hung run)
@@ -208,7 +214,7 @@ const serve = (request, response) => {
  * const session = await openArcade({ landscape: true });
  * await session.launchGame('miner'); await session.shot('scratch/miner/start.png'); await session.close();
  */
-async function openArcade({ landscape = false, touch = false, size: ownSize, density = 1 } = {}) {
+async function openArcade({ page: pageName = DEMO_PAGE, landscape = false, touch = false, size: ownSize, density = 1 } = {}) {
   const { chromium } = require('playwright');
   const releaseSlot = await takeBrowserSlot();
   const server = http.createServer(serve);
@@ -221,7 +227,7 @@ async function openArcade({ landscape = false, touch = false, size: ownSize, den
   page.on('console', (message) => message.type() === 'error' && !/favicon|404/.test(message.text()) && errors.push('console: ' + message.text()));
   // Software GL is slow: stop the quality governor from stepping down, and play with bloom off (shots turn it on).
   await page.addInitScript(() => (window.KIT_LOCK_QUALITY = true));
-  await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'load' });
+  await page.goto(`http://127.0.0.1:${server.address().port}/${pageName}`, { waitUntil: 'load' });
   await page.waitForTimeout(SETTLE_MS);
   await page.evaluate(() => Kit.post_ && Kit.post_.disable());
 
@@ -277,4 +283,4 @@ async function openArcade({ landscape = false, touch = false, size: ownSize, den
   };
 }
 
-module.exports = { SHOT_MS, openArcade, takeBrowserSlot, parseSize, parseDensity, PORTRAIT, LANDSCAPE };
+module.exports = { renderPage, SHOT_MS, openArcade, takeBrowserSlot, parseSize, parseDensity, PORTRAIT, LANDSCAPE };

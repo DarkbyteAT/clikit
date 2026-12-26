@@ -13,7 +13,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const { ROOT, SHELL_SRC, scriptSources, belongsToGame, readProjectFile } = require('./project');
+const { ROOT, SHELL_SRC, scriptSources, belongsToGame, pageOfGame, readProjectFile } = require('./project');
 
 /** Kit files that only make sense in a page; never loaded headlessly. */
 const PAGE_ONLY = [SHELL_SRC, 'kit/dev.js'];
@@ -47,9 +47,9 @@ const runFile = (sandbox, file) => vm.runInContext(fs.readFileSync(path.join(ROO
  * @example const { headless } = loadGame('miner');
  */
 function loadGame(id) {
-  const sources = scriptSources(readProjectFile('index.html')).filter((source) => fs.existsSync(path.join(ROOT, source)));
+  const sources = scriptSources(readProjectFile(pageOfGame(id))).filter((source) => fs.existsSync(path.join(ROOT, source)));
   const gameFiles = sources.filter((source) => belongsToGame(source, id));
-  if (!gameFiles.length) throw new Error(`no script tag in index.html loads games/${id}.js. Check the id, or run \`node tools/dev.js tags\`.`);
+  if (!gameFiles.length) throw new Error(`no script tag in any page loads games/${id}.js. Check the id, or run \`node tools/dev.js tags\`.`);
   const sandbox = createSandbox();
   const skipped = sources
     .filter((source) => source.startsWith('kit/') && !PAGE_ONLY.includes(source))

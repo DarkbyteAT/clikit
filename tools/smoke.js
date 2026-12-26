@@ -14,6 +14,9 @@ const path = require('path');
 const { chromium } = require('playwright');
 const { touchDrag, explainDrag, MENU_SCROLLER } = require('./touch-scroll');
 
+const { DEMO_PAGE, listPages, listSoloGames, pageOfGame } = require('./dev/project');
+const { renderPage } = require('./dev/browser');
+
 const ROOT = path.resolve(__dirname, '..');
 const args = process.argv.slice(2);
 const flag = (n, d) => (args.includes('--' + n) ? args[args.indexOf('--' + n) + 1] : d);
@@ -21,25 +24,13 @@ const target = args[0] && !args[0].startsWith('--') ? args[0] : 'menu';
 const SECS = Number(flag('secs', 8));
 const GESTURE = flag('gesture', 'mix');
 const TYPES = { '.js': 'text/javascript', '.html': 'text/html', '.png': 'image/png' };
-const VENDOR = [
-  [/https:\/\/cdn\.jsdelivr\.net\/npm\/three@0\.147\.0\//g, 'vendor/three/'],
-  [/https:\/\/cdnjs\.cloudflare\.com\/ajax\/libs\/cannon\.js\/0\.6\.2\/cannon\.min\.js/g, 'vendor/cannon.min.js'],
-  // The component library's runtime (kit/ui/): Preact, hooks, htm and signals.
-  [/https:\/\/cdnjs\.cloudflare\.com\/ajax\/libs\/preact\/10\.24\.3\//g, 'vendor/ui/'],
-  [/https:\/\/cdn\.jsdelivr\.net\/npm\/preact@10\.24\.3\/hooks\/dist\//g, 'vendor/ui/'],
-  [/https:\/\/cdn\.jsdelivr\.net\/npm\/htm@3\.1\.1\/dist\//g, 'vendor/ui/'],
-  [/https:\/\/cdn\.jsdelivr\.net\/npm\/@preact\/signals-core@1\.8\.0\/dist\//g, 'vendor/ui/'],
-  [/https:\/\/cdn\.jsdelivr\.net\/npm\/@preact\/signals@1\.3\.0\/dist\//g, 'vendor/ui/'],
-];
 
 const server = http.createServer((req, res) => {
   const url = req.url.split('?')[0];
-  if (url === '/') {
-    let body = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8').replace(/<link[^>]+fonts\.googleapis[^>]+>/, '');
-    for (const [re, to] of VENDOR) body = body.replace(re, to);
-    const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>body{margin:0;font:14px system-ui}[hidden]{display:none!important}</style></head><body>${body}</body></html>`;
+  const pageName = url === '/' ? DEMO_PAGE : listPages().find((name) => url === `/${name}`);
+  if (pageName) {
     res.writeHead(200, { 'content-type': 'text/html' });
-    return res.end(page);
+    return res.end(renderPage(pageName));
   }
   const file = path.join(ROOT, path.normalize(url));
   if (!file.startsWith(ROOT) || !fs.existsSync(file)) return res.writeHead(404).end();
@@ -94,7 +85,7 @@ async function run(browser, base, id) {
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
   page.on('console', (m) => m.type() === 'error' && !/favicon|404/.test(m.text()) && errors.push('console: ' + m.text()));
   await page.addInitScript(() => (window.KIT_LOCK_QUALITY = true)); // software GL is slow; keep bloom on for screenshots
-  await page.goto(base, { waitUntil: 'load' });
+  await page.goto(base + (id === 'menu' ? '' : pageOfGame(id)), { waitUntil: 'load' });
   await page.waitForTimeout(400);
   // Bloom is very slow in software GL: play with it off, switch it on just for the screenshots.
   await page.evaluate(() => Kit.post_ && Kit.post_.disable());
@@ -226,7 +217,7 @@ const releaseSlot = (slot) => fs.rmSync(slot, { recursive: true, force: true });
     await page.close();
     return ids;
   };
-  const list = target === 'all' ? ['menu', ...(await registeredIds())] : target.split(',');
+  const list = target === 'all' ? ['menu', ...(await registeredIds()), ...listSoloGames()] : target.split(',');
   for (const id of list) bad += await run(browser, base, id);
   await browser.close();
   server.close();
